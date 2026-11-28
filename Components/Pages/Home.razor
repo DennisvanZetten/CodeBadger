@@ -7,7 +7,6 @@
 @inject StartupDetectionService StartupDetection
 @inject WindowsSandboxSessionService SandboxSessions
 @inject WindowsTerminalSessionService WindowsTerminalSessions
-@inject CodeBadgerTerminalStateService TerminalStateService
 @inject AgentSessionNotificationService AgentSessionNotifications
 @inject SandboxApprovalService SandboxApprovals
 @inject IJSRuntime JS
@@ -131,13 +130,6 @@
                     <button class="git-commit-context-menu-item" @onclick="ShareContextMenuRepositoryAsync">
                         <MudIcon Icon="@Icons.Material.Filled.Share" Size="Size.Small" />
                         <span>@L.T("Share read-only session")</span>
-                    </button>
-                }
-                @if (CanArchiveBackgroundOpenCodeSessions(_contextMenuRepository))
-                {
-                    <button class="git-commit-context-menu-item" @onclick="ArchiveBackgroundOpenCodeSessionsFromRepositoryMenuAsync">
-                        <MudIcon Icon="@Icons.Material.Filled.Archive" Size="Size.Small" />
-                        <span>@L.T("Archive background OpenCode sessions")</span>
                     </button>
                 }
             </div>
@@ -397,56 +389,8 @@
     private bool CanShareRepositorySession(RepositoryEntry repository) =>
         AgentTools.Normalize(repository.AgentTool) == AgentTools.OpenCode && !repository.OpenCodeSandboxEnabled;
 
-    private bool CanArchiveBackgroundOpenCodeSessions(RepositoryEntry repository) =>
-        CanShareRepositorySession(repository) &&
-        OpenCodeActivityService.SupportsCommand(AgentTools.GetCommand(repository.AgentTool));
-
     private bool HasRepositoryContextMenu(RepositoryEntry repository) =>
-        CanOpenRepositorySlackSessions(repository) || CanShareRepositorySession(repository) ||
-        CanArchiveBackgroundOpenCodeSessions(repository);
-
-    private async Task ArchiveBackgroundOpenCodeSessionsFromRepositoryMenuAsync()
-    {
-        var repository = _contextMenuRepository;
-        CloseRepositoryContextMenu();
-        if (repository is null || !CanArchiveBackgroundOpenCodeSessions(repository))
-            return;
-
-        try
-        {
-            var state = await TerminalStateService.LoadAsync(repository.Id);
-            var protectedSessionIds = state.Sessions
-                .SelectMany(session => session.AgentSessionIds
-                    .Where(entry => entry.Key == "SingleAgent" ||
-                        !entry.Key.StartsWith("Model:", StringComparison.Ordinal) &&
-                        !entry.Key.StartsWith("ModelSelector:", StringComparison.Ordinal))
-                    .Select(entry => entry.Value))
-                .Where(sessionId => sessionId.StartsWith("ses_", StringComparison.Ordinal) &&
-                    sessionId.All(character => char.IsAsciiLetterOrDigit(character) || character == '_'))
-                .ToHashSet(StringComparer.Ordinal);
-            if (_selectedOpenCodeSessions.TryGetValue(repository.Id, out var selectedSessionId) &&
-                selectedSessionId.StartsWith("ses_", StringComparison.Ordinal) &&
-                selectedSessionId.All(character => char.IsAsciiLetterOrDigit(character) || character == '_'))
-                protectedSessionIds.Add(selectedSessionId);
-            if (WindowsTerminalSessions.TryGetOpenCodeSessionId(repository.Id, out var terminalSessionId) &&
-                terminalSessionId.StartsWith("ses_", StringComparison.Ordinal) &&
-                terminalSessionId.All(character => char.IsAsciiLetterOrDigit(character) || character == '_'))
-                protectedSessionIds.Add(terminalSessionId);
-            var result = await OpenCodeActivity.ArchiveBackgroundSessionsAsync(repository.Path,
-                protectedSessionIds, CancellationToken.None);
-            var message = result.FailedCount > 0
-                ? L.T("Archived {0} background OpenCode sessions; skipped {1} open-in-tab and {2} running sessions; {3} could not be archived.",
-                    result.ArchivedCount, result.SkippedOpenInTabCount, result.SkippedActiveCount, result.FailedCount)
-                : L.T("Archived {0} background OpenCode sessions; skipped {1} open-in-tab and {2} running sessions.",
-                    result.ArchivedCount, result.SkippedOpenInTabCount, result.SkippedActiveCount);
-            Snackbar.Add(message, result.FailedCount > 0 ? Severity.Warning : Severity.Success);
-        }
-        catch (Exception exception)
-        {
-            Logger.LogWarning(exception, "Could not archive background OpenCode sessions for repository {RepositoryId}.", repository.Id);
-            Snackbar.Add(L.T("Could not archive background OpenCode sessions: {0}", exception.Message), Severity.Error);
-        }
-    }
+        CanOpenRepositorySlackSessions(repository) || CanShareRepositorySession(repository);
 
     private async Task ShareContextMenuRepositoryAsync()
     {

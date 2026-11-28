@@ -8,7 +8,6 @@
 @inject Microsoft.Extensions.Logging.ILogger<RepositoryWorkspace> Logger
 @inject SandboxOpenCodeProviderService OpenCodeProviders
 @inject OpenCodeActivityService OpenCodeActivity
-@inject WindowsTerminalSessionService WindowsTerminalSessions
 @inject IEnumerable<ICodeBadgerAgentInteractionProvider> AgentInteractionProviders
 @inject IEnumerable<ICodeBadgerAgentConnector> AgentConnectors
 @inject CodeBadgerCliAgentRunner CliAgentRunner
@@ -152,13 +151,6 @@
                                 <MudIcon Icon="@Icons.Material.Filled.FilterList" Size="Size.Small" />
                                 <span>@L.T("Close all sessions except this")</span>
                             </button>
-                            @if (CanArchiveBackgroundOpenCodeSessions)
-                            {
-                                <button class="git-commit-context-menu-item" @onclick="ArchiveBackgroundOpenCodeSessionsAsync">
-                                    <MudIcon Icon="@Icons.Material.Filled.Archive" Size="Size.Small" />
-                                    <span>@L.T("Archive background OpenCode sessions")</span>
-                                </button>
-                            }
                             <button class="git-commit-context-menu-item" @onclick="AddTerminalSessionFromContextMenuAsync">
                                 <MudIcon Icon="@Icons.Material.Filled.Add" Size="Size.Small" />
                                 <span>@L.T("New session")</span>
@@ -409,11 +401,6 @@
                                                                   @RenderTerminalCommandList(session, GetAvailableHelpTerminalCommands())
                                                                   <h4 class="repository-command-section-title">@L.T("Agent commands")</h4>
                                                                   @RenderTerminalCommandList(session, GetAvailableAgentTerminalCommands())
-                                                                  @if (GetAvailableSessionTerminalCommands() is { Count: > 0 } sessionCommands)
-                                                                  {
-                                                                      <h4 class="repository-command-section-title">@L.T("Session commands")</h4>
-                                                                      @RenderTerminalCommandList(session, sessionCommands)
-                                                                  }
                                                                   <h4 class="repository-command-section-title">@L.T("Git commands")</h4>
                                                                  @RenderTerminalCommandList(session, GetAvailableGitTerminalCommands())
                                                              </div>
@@ -799,10 +786,6 @@
             return sessions;
         }
     }
-
-    private bool CanArchiveBackgroundOpenCodeSessions =>
-        AgentTools.Normalize(Repository.AgentTool) == AgentTools.OpenCode && !Repository.OpenCodeSandboxEnabled &&
-        OpenCodeActivityService.SupportsCommand(_agentCommand);
 
     private static bool IsOpenCodeSessionKey(string key) => key == "SingleAgent" ||
         (!key.StartsWith("Model:", StringComparison.Ordinal) && !key.StartsWith("ModelSelector:", StringComparison.Ordinal));
@@ -1523,15 +1506,13 @@
         ("/commit", "Review changes and suggest a commit message"),
         ("/pull", "Pull changes using the Git view settings"),
         ("/push", "Push changes using the Git view safe check"),
-        ("/archive-background", "Archive idle OpenCode sessions not open in a CodeBadger terminal tab"),
         ("/clear", "Clear this CodeBadger session")
     ];
 
     private IReadOnlyList<(string Command, string Description)> GetAvailableTerminalCommands() =>
         AgentTools.Normalize(Repository.AgentTool) == AgentTools.OpenCode
-            ? TerminalCommands.Where(command => (command.Command != "/commit" || !Repository.OpenCodeSandboxEnabled) &&
-                (command.Command != "/archive-background" || CanArchiveBackgroundOpenCodeSessions)).ToArray()
-            : TerminalCommands.Where(command => command.Command is not ("/model" or "/commit" or "/archive-background")).ToArray();
+            ? TerminalCommands.Where(command => command.Command != "/commit" || !Repository.OpenCodeSandboxEnabled).ToArray()
+            : TerminalCommands.Where(command => command.Command is not ("/model" or "/commit")).ToArray();
 
     private IReadOnlyList<(string Command, string Description)> GetTerminalCommandSuggestions(CodeBadgerTerminalSession session)
     {
@@ -1622,13 +1603,10 @@
     }
 
     private IReadOnlyList<(string Command, string Description)> GetAvailableAgentTerminalCommands() =>
-        GetAvailableTerminalCommands().Where(command => command.Command is not ("/help" or "/commit" or "/pull" or "/push" or "/archive-background")).ToArray();
+        GetAvailableTerminalCommands().Where(command => command.Command is not ("/help" or "/commit" or "/pull" or "/push")).ToArray();
 
     private IReadOnlyList<(string Command, string Description)> GetAvailableGitTerminalCommands() =>
         GetAvailableTerminalCommands().Where(command => command.Command is "/commit" or "/pull" or "/push").ToArray();
-
-    private IReadOnlyList<(string Command, string Description)> GetAvailableSessionTerminalCommands() =>
-        GetAvailableTerminalCommands().Where(command => command.Command == "/archive-background").ToArray();
 
     private IReadOnlyList<(string Command, string Description)> GetAvailableHelpTerminalCommands() =>
         GetAvailableTerminalCommands().Where(command => command.Command == "/help").ToArray();
@@ -2013,57 +1991,6 @@
 
     private void CloseTerminalSessionContextMenu() => _terminalContextMenuSessionId = null;
 
-    private Task ArchiveBackgroundOpenCodeSessionsAsync() => ArchiveBackgroundOpenCodeSessionsAsync(null);
-
-    private async Task ArchiveBackgroundOpenCodeSessionsAsync(CodeBadgerTerminalSession? invokingSession)
-    {
-        CloseTerminalSessionContextMenu();
-        if (!CanArchiveBackgroundOpenCodeSessions)
-            return;
-
-        try
-        {
-            var protectedSessionIds = OpenCodeSessions.Keys.ToHashSet(StringComparer.Ordinal);
-            if (IsOpenCodeSessionId(_terminalState.SelectedOpenCodeSessionId))
-                protectedSessionIds.Add(_terminalState.SelectedOpenCodeSessionId);
-            if (WindowsTerminalSessions.TryGetOpenCodeSessionId(Repository.Id, out var terminalSessionId) &&
-                IsOpenCodeSessionId(terminalSessionId))
-                protectedSessionIds.Add(terminalSessionId);
-
-            var result = await OpenCodeActivity.ArchiveBackgroundSessionsAsync(Repository.Path,
-                protectedSessionIds, CancellationToken.None);
-            var message = result.FailedCount > 0
-                ? L.T("Archived {0} background OpenCode sessions; skipped {1} open-in-tab and {2} running sessions; {3} could not be archived.",
-                    result.ArchivedCount, result.SkippedOpenInTabCount, result.SkippedActiveCount, result.FailedCount)
-                : L.T("Archived {0} background OpenCode sessions; skipped {1} open-in-tab and {2} running sessions.",
-                    result.ArchivedCount, result.SkippedOpenInTabCount, result.SkippedActiveCount);
-            if (invokingSession is not null)
-                AddTerminalCommandResponse(invokingSession, message);
-            Snackbar.Add(message, result.FailedCount > 0 ? Severity.Warning : Severity.Success);
-        }
-        catch (Exception exception)
-        {
-            Logger.LogWarning(exception, "Could not archive background OpenCode sessions for repository {RepositoryId}.", Repository.Id);
-            var message = L.T("Could not archive background OpenCode sessions: {0}", exception.Message);
-            if (invokingSession is not null)
-                AddTerminalCommandResponse(invokingSession, message);
-            Snackbar.Add(message, Severity.Error);
-        }
-
-        if (invokingSession is not null)
-        {
-            invokingSession.Input = string.Empty;
-            await PersistTerminalStateAsync();
-        }
-        await InvokeAsync(StateHasChanged);
-        if (invokingSession is not null && _composerModule is not null)
-        {
-            try { await _composerModule.InvokeVoidAsync("clear", _terminalStack, invokingSession.Id.ToString()); }
-            catch (JSDisconnectedException) { }
-            catch (ObjectDisposedException) { }
-        }
-    }
-
     private async Task CloseAllTerminalSessionsAsync()
     {
         CloseTerminalSessionContextMenu();
@@ -2335,13 +2262,6 @@
                     return;
                 }
                 await SelectTerminalModelAsync(session, match.Reference);
-                return;
-            }
-
-            if (prompt.Equals("/archive-background", StringComparison.OrdinalIgnoreCase) &&
-                CanArchiveBackgroundOpenCodeSessions)
-            {
-                await ArchiveBackgroundOpenCodeSessionsAsync(session);
                 return;
             }
 

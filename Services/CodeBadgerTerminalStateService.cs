@@ -104,6 +104,11 @@ public sealed class CodeBadgerTerminalStateService
 
             foreach (var session in (state.Sessions ?? []).Concat(state.RecentlyClosedSessions ?? []))
             {
+                if (session.LastRequestStopped)
+                {
+                    session.LastRequestStopped = false;
+                    changed = true;
+                }
                 if (session.UnreviewedStoppedRoles is { Count: > 0 })
                 {
                     session.UnreviewedStoppedRoles.Clear();

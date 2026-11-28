@@ -85,7 +85,15 @@
                                         <button type="button" class="repository-codebadger-session-select" @onclick="() => SelectTerminalSession(session.Id)">
                                             @GetTerminalSessionDisplayTitle(session)
                                         </button>
-                                        @if (GetActiveSessionAgentRoles(session) is { Count: > 0 } activeRoles)
+                                        @if (HasUnreviewedChanges(session))
+                                        {
+                                            <span class="repository-codebadger-role-status stopped-unreviewed"
+                                                  title="@L.T("Stopped, changes not reviewed")"
+                                                  aria-label="@L.T("Stopped, changes not reviewed")">
+                                                <MudIcon Icon="@RoleProgressIcon(AgentRoleProgress.StoppedUnreviewed)" Class="repository-codebadger-role-status-icon" aria-hidden="true" />
+                                            </span>
+                                        }
+                                        else if (GetActiveSessionAgentRoles(session) is { Count: > 0 } activeRoles)
                                         {
                                             var role = activeRoles[_agentStatusRotationIndex % activeRoles.Count];
                                             var status = GetAgentRoleProgress(session, role);
@@ -953,9 +961,11 @@
         return AgentRoleProgress.Completed;
     }
 
+    private static bool HasUnreviewedChanges(CodeBadgerTerminalSession session) =>
+        session.State.LastRequestStopped || session.State.UnreviewedStoppedRoles.Count > 0;
+
     private AgentRoleProgress GetSessionStoppedStatus(CodeBadgerTerminalSession session) =>
-        session.State.UnreviewedStoppedRoles.Count > 0
-            ? AgentRoleProgress.StoppedUnreviewed : AgentRoleProgress.Stopped;
+        HasUnreviewedChanges(session) ? AgentRoleProgress.StoppedUnreviewed : AgentRoleProgress.Stopped;
 
     private static string RoleProgressCssClass(AgentRoleProgress progress) => progress switch
     {
@@ -1263,9 +1273,15 @@
         _ = InvokeAsync(() =>
         {
             foreach (var session in _terminalSessions)
+            {
                 session.State.UnreviewedStoppedRoles.Clear();
+                session.State.LastRequestStopped = false;
+            }
             foreach (var session in _terminalState.RecentlyClosedSessions)
+            {
                 session.UnreviewedStoppedRoles.Clear();
+                session.LastRequestStopped = false;
+            }
             StateHasChanged();
         });
     }
@@ -2908,6 +2924,7 @@
                 session.State.Mode = "Build";
                 session.Mode = TerminalMode.Build;
             }
+
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -2942,6 +2959,14 @@
             session.ActiveAgentTool = string.Empty;
             session.RunCancellation?.Dispose();
             session.RunCancellation = null;
+            // Completed agent work needs review even when this tab was not selected.
+            foreach (var completedRole in session.RoleProgress
+                .Where(entry => entry.Value == AgentRoleProgress.Completed)
+                .Select(entry => entry.Key))
+            {
+                if (!session.State.UnreviewedStoppedRoles.Contains(completedRole, StringComparer.Ordinal))
+                    session.State.UnreviewedStoppedRoles.Add(completedRole);
+            }
             await PersistTerminalStateAsync();
             await InvokeAsync(StateHasChanged);
         }
@@ -2996,7 +3021,6 @@
         EnsureSessionBudgetAvailable(session);
         session.State.ActiveAgentRole = role;
         session.RoleProgress[role] = AgentRoleProgress.Working;
-        session.State.UnreviewedStoppedRoles.RemoveAll(stoppedRole => string.Equals(stoppedRole, role, StringComparison.Ordinal));
         if (session.Id == _selectedTerminalSessionId)
             SynchronizeOpenCodeSessionSelection();
         await InvokeAsync(StateHasChanged);

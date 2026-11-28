@@ -14,11 +14,24 @@ window.codeBadgerSounds = (() => {
         ping:    { notes: [880], duration: 0.18, gap: 0, wave: 'sine' }
     };
 
-    // Unlock audio on the first interaction for WebViews enforcing autoplay rules.
+    function getContext() {
+        const AudioContextType = window.AudioContext ?? window.webkitAudioContext;
+        if (!AudioContextType) throw new Error('Web Audio is not supported');
+        if (!context || context.state === 'closed') context = new AudioContextType();
+        return context;
+    }
+
+    // WebKit requires audio to be started from a user gesture. Resuming the
+    // context alone does not reliably unlock output in an embedded WebView.
     const unlock = () => {
         try {
-            context ??= new AudioContext();
-            if (context.state === 'suspended') void context.resume().catch(() => {});
+            const audioContext = getContext();
+            const source = audioContext.createBufferSource();
+            source.buffer = audioContext.createBuffer(1, 1, 22050);
+            source.connect(audioContext.destination);
+            source.start(0);
+            source.onended = () => source.disconnect();
+            if (audioContext.state === 'suspended') void audioContext.resume().catch(() => {});
         } catch { /* Audio is optional. */ }
     };
     document.addEventListener('pointerdown', unlock, { once: true });
@@ -26,21 +39,21 @@ window.codeBadgerSounds = (() => {
 
     async function play(id) {
         try {
-            context ??= new AudioContext();
-            if (context.state === 'suspended') await context.resume();
+            const audioContext = getContext();
+            if (audioContext.state === 'suspended') await audioContext.resume();
             const sound = sounds[id] ?? sounds.bell;
-            const start = context.currentTime + 0.01;
+            const start = audioContext.currentTime + 0.01;
             sound.notes.forEach((frequency, index) => {
                 const at = start + index * sound.gap;
-                const oscillator = context.createOscillator();
-                const gain = context.createGain();
+                const oscillator = audioContext.createOscillator();
+                const gain = audioContext.createGain();
                 oscillator.type = sound.wave;
                 oscillator.frequency.value = frequency;
                 gain.gain.setValueAtTime(0.0001, at);
                 gain.gain.exponentialRampToValueAtTime(0.045, at + 0.015);
                 gain.gain.exponentialRampToValueAtTime(0.0001, at + sound.duration);
                 oscillator.connect(gain);
-                gain.connect(context.destination);
+                gain.connect(audioContext.destination);
                 oscillator.start(at);
                 oscillator.stop(at + sound.duration);
                 oscillator.onended = () => { oscillator.disconnect(); gain.disconnect(); };

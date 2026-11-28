@@ -11,7 +11,6 @@
 @inject ISnackbar Snackbar
 @inject ILogger<GitRepositoryDialog> Logger
 @inject WindowsTerminalSessionService TerminalService
-@inject CodeBadgerTerminalStateService TerminalStateService
 @implements IAsyncDisposable
 
 <MudDialog Class="git-overview-dialog">
@@ -968,7 +967,6 @@
     [CascadingParameter] private IMudDialogInstance MudDialog { get; set; } = null!;
     [Parameter] public string RepositoryName { get; set; } = string.Empty;
     [Parameter] public string RepositoryPath { get; set; } = string.Empty;
-    [Parameter] public Guid RepositoryId { get; set; }
     [Parameter] public LauncherSettings AiSettings { get; set; } = new();
     [Parameter] public RepositoryEntry? RepositorySettings { get; set; }
 
@@ -1755,8 +1753,7 @@
     {
         _selectedFile = file;
         _selectedFileIsStaged = staged;
-        if (await LoadDiffAsync(file) && RepositoryId != Guid.Empty)
-            await TerminalStateService.MarkChangesReviewedAsync(RepositoryId);
+        await LoadDiffAsync(file);
     }
 
     private async Task<bool> LoadDiffAsync(GitFileChange file)

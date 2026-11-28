@@ -2222,16 +2222,10 @@ html[data-platform="macos"] .git-commit-splitter::before {
     animation-duration: 800ms;
 }
 
-html[data-platform="macos"] .repository-activity-spinner-opencode {
-    box-sizing: border-box;
-    border: 2px solid currentColor;
-    border-right-color: transparent;
-    border-radius: 50%;
-    animation: repository-macos-opencode-spinner 800ms linear infinite;
-}
-
 html[data-platform="macos"] .repository-activity-spinner-opencode::before {
-    content: none;
+    content: "⠋";
+    animation-name: repository-opencode-spinner-macos;
+    animation-timing-function: steps(1, end);
 }
 
 .repository-activity-spinner-claude {
@@ -2269,8 +2263,18 @@ html[data-platform="macos"] .repository-activity-spinner-opencode::before {
     to { transform: translateY(-10em); }
 }
 
-@keyframes repository-macos-opencode-spinner {
-    to { transform: rotate(360deg); }
+@keyframes repository-opencode-spinner-macos {
+    0% { content: "⠋"; }
+    10% { content: "⠙"; }
+    20% { content: "⠹"; }
+    30% { content: "⠸"; }
+    40% { content: "⠼"; }
+    50% { content: "⠴"; }
+    60% { content: "⠦"; }
+    70% { content: "⠧"; }
+    80% { content: "⠇"; }
+    90% { content: "⠏"; }
+    100% { content: "⠋"; }
 }
 
 @keyframes repository-claude-spinner {
@@ -2287,7 +2291,6 @@ html[data-platform="macos"] .repository-activity-spinner-opencode::before {
 
 @media (prefers-reduced-motion: reduce) {
     .repository-activity-spinner::before { animation: none; }
-    html[data-platform="macos"] .repository-activity-spinner-opencode { animation: none; }
 }
 
 .repository-tabs > .mud-tabs-panels {

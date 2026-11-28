@@ -816,6 +816,8 @@
     private bool _conversationScrollAttached;
     private bool _composerAttached;
     private bool _wasCodeBadgerTerminalEnabled;
+    private bool _wasRepositoryVisible;
+    private Guid _visibilityRepositoryId;
     private Timer? _agentStatusRotationTimer;
     private int _agentStatusRotationIndex;
     private bool _isDisposed;
@@ -1320,6 +1322,13 @@
                     _terminalSessions.Any(session => session.Id == _terminalState.SelectedSessionId)
                         ? _terminalState.SelectedSessionId : _terminalSessions[0].Id;
         }
+
+        var repositoryBecameVisible = IsVisible &&
+            (!_wasRepositoryVisible || _visibilityRepositoryId != Repository.Id);
+        _wasRepositoryVisible = IsVisible;
+        _visibilityRepositoryId = Repository.Id;
+        if (repositoryBecameVisible)
+            await TerminalStateService.MarkChangesReviewedAsync(Repository.Id);
 
         if (Repository.CodeBadgerTerminalEnabled && _terminalSessions.Count == 0)
             await AddTerminalSessionAsync();
@@ -2968,6 +2977,8 @@
                     session.State.UnreviewedStoppedRoles.Add(completedRole);
             }
             await PersistTerminalStateAsync();
+            if (IsVisible)
+                await TerminalStateService.MarkChangesReviewedAsync(Repository.Id);
             await InvokeAsync(StateHasChanged);
         }
     }

@@ -2181,6 +2181,25 @@ html[data-platform="macos"] .git-commit-splitter::before {
     min-height: 0;
 }
 
+/* Mac detached windows retain the HTML app bar above the workspace.
+   Include the main-content padding in the viewport instead of adding a
+   full viewport-height workspace below it. Windows uses its native bar. */
+html[data-platform="macos"] .macos-detached-repository-layout {
+    height: 100dvh;
+    overflow: hidden;
+}
+
+html[data-platform="macos"] .macos-detached-repository-layout > .mud-main-content {
+    height: 100%;
+    min-height: 0;
+    box-sizing: border-box;
+}
+
+html[data-platform="macos"] .macos-detached-repository-layout .detached-repository-home {
+    height: 100%;
+    min-height: 0;
+}
+
 .detached-repository-tab-header {
     position: relative;
     box-sizing: border-box;

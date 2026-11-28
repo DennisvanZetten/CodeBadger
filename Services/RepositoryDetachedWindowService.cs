@@ -1,11 +1,13 @@
 using CodeBadger.Models;
+using Microsoft.Extensions.Logging;
 using System.Runtime.InteropServices;
 
 namespace CodeBadger.Services;
 
 /// <summary>Creates and tracks native windows hosting a repository workspace.</summary>
 public sealed class RepositoryDetachedWindowService(
-    WindowTitleBarService titleBar)
+    WindowTitleBarService titleBar,
+    ILogger<RepositoryDetachedWindowService> logger)
 {
     private readonly Dictionary<Guid, Window> _windows = [];
     private readonly Dictionary<string, Window> _utilityWindows = [];
@@ -131,12 +133,20 @@ public sealed class RepositoryDetachedWindowService(
         StateChanged?.Invoke();
     }
 
-    public void Toggle(RepositoryEntry repository)
+    private bool Toggle(RepositoryEntry repository)
     {
         if (_windows.TryGetValue(repository.Id, out var existing))
         {
-            Activate(existing);
-            return;
+            try
+            {
+                Activate(existing);
+                return true;
+            }
+            catch (Exception exception)
+            {
+                logger.LogError(exception, "Could not activate detached repository window {RepositoryId}.", repository.Id);
+                return false;
+            }
         }
 
         var page = new MainPage($"/repository/{repository.Id}");
@@ -146,9 +156,32 @@ public sealed class RepositoryDetachedWindowService(
             Width = 1100,
             Height = 760
         };
-        titleBar.Configure(window, showSettings: false, title: window.Title);
-        RegisterDetached(repository.Id, window);
-        Application.Current?.OpenWindow(window);
+        try
+        {
+            titleBar.Configure(window, showSettings: false, title: window.Title);
+            RegisterDetached(repository.Id, window);
+            var application = Application.Current
+                ?? throw new InvalidOperationException("The application is not available to open a repository window.");
+            application.OpenWindow(window);
+            return true;
+        }
+        catch (Exception exception)
+        {
+            var windowWasOpened = Application.Current?.Windows.Any(candidate => ReferenceEquals(candidate, window)) == true;
+            if (windowWasOpened)
+                return true;
+
+            if (_windows.TryGetValue(repository.Id, out var registered) && ReferenceEquals(registered, window))
+            {
+                _windows.Remove(repository.Id);
+                StateChanged?.Invoke();
+            }
+            _docking.Remove(repository.Id);
+            _preservingSessions.Remove(repository.Id);
+            _pendingWindowDrags.Remove(repository.Id);
+            logger.LogError(exception, "Could not open detached repository window {RepositoryId}.", repository.Id);
+            return false;
+        }
     }
 
     public void OpenManualWindow()
@@ -203,15 +236,21 @@ public sealed class RepositoryDetachedWindowService(
         Application.Current?.OpenWindow(window);
     }
 
-    public void Undock(RepositoryEntry repository, int? pointerX = null, int? pointerY = null)
+    public Task<bool> Undock(RepositoryEntry repository, int? pointerX = null, int? pointerY = null)
     {
-        if (!IsDetached(repository.Id))
+        return MainThread.InvokeOnMainThreadAsync(() =>
         {
+            if (IsDetached(repository.Id))
+            {
+                Focus(repository.Id);
+                return true;
+            }
+
             BeginTransfer(repository.Id);
             if (pointerX is { } x && pointerY is { } y)
                 _pendingWindowDrags[repository.Id] = (x, y);
-            Toggle(repository);
-        }
+            return Toggle(repository);
+        });
     }
 
     public void Focus(Guid repositoryId)

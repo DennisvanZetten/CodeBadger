@@ -295,15 +295,14 @@
         return InvokeAsync(StateHasChanged);
     }
 
-    private Task UndockRepositoryAsync(string repositoryId, int pointerX, int pointerY)
+    private async Task UndockRepositoryAsync(string repositoryId, int pointerX, int pointerY)
     {
         if (!Guid.TryParse(repositoryId, out var id) || DockedRepositories.FirstOrDefault(repository => repository.Id == id) is not { } repository)
-            return Task.CompletedTask;
-        DetachedWindows.Undock(repository, pointerX, pointerY);
-        return Task.CompletedTask;
+            return;
+        await TryUndockRepositoryAsync(repository, pointerX, pointerY);
     }
 
-    private void UndockRepository(RepositoryEntry repository)
+    private async Task UndockRepository(RepositoryEntry repository)
     {
         var index = DockedRepositories.FindIndex(candidate => candidate.Id == repository.Id);
         if (index >= 0)
@@ -311,7 +310,13 @@
             _activeTabIndex = index;
             Preferences.Default.Set(LastRepositoryPreferenceKey, repository.Id.ToString());
         }
-        DetachedWindows.Undock(repository);
+        await TryUndockRepositoryAsync(repository);
+    }
+
+    private async Task TryUndockRepositoryAsync(RepositoryEntry repository, int? pointerX = null, int? pointerY = null)
+    {
+        if (!await DetachedWindows.Undock(repository, pointerX, pointerY))
+            Snackbar.Add(L.T("Could not open repository in a separate window."), Severity.Error);
     }
 
     [JSInvokable]

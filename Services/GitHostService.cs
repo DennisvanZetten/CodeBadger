@@ -30,24 +30,29 @@ public sealed class GitHostService(LocalizationService localization, ILogger<Git
 
     public async Task<IReadOnlyList<string>> ListGitHubCredentialAccountsAsync()
     {
-        var result = await RunAsync("git", "credential-manager", "github", "list");
+        var result = await RunAsync("git", "credential-manager", "github", "list", "--url", "https://github.com/");
         EnsureSuccess(result);
         return result.Output.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-            .Where(line => !line.StartsWith("warning:", StringComparison.OrdinalIgnoreCase))
+            .Where(line => !line.StartsWith("warning:", StringComparison.OrdinalIgnoreCase) &&
+                           !line.StartsWith("info:", StringComparison.OrdinalIgnoreCase))
             .ToArray();
     }
 
     public async Task LoginGitHubCredentialAsync()
     {
-        var result = await RunAsync("git", "credential-manager", "github", "login");
+        var result = await RunAsync("git", "credential-manager", "github", "login", "--url", "https://github.com/", "--browser");
         EnsureSuccess(result);
+        var accounts = await ListGitHubCredentialAccountsAsync();
+        if (accounts.Count == 0)
+            throw new InvalidOperationException(localization.T("The browser sign-in completed, but Git Credential Manager did not report a saved GitHub account. Try Refresh; if it is still missing, check that Git Credential Manager can access the macOS Keychain."));
+        logger.LogInformation("GitHub sign-in completed and Git Credential Manager reports {AccountCount} account(s).", accounts.Count);
     }
 
     public async Task LogoutGitHubCredentialAsync(string account)
     {
         if (string.IsNullOrWhiteSpace(account) || account.Any(char.IsControl))
             throw new ArgumentException("The GitHub account is invalid.", nameof(account));
-        var result = await RunAsync("git", "credential-manager", "github", "logout", account);
+        var result = await RunAsync("git", "credential-manager", "github", "logout", account, "--url", "https://github.com/");
         EnsureSuccess(result);
     }
 

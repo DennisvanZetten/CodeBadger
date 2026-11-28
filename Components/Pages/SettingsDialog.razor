@@ -170,7 +170,7 @@
                             }
                             else
                             {
-                                <MudText Typo="Typo.body2" Color="Color.Secondary">@L.T("No GitHub account is connected through Git Credential Manager.")</MudText>
+                                <MudText Typo="Typo.body2" Color="Color.Secondary">@_githubConnectionStatus</MudText>
                             }
                             <MudStack Row="true" Spacing="2" Class="flex-wrap">
                                 <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.OpenInBrowser"
@@ -691,6 +691,7 @@
     private bool _credentialManagerAvailable;
     private bool _isManagingGitCredentials;
     private string _credentialManagerStatus = string.Empty;
+    private string _githubConnectionStatus = string.Empty;
     private IReadOnlyList<string> _githubAccounts = [];
     private IReadOnlyList<string> _azureAccounts = [];
 
@@ -719,10 +720,14 @@
             _credentialManagerStatus = connection.Status;
             _githubAccounts = _credentialManagerAvailable ? await GitHosts.ListGitHubCredentialAccountsAsync() : [];
             _azureAccounts = _credentialManagerAvailable ? await GitHosts.ListAzureCredentialAccountsAsync() : [];
+            _githubConnectionStatus = _githubAccounts.Count > 0
+                ? L.T("GitHub credentials are available for Git operations.")
+                : L.T("No GitHub account is connected through Git Credential Manager.");
         }
         catch (Exception exception)
         {
             _credentialManagerStatus = exception.Message;
+            _githubConnectionStatus = exception.Message;
             Snackbar.Add(exception.Message, Severity.Error);
         }
         finally
@@ -779,6 +784,7 @@
         catch (Exception exception)
         {
             _credentialManagerStatus = exception.Message;
+            _githubConnectionStatus = exception.Message;
             Snackbar.Add(exception.Message, Severity.Error);
         }
         finally { _isManagingGitCredentials = false; }

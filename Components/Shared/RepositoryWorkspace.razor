@@ -2903,7 +2903,7 @@
                     await RunFullOrchestrationAsync(session, prompt, preferences, cancellationToken, images);
                     break;
             }
-            if (forcedRole is null && CodeBadgerOrchestrationModes.Normalize(Repository.CodeBadgerOrchestrationMode) != CodeBadgerOrchestrationModes.SingleAgent)
+            if (forcedRole is null && CodeBadgerOrchestrationModes.Normalize(Repository.CodeBadgerOrchestrationMode) == CodeBadgerOrchestrationModes.Full)
             {
                 session.State.Mode = "Build";
                 session.Mode = TerminalMode.Build;

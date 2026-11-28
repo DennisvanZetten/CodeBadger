@@ -79,11 +79,12 @@
                         <MudSelectItem T="string" Value="@CodeBadgerOrchestrationModes.Full">@L.T("Full orchestration")</MudSelectItem>
                     </MudSelect>
                 }
-                <MudText Typo="Typo.caption" Color="Color.Secondary">
-                    @L.T(OperatingSystem.IsMacCatalyst()
-                        ? "Use the CodeBadger chat with OpenCode. It runs in this window; the interactive agent terminal is not available on Mac."
-                        : "Show a CodeBadger terminal alongside the selected AI terminal. The AI terminal is collapsed by default.")
-                </MudText>
+                @if (!OperatingSystem.IsMacCatalyst())
+                {
+                    <MudText Typo="Typo.caption" Color="Color.Secondary">
+                        @L.T("Show a CodeBadger terminal alongside the selected AI terminal. The AI terminal is collapsed by default.")
+                    </MudText>
+                }
             </fieldset>
             }
 

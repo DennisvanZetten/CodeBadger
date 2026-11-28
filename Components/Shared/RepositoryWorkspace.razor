@@ -1461,7 +1461,10 @@
     {
         try
         {
-            await JS.InvokeVoidAsync("navigator.clipboard.writeText", text);
+            if (OperatingSystem.IsMacCatalyst())
+                await Microsoft.Maui.ApplicationModel.DataTransfer.Clipboard.Default.SetTextAsync(text);
+            else
+                await JS.InvokeVoidAsync("navigator.clipboard.writeText", text);
             Snackbar.Add(L.T("Message copied."), Severity.Success);
         }
         catch (Exception exception)
@@ -1470,6 +1473,10 @@
             Snackbar.Add(L.T("Could not copy to clipboard."), Severity.Error);
         }
     }
+
+    [JSInvokable]
+    public Task CopyTextToMacClipboardAsync(string text) =>
+        Microsoft.Maui.ApplicationModel.DataTransfer.Clipboard.Default.SetTextAsync(text);
 
     [JSInvokable]
     public Task NotifyCodeBlockCopiedAsync(bool success)

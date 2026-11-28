@@ -433,7 +433,10 @@ export function attach(root, dotNetReference) {
             event.stopPropagation();
             const code = codeCopyButton.closest(".markdown-code-fold")?.querySelector("pre code")?.textContent;
             if (code === undefined) return;
-            navigator.clipboard.writeText(code)
+            const copyPromise = document.documentElement.dataset.platform === "macos"
+                ? dotNetReference.invokeMethodAsync("CopyTextToMacClipboardAsync", code)
+                : navigator.clipboard.writeText(code);
+            copyPromise
                 .then(() => dotNetReference.invokeMethodAsync("NotifyCodeBlockCopiedAsync", true))
                 .catch(() => dotNetReference.invokeMethodAsync("NotifyCodeBlockCopiedAsync", false));
             return;

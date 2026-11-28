@@ -23,6 +23,11 @@
                 <MudChip T="string" Size="Size.Small" Variant="Variant.Outlined" Color="Color.Success">@L.T("Live")</MudChip>
             </MudStack>
             <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="1">
+                <MudTooltip Text="@L.T(_newestFirst ? "Sort oldest first" : "Sort newest first")">
+                    <MudIconButton Icon="@Icons.Material.Filled.SwapVert"
+                                   aria-label="@L.T(_newestFirst ? "Sort oldest first" : "Sort newest first")"
+                                   OnClick="ToggleSortDirection" />
+                </MudTooltip>
                 <MudSwitch T="bool" Value="_followLatest" ValueChanged="SetFollowLatest" Color="Color.Primary" Label="@L.T("Follow latest")" />
                 <MudIconButton Icon="@Icons.Material.Filled.Refresh" aria-label="@L.T("Refresh")" OnClick="RefreshAsync" />
                 <MudButton Variant="Variant.Outlined" Color="Color.Error" StartIcon="@Icons.Material.Filled.DeleteOutline" OnClick="ClearLogs">@L.T("Clear logs")</MudButton>
@@ -142,6 +147,7 @@
     private ElementReference _entriesElement;
     private int _activeTab;
     private bool _followLatest;
+    private bool _newestFirst = true;
     private string _search = string.Empty;
     private string _levelFilter = "All";
     private bool _scrollPending;
@@ -163,7 +169,7 @@
         if (_scrollPending && _followLatest)
         {
             _scrollPending = false;
-            try { await JS.InvokeVoidAsync("codeBadgerLogs.scrollToLatest", _entriesElement); }
+            try { await JS.InvokeVoidAsync("codeBadgerLogs.scrollToLatest", _entriesElement, _newestFirst); }
             catch (JSException) { }
         }
     }
@@ -171,11 +177,13 @@
     private IReadOnlyList<ApplicationLogEntry> VisibleEntries(string category)
     {
         var minimum = _levelFilter == "All" ? LogLevel.Trace : Enum.Parse<LogLevel>(_levelFilter);
-        return LogService.GetEntries(category, MaxVisibleEntries)
+        var filteredEntries = LogService.GetEntries(category, MaxVisibleEntries)
             .Where(entry => entry.Level >= minimum &&
                 (string.IsNullOrWhiteSpace(_search) || entry.Message.Contains(_search, StringComparison.CurrentCultureIgnoreCase) ||
-                 (entry.Exception?.Contains(_search, StringComparison.CurrentCultureIgnoreCase) ?? false)))
-            .ToArray();
+                 (entry.Exception?.Contains(_search, StringComparison.CurrentCultureIgnoreCase) ?? false)));
+        return (_newestFirst
+            ? filteredEntries.OrderByDescending(entry => entry.Timestamp)
+            : filteredEntries.OrderBy(entry => entry.Timestamp)).ToArray();
     }
 
     private const int MessagePreviewLength = 140;
@@ -216,6 +224,12 @@
     {
         _followLatest = followLatest;
         _scrollPending = followLatest;
+    }
+
+    private void ToggleSortDirection()
+    {
+        _newestFirst = !_newestFirst;
+        _scrollPending = _followLatest;
     }
 
     private void OpenCopyMenu(ApplicationLogEntry entry, string category, Microsoft.AspNetCore.Components.Web.MouseEventArgs args)

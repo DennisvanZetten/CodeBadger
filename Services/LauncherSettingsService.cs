@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using CodeBadger.Models;
+using Microsoft.Extensions.Logging;
 
 namespace CodeBadger.Services;
 
@@ -9,6 +10,7 @@ public sealed class LauncherSettingsService
     private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
     private readonly string _settingsPath = Path.Combine(FileSystem.AppDataDirectory, "settings.json");
     private readonly LocalizationService _localization;
+    private readonly ILogger<LauncherSettingsService> _logger;
     private readonly SemaphoreSlim _settingsLock = new(1, 1);
     private const string AiApiKeyStorageKey = "codebadger-ai-api-key";
     private const string SlackBotTokenStorageKey = "codebadger-slack-bot-token";
@@ -16,7 +18,11 @@ public sealed class LauncherSettingsService
     private const string DiscordBotTokenStorageKey = "codebadger-discord-bot-token";
     public event Action? SettingsSaved;
 
-    public LauncherSettingsService(LocalizationService localization) => _localization = localization;
+    public LauncherSettingsService(LocalizationService localization, ILogger<LauncherSettingsService> logger)
+    {
+        _localization = localization;
+        _logger = logger;
+    }
 
     public async Task<LauncherSettings> LoadAsync()
     {
@@ -49,8 +55,9 @@ public sealed class LauncherSettingsService
                 MigrateCodeBadgerModelPreferences(root);
                 settings = root?.Deserialize<LauncherSettings>(JsonOptions) ?? new LauncherSettings();
             }
-            catch (JsonException)
+            catch (JsonException exception)
             {
+                _logger.LogWarning(exception, "Could not read launcher settings from {Path}; using default settings.", _settingsPath);
                 return new LauncherSettings();
             }
 

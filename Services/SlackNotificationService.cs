@@ -323,7 +323,10 @@ public sealed class SlackNotificationService : IAsyncDisposable
                          id.All(character => char.IsAsciiLetterOrDigit(character) || character is '_' or '-')))
                 _mutedSessions[id] = 0;
         }
-        catch (JsonException) { }
+        catch (JsonException exception)
+        {
+            _logger.LogWarning(exception, "Could not read muted notification sessions from secure storage; no sessions will be muted.");
+        }
     }
 
     private Task SaveMutedSessionsAsync() => _mutedSessions.IsEmpty
@@ -1645,7 +1648,11 @@ public sealed class SlackNotificationService : IAsyncDisposable
                 if (pair.Key.StartsWith("ses_", StringComparison.Ordinal))
                     _sessionThreads[pair.Key] = pair.Value;
         }
-        catch (JsonException) { }
+        catch (JsonException exception)
+        {
+            _logger.LogWarning(exception, "Could not read saved {Platform} thread links for channel {ChannelId}; links will be recreated as needed.",
+                platform, channelId);
+        }
     }
 
     private async Task SaveThreadLinksAsync()

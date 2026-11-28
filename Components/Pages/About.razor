@@ -5,6 +5,7 @@
 @inject GitHostService GitHost
 @inject SlackNotificationService Notifications
 @inject UpdateService Updates
+@inject ILogger<About> Logger
 <MudDialog Class="about-dialog">
     <TitleContent>
         <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2">
@@ -202,6 +203,7 @@
         }
         catch (Exception exception)
         {
+            Logger.LogWarning(exception, "Could not check for the latest application release.");
             _releaseError = exception.Message;
             _updateStatus = "Update check failed: {0}";
             _updateVersion = exception.Message;

@@ -34,8 +34,9 @@ public sealed class UpdateService
         {
             throw;
         }
-        catch (Exception)
+        catch (Exception exception)
         {
+            _logger.LogWarning(exception, "Could not check for an application update.");
             return null;
         }
 #else
@@ -83,7 +84,7 @@ public sealed class UpdateService
             .FirstOrDefault(release => release is not null);
     }
 
-    private static AppUpdate? TryCreateAppUpdate(JsonElement release, string versionText)
+    private AppUpdate? TryCreateAppUpdate(JsonElement release, string versionText)
     {
 #if WINDOWS
         try
@@ -109,8 +110,9 @@ public sealed class UpdateService
                     ? new AppUpdate(versionText, packageUri, certificateUri, runtimeDependencyUri)
                     : null;
         }
-        catch
+        catch (Exception exception)
         {
+            _logger.LogDebug(exception, "Could not create the Windows application update entry for version {Version}.", versionText);
             return null;
         }
 #else

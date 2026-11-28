@@ -1,5 +1,6 @@
 using System.Text.Json;
 using CodeBadger.Models;
+using Microsoft.Extensions.Logging;
 
 namespace CodeBadger.Services;
 
@@ -8,6 +9,9 @@ public sealed class IdeaListService
     private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
     private readonly string _path = Path.Combine(FileSystem.AppDataDirectory, "ideas.json");
     private readonly SemaphoreSlim _gate = new(1, 1);
+    private readonly ILogger<IdeaListService> _logger;
+
+    public IdeaListService(ILogger<IdeaListService> logger) => _logger = logger;
 
     public async Task<IReadOnlyList<IdeaItem>> GetAllAsync(CancellationToken cancellationToken = default)
     {
@@ -20,8 +24,9 @@ public sealed class IdeaListService
             await using var stream = File.OpenRead(_path);
             return await JsonSerializer.DeserializeAsync<List<IdeaItem>>(stream, JsonOptions, cancellationToken) ?? [];
         }
-        catch (JsonException)
+        catch (JsonException exception)
         {
+            _logger.LogWarning(exception, "Could not read the ideas file {Path}; returning an empty list.", _path);
             return [];
         }
         finally

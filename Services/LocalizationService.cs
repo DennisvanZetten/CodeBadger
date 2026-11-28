@@ -251,6 +251,8 @@ public sealed class LocalizationService
         ["AI"] = ["AI", "AI", "KI", "IA"],
         ["Live"] = ["Live", "Live", "Live", "En direct"],
         ["Follow latest"] = ["Follow latest", "Volg nieuwste", "Neueste verfolgen", "Suivre les dernières"],
+        ["Sort oldest first"] = ["Sort oldest first", "Oudste eerst sorteren", "Älteste zuerst sortieren", "Trier du plus ancien au plus récent"],
+        ["Sort newest first"] = ["Sort newest first", "Nieuwste eerst sorteren", "Neueste zuerst sortieren", "Trier du plus récent au plus ancien"],
         ["Refresh"] = ["Refresh", "Vernieuwen", "Aktualisieren", "Actualiser"],
         ["Clear logs"] = ["Clear logs", "Logboeken wissen", "Protokolle löschen", "Effacer les journaux"],
         ["Clear logs now"] = ["Clear logs now", "Logboeken nu wissen", "Protokolle jetzt löschen", "Effacer les journaux maintenant"],

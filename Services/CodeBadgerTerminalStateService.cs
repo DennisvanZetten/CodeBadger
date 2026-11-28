@@ -1,5 +1,6 @@
 using System.Text.Json;
 using CodeBadger.Models;
+using Microsoft.Extensions.Logging;
 
 namespace CodeBadger.Services;
 
@@ -8,6 +9,9 @@ public sealed class CodeBadgerTerminalStateService
     private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
     private readonly string _statePath = Path.Combine(FileSystem.AppDataDirectory, "codebadger-terminal-sessions.json");
     private readonly SemaphoreSlim _gate = new(1, 1);
+    private readonly ILogger<CodeBadgerTerminalStateService> _logger;
+
+    public CodeBadgerTerminalStateService(ILogger<CodeBadgerTerminalStateService> logger) => _logger = logger;
 
     public async Task<CodeBadgerTerminalState> LoadAsync(Guid repositoryId, CancellationToken cancellationToken = default)
     {
@@ -49,8 +53,10 @@ public sealed class CodeBadgerTerminalStateService
                 state.SelectedSessionId = Guid.Empty;
             return state;
         }
-        catch (JsonException)
+        catch (JsonException exception)
         {
+            _logger.LogWarning(exception, "Could not read terminal session state from {Path} for repository {RepositoryId}; returning an empty state.",
+                _statePath, repositoryId);
             return new CodeBadgerTerminalState { RepositoryId = repositoryId };
         }
         finally { _gate.Release(); }

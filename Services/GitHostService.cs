@@ -375,6 +375,22 @@ public sealed class GitHostService(LocalizationService localization, ILogger<Git
         {
             var startedAt = Stopwatch.GetTimestamp();
             var processWorkingDirectory = GetProcessWorkingDirectory(startInfo);
+            if (executable.Equals("git", StringComparison.OrdinalIgnoreCase) &&
+                arguments.Length >= 2 && arguments[0] == "credential-manager")
+            {
+                logger.LogInformation(
+                    "Git Credential Manager process environment. Home={Home}, UserProfile={UserProfile}, XdgConfigHome={XdgConfigHome}, GitConfigGlobal={GitConfigGlobal}, GitConfigSystem={GitConfigSystem}, GitConfigNoSystem={GitConfigNoSystem}, GcmCredentialStore={GcmCredentialStore}, GcmConfigPath={GcmConfigPath}, GcmInteractive={GcmInteractive}, GitTerminalPrompt={GitTerminalPrompt}.",
+                    Environment.GetEnvironmentVariable("HOME") ?? "<unset>",
+                    Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+                    Environment.GetEnvironmentVariable("XDG_CONFIG_HOME") ?? "<unset>",
+                    Environment.GetEnvironmentVariable("GIT_CONFIG_GLOBAL") ?? "<unset>",
+                    Environment.GetEnvironmentVariable("GIT_CONFIG_SYSTEM") ?? "<unset>",
+                    Environment.GetEnvironmentVariable("GIT_CONFIG_NOSYSTEM") ?? "<unset>",
+                    Environment.GetEnvironmentVariable("GCM_CREDENTIAL_STORE") ?? "<unset>",
+                    Environment.GetEnvironmentVariable("GCM_CONFIG_PATH") ?? "<unset>",
+                    Environment.GetEnvironmentVariable("GCM_INTERACTIVE") ?? "<unset>",
+                    Environment.GetEnvironmentVariable("GIT_TERMINAL_PROMPT") ?? "<unset>");
+            }
             logger.LogInformation(
                 "Starting Git host CLI process. Executable={Executable}, WorkingDirectory={WorkingDirectory}, WorkingDirectoryExists={WorkingDirectoryExists}, ExecutableOnPath={ExecutableOnPath}, Platform={Platform}, Arguments={Arguments}.",
                 executable, processWorkingDirectory, Directory.Exists(processWorkingDirectory), FindExecutableOnPath(executable),

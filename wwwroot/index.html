@@ -45,8 +45,8 @@
             }
         };
         window.codeBadgerLogs = {
-            scrollToLatest: function (element) {
-                if (element) element.scrollTop = element.scrollHeight;
+            scrollToLatest: function (element, newestFirst) {
+                if (element) element.scrollTop = newestFirst ? 0 : element.scrollHeight;
             }
         };
     </script>

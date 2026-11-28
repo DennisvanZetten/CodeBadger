@@ -132,9 +132,9 @@ export function detach() {
 }
 
 export function attachDetached(header, reference) {
-    // Element references can cross JavaScript realms in WebKit, where
-    // `instanceof Element` may be false even for a valid DOM element.
-    if (!header || typeof header.addEventListener !== 'function' || typeof header.removeEventListener !== 'function')
+    if (typeof header === 'string')
+        header = document.getElementById(header);
+    if (!(header instanceof Element))
         throw new TypeError('Detached tab drag requires an HTML element reference.');
     let pointerId = null;
     let startX = 0;

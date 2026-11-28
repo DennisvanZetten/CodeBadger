@@ -7,7 +7,6 @@
 @inject NavigationManager Navigation
 @inject IDialogService DialogService
 @inject IJSRuntime JS
-@inject ILogger<DetachedRepository> Logger
 @implements IAsyncDisposable
 
 <PageTitle>@_title</PageTitle>
@@ -19,7 +18,7 @@
     }
     else
     {
-        <div @ref="_tabHeader" class="px-2 pb-2 detached-repository-tab-header">
+        <div @ref="_tabHeader" id="@TabHeaderId" class="px-2 pb-2 detached-repository-tab-header">
             <img class="repository-agent-logo" src="@AgentLogo(_repository)" alt="" />
             <span>@_title</span>
             <MudIconButton Icon="@Icons.Material.Filled.Dock" Size="Size.Small"
@@ -47,6 +46,8 @@
     private DotNetObjectReference<DetachedRepository>? _dragReference;
     private IJSObjectReference? _dragModule;
     private IJSObjectReference? _dragHandle;
+    private bool _dragInitializationStarted;
+    private string TabHeaderId => $"detached-repository-tab-{RepositoryId:N}";
     private string BranchLabel => _snapshot?.Branch is { } branch
         ? L.T("Branch: {0}", branch)
         : L.T("Branch: not loaded yet");
@@ -75,20 +76,19 @@
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
-        if (!firstRender || _repository is null || Application.Current?.Windows.FirstOrDefault(window =>
+        // Async repository loading can leave the header absent on the first render.
+        // Initialize once the render has actually assigned its element reference.
+        if (_dragInitializationStarted || _repository is null || string.IsNullOrEmpty(_tabHeader.Id) || Application.Current?.Windows.FirstOrDefault(window =>
                 (window.Page as MainPage)?.DetachedRepositoryId == RepositoryId) is not { } window)
             return;
+        _dragInitializationStarted = true;
         DetachedWindows.RegisterDetached(RepositoryId, window);
         _dragReference = DotNetObjectReference.Create(this);
-        try
-        {
-            _dragModule = await JS.InvokeAsync<IJSObjectReference>("import", "./repository-tabs.js");
-            _dragHandle = await _dragModule.InvokeAsync<IJSObjectReference>("attachDetached", _tabHeader, _dragReference);
-        }
-        catch (JSException exception)
-        {
-            Logger.LogWarning(exception, "Detached repository tab drag could not be initialized for {RepositoryId}.", RepositoryId);
-        }
+        _dragModule = await JS.InvokeAsync<IJSObjectReference>("import", "./repository-tabs.js");
+        // Resolve the header inside this WebView on Mac rather than marshalling
+        // an ElementReference through WebKit. Keep the working Windows path.
+        object header = OperatingSystem.IsMacCatalyst() ? TabHeaderId : _tabHeader;
+        _dragHandle = await _dragModule.InvokeAsync<IJSObjectReference>("attachDetached", header, _dragReference);
         if (DetachedWindows.ShouldPreserveSession(RepositoryId))
         {
             await Task.Delay(250);

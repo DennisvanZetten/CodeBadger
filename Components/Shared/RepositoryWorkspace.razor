@@ -402,7 +402,7 @@
                                                         }
                                                         else
                                                         {
-                                                            <div class="repository-codebadger-user-text">@message.Text</div>
+                                                            <div class="repository-codebadger-user-text">@RenderUserMessageText(message)</div>
                                                             @if (message.Images.Count > 0)
                                                             {
                                                                 <div class="repository-codebadger-message-images">
@@ -1585,6 +1585,44 @@
     private IReadOnlyList<(string Command, string Description)> GetAvailableHelpTerminalCommands() =>
         GetAvailableTerminalCommands().Where(command => command.Command == "/help").ToArray();
 
+    private RenderFragment RenderUserMessageText(CodeBadgerTerminalMessage message) => builder =>
+    {
+        var parts = message.InputParts;
+        if (parts is null || !parts.Any(part => part.IsPaste) ||
+            !string.Equals(string.Concat(parts.Select(part => part.Text)).Trim(), message.Text.Trim(), StringComparison.Ordinal))
+        {
+            builder.AddContent(0, message.Text);
+            return;
+        }
+
+        foreach (var part in parts)
+        {
+            if (!part.IsPaste)
+            {
+                builder.AddContent(1, part.Text);
+                continue;
+            }
+            var lineCount = part.Text.Split('\n').Length;
+            builder.OpenElement(2, "span");
+            builder.AddAttribute(3, "class", "repository-codebadger-paste-chip repository-codebadger-message-paste-chip");
+            builder.AddAttribute(4, "data-paste-text", part.Text);
+            builder.OpenElement(5, "span");
+            builder.AddAttribute(6, "class", "repository-codebadger-paste-chip-label");
+            builder.AddContent(7, $"[{L.T(lineCount == 1 ? "{0} line" : "{0} lines", lineCount)}]");
+            builder.CloseElement();
+            builder.OpenElement(8, "button");
+            builder.AddAttribute(9, "type", "button");
+            builder.AddAttribute(10, "class", "repository-codebadger-paste-preview-toggle");
+            builder.AddAttribute(11, "aria-label", L.T("Preview pasted text"));
+            builder.AddAttribute(12, "aria-expanded", "false");
+            builder.OpenComponent<MudIcon>(13);
+            builder.AddAttribute(14, "Icon", Icons.Material.Filled.Visibility);
+            builder.CloseComponent();
+            builder.CloseElement();
+            builder.CloseElement();
+        }
+    };
+
     private RenderFragment RenderTerminalCommandList(CodeBadgerTerminalSession session,
         IReadOnlyList<(string Command, string Description)> commands) => @<ul class="repository-command-help">
         @foreach (var command in commands)
@@ -2071,12 +2109,14 @@
     }
 
     [JSInvokable]
-    public async Task SubmitTerminalInputAsync(string sessionId, string? inputText = null)
+    public async Task SubmitTerminalInputAsync(string sessionId, string? inputText = null,
+        List<CodeBadgerMessageInputPart>? inputParts = null)
     {
         if (!Guid.TryParse(sessionId, out var id) || _terminalSessions.FirstOrDefault(candidate => candidate.Id == id) is not { } session)
             return;
         if (inputText is not null)
             session.Input = inputText;
+        session.InputParts = inputParts ?? [];
         if (
             session.IsBusy || session.IsSubmitting || session.IsRotatingAgentRole ||
             string.IsNullOrWhiteSpace(session.Input) && session.InputImages.Count == 0)
@@ -2090,7 +2130,7 @@
         {
             var commitReply = session.Input.Trim();
             session.IsSubmitting = true;
-            session.Messages.Add(new CodeBadgerTerminalMessage { Role = "user", Text = commitReply });
+            session.Messages.Add(new CodeBadgerTerminalMessage { Role = "user", Text = commitReply, InputParts = session.InputParts });
             session.Input = string.Empty;
             session.InputImages.Clear();
             await PersistTerminalStateAsync();
@@ -2236,7 +2276,7 @@
             if (commandResult == TerminalCommandResult.Commit)
             {
                 session.IsSubmitting = true;
-                session.Messages.Add(new CodeBadgerTerminalMessage { Role = "user", Text = session.Input.Trim() });
+                session.Messages.Add(new CodeBadgerTerminalMessage { Role = "user", Text = session.Input.Trim(), InputParts = session.InputParts });
                 session.Input = string.Empty;
                 await PersistTerminalStateAsync();
                 await InvokeAsync(StateHasChanged);
@@ -2259,7 +2299,7 @@
             prompt = L.T("Please inspect the attached image and help me with it.");
         }
         session.State.Mode = session.Mode == TerminalMode.Plan ? "Plan" : "Build";
-        session.State.Messages.Add(new CodeBadgerTerminalMessage { Role = "user", Text = session.Input.Trim(), Images = images.ToList() });
+        session.State.Messages.Add(new CodeBadgerTerminalMessage { Role = "user", Text = session.Input.Trim(), Images = images.ToList(), InputParts = session.InputParts });
         session.Input = string.Empty;
         session.InputImages.Clear();
         session.IsSubmitting = false;
@@ -2573,7 +2613,7 @@
         string submittedText, string sessionId)
     {
         session.IsSubmitting = true;
-        session.Messages.Add(new CodeBadgerTerminalMessage { Role = "user", Text = submittedText });
+        session.Messages.Add(new CodeBadgerTerminalMessage { Role = "user", Text = submittedText, InputParts = session.InputParts });
         session.Input = string.Empty;
         session.InputImages.Clear();
         await PersistTerminalStateAsync();
@@ -3624,6 +3664,7 @@
         public Guid Id => State.Id;
         public string Title => State.Title;
         public string Input { get; set; } = string.Empty;
+        public List<CodeBadgerMessageInputPart> InputParts { get; set; } = [];
         public string ModelPickerInput { get; set; } = string.Empty;
         public string ModelPickerSearch { get; set; } = string.Empty;
         public List<string> InputImages { get; } = [];

@@ -249,12 +249,19 @@ public sealed class CodeBadgerTerminalMessage
     public string Role { get; set; } = "user";
     public string Text { get; set; } = string.Empty;
     public string SourceRequest { get; set; } = string.Empty;
+    public List<CodeBadgerMessageInputPart> InputParts { get; set; } = [];
     public List<string> Images { get; set; } = [];
     public string AgentRole { get; set; } = string.Empty;
     public string ModelReference { get; set; } = string.Empty;
     public bool IsCodeBadgerMessage { get; set; }
     public bool IsCommandHelp { get; set; }
     public bool IsModelPicker { get; set; }
+}
+
+public sealed class CodeBadgerMessageInputPart
+{
+    public string Text { get; set; } = string.Empty;
+    public bool IsPaste { get; set; }
 }
 
 public static class TicketSystems

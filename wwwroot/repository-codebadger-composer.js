@@ -107,6 +107,29 @@ function getEditorText(editor, trimTrailingNewline = false) {
     return trimTrailingNewline && value.endsWith("\n") ? value.slice(0, -1) : value;
 }
 
+function getEditorParts(editor) {
+    const parts = [];
+    const appendText = text => {
+        if (!text) return;
+        const last = parts.at(-1);
+        if (last && !last.isPaste) last.text += text;
+        else parts.push({ text, isPaste: false });
+    };
+    const visit = node => {
+        if (isChip(node)) {
+            parts.push({ text: node.dataset.pasteText ?? "", isPaste: true });
+        } else if (node.nodeType === Node.ELEMENT_NODE &&
+            !node.classList.contains("repository-codebadger-caret-anchor") && node.tagName !== "BR") {
+            Array.from(node.childNodes).forEach(visit);
+            if ((node.tagName === "DIV" || node.tagName === "P") && node.nextSibling) appendText("\n");
+        } else {
+            appendText(getNodeText(node));
+        }
+    };
+    Array.from(editor.childNodes).forEach(visit);
+    return parts;
+}
+
 function syncModel(editor, editorChanged = true) {
     const model = getModel(editor);
     if (!model) return;
@@ -385,7 +408,7 @@ function selectCommand(editor, option, dotNetReference, submitWithoutArguments =
     delete editor.dataset.commandAutocompleteDismissed;
     syncModel(editor, true);
     if (submitNow) {
-        dotNetReference.invokeMethodAsync("SubmitTerminalInputAsync", editor.dataset.sessionId, command);
+        dotNetReference.invokeMethodAsync("SubmitTerminalInputAsync", editor.dataset.sessionId, command, []);
         return true;
     }
     editor.focus({ preventScroll: true });
@@ -574,7 +597,7 @@ export function attach(root, dotNetReference) {
         event.preventDefault();
         syncModel(editor);
         dotNetReference.invokeMethodAsync("SubmitTerminalInputAsync", editor.dataset.sessionId,
-            getEditorText(editor, true));
+            getEditorText(editor, true), getEditorParts(editor));
     };
     const onBeforeInput = event => {
         const editor = getEditor(event.target);

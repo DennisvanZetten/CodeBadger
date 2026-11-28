@@ -37,7 +37,10 @@ public sealed class CodeBadgerTerminalStateService
                 session.Messages ??= [];
                 session.CostMessageIds ??= [];
                 foreach (var message in session.Messages)
+                {
                     message.Images ??= [];
+                    message.InputParts ??= [];
+                }
                 session.Mode = session.Mode == "Build" ? "Build" : "Plan";
                 session.ActiveAgentRole ??= string.Empty;
             }

@@ -244,7 +244,10 @@
         CloseCopyMenu();
         try
         {
-            await JS.InvokeVoidAsync("navigator.clipboard.writeText", text);
+            if (OperatingSystem.IsMacCatalyst())
+                await Microsoft.Maui.ApplicationModel.DataTransfer.Clipboard.Default.SetTextAsync(text);
+            else
+                await JS.InvokeVoidAsync("navigator.clipboard.writeText", text);
             Snackbar.Add(L.T(successMessage), Severity.Success);
         }
         catch (Exception)

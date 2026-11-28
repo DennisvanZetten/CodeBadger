@@ -28,3 +28,6 @@ node_modules/
 tests/sdk-probe/*.exe
 tests/sdk-probe/bundled-*.mjs
 Resources/Raw/sandbox-sdk/
+
+# Temporary files
+temp/

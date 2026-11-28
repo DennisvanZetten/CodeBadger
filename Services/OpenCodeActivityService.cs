@@ -24,6 +24,8 @@ public sealed class OpenCodeActivityService
     public sealed record SessionContextUsage(long Tokens, string ModelReference);
     public sealed record ShareSession(string Id, string Title, bool IsTerminalSession = false,
         bool IsActive = false, long? LastViewedAt = null);
+    public sealed record ArchiveBackgroundResult(int ArchivedCount, int SkippedOpenInTabCount,
+        int SkippedActiveCount, int FailedCount);
     public sealed record SessionTextMessage(string Id, string Role, string Text);
     public sealed record FormField(string Key, string Title, string Description, string Type, bool Required,
         IReadOnlyList<(string Value, string Label)> Options, bool Custom);
@@ -868,6 +870,117 @@ public sealed class OpenCodeActivityService
             .ThenByDescending(session => session.LastViewedAt ?? 0)
             .ThenByDescending(session => session.IsActive)
             .ToArray();
+    }
+
+    public async Task<ArchiveBackgroundResult> ArchiveBackgroundSessionsAsync(string directory,
+        IReadOnlyCollection<string> protectedSessionIds, CancellationToken cancellationToken)
+    {
+        if (!SupportsCommand("opencode") || NormalizePath(directory) is not { } normalizedDirectory ||
+            !Directory.Exists(directory))
+            throw new InvalidOperationException("OpenCode session management is unavailable for this repository.");
+
+        var protectedIds = new HashSet<string>(protectedSessionIds.Where(IsValidSessionId), StringComparer.Ordinal);
+        using var activeResponse = await RequestAsync("/api/session/active", cancellationToken, workingDirectory: directory)
+            ?? throw new InvalidOperationException("Could not confirm which OpenCode sessions are running. No sessions were archived.");
+        if (!activeResponse.RootElement.TryGetProperty("data", out var activeData) || activeData.ValueKind != JsonValueKind.Object)
+            throw new InvalidOperationException("Could not read running OpenCode sessions. No sessions were archived.");
+        var activeIds = activeData.EnumerateObject().Select(property => property.Name)
+            .Where(IsValidSessionId).ToHashSet(StringComparer.Ordinal);
+
+        var candidates = new Dictionary<string, string>(StringComparer.Ordinal);
+        string? cursor = null;
+        var seenCursors = new HashSet<string>(StringComparer.Ordinal);
+        do
+        {
+            var query = $"/api/session?limit=100&order=desc&archived=false&directory={Uri.EscapeDataString(directory)}";
+            if (!string.IsNullOrWhiteSpace(cursor))
+                query += $"&cursor={Uri.EscapeDataString(cursor)}";
+            using var page = await RequestAsync(query, cancellationToken, workingDirectory: directory)
+                ?? throw new InvalidOperationException("Could not list OpenCode sessions. No sessions were archived.");
+            if (!page.RootElement.TryGetProperty("data", out var items) || items.ValueKind != JsonValueKind.Array)
+                throw new InvalidOperationException("Could not read the OpenCode session list. No sessions were archived.");
+
+            foreach (var item in items.EnumerateArray())
+            {
+                var id = GetString(item, "id");
+                if (!IsValidSessionId(id) || !item.TryGetProperty("location", out var location) ||
+                    !location.TryGetProperty("directory", out var path) || path.ValueKind != JsonValueKind.String ||
+                    NormalizePath(path.GetString()!) is not { } sessionDirectory ||
+                    !string.Equals(sessionDirectory, normalizedDirectory, StringComparison.OrdinalIgnoreCase))
+                    continue;
+                candidates[id] = GetString(item, "parentID");
+            }
+
+            cursor = page.RootElement.TryGetProperty("cursor", out var cursorData) &&
+                     cursorData.TryGetProperty("next", out var next) && next.ValueKind == JsonValueKind.String
+                ? next.GetString() : null;
+            if (!string.IsNullOrWhiteSpace(cursor) && !seenCursors.Add(cursor))
+                throw new InvalidOperationException("OpenCode returned a repeated session page. No sessions were archived.");
+        } while (!string.IsNullOrWhiteSpace(cursor));
+
+        // Keep every child of an open tab's session out of the archive set too.
+        // OpenCode commonly represents delegated/background work as child sessions.
+        var protectedFamilyIds = new HashSet<string>(protectedIds, StringComparer.Ordinal);
+        var changed = true;
+        while (changed)
+        {
+            changed = false;
+            foreach (var (id, parentId) in candidates)
+                if (!protectedFamilyIds.Contains(id) && protectedFamilyIds.Contains(parentId))
+                    changed |= protectedFamilyIds.Add(id);
+        }
+
+        // Preflight every eligible session before mutating anything: confirm its exact
+        // location and current archive state instead of relying on a filtered page alone.
+        var preflight = new List<string>();
+        foreach (var id in candidates.Keys)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (protectedFamilyIds.Contains(id) || activeIds.Contains(id))
+                continue;
+            using var details = await RequestAsync($"/api/session/{id}", cancellationToken, workingDirectory: directory)
+                ?? throw new InvalidOperationException("Could not verify every background OpenCode session. No sessions were archived.");
+            if (!IsSessionInDirectory(details, directory))
+                throw new InvalidOperationException("An OpenCode session did not match the selected repository. No sessions were archived.");
+            var data = details.RootElement.GetProperty("data");
+            if (data.TryGetProperty("parentID", out var parent) && parent.ValueKind == JsonValueKind.String &&
+                protectedFamilyIds.Contains(parent.GetString() ?? string.Empty))
+            {
+                protectedFamilyIds.Add(id);
+                continue;
+            }
+            if (data.TryGetProperty("time", out var time) && time.TryGetProperty("archived", out var archived) &&
+                archived.ValueKind == JsonValueKind.Number && archived.GetDouble() > 0)
+                continue;
+            preflight.Add(id);
+        }
+
+        var skippedOpenInTabCount = candidates.Keys.Count(id => protectedFamilyIds.Contains(id));
+        var skippedActiveCount = candidates.Keys.Count(id => activeIds.Contains(id));
+        var archivedCount = 0;
+        var failedCount = 0;
+        foreach (var id in preflight)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            // The session could have started running since the initial snapshot.
+            using var currentActive = await RequestAsync("/api/session/active", cancellationToken, workingDirectory: directory)
+                ?? throw new InvalidOperationException("Could not recheck running OpenCode sessions. Further sessions were not archived.");
+            if (!currentActive.RootElement.TryGetProperty("data", out var currentActiveData) || currentActiveData.ValueKind != JsonValueKind.Object)
+                throw new InvalidOperationException("Could not recheck running OpenCode sessions. Further sessions were not archived.");
+            if (currentActiveData.TryGetProperty(id, out _))
+            {
+                skippedActiveCount++;
+                continue;
+            }
+            using var response = await RequestAsync($"/api/session/{id}", cancellationToken,
+                HttpMethod.Patch, JsonSerializer.Serialize(new { archived = true }), directory);
+            if (response is null)
+                failedCount++;
+            else
+                archivedCount++;
+        }
+
+        return new ArchiveBackgroundResult(archivedCount, skippedOpenInTabCount, skippedActiveCount, failedCount);
     }
 
     private static bool IsSessionInDirectory(JsonDocument? response, string directory) =>

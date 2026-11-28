@@ -21,7 +21,8 @@
     </TitleContent>
     <DialogContent>
         <MudTabs Position="Position.Left" Rounded="true" Border="true" ApplyEffectsToContainer="true"
-                 TabPanelsClass="settings-tab-panel" Class="settings-tabs">
+                 TabPanelsClass="settings-tab-panel"
+                 Class="@(OperatingSystem.IsMacCatalyst() ? "settings-tabs mac-settings-tabs" : "settings-tabs")">
             <MudTabPanel Text="@L.T("General")" Icon="@Icons.Material.Filled.Tune">
                 <MudStack Spacing="3" Class="settings-content-stack">
                     <MudText Typo="Typo.h6">@L.T("General settings")</MudText>

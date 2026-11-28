@@ -577,6 +577,17 @@ html[data-platform="macos"] .mud-tooltip {
     text-align: left;
 }
 
+.mac-settings-tabs .mud-tab {
+    height: auto;
+}
+
+.mac-settings-tabs .mud-tab-label-content {
+    min-width: 0;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    line-height: 1.2;
+}
+
 .settings-tabs .mud-tabs-panels {
     grid-column: 2;
     width: 100% !important;

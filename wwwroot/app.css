@@ -2181,23 +2181,63 @@ html[data-platform="macos"] .git-commit-splitter::before {
     min-height: 0;
 }
 
-/* Mac detached windows retain the HTML app bar above the workspace.
-   Include the main-content padding in the viewport instead of adding a
-   full viewport-height workspace below it. Windows uses its native bar. */
-html[data-platform="macos"] .macos-detached-repository-layout {
+/* Secondary Mac windows use an HTML app bar. Allocate the remaining height
+   to the page, rather than placing a viewport-height page below that bar. */
+html[data-platform="macos"] .macos-secondary-window-layout {
+    display: flex;
+    flex-direction: column;
     height: 100dvh;
     overflow: hidden;
 }
 
-html[data-platform="macos"] .macos-detached-repository-layout > .mud-main-content {
+html[data-platform="macos"] .macos-secondary-window-layout > .mud-appbar {
+    position: static;
+    flex: 0 0 auto;
+}
+
+html[data-platform="macos"] .macos-secondary-window-layout > .mud-main-content {
+    flex: 1 1 0;
+    min-height: 0;
+    min-width: 0;
+    padding-top: 0;
+    overflow: hidden;
+}
+
+html[data-platform="macos"] .macos-secondary-window-layout .detached-repository-home {
+    height: 100%;
+    min-height: 0;
+}
+
+html[data-platform="macos"] .macos-secondary-window-layout .logs-page-macos {
+    display: flex;
+    flex-direction: column;
     height: 100%;
     min-height: 0;
     box-sizing: border-box;
+    padding-top: 1.5rem !important;
 }
 
-html[data-platform="macos"] .macos-detached-repository-layout .detached-repository-home {
-    height: 100%;
+html[data-platform="macos"] .macos-secondary-window-layout .logs-page-macos > .logs-page-content,
+html[data-platform="macos"] .macos-secondary-window-layout .logs-page-macos .mud-tabs,
+html[data-platform="macos"] .macos-secondary-window-layout .logs-page-macos .mud-tabs-panels,
+html[data-platform="macos"] .macos-secondary-window-layout .logs-page-macos .mud-tab-panel,
+html[data-platform="macos"] .macos-secondary-window-layout .logs-page-macos .logs-panel-content {
+    display: flex;
+    flex-direction: column;
+    flex: 1 1 0;
     min-height: 0;
+}
+
+html[data-platform="macos"] .macos-secondary-window-layout .logs-page-macos .log-entries {
+    flex: 1 1 0;
+    min-height: 0;
+    max-height: none;
+}
+
+html[data-platform="macos"] .macos-secondary-window-layout .logs-page-macos > .logs-page-content > :not(.mud-tabs),
+html[data-platform="macos"] .macos-secondary-window-layout .logs-page-macos .mud-tabs-tabbar,
+html[data-platform="macos"] .macos-secondary-window-layout .logs-page-macos .logs-panel-content > :not(.log-entries) {
+    flex-shrink: 0;
 }
 
 .detached-repository-tab-header {

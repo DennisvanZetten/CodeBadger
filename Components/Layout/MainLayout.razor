@@ -75,7 +75,7 @@
 }
 else
 {
-    <MudLayout Class="@(OperatingSystem.IsMacCatalyst() && IsDetachedRepositoryRoute() ? "macos-detached-repository-layout" : null)">
+    <MudLayout Class="@(OperatingSystem.IsMacCatalyst() && (IsDetachedRepositoryRoute() || Navigation.ToBaseRelativePath(Navigation.Uri).TrimEnd('/').Equals("logs", StringComparison.OrdinalIgnoreCase)) ? "macos-secondary-window-layout" : null)">
         @if (!WindowTitleBar.UsesNativeTitleBar)
         {
             <MudAppBar Elevation="0" Color="Color.Surface" Dense="true">

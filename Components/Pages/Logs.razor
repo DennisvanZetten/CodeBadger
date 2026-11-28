@@ -9,7 +9,7 @@
 <PageTitle>@L.T("Application logs") - CodeBadger</PageTitle>
 
 <MudContainer MaxWidth="MaxWidth.ExtraLarge" Class="@ContainerClass">
-    <MudStack Spacing="3">
+    <MudStack Spacing="3" Class="logs-page-content">
         <MudStack Row="true" AlignItems="AlignItems.Center" Justify="Justify.SpaceBetween" Class="flex-wrap">
             <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2">
                 @if (OperatingSystem.IsMacCatalyst())
@@ -33,7 +33,7 @@
             @foreach (var category in ApplicationLogCategories.All)
             {
                 <MudTabPanel Text="@L.T(category)">
-                    <MudStack Spacing="2" Class="pt-3">
+                    <MudStack Spacing="2" Class="pt-3 logs-panel-content">
                         <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2" Class="log-filter-row">
                             <MudTextField T="string" @bind-Value="_search" Immediate="true" Placeholder="@L.T("Search logs")"
                                           Adornment="Adornment.Start" AdornmentIcon="@Icons.Material.Filled.Search"

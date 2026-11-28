@@ -158,6 +158,7 @@ public sealed class RepositoryDetachedWindowService(
         };
         try
         {
+            ConfigureInitialMacSize(window, 1100, 760);
             titleBar.Configure(window, showSettings: false, title: window.Title);
             RegisterDetached(repository.Id, window);
             var application = Application.Current
@@ -223,6 +224,7 @@ public sealed class RepositoryDetachedWindowService(
             Width = width,
             Height = height
         };
+        ConfigureInitialMacSize(window, width, height);
         titleBar.Configure(window, showSettings: false, title: window.Title);
         if (trackWindow)
         {
@@ -234,6 +236,55 @@ public sealed class RepositoryDetachedWindowService(
             };
         }
         Application.Current?.OpenWindow(window);
+    }
+
+    private static void ConfigureInitialMacSize(Window window, double width, double height)
+    {
+#if MACCATALYST
+        // Apply size restrictions only after the native scene is activated.
+        // Catalyst's initial Width/Height alone can leave the content geometry
+        // stale until the first user resize. Restore the original restrictions
+        // after the native window has processed the requested size.
+        EventHandler? activated = null;
+        EventHandler? destroying = null;
+        var closed = false;
+        activated = (_, _) =>
+        {
+            window.Activated -= activated;
+            window.Dispatcher.Dispatch(() =>
+            {
+                if (closed)
+                    return;
+                var minimumWidth = window.MinimumWidth;
+                var minimumHeight = window.MinimumHeight;
+                var maximumWidth = window.MaximumWidth;
+                var maximumHeight = window.MaximumHeight;
+                window.MaximumWidth = width;
+                window.MaximumHeight = height;
+                window.MinimumWidth = width;
+                window.MinimumHeight = height;
+                window.Dispatcher.DispatchDelayed(TimeSpan.FromMilliseconds(200), () =>
+                {
+                    if (!closed)
+                    {
+                        window.MinimumWidth = minimumWidth;
+                        window.MinimumHeight = minimumHeight;
+                        window.MaximumWidth = maximumWidth;
+                        window.MaximumHeight = maximumHeight;
+                    }
+                    window.Destroying -= destroying;
+                });
+            });
+        };
+        destroying = (_, _) =>
+        {
+            closed = true;
+            window.Activated -= activated;
+            window.Destroying -= destroying;
+        };
+        window.Activated += activated;
+        window.Destroying += destroying;
+#endif
     }
 
     public Task<bool> Undock(RepositoryEntry repository, int? pointerX = null, int? pointerY = null)

@@ -161,6 +161,18 @@ function insertPlainText(editor, text) {
     selection.addRange(caret);
 }
 
+function insertPastedText(editor, text) {
+    if (!text) return;
+    const threshold = Number.parseInt(editor.dataset.pasteCollapseThreshold ?? "0", 10);
+    if (threshold > 0 && text.length >= threshold) {
+        replaceSelectionWithChip(editor, text);
+    } else {
+        insertPlainText(editor, text);
+        editor.focus({ preventScroll: true });
+        syncModel(editor, true);
+    }
+}
+
 function closePastePreview(root) {
     const state = observers.get(root);
     if (!state?.previewPanel) return;
@@ -533,15 +545,24 @@ export function attach(root, dotNetReference) {
             return;
         }
 
-        if (!clipboardText) return;
-        event.preventDefault();
-        const threshold = Number.parseInt(editor.dataset.pasteCollapseThreshold ?? "0", 10);
-        if (threshold > 0 && clipboardText.length >= threshold) {
-            replaceSelectionWithChip(editor, clipboardText);
-        } else {
-            insertPlainText(editor, clipboardText);
-            editor.focus({ preventScroll: true });
-            syncModel(editor, true);
+        if (clipboardText) {
+            event.preventDefault();
+            insertPastedText(editor, clipboardText);
+            return;
+        }
+
+        // WKWebView can omit text/plain from the paste event for text copied
+        // from native app content. Read the macOS clipboard through MAUI so
+        // long pasted text still goes through the normal collapse behavior.
+        if (document.documentElement.dataset.platform === "macos") {
+            event.preventDefault();
+            try {
+                const nativeClipboardText = await dotNetReference.invokeMethodAsync("ReadTextFromMacClipboardAsync");
+                if (typeof nativeClipboardText === "string")
+                    insertPastedText(editor, nativeClipboardText);
+            } catch (error) {
+                console.warn("Could not read text from the macOS clipboard.", error);
+            }
         }
     };
     const scan = (editorChanged = false) => root.querySelectorAll(".repository-codebadger-input").forEach(editor => {

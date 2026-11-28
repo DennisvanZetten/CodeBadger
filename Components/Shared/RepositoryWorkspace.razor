@@ -1479,6 +1479,10 @@
         Microsoft.Maui.ApplicationModel.DataTransfer.Clipboard.Default.SetTextAsync(text);
 
     [JSInvokable]
+    public Task<string?> ReadTextFromMacClipboardAsync() =>
+        Microsoft.Maui.ApplicationModel.DataTransfer.Clipboard.Default.GetTextAsync();
+
+    [JSInvokable]
     public Task NotifyCodeBlockCopiedAsync(bool success)
     {
         Snackbar.Add(L.T(success ? "Code copied." : "Could not copy to clipboard."),

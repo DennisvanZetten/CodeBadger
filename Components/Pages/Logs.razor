@@ -8,7 +8,7 @@
 
 <PageTitle>@L.T("Application logs") - CodeBadger</PageTitle>
 
-<MudContainer MaxWidth="MaxWidth.ExtraLarge" Class="py-4">
+<MudContainer MaxWidth="MaxWidth.ExtraLarge" Class="@ContainerClass">
     <MudStack Spacing="3">
         <MudStack Row="true" AlignItems="AlignItems.Center" Justify="Justify.SpaceBetween" Class="flex-wrap">
             <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2">
@@ -113,6 +113,7 @@
 }
 
 <style>
+    .logs-page-macos { padding-top: calc(1.5rem + 36px) !important; }
     .log-filter-row { display: grid !important; grid-template-columns: minmax(0, 1fr) minmax(220px, 32%); align-items: center; width: 100%; }
     .log-filter-row ::deep .log-search, .log-filter-row ::deep .mud-input-control { min-width: 0; margin-top: 0; }
     .log-filter-row ::deep .log-level-filter .mud-input-control { margin-top: 0; }
@@ -136,6 +137,7 @@
 
 @code {
     private const int MaxVisibleEntries = 1000;
+    private string ContainerClass => OperatingSystem.IsMacCatalyst() ? "py-4 logs-page-macos" : "py-4";
     private static readonly string[] VisibleLevels = ["Trace", "Debug", "Information", "Warning", "Error", "Critical"];
     private ElementReference _entriesElement;
     private int _activeTab;

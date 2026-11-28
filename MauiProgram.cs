@@ -31,7 +31,8 @@ public static class MauiProgram
 		builder.Services.AddSingleton<WindowTitleBarService>();
 		builder.Services.AddSingleton<RepositoryDetachedWindowService>();
 		builder.Services.AddSingleton<LauncherSettingsService>();
-		builder.Services.AddSingleton<ApplicationLogService>();
+		builder.Services.AddSingleton<ApplicationLogService>(services =>
+			new ApplicationLogService(() => services.GetRequiredService<LauncherSettingsService>()));
 		builder.Services.AddSingleton<ILoggerProvider>(services => services.GetRequiredService<ApplicationLogService>());
 		builder.Logging.SetMinimumLevel(LogLevel.Trace);
 		builder.Logging.AddFilter((category, _) =>

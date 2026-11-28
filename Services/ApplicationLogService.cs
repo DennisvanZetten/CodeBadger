@@ -60,16 +60,14 @@ public sealed class ApplicationLogService : ILoggerProvider
     private readonly ConcurrentDictionary<string, CategoryLogger> _loggers = new(StringComparer.Ordinal);
     private readonly SemaphoreSlim _writeGate = new(1, 1);
     private readonly SemaphoreSlim _settingsGate = new(1, 1);
-    private readonly LauncherSettingsService _settingsService;
+    private readonly Func<LauncherSettingsService> _settingsServiceFactory;
+    private LauncherSettingsService? _settingsService;
     private static readonly AsyncLocal<LogScope?> CurrentScope = new();
     private LauncherSettings? _cachedSettings;
     private string? _loadedPath;
 
-    public ApplicationLogService(LauncherSettingsService settingsService)
-    {
-        _settingsService = settingsService;
-        _settingsService.SettingsSaved += InvalidateSettings;
-    }
+    public ApplicationLogService(Func<LauncherSettingsService> settingsServiceFactory) =>
+        _settingsServiceFactory = settingsServiceFactory;
 
     public event Action<ApplicationLogEntry>? EntryWritten;
 
@@ -195,6 +193,11 @@ public sealed class ApplicationLogService : ILoggerProvider
         await _settingsGate.WaitAsync();
         try
         {
+            if (_settingsService is null)
+            {
+                _settingsService = _settingsServiceFactory();
+                _settingsService.SettingsSaved += InvalidateSettings;
+            }
             return _cachedSettings ??= await _settingsService.LoadAsync();
         }
         finally

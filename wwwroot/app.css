@@ -2234,6 +2234,10 @@ html[data-platform="macos"] .macos-secondary-window-layout .logs-page-macos .log
     max-height: none;
 }
 
+html[data-platform="macos"] .macos-secondary-window-layout .logs-page-macos .log-copy-button {
+    right: 20px;
+}
+
 html[data-platform="macos"] .macos-secondary-window-layout .logs-page-macos > .logs-page-content > :not(.mud-tabs),
 html[data-platform="macos"] .macos-secondary-window-layout .logs-page-macos .mud-tabs-tabbar,
 html[data-platform="macos"] .macos-secondary-window-layout .logs-page-macos .logs-panel-content > :not(.log-entries) {

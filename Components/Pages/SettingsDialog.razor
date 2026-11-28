@@ -11,6 +11,7 @@
 @inject IDialogService DialogService
 @inject ApplicationLogService ApplicationLogs
 @inject GitHostService GitHosts
+@inject ILogger<GitHostService> GitLogger
 @implements IDisposable
 
 <MudDialog Class="settings-dialog app-settings-dialog">
@@ -124,6 +125,10 @@
                     <MudText Typo="Typo.body2" Color="Color.Secondary">
                         @L.T("Connect GitHub and Azure DevOps for Git operations. Git Credential Manager handles browser sign-in and securely stores credentials; CodeBadger does not store access tokens.")
                     </MudText>
+                    @if (!string.IsNullOrWhiteSpace(_gitCredentialError))
+                    {
+                        <MudAlert Severity="Severity.Error" Variant="Variant.Outlined">@_gitCredentialError</MudAlert>
+                    }
 
                     <MudPaper Outlined="true" Elevation="0" Class="pa-3">
                         <MudStack Spacing="2">
@@ -692,6 +697,7 @@
     private bool _isManagingGitCredentials;
     private string _credentialManagerStatus = string.Empty;
     private string _githubConnectionStatus = string.Empty;
+    private string? _gitCredentialError;
     private IReadOnlyList<string> _githubAccounts = [];
     private IReadOnlyList<string> _azureAccounts = [];
 
@@ -713,6 +719,7 @@
     private async Task RefreshGitCredentialStatusAsync()
     {
         _isManagingGitCredentials = true;
+        _gitCredentialError = null;
         try
         {
             var connection = await GitHosts.CheckGitCredentialManagerAsync();
@@ -726,6 +733,8 @@
         }
         catch (Exception exception)
         {
+            GitLogger.LogError(exception, "Could not refresh Git Credential Manager status or stored host accounts.");
+            _gitCredentialError = exception.Message;
             _credentialManagerStatus = exception.Message;
             _githubConnectionStatus = exception.Message;
             Snackbar.Add(exception.Message, Severity.Error);
@@ -780,9 +789,12 @@
     private async Task RunGitCredentialActionAsync(Func<Task> action)
     {
         _isManagingGitCredentials = true;
+        _gitCredentialError = null;
         try { await action(); }
         catch (Exception exception)
         {
+            GitLogger.LogError(exception, "Git host credential operation failed.");
+            _gitCredentialError = exception.Message;
             _credentialManagerStatus = exception.Message;
             _githubConnectionStatus = exception.Message;
             Snackbar.Add(exception.Message, Severity.Error);

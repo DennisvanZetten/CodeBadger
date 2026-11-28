@@ -793,8 +793,9 @@
                         _pendingSlackCompletions.Remove(pair.Key);
                         _slackStartedSessions.Remove(pair.Key);
                     }
-                    foreach (var session in completedSessions)
-                        _pendingSlackCompletions.TryAdd(session.Id, DateTime.UtcNow);
+                    var newlyCompletedSessions = completedSessions
+                        .Where(session => _pendingSlackCompletions.TryAdd(session.Id, DateTime.UtcNow))
+                        .ToArray();
                     var changed = !_runningSessions.SetEquals(running) || !_questionSessions.SetEquals(questions);
                     _runningSessions.Clear();
                     _runningSessions.UnionWith(running);
@@ -839,7 +840,7 @@
                             Logger.LogWarning(exception, "Could not publish pending OpenCode questions to Slack.");
                         }
                     }
-                    if (completedSessions.Length > 0 && _settings.CompletionSoundEnabled)
+                    if (newlyCompletedSessions.Length > 0 && _settings.CompletionSoundEnabled)
                     {
                         try { await JS.InvokeVoidAsync("codeBadgerSounds.play", CompletionSounds.Normalize(_settings.CompletionSound)); }
                         catch (JSException) { }

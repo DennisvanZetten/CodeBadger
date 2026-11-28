@@ -7,6 +7,7 @@
 @inject NavigationManager Navigation
 @inject IDialogService DialogService
 @inject IJSRuntime JS
+@inject ILogger<DetachedRepository> Logger
 @implements IAsyncDisposable
 
 <PageTitle>@_title</PageTitle>
@@ -79,8 +80,15 @@
             return;
         DetachedWindows.RegisterDetached(RepositoryId, window);
         _dragReference = DotNetObjectReference.Create(this);
-        _dragModule = await JS.InvokeAsync<IJSObjectReference>("import", "./repository-tabs.js");
-        _dragHandle = await _dragModule.InvokeAsync<IJSObjectReference>("attachDetached", _tabHeader, _dragReference);
+        try
+        {
+            _dragModule = await JS.InvokeAsync<IJSObjectReference>("import", "./repository-tabs.js");
+            _dragHandle = await _dragModule.InvokeAsync<IJSObjectReference>("attachDetached", _tabHeader, _dragReference);
+        }
+        catch (JSException exception)
+        {
+            Logger.LogWarning(exception, "Detached repository tab drag could not be initialized for {RepositoryId}.", RepositoryId);
+        }
         if (DetachedWindows.ShouldPreserveSession(RepositoryId))
         {
             await Task.Delay(250);

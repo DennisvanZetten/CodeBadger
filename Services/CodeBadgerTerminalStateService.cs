@@ -8,7 +8,6 @@ public sealed class CodeBadgerTerminalStateService
     private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
     private readonly string _statePath = Path.Combine(FileSystem.AppDataDirectory, "codebadger-terminal-sessions.json");
     private readonly SemaphoreSlim _gate = new(1, 1);
-    public event Action<Guid>? ChangesReviewed;
 
     public async Task<CodeBadgerTerminalState> LoadAsync(Guid repositoryId, CancellationToken cancellationToken = default)
     {
@@ -86,45 +85,4 @@ public sealed class CodeBadgerTerminalStateService
         finally { _gate.Release(); }
     }
 
-    public async Task MarkChangesReviewedAsync(Guid repositoryId, CancellationToken cancellationToken = default)
-    {
-        var changed = false;
-        await _gate.WaitAsync(cancellationToken);
-        try
-        {
-            if (!File.Exists(_statePath))
-                return;
-
-            await using var input = File.OpenRead(_statePath);
-            var states = await JsonSerializer.DeserializeAsync<List<CodeBadgerTerminalState>>(
-                input, JsonOptions, cancellationToken) ?? [];
-            var state = states.FirstOrDefault(candidate => candidate.RepositoryId == repositoryId);
-            if (state is null)
-                return;
-
-            foreach (var session in (state.Sessions ?? []).Concat(state.RecentlyClosedSessions ?? []))
-            {
-                if (session.LastRequestStopped)
-                {
-                    session.LastRequestStopped = false;
-                    changed = true;
-                }
-                if (session.UnreviewedStoppedRoles is { Count: > 0 })
-                {
-                    session.UnreviewedStoppedRoles.Clear();
-                    changed = true;
-                }
-            }
-            if (!changed)
-                return;
-
-            var temporaryPath = _statePath + ".tmp";
-            await using (var output = File.Create(temporaryPath))
-                await JsonSerializer.SerializeAsync(output, states, JsonOptions, cancellationToken);
-            File.Move(temporaryPath, _statePath, overwrite: true);
-        }
-        finally { _gate.Release(); }
-        if (changed)
-            ChangesReviewed?.Invoke(repositoryId);
-    }
 }

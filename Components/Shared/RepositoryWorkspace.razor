@@ -816,8 +816,6 @@
     private bool _conversationScrollAttached;
     private bool _composerAttached;
     private bool _wasCodeBadgerTerminalEnabled;
-    private bool _wasRepositoryVisible;
-    private Guid _visibilityRepositoryId;
     private Timer? _agentStatusRotationTimer;
     private int _agentStatusRotationIndex;
     private bool _isDisposed;
@@ -1265,27 +1263,6 @@
     protected override void OnInitialized()
     {
         SettingsService.SettingsSaved += HandleSettingsSaved;
-        TerminalStateService.ChangesReviewed += HandleChangesReviewed;
-    }
-
-    private void HandleChangesReviewed(Guid repositoryId)
-    {
-        if (repositoryId != Repository.Id)
-            return;
-        _ = InvokeAsync(() =>
-        {
-            foreach (var session in _terminalSessions)
-            {
-                session.State.UnreviewedStoppedRoles.Clear();
-                session.State.LastRequestStopped = false;
-            }
-            foreach (var session in _terminalState.RecentlyClosedSessions)
-            {
-                session.UnreviewedStoppedRoles.Clear();
-                session.LastRequestStopped = false;
-            }
-            StateHasChanged();
-        });
     }
 
     private void HandleSettingsSaved() => _ = InvokeAsync(async () =>
@@ -1322,13 +1299,6 @@
                     _terminalSessions.Any(session => session.Id == _terminalState.SelectedSessionId)
                         ? _terminalState.SelectedSessionId : _terminalSessions[0].Id;
         }
-
-        var repositoryBecameVisible = IsVisible &&
-            (!_wasRepositoryVisible || _visibilityRepositoryId != Repository.Id);
-        _wasRepositoryVisible = IsVisible;
-        _visibilityRepositoryId = Repository.Id;
-        if (repositoryBecameVisible)
-            await TerminalStateService.MarkChangesReviewedAsync(Repository.Id);
 
         if (Repository.CodeBadgerTerminalEnabled && _terminalSessions.Count == 0)
             await AddTerminalSessionAsync();
@@ -2117,12 +2087,17 @@
         await InvokeAsync(StateHasChanged);
     }
 
-    private void SelectTerminalSession(Guid id)
+    private async Task SelectTerminalSession(Guid id)
     {
         _selectedTerminalSessionId = id;
         _terminalState.SelectedSessionId = id;
         SynchronizeOpenCodeSessionSelection();
-        _ = PersistTerminalStateAsync();
+        if (_terminalSessions.FirstOrDefault(candidate => candidate.Id == id) is { } session && HasUnreviewedChanges(session))
+        {
+            session.State.UnreviewedStoppedRoles.Clear();
+            session.State.LastRequestStopped = false;
+        }
+        await PersistTerminalStateAsync();
     }
 
     private async Task CloseTerminalSessionAsync(Guid id)
@@ -2937,8 +2912,9 @@
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
-            session.State.LastRequestStopped = true;
-            if (!string.IsNullOrWhiteSpace(session.State.ActiveAgentRole))
+            var needsReview = session.Id != _selectedTerminalSessionId;
+            session.State.LastRequestStopped = needsReview;
+            if (needsReview && !string.IsNullOrWhiteSpace(session.State.ActiveAgentRole))
             {
                 session.RoleProgress[session.State.ActiveAgentRole] = AgentRoleProgress.Stopped;
                 if (!session.State.UnreviewedStoppedRoles.Contains(session.State.ActiveAgentRole, StringComparer.Ordinal))
@@ -2968,17 +2944,19 @@
             session.ActiveAgentTool = string.Empty;
             session.RunCancellation?.Dispose();
             session.RunCancellation = null;
-            // Completed agent work needs review even when this tab was not selected.
-            foreach (var completedRole in session.RoleProgress
-                .Where(entry => entry.Value == AgentRoleProgress.Completed)
-                .Select(entry => entry.Key))
+            // Only flag completed work from another session; selecting this session
+            // is the user's acknowledgement that they have seen its result.
+            if (session.Id != _selectedTerminalSessionId)
             {
-                if (!session.State.UnreviewedStoppedRoles.Contains(completedRole, StringComparer.Ordinal))
-                    session.State.UnreviewedStoppedRoles.Add(completedRole);
+                foreach (var completedRole in session.RoleProgress
+                    .Where(entry => entry.Value == AgentRoleProgress.Completed)
+                    .Select(entry => entry.Key))
+                {
+                    if (!session.State.UnreviewedStoppedRoles.Contains(completedRole, StringComparer.Ordinal))
+                        session.State.UnreviewedStoppedRoles.Add(completedRole);
+                }
             }
             await PersistTerminalStateAsync();
-            if (IsVisible)
-                await TerminalStateService.MarkChangesReviewedAsync(Repository.Id);
             await InvokeAsync(StateHasChanged);
         }
     }
@@ -3183,7 +3161,8 @@
         {
             pendingMessage.Text = L.T("The agent request was stopped.");
             session.RoleProgress[role] = AgentRoleProgress.Stopped;
-            if (!session.State.UnreviewedStoppedRoles.Contains(role, StringComparer.Ordinal))
+            if (session.Id != _selectedTerminalSessionId &&
+                !session.State.UnreviewedStoppedRoles.Contains(role, StringComparer.Ordinal))
                 session.State.UnreviewedStoppedRoles.Add(role);
             await PersistTerminalStateAsync();
             await InvokeAsync(StateHasChanged);
@@ -3695,7 +3674,6 @@
     public async ValueTask DisposeAsync()
     {
         SettingsService.SettingsSaved -= HandleSettingsSaved;
-        TerminalStateService.ChangesReviewed -= HandleChangesReviewed;
         _isDisposed = true;
         _agentStatusRotationTimer?.Dispose();
         _agentStatusRotationTimer = null;

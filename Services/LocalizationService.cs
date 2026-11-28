@@ -189,6 +189,7 @@ public sealed class LocalizationService
         ["Completed"] = ["Completed", "Afgerond", "Abgeschlossen", "Terminé"],
         ["Answer ready"] = ["Answer ready", "Antwoord klaar", "Antwort bereit", "Réponse prête"],
         ["Stopped"] = ["Stopped", "Gestopt", "Gestoppt", "Arrêté"],
+        ["Stopped, changes not reviewed"] = ["Stopped, changes not reviewed", "Gestopt, wijzigingen nog niet bekeken", "Gestoppt, Änderungen noch nicht geprüft", "Arrêté, modifications non examinées"],
         ["Failed"] = ["Failed", "Mislukt", "Fehlgeschlagen", "Échec"],
         ["Not started"] = ["Not started", "Nog niet gestart", "Nicht gestartet", "Pas démarré"],
         ["Permission requested"] = ["Permission requested", "Toestemming gevraagd", "Berechtigung angefordert", "Autorisation demandée"],

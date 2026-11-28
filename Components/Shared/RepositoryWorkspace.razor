@@ -101,7 +101,7 @@
                                                             <span>✦</span>
                                                         </span>
                                                     }
-                                                    else if (status == AgentRoleProgress.Stopped)
+                                                    else if (status is AgentRoleProgress.Stopped or AgentRoleProgress.StoppedUnreviewed)
                                                     {
                                                         <MudIcon Icon="@RoleProgressIcon(status)" Class="repository-codebadger-role-status-icon" aria-hidden="true" />
                                                     }
@@ -115,9 +115,10 @@
                                         }
                                         else
                                         {
-                                            <span class="repository-codebadger-role-status stopped"
-                                                  title="@L.T("Stopped")" aria-label="@L.T("Stopped")">
-                                                <MudIcon Icon="@RoleProgressIcon(AgentRoleProgress.Stopped)" Class="repository-codebadger-role-status-icon" aria-hidden="true" />
+                                            var stoppedStatus = GetSessionStoppedStatus(session);
+                                            <span class="repository-codebadger-role-status @RoleProgressCssClass(stoppedStatus)"
+                                                  title="@L.T(RoleProgressLabel(stoppedStatus))" aria-label="@L.T(RoleProgressLabel(stoppedStatus))">
+                                                <MudIcon Icon="@RoleProgressIcon(stoppedStatus)" Class="repository-codebadger-role-status-icon" aria-hidden="true" />
                                             </span>
                                         }
                                         <MudIconButton Size="Size.Small" Icon="@Icons.Material.Filled.Close"
@@ -933,7 +934,11 @@
         if (IsAgentRoleBusy(session, role))
             return AgentRoleProgress.Working;
         if (session.RoleProgress.TryGetValue(role, out var progress))
+        {
+            if (progress == AgentRoleProgress.Stopped && session.State.UnreviewedStoppedRoles.Contains(role, StringComparer.Ordinal))
+                return AgentRoleProgress.StoppedUnreviewed;
             return progress;
+        }
 
         var lastUserMessageIndex = session.Messages.FindLastIndex(message => message.Role == "user");
         var latestMessage = session.Messages.Skip(lastUserMessageIndex + 1)
@@ -941,11 +946,16 @@
         if (latestMessage is null || latestMessage.Text.StartsWith(L.T("Sending to {0}...", RoleDisplayName(role)), StringComparison.Ordinal))
             return AgentRoleProgress.NotStarted;
         if (latestMessage.Text == L.T("The agent request was stopped."))
-            return AgentRoleProgress.Stopped;
+            return session.State.UnreviewedStoppedRoles.Contains(role, StringComparer.Ordinal)
+                ? AgentRoleProgress.StoppedUnreviewed : AgentRoleProgress.Stopped;
         if (latestMessage.Text.StartsWith(L.T("Agent request failed: {0}", string.Empty), StringComparison.Ordinal))
             return AgentRoleProgress.Failed;
         return AgentRoleProgress.Completed;
     }
+
+    private AgentRoleProgress GetSessionStoppedStatus(CodeBadgerTerminalSession session) =>
+        session.State.UnreviewedStoppedRoles.Count > 0
+            ? AgentRoleProgress.StoppedUnreviewed : AgentRoleProgress.Stopped;
 
     private static string RoleProgressCssClass(AgentRoleProgress progress) => progress switch
     {
@@ -953,6 +963,7 @@
         AgentRoleProgress.Waiting => "waiting",
         AgentRoleProgress.Completed => "completed",
         AgentRoleProgress.Stopped => "stopped",
+        AgentRoleProgress.StoppedUnreviewed => "stopped-unreviewed",
         AgentRoleProgress.Failed => "failed",
         _ => "not-started"
     };
@@ -963,6 +974,7 @@
         AgentRoleProgress.Waiting => Icons.Material.Filled.QuestionAnswer,
         AgentRoleProgress.Completed => Icons.Material.Filled.CheckCircle,
         AgentRoleProgress.Stopped => Icons.Material.Filled.StopCircle,
+        AgentRoleProgress.StoppedUnreviewed => Icons.Material.Filled.StopCircle,
         AgentRoleProgress.Failed => Icons.Material.Filled.Error,
         _ => Icons.Material.Filled.RadioButtonUnchecked
     };
@@ -973,6 +985,7 @@
         AgentRoleProgress.Waiting => "Waiting for you",
         AgentRoleProgress.Completed => "Answer ready",
         AgentRoleProgress.Stopped => "Stopped",
+        AgentRoleProgress.StoppedUnreviewed => "Stopped, changes not reviewed",
         AgentRoleProgress.Failed => "Failed",
         _ => "Not started"
     });
@@ -1237,7 +1250,25 @@
 
     private sealed record TerminalModelSuggestion(string Name, string Reference, bool IsCurrent, bool IsDefault);
 
-    protected override void OnInitialized() => SettingsService.SettingsSaved += HandleSettingsSaved;
+    protected override void OnInitialized()
+    {
+        SettingsService.SettingsSaved += HandleSettingsSaved;
+        TerminalStateService.ChangesReviewed += HandleChangesReviewed;
+    }
+
+    private void HandleChangesReviewed(Guid repositoryId)
+    {
+        if (repositoryId != Repository.Id)
+            return;
+        _ = InvokeAsync(() =>
+        {
+            foreach (var session in _terminalSessions)
+                session.State.UnreviewedStoppedRoles.Clear();
+            foreach (var session in _terminalState.RecentlyClosedSessions)
+                session.UnreviewedStoppedRoles.Clear();
+            StateHasChanged();
+        });
+    }
 
     private void HandleSettingsSaved() => _ = InvokeAsync(async () =>
     {
@@ -2882,7 +2913,11 @@
         {
             session.State.LastRequestStopped = true;
             if (!string.IsNullOrWhiteSpace(session.State.ActiveAgentRole))
+            {
                 session.RoleProgress[session.State.ActiveAgentRole] = AgentRoleProgress.Stopped;
+                if (!session.State.UnreviewedStoppedRoles.Contains(session.State.ActiveAgentRole, StringComparer.Ordinal))
+                    session.State.UnreviewedStoppedRoles.Add(session.State.ActiveAgentRole);
+            }
             Snackbar.Add(L.T("The agent request was stopped."), Severity.Info);
         }
         catch (SessionCostLimitReachedException exception)
@@ -2961,6 +2996,7 @@
         EnsureSessionBudgetAvailable(session);
         session.State.ActiveAgentRole = role;
         session.RoleProgress[role] = AgentRoleProgress.Working;
+        session.State.UnreviewedStoppedRoles.RemoveAll(stoppedRole => string.Equals(stoppedRole, role, StringComparison.Ordinal));
         if (session.Id == _selectedTerminalSessionId)
             SynchronizeOpenCodeSessionSelection();
         await InvokeAsync(StateHasChanged);
@@ -3112,6 +3148,8 @@
         {
             pendingMessage.Text = L.T("The agent request was stopped.");
             session.RoleProgress[role] = AgentRoleProgress.Stopped;
+            if (!session.State.UnreviewedStoppedRoles.Contains(role, StringComparer.Ordinal))
+                session.State.UnreviewedStoppedRoles.Add(role);
             await PersistTerminalStateAsync();
             await InvokeAsync(StateHasChanged);
             throw;
@@ -3622,6 +3660,7 @@
     public async ValueTask DisposeAsync()
     {
         SettingsService.SettingsSaved -= HandleSettingsSaved;
+        TerminalStateService.ChangesReviewed -= HandleChangesReviewed;
         _isDisposed = true;
         _agentStatusRotationTimer?.Dispose();
         _agentStatusRotationTimer = null;
@@ -3653,7 +3692,7 @@
     private enum AiPanelMode { Split, Collapsed, Expanded }
     private enum TerminalMode { Plan, Build }
     private enum TerminalCommandResult { NotACommand, Handled, SubmitPrompt, Commit, Pull, Push }
-    private enum AgentRoleProgress { NotStarted, Working, Waiting, Completed, Stopped, Failed }
+    private enum AgentRoleProgress { NotStarted, Working, Waiting, Completed, Stopped, StoppedUnreviewed, Failed }
 
     private sealed class SessionCostLimitReachedException(string message) : InvalidOperationException(message);
 

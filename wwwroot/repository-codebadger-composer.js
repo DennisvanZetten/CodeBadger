@@ -1,77 +1,5 @@
 const observers = new WeakMap();
 const activeComposerRoots = new Set();
-const cursorDiagnostics = new WeakMap();
-const cursorDebugVersion = "cursor-debug-2";
-
-function debugNodePath(editor, node) {
-    if (!node) return "none";
-    if (node === editor) return "editor";
-    const path = [];
-    for (let current = node; current && current !== editor; current = current.parentNode) {
-        if (!current.parentNode) return "outside";
-        path.unshift(Array.prototype.indexOf.call(current.parentNode.childNodes, current));
-    }
-    return editor.contains(node) ? path.join(".") : "outside";
-}
-
-function debugNodeShape(node, depth = 0) {
-    if (node.nodeType === Node.TEXT_NODE) return `text(${node.length})`;
-    if (isChip(node)) return `chip(${(node.dataset.pasteText ?? "").length})`;
-    if (node.nodeType !== Node.ELEMENT_NODE) return `node(${node.nodeType})`;
-    return `${node.tagName.toLowerCase()}${depth < 3
-        ? `[${Array.from(node.childNodes).map(child => debugNodeShape(child, depth + 1)).join(",")}]` : ""}`;
-}
-
-function traceCursor(editor, event, detail = "") {
-    const debug = cursorDiagnostics.get(editor);
-    if (!debug?.panel.open || !editor.isConnected) return;
-    const selection = window.getSelection();
-    const selectionPosition = selection
-        ? `${debugNodePath(editor, selection.anchorNode)}:${selection.anchorOffset} -> ${debugNodePath(editor, selection.focusNode)}:${selection.focusOffset} collapsed=${selection.isCollapsed}`
-        : "none";
-    const rectText = rect => rect ? `${Math.round(rect.x)},${Math.round(rect.y)} ${Math.round(rect.width)}x${Math.round(rect.height)}` : "none";
-    const rangeRect = selection?.rangeCount ? selection.getRangeAt(0).getBoundingClientRect() : null;
-    const model = getModel(editor);
-    const text = getEditorText(editor, true);
-    debug.lines.push(`${(++debug.sequence).toString().padStart(3, "0")} +${Math.round(performance.now() - debug.started)}ms ${event} ${detail}\n` +
-        `  selection=${selectionPosition} focus=${document.activeElement === editor ? "editor" : document.activeElement?.tagName}\n` +
-        `  rangeRect=${rectText(rangeRect)} editorRect=${rectText(editor.getBoundingClientRect())} scroll=${editor.scrollLeft},${editor.scrollTop}\n` +
-        `  lengths editor=${text.length} model=${model?.value.length ?? -1} synced=${editor.dataset.syncedValue?.length ?? -1} matchesModel=${text === model?.value}\n` +
-        `  DOM=${Array.from(editor.childNodes).map(node => debugNodeShape(node)).join(" | ")}`);
-    if (debug.lines.length > 100) debug.lines.shift();
-    debug.output.value = `${cursorDebugVersion} | ${navigator.userAgent}\nNo input text is recorded.\n\n${debug.lines.join("\n")}`;
-    debug.output.scrollTop = debug.output.scrollHeight;
-}
-
-function attachCursorDebug(editor) {
-    if (cursorDiagnostics.has(editor)) return;
-    const panel = document.createElement("details");
-    panel.className = "repository-codebadger-cursor-debug";
-    const summary = document.createElement("summary");
-    summary.textContent = `Cursor debug (${cursorDebugVersion})`;
-    const hint = document.createElement("div");
-    hint.textContent = "Open to record. Reproduce the cursor jump, then press Backspace once more. Select and copy the log below. No input text is recorded.";
-    const reset = document.createElement("button");
-    reset.type = "button";
-    reset.textContent = "Clear log";
-    const output = document.createElement("textarea");
-    output.readOnly = true;
-    output.rows = 10;
-    output.setAttribute("aria-label", "Cursor debug log");
-    const debug = { panel, output, lines: [], sequence: 0, started: performance.now() };
-    cursorDiagnostics.set(editor, debug);
-    reset.addEventListener("click", () => {
-        debug.lines = [];
-        debug.sequence = 0;
-        debug.started = performance.now();
-        traceCursor(editor, "reset");
-    });
-    panel.addEventListener("toggle", () => {
-        if (panel.open) traceCursor(editor, "debug-open");
-    });
-    panel.append(summary, hint, reset, output);
-    editor.closest(".repository-codebadger-editor")?.append(panel);
-}
 
 function getEditor(target) {
     return target?.closest?.(".repository-codebadger-input");
@@ -140,20 +68,16 @@ function syncModel(editor, editorChanged = true) {
     // Treat that as a model-originated update and rebuild plain text, rather than
     // retaining DOM-only chips whose source content no longer exists.
     if (!editorChanged && lastValue !== undefined && model.value !== lastValue) {
-        traceCursor(editor, "syncModel-replace-before");
         editor.replaceChildren(...(model.value ? [document.createTextNode(model.value)] : []));
         editor.dataset.syncedValue = model.value;
-        traceCursor(editor, "syncModel-replace-after");
         return;
     }
 
     const value = editorChanged || lastValue === undefined ? editorValue : model.value;
     editor.dataset.syncedValue = value;
     if (model.value !== value) {
-        traceCursor(editor, "model-input-before");
         model.value = value;
         model.dispatchEvent(new Event("input", { bubbles: true }));
-        traceCursor(editor, "model-input-after");
     }
 }
 
@@ -320,7 +244,6 @@ function getAdjacentChip(selection, editor, direction) {
 }
 
 function selectChipForDeletion(editor, chip) {
-    traceCursor(editor, "chip-select-before");
     closePastePreview(editor.closest(".repository-terminal-stack"));
     const selection = window.getSelection();
     if (!selection) return;
@@ -332,11 +255,6 @@ function selectChipForDeletion(editor, chip) {
         range.setEnd(anchor.firstChild, 1);
     selection.removeAllRanges();
     selection.addRange(range);
-    traceCursor(editor, "chip-select-after");
-    requestAnimationFrame(() => {
-        traceCursor(editor, "chip-frame-1");
-        requestAnimationFrame(() => traceCursor(editor, "chip-frame-2"));
-    });
     // Do not cancel the key's default action: the browser deletes this selection
     // through its native editing transaction, updating caret painting and undo.
     // The resulting input event synchronizes the full text with Blazor.
@@ -360,7 +278,6 @@ function repairEmptyChipCaret(editor) {
         previous = previous.previousSibling;
     if (!isChip(previous)) return;
 
-    traceCursor(editor, "empty-chip-caret-before");
     const anchor = document.createElement("span");
     anchor.className = "repository-codebadger-caret-anchor";
     const text = document.createTextNode("\u200B");
@@ -371,7 +288,6 @@ function repairEmptyChipCaret(editor) {
     range.collapse(true);
     selection.removeAllRanges();
     selection.addRange(range);
-    traceCursor(editor, "empty-chip-caret-after");
 }
 
 function commandOptions(editor) {
@@ -467,7 +383,6 @@ export function attach(root, dotNetReference) {
     const onInput = event => {
         const editor = getEditor(event.target);
         if (!editor) return;
-        traceCursor(editor, "input-before", event.inputType ?? "");
         if (event.inputType?.startsWith("delete")) repairEmptyChipCaret(editor);
         delete editor.dataset.commandAutocompleteDismissed;
         delete editor.dataset.commandSelection;
@@ -483,7 +398,6 @@ export function attach(root, dotNetReference) {
         const input = getEditorText(editor, true).trimStart();
         if (/^\/model(?:\s|$)/i.test(input))
             dotNetReference.invokeMethodAsync("LoadTerminalModelSuggestionsAsync", editor.dataset.sessionId);
-        traceCursor(editor, "input-after", event.inputType ?? "");
     };
     const onPointerDown = event => {
         const editor = getEditor(event.target);
@@ -492,7 +406,6 @@ export function attach(root, dotNetReference) {
     };
     const onClick = event => {
         const target = event.target;
-        if (target.closest?.(".repository-codebadger-cursor-debug")) return;
         const previewButton = target.closest?.(".repository-codebadger-paste-preview-toggle");
         if (previewButton) {
             event.preventDefault();
@@ -534,7 +447,6 @@ export function attach(root, dotNetReference) {
     const onKeyDown = event => {
         const editor = getEditor(event.target);
         if (!editor || event.isComposing) return;
-        traceCursor(editor, "keydown", ["Backspace", "Delete", "ArrowLeft", "ArrowRight", "Enter"].includes(event.key) ? event.key : "other-key");
         if (event.key === "Escape" && !observers.get(root)?.previewPanel?.hidden) {
             closePastePreview(root);
             return;
@@ -599,23 +511,6 @@ export function attach(root, dotNetReference) {
         dotNetReference.invokeMethodAsync("SubmitTerminalInputAsync", editor.dataset.sessionId,
             getEditorText(editor, true), getEditorParts(editor));
     };
-    const onBeforeInput = event => {
-        const editor = getEditor(event.target);
-        if (editor) traceCursor(editor, "beforeinput", `${event.inputType} prevented=${event.defaultPrevented}`);
-    };
-    const onKeyUp = event => {
-        const editor = getEditor(event.target);
-        if (editor) {
-            if (event.key === "Backspace" || event.key === "Delete") repairEmptyChipCaret(editor);
-            traceCursor(editor, "keyup", ["Backspace", "Delete"].includes(event.key) ? event.key : "other-key");
-        }
-    };
-    const onSelectionChange = () => {
-        const selection = window.getSelection();
-        const node = selection?.anchorNode;
-        const editor = getEditor(node?.nodeType === Node.TEXT_NODE ? node.parentElement : node);
-        if (editor && root.contains(editor)) traceCursor(editor, "selectionchange");
-    };
     const onPaste = async event => {
         const editor = getEditor(event.target);
         if (!editor) return;
@@ -647,7 +542,6 @@ export function attach(root, dotNetReference) {
         }
     };
     const scan = (editorChanged = false) => root.querySelectorAll(".repository-codebadger-input").forEach(editor => {
-        attachCursorDebug(editor);
         const model = getModel(editor);
         if (editor.dataset.syncedValue === undefined) {
             if (model?.value) editor.append(document.createTextNode(model.value));
@@ -655,10 +549,8 @@ export function attach(root, dotNetReference) {
         } else if (!editorChanged && model) {
             const currentText = getEditorText(editor, true);
             if (model.value !== editor.dataset.syncedValue || currentText !== model.value) {
-                traceCursor(editor, "scan-replace-before");
                 editor.replaceChildren(...(model.value ? [document.createTextNode(model.value)] : []));
                 editor.dataset.syncedValue = model.value;
-                traceCursor(editor, "scan-replace-after");
             }
         }
     });
@@ -709,14 +601,9 @@ export function attach(root, dotNetReference) {
     root.addEventListener("pointerdown", onPointerDown, true);
     root.addEventListener("click", onClick);
     root.addEventListener("keydown", onKeyDown);
-    root.addEventListener("keyup", onKeyUp);
-    root.addEventListener("beforeinput", onBeforeInput);
-    document.addEventListener("selectionchange", onSelectionChange);
     root.addEventListener("paste", onPaste);
     const observer = new MutationObserver(records => {
         for (const record of records) {
-            const editor = getEditor(record.target.nodeType === Node.TEXT_NODE ? record.target.parentElement : record.target);
-            if (editor) traceCursor(editor, "mutation", `${record.type} added=${record.addedNodes.length} removed=${record.removedNodes.length}`);
             for (const node of record.addedNodes) {
                 if (node.nodeType !== Node.ELEMENT_NODE) continue;
                 if (node.matches?.(".repository-codebadger-input")) scan(false);
@@ -724,9 +611,9 @@ export function attach(root, dotNetReference) {
             }
         }
     });
-    observer.observe(root, { childList: true, characterData: true, subtree: true });
+    observer.observe(root, { childList: true, subtree: true });
     scan();
-    Object.assign(observers.get(root), { observer, onInput, onPointerDown, onClick, onKeyDown, onKeyUp, onBeforeInput, onSelectionChange, onPaste, onPreviewScroll, onAnyPreviewClick, onDocumentKeyDown });
+    Object.assign(observers.get(root), { observer, onInput, onPointerDown, onClick, onKeyDown, onPaste, onPreviewScroll, onAnyPreviewClick, onDocumentKeyDown });
 }
 
 export function clear(root, sessionId) {
@@ -746,12 +633,8 @@ export function sync(root) {
         if (!model) continue;
         if (editor.dataset.syncedValue === undefined || editor.dataset.syncedValue !== model.value ||
             getEditorText(editor, true) !== model.value) {
-            traceCursor(editor, "render-sync-replace-before");
             editor.replaceChildren(...(model.value ? [document.createTextNode(model.value)] : []));
             editor.dataset.syncedValue = model.value;
-            traceCursor(editor, "render-sync-replace-after");
-        } else {
-            traceCursor(editor, "render-sync-unchanged");
         }
     }
 }
@@ -771,13 +654,6 @@ export function detach(root) {
     root.removeEventListener("pointerdown", state.onPointerDown, true);
     root.removeEventListener("click", state.onClick);
     root.removeEventListener("keydown", state.onKeyDown);
-    root.removeEventListener("keyup", state.onKeyUp);
-    root.removeEventListener("beforeinput", state.onBeforeInput);
-    document.removeEventListener("selectionchange", state.onSelectionChange);
-    for (const editor of root.querySelectorAll(".repository-codebadger-input")) {
-        cursorDiagnostics.get(editor)?.panel.remove();
-        cursorDiagnostics.delete(editor);
-    }
     root.removeEventListener("paste", state.onPaste);
     observers.delete(root);
 }

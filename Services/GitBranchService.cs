@@ -1272,7 +1272,49 @@ public sealed class GitBranchService
     }
 
     private async Task<GitOperationResult> UpdateSubmodulesWithoutPreflightAsync(string path) =>
-        await RunGitAsync(path, "-c", "submodule.recurse=false", "submodule", "update", "--checkout", "--init", "--recursive");
+        await RunGitWithHttpsSubmoduleUrlsAsync(path, "-c", "submodule.recurse=false", "submodule", "update", "--checkout", "--init", "--recursive");
+
+    private async Task<GitOperationResult> RunGitWithHttpsSubmoduleUrlsAsync(string path, params string[] arguments)
+    {
+        var urls = await RunGitAllowExitOneAsync(path, "config", "--null", "--file", ".gitmodules", "--get-regexp", "^submodule\\..*\\.url$");
+        if (!urls.Success)
+            return await RunGitAsync(path, arguments);
+
+        var commandArguments = new List<string>();
+        foreach (var entry in urls.Output.Split('\0', StringSplitOptions.RemoveEmptyEntries))
+        {
+            var separator = entry.IndexOf('\n');
+            if (separator < 0) continue;
+            var remote = entry[(separator + 1)..].Trim();
+            var https = ConvertKnownSshRemoteToHttps(remote);
+            if (https is null) continue;
+            var quotedBase = "\"" + https.Replace("\\", "\\\\", StringComparison.Ordinal)
+                .Replace("\"", "\\\"", StringComparison.Ordinal) + "\"";
+            commandArguments.Add("-c");
+            commandArguments.Add($"url.{quotedBase}.insteadOf={remote}");
+        }
+        commandArguments.AddRange(arguments);
+        return await RunGitAsync(path, commandArguments.ToArray());
+    }
+
+    private static string? ConvertKnownSshRemoteToHttps(string remote)
+    {
+        if (remote.StartsWith("git@github.com:", StringComparison.OrdinalIgnoreCase))
+            return "https://github.com/" + remote["git@github.com:".Length..];
+
+        const string azureScpPrefix = "git@ssh.dev.azure.com:v3/";
+        const string azureSshPrefix = "ssh://git@ssh.dev.azure.com/v3/";
+        string? azurePath = remote.StartsWith(azureScpPrefix, StringComparison.OrdinalIgnoreCase)
+            ? remote[azureScpPrefix.Length..]
+            : remote.StartsWith(azureSshPrefix, StringComparison.OrdinalIgnoreCase)
+                ? remote[azureSshPrefix.Length..]
+                : null;
+        if (azurePath is null) return null;
+
+        var segments = azurePath.TrimEnd('/').Split('/');
+        if (segments.Length < 3 || segments.Any(string.IsNullOrWhiteSpace)) return null;
+        return $"https://dev.azure.com/{segments[0]}/{segments[1]}/_git/{string.Join('/', segments.Skip(2))}";
+    }
 
     public async Task<GitSubmoduleSnapshot> GetSubmoduleSnapshotAsync(string repositoryPath)
     {
@@ -1299,10 +1341,10 @@ public sealed class GitBranchService
             var target = targetState.Entries.FirstOrDefault(entry => string.Equals(entry.Path, submodulePath, StringComparison.Ordinal));
             if (target is null)
                 return new GitOperationResult(false, _localization.T("Selected submodule is no longer configured."), string.Empty);
-            var selectedUpdate = await RunGitAsync(repositoryPath, "-c", "submodule.recurse=false", "submodule", "update", "--checkout", "--init", "--", submodulePath);
+            var selectedUpdate = await RunGitWithHttpsSubmoduleUrlsAsync(repositoryPath, "-c", "submodule.recurse=false", "submodule", "update", "--checkout", "--init", "--", submodulePath);
             if (!selectedUpdate.Success) return selectedUpdate;
             var selectedPath = Path.Combine(repositoryPath, submodulePath.Replace('/', Path.DirectorySeparatorChar));
-            var nestedUpdate = await RunGitAsync(selectedPath,
+            var nestedUpdate = await RunGitWithHttpsSubmoduleUrlsAsync(selectedPath,
                 "-c", "submodule.recurse=false", "submodule", "update", "--checkout", "--init", "--recursive");
             if (!nestedUpdate.Success) return nestedUpdate;
             var nestedSafety = await CheckSubmoduleTreesCleanAsync(repositoryPath);
@@ -1311,8 +1353,8 @@ public sealed class GitBranchService
         }
 
         var update = string.IsNullOrWhiteSpace(submodulePath)
-            ? await RunGitAsync(repositoryPath, "-c", "submodule.recurse=false", "submodule", "update", "--checkout", "--init", "--recursive")
-            : await RunGitAsync(repositoryPath, "-c", "submodule.recurse=false", "submodule", "update", "--checkout", "--init", "--recursive", "--", submodulePath);
+            ? await RunGitWithHttpsSubmoduleUrlsAsync(repositoryPath, "-c", "submodule.recurse=false", "submodule", "update", "--checkout", "--init", "--recursive")
+            : await RunGitWithHttpsSubmoduleUrlsAsync(repositoryPath, "-c", "submodule.recurse=false", "submodule", "update", "--checkout", "--init", "--recursive", "--", submodulePath);
         if (!update.Success) return update;
         var postUpdateSafety = await CheckSubmoduleTreesCleanAsync(repositoryPath);
         return postUpdateSafety.Success

@@ -11,6 +11,59 @@ public sealed record GitHostProject(string Name, string Id);
 
 public sealed class GitHostService(LocalizationService localization, ILogger<GitHostService> logger)
 {
+    public async Task<GitHostConnection> CheckGitCredentialManagerAsync()
+    {
+        var result = await RunAsync("git", "credential-manager", "--version");
+        return new GitHostConnection("Git Credential Manager", result.Success,
+            result.Success ? localization.T("Git Credential Manager is available.") :
+                result.Message.Contains("not installed", StringComparison.OrdinalIgnoreCase) ||
+                result.Message.Contains("not available", StringComparison.OrdinalIgnoreCase)
+                    ? localization.T("Git Credential Manager was not found. Install Git Credential Manager and restart CodeBadger.")
+                    : result.Message);
+    }
+
+    public async Task ConfigureGitCredentialManagerAsync()
+    {
+        var result = await RunAsync("git", "credential-manager", "configure");
+        EnsureSuccess(result);
+    }
+
+    public async Task<IReadOnlyList<string>> ListGitHubCredentialAccountsAsync()
+    {
+        var result = await RunAsync("git", "credential-manager", "github", "list");
+        EnsureSuccess(result);
+        return result.Output.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Where(line => !line.StartsWith("warning:", StringComparison.OrdinalIgnoreCase))
+            .ToArray();
+    }
+
+    public async Task LoginGitHubCredentialAsync()
+    {
+        var result = await RunAsync("git", "credential-manager", "github", "login");
+        EnsureSuccess(result);
+    }
+
+    public async Task LogoutGitHubCredentialAsync(string account)
+    {
+        if (string.IsNullOrWhiteSpace(account) || account.Any(char.IsControl))
+            throw new ArgumentException("The GitHub account is invalid.", nameof(account));
+        var result = await RunAsync("git", "credential-manager", "github", "logout", account);
+        EnsureSuccess(result);
+    }
+
+    public async Task<IReadOnlyList<string>> ListAzureCredentialAccountsAsync()
+    {
+        var result = await RunAsync("git", "credential-manager", "azure-repos", "list");
+        EnsureSuccess(result);
+        return result.Output.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+    }
+
+    public async Task ConfigureAzureOAuthAsync()
+    {
+        var result = await RunAsync("git", "config", "--global", "credential.azreposCredentialType", "oauth");
+        EnsureSuccess(result);
+    }
+
     public async Task<GitHostConnection> CheckGitHubAsync()
     {
         var result = await RunCliCheckAsync("gh", ["auth", "status", "--hostname", "github.com"]);

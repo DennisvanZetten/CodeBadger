@@ -10,6 +10,7 @@
 @inject IJSRuntime JS
 @inject IDialogService DialogService
 @inject ApplicationLogService ApplicationLogs
+@inject GitHostService GitHosts
 @implements IDisposable
 
 <MudDialog Class="settings-dialog app-settings-dialog">
@@ -115,6 +116,110 @@
                             </div>
                         </MudPaper>
                     }
+                </MudStack>
+            </MudTabPanel>
+            <MudTabPanel Text="@L.T("Git hosts")" Icon="@Icons.Material.Filled.Key">
+                <MudStack Spacing="3" Class="settings-content-stack">
+                    <MudText Typo="Typo.h6">@L.T("Git host connections")</MudText>
+                    <MudText Typo="Typo.body2" Color="Color.Secondary">
+                        @L.T("Connect GitHub and Azure DevOps for Git operations. Git Credential Manager handles browser sign-in and securely stores credentials; CodeBadger does not store access tokens.")
+                    </MudText>
+
+                    <MudPaper Outlined="true" Elevation="0" Class="pa-3">
+                        <MudStack Spacing="2">
+                            <MudStack Row="true" AlignItems="AlignItems.Center" Justify="Justify.SpaceBetween">
+                                <MudText Typo="Typo.subtitle1">Git Credential Manager</MudText>
+                                <MudChip T="string" Size="Size.Small" Color="@(_credentialManagerAvailable ? Color.Success : Color.Warning)" Variant="Variant.Outlined">
+                                    @L.T(_credentialManagerAvailable ? "Available" : "Not detected")
+                                </MudChip>
+                            </MudStack>
+                            <MudText Typo="Typo.body2" Color="Color.Secondary">@_credentialManagerStatus</MudText>
+                            <MudStack Row="true" Spacing="2" Class="flex-wrap">
+                                <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Refresh"
+                                           Disabled="@_isManagingGitCredentials" OnClick="RefreshGitCredentialStatusAsync">
+                                    @L.T("Refresh status")
+                                </MudButton>
+                                <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Settings"
+                                           Disabled="@(!_credentialManagerAvailable || _isManagingGitCredentials)" OnClick="ConfigureGitCredentialManagerAsync">
+                                    @L.T("Set up Git credentials")
+                                </MudButton>
+                            </MudStack>
+                        </MudStack>
+                    </MudPaper>
+
+                    <MudPaper Outlined="true" Elevation="0" Class="pa-3">
+                        <MudStack Spacing="2">
+                            <MudStack Row="true" AlignItems="AlignItems.Center" Justify="Justify.SpaceBetween">
+                                <MudText Typo="Typo.subtitle1">GitHub</MudText>
+                                <MudChip T="string" Size="Size.Small" Color="@(_githubAccounts.Count > 0 ? Color.Success : Color.Default)" Variant="Variant.Outlined">
+                                    @L.T(_githubAccounts.Count > 0 ? "Connected" : "Not connected")
+                                </MudChip>
+                            </MudStack>
+                            @if (_githubAccounts.Count > 0)
+                            {
+                                @foreach (var account in _githubAccounts)
+                                {
+                                    <MudStack Row="true" AlignItems="AlignItems.Center" Justify="Justify.SpaceBetween">
+                                        <MudText Typo="Typo.body2">@account</MudText>
+                                        <MudButton Size="Size.Small" Color="Color.Error" Variant="Variant.Text"
+                                                   Disabled="@_isManagingGitCredentials" OnClick="() => DisconnectGitHubAsync(account)">
+                                            @L.T("Disconnect")
+                                        </MudButton>
+                                    </MudStack>
+                                }
+                            }
+                            else
+                            {
+                                <MudText Typo="Typo.body2" Color="Color.Secondary">@L.T("No GitHub account is connected through Git Credential Manager.")</MudText>
+                            }
+                            <MudStack Row="true" Spacing="2" Class="flex-wrap">
+                                <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.OpenInBrowser"
+                                           Disabled="@(!_credentialManagerAvailable || _isManagingGitCredentials)" OnClick="ConnectGitHubAsync">
+                                    @L.T("Connect GitHub")
+                                </MudButton>
+                                <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Refresh"
+                                           Disabled="@(!_credentialManagerAvailable || _isManagingGitCredentials)" OnClick="RefreshGitCredentialStatusAsync">
+                                    @L.T("Refresh")
+                                </MudButton>
+                            </MudStack>
+                        </MudStack>
+                    </MudPaper>
+
+                    <MudPaper Outlined="true" Elevation="0" Class="pa-3">
+                        <MudStack Spacing="2">
+                            <MudStack Row="true" AlignItems="AlignItems.Center" Justify="Justify.SpaceBetween">
+                                <MudText Typo="Typo.subtitle1">Azure DevOps</MudText>
+                                <MudChip T="string" Size="Size.Small" Color="@(_azureAccounts.Count > 0 ? Color.Success : Color.Default)" Variant="Variant.Outlined">
+                                    @L.T(_azureAccounts.Count > 0 ? "Connected" : "Not connected")
+                                </MudChip>
+                            </MudStack>
+                            @if (_azureAccounts.Count > 0)
+                            {
+                                @foreach (var account in _azureAccounts)
+                                {
+                                    <MudText Typo="Typo.body2">@account</MudText>
+                                }
+                            }
+                            else
+                            {
+                                <MudText Typo="Typo.body2" Color="Color.Secondary">@L.T("Azure DevOps sign-in will start in your browser the first time Git needs access to an HTTPS remote.")</MudText>
+                            }
+                            <MudStack Row="true" Spacing="2" Class="flex-wrap">
+                                <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Security"
+                                           Disabled="@(!_credentialManagerAvailable || _isManagingGitCredentials)" OnClick="ConfigureAzureGitAuthenticationAsync">
+                                    @L.T("Use Microsoft sign-in")
+                                </MudButton>
+                                <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Refresh"
+                                           Disabled="@(!_credentialManagerAvailable || _isManagingGitCredentials)" OnClick="RefreshGitCredentialStatusAsync">
+                                    @L.T("Refresh")
+                                </MudButton>
+                            </MudStack>
+                        </MudStack>
+                    </MudPaper>
+
+                    <MudAlert Severity="Severity.Info" Variant="Variant.Outlined">
+                        @L.T("SSH submodule URLs are converted to HTTPS for Git operations, without changing .gitmodules. The first connection may open your provider's browser sign-in.")
+                    </MudAlert>
                 </MudStack>
             </MudTabPanel>
             <MudTabPanel Text="@L.T("Agent management")" Icon="@Icons.Material.Filled.Terminal"
@@ -514,6 +619,7 @@
         SlackNotificationService.ConnectionChanged += HandleSlackConnectionChanged;
         _slackConnected = SlackNotificationService.IsConnected;
         _slackConnectionStatus = SlackNotificationService.ConnectionStatus;
+        await RefreshGitCredentialStatusAsync();
     }
 
     private void HandleLanguageChanged() => _ = InvokeAsync(StateHasChanged);
@@ -582,6 +688,11 @@
     private IReadOnlyList<SlackNotificationService.DiscordChannel> _discordChannels = [];
     private static readonly string[] ConfigurableLogLevels = ["None", "Trace", "Debug", "Information", "Warning", "Error", "Critical"];
     private readonly Dictionary<string, string> _logLevelValues = new(StringComparer.Ordinal);
+    private bool _credentialManagerAvailable;
+    private bool _isManagingGitCredentials;
+    private string _credentialManagerStatus = string.Empty;
+    private IReadOnlyList<string> _githubAccounts = [];
+    private IReadOnlyList<string> _azureAccounts = [];
 
     protected override void OnParametersSet()
     {
@@ -596,6 +707,81 @@
         AgentUpdates.UpdatesChanged += HandleAgentUpdatesChanged;
         Settings.CodeBadgerAgentPreferences ??= CodeBadgerRoles.CreateAgentDefaults();
         CodeBadgerRoles.NormalizeAgentPreferences(Settings.CodeBadgerAgentPreferences);
+    }
+
+    private async Task RefreshGitCredentialStatusAsync()
+    {
+        _isManagingGitCredentials = true;
+        try
+        {
+            var connection = await GitHosts.CheckGitCredentialManagerAsync();
+            _credentialManagerAvailable = connection.IsAvailable;
+            _credentialManagerStatus = connection.Status;
+            _githubAccounts = _credentialManagerAvailable ? await GitHosts.ListGitHubCredentialAccountsAsync() : [];
+            _azureAccounts = _credentialManagerAvailable ? await GitHosts.ListAzureCredentialAccountsAsync() : [];
+        }
+        catch (Exception exception)
+        {
+            _credentialManagerStatus = exception.Message;
+            Snackbar.Add(exception.Message, Severity.Error);
+        }
+        finally
+        {
+            _isManagingGitCredentials = false;
+        }
+    }
+
+    private async Task ConfigureGitCredentialManagerAsync()
+    {
+        await RunGitCredentialActionAsync(async () =>
+        {
+            await GitHosts.ConfigureGitCredentialManagerAsync();
+            Snackbar.Add(L.T("Git Credential Manager is configured."), Severity.Success);
+        });
+    }
+
+    private async Task ConnectGitHubAsync()
+    {
+        await RunGitCredentialActionAsync(async () =>
+        {
+            await GitHosts.ConfigureGitCredentialManagerAsync();
+            await GitHosts.LoginGitHubCredentialAsync();
+            Snackbar.Add(L.T("GitHub connection completed."), Severity.Success);
+            await RefreshGitCredentialStatusAsync();
+        });
+    }
+
+    private async Task DisconnectGitHubAsync(string account)
+    {
+        await RunGitCredentialActionAsync(async () =>
+        {
+            await GitHosts.LogoutGitHubCredentialAsync(account);
+            Snackbar.Add(L.T("GitHub account disconnected."), Severity.Success);
+            await RefreshGitCredentialStatusAsync();
+        });
+    }
+
+    private async Task ConfigureAzureGitAuthenticationAsync()
+    {
+        await RunGitCredentialActionAsync(async () =>
+        {
+            await GitHosts.ConfigureGitCredentialManagerAsync();
+            await GitHosts.ConfigureAzureOAuthAsync();
+            Snackbar.Add(L.T("Azure DevOps is set to use Microsoft sign-in. Sign-in starts the next time Git accesses an HTTPS remote."), Severity.Success);
+            await RefreshGitCredentialStatusAsync();
+        });
+    }
+
+    private async Task RunGitCredentialActionAsync(Func<Task> action)
+    {
+        _isManagingGitCredentials = true;
+        try { await action(); }
+        catch (Exception exception)
+        {
+            _credentialManagerStatus = exception.Message;
+            Snackbar.Add(exception.Message, Severity.Error);
+        }
+        finally { _isManagingGitCredentials = false; }
     }
     private void HandleAgentUpdatesChanged() => _ = InvokeAsync(StateHasChanged);
 

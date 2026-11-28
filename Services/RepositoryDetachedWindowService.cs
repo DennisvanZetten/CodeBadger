@@ -169,11 +169,20 @@ public sealed class RepositoryDetachedWindowService(
         Application.Current?.CloseWindow(window);
     }
 
+    public void CloseUtilityWindows()
+    {
+        foreach (var window in _utilityWindows.Values.ToArray())
+            Application.Current?.CloseWindow(window);
+    }
+
     private void OpenUtilityWindow(string path, string title, double width, double height)
     {
         var trackWindow = OperatingSystem.IsMacCatalyst();
-        if (trackWindow && _utilityWindows.ContainsKey(path))
+        if (trackWindow && _utilityWindows.TryGetValue(path, out var existing))
+        {
+            Activate(existing);
             return;
+        }
 
         var window = new Window(new MainPage(path))
         {
@@ -234,6 +243,9 @@ public sealed class RepositoryDetachedWindowService(
 #if WINDOWS
         if (window.Handler?.PlatformView is Microsoft.UI.Xaml.Window nativeWindow)
             nativeWindow.Activate();
+#elif MACCATALYST
+        if (window.Handler?.PlatformView is UIKit.UIWindow nativeWindow)
+            nativeWindow.MakeKeyAndVisible();
 #endif
     }
 }

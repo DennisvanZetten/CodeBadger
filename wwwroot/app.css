@@ -2222,6 +2222,18 @@ html[data-platform="macos"] .git-commit-splitter::before {
     animation-duration: 800ms;
 }
 
+html[data-platform="macos"] .repository-activity-spinner-opencode {
+    box-sizing: border-box;
+    border: 2px solid currentColor;
+    border-right-color: transparent;
+    border-radius: 50%;
+    animation: repository-macos-opencode-spinner 800ms linear infinite;
+}
+
+html[data-platform="macos"] .repository-activity-spinner-opencode::before {
+    content: none;
+}
+
 .repository-activity-spinner-claude {
     color: #D97757;
 }
@@ -2257,6 +2269,10 @@ html[data-platform="macos"] .git-commit-splitter::before {
     to { transform: translateY(-10em); }
 }
 
+@keyframes repository-macos-opencode-spinner {
+    to { transform: rotate(360deg); }
+}
+
 @keyframes repository-claude-spinner {
     to { transform: translateY(-12em); }
 }
@@ -2271,6 +2287,7 @@ html[data-platform="macos"] .git-commit-splitter::before {
 
 @media (prefers-reduced-motion: reduce) {
     .repository-activity-spinner::before { animation: none; }
+    html[data-platform="macos"] .repository-activity-spinner-opencode { animation: none; }
 }
 
 .repository-tabs > .mud-tabs-panels {

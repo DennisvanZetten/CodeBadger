@@ -50,6 +50,12 @@ public sealed class MacSandboxHelperService
         MacSandboxSessionLifetime lifetime, CancellationToken token)
         => lifetime.RunAsync(repositoryId, canceled => CheckProviderAsync(protocol, canceled), token);
 
+    internal Task CheckRepositoryMuxAsync(Guid repositoryId, SandboxWorkspace.PreparedWorkspace workspace,
+        MacSandboxProviderProtocol protocol, MacSandboxSessionLifetime lifetime, CancellationToken token)
+        => lifetime.RunAsync(repositoryId, canceled => CheckAsync(false, canceled, workspace: workspace, provider: protocol,
+            checkSdkWorkspace: true, capture: _ => throw new InvalidOperationException("Revocation diagnostic unexpectedly returned review."),
+            checkSdkSession: true, checkInteractive: true), token);
+
     public Task CheckRuntimeAsync(CancellationToken token = default)
         => CheckAsync(false, token, checkRuntime: true);
 
@@ -72,7 +78,7 @@ public sealed class MacSandboxHelperService
         return review ?? throw new InvalidDataException("Combined diagnostic returned no review.");
     }
 
-    private static MacSandboxProviderProtocol CreateEditingFixtureProvider()
+    internal static MacSandboxProviderProtocol CreateEditingFixtureProvider()
     {
         bool issued = false;
         return new("fixture-model", (body, token) =>

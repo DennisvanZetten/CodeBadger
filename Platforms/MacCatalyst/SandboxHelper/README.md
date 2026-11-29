@@ -575,3 +575,31 @@ python3 -B tests/MacSandboxMux.py /absolute/path/helper.app --truncated
 python3 -B tests/MacSandboxMux.py /absolute/path/helper.app --cancel
 python3 -B tests/MacSandboxCatalystBoot.py bin/Debug/net11.0-maccatalyst/maccatalyst-arm64/CodeBadger.app --mux
 ```
+
+## Full interactive diagnostic revocation
+
+The repository lifetime barrier now wraps the complete selected-file,
+interactive-control, multiplexed-provider VM diagnostic. The real Catalyst
+test uses a private permission store and the actual host broker, holding its
+request in a denied-by-default approval wait. Revocation cancels broker work,
+joins helper cleanup and only then saves `RevokedAt`. A fresh permission service
+checks persistence; the original selected fixture remains unchanged and no
+review callback is accepted from the canceled operation.
+
+Two cases pass: revocation at the first pending model request, and revocation
+after the SDK returned the exact successful selected-file edit tool result,
+while the continuation request is awaiting approval. The latter uses synthetic
+host responses up to the edit; it never sends credentials or opens HTTP. The
+tool result is diagnostic evidence, not guest attestation. Even an already
+modified guest copy must never be applied to the original during revocation.
+
+```sh
+# Package a helper with SDK runtime, workspace/control/review and provider proxy:
+python3 -B tests/MacSandboxCatalystBoot.py bin/Debug/net11.0-maccatalyst/maccatalyst-arm64/CodeBadger.app --mux-revocation
+python3 -B tests/MacSandboxCatalystBoot.py bin/Debug/net11.0-maccatalyst/maccatalyst-arm64/CodeBadger.app --edited-revocation
+```
+
+The fixed one-file runtime remains diagnostic-only. General manifests, safe
+runtime distribution/licensing, end-user session UI and real authenticated
+model-provider access are not enabled by these tests. Windows remains on its
+existing session and permission paths.

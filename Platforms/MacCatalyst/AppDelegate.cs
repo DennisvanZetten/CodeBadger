@@ -24,7 +24,9 @@ public class AppDelegate : MauiUIApplicationDelegate
         bool checkSdkWorkspace = NSProcessInfo.ProcessInfo.Arguments.Contains("--mac-sandbox-sdk-workspace-check");
         bool checkMux = NSProcessInfo.ProcessInfo.Arguments.Contains("--mac-sandbox-mux-check");
         bool checkSdkSession = checkMux || NSProcessInfo.ProcessInfo.Arguments.Contains("--mac-sandbox-sdk-session-check");
-        bool checkRevocation = NSProcessInfo.ProcessInfo.Arguments.Contains("--mac-sandbox-revocation-check");
+        bool checkEditedRevocation = NSProcessInfo.ProcessInfo.Arguments.Contains("--mac-sandbox-edited-revocation-check");
+        bool checkMuxRevocation = checkEditedRevocation || NSProcessInfo.ProcessInfo.Arguments.Contains("--mac-sandbox-mux-revocation-check");
+        bool checkRevocation = checkMuxRevocation || NSProcessInfo.ProcessInfo.Arguments.Contains("--mac-sandbox-revocation-check");
         bool checkHttps = NSProcessInfo.ProcessInfo.Arguments.Contains("--mac-sandbox-https-check");
         bool checkControl = NSProcessInfo.ProcessInfo.Arguments.Contains("--mac-sandbox-control-check");
         bool checkInteractive = checkMux || NSProcessInfo.ProcessInfo.Arguments.Contains("--mac-sandbox-interactive-check");
@@ -117,8 +119,26 @@ public class AppDelegate : MauiUIApplicationDelegate
                         var pending = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
                         using var broker = new CodeBadger.Services.SandboxNetworkBroker(permissions,
                             Microsoft.Extensions.Logging.Abstractions.NullLogger<CodeBadger.Services.SandboxNetworkBroker>.Instance);
-                        var protocol = new CodeBadger.Services.MacSandboxProviderProtocol("fixture-model", async (_, token) =>
+                        var fixtureProvider = CodeBadger.Services.MacSandboxHelperService.CreateEditingFixtureProvider();
+                        int providerCalls = 0;
+                        bool guestToolCompleted = false;
+                        var protocol = new CodeBadger.Services.MacSandboxProviderProtocol("fixture-model", async (body, token) =>
                         {
+                            providerCalls++;
+                            if (checkEditedRevocation)
+                            {
+                                using var request = System.Text.Json.JsonDocument.Parse(body);
+                                guestToolCompleted = request.RootElement.GetProperty("messages").EnumerateArray().Any(message =>
+                                    message.TryGetProperty("role", out var role) && role.GetString() == "tool" &&
+                                    message.TryGetProperty("content", out var content) && content.ValueKind == System.Text.Json.JsonValueKind.String &&
+                                    content.GetString() == "Edited selected.txt (1 replacement)");
+                                if (!guestToolCompleted)
+                                {
+                                    string reply = await fixtureProvider.HandleAsync("{\"operation\":\"complete\",\"body\":" + body + "}", token);
+                                    using var parsed = System.Text.Json.JsonDocument.Parse(reply);
+                                    return parsed.RootElement.GetProperty("response").GetRawText();
+                                }
+                            }
                             try
                             {
                                 // Different, unapproved origin: stays in approval,
@@ -139,7 +159,21 @@ public class AppDelegate : MauiUIApplicationDelegate
                                 throw new OperationCanceledException(token);
                             }
                         });
-                        var running = helper.CheckRepositoryProviderAsync(repository, protocol, lifetime, CancellationToken.None);
+                        Task running;
+                        string? selected = null;
+                        if (checkMuxRevocation)
+                        {
+                            string source = Path.Combine(root, "source"), snapshots = Path.Combine(root, "snapshots");
+                            Directory.CreateDirectory(source);
+                            Directory.CreateDirectory(snapshots);
+                            File.SetUnixFileMode(snapshots, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+                            selected = Path.Combine(source, "selected.txt");
+                            File.WriteAllText(selected, "selected original\n");
+                            File.WriteAllText(Path.Combine(source, "unselected.txt"), "not transferred");
+                            var snapshot = CodeBadger.Services.MacSandboxWorkspace.Create(source, snapshots, ["selected.txt"], new(1, 1));
+                            running = helper.CheckRepositoryMuxAsync(repository, snapshot, protocol, lifetime, CancellationToken.None);
+                        }
+                        else running = helper.CheckRepositoryProviderAsync(repository, protocol, lifetime, CancellationToken.None);
                         try
                         {
                             var first = await Task.WhenAny(pending.Task, running).WaitAsync(TimeSpan.FromSeconds(30));
@@ -157,6 +191,14 @@ public class AppDelegate : MauiUIApplicationDelegate
                         catch (OperationCanceledException) { }
                         if (lifetime.IsRunning(repository) || (await permissions.GetAsync(repository, root)).Single().RevokedAt is null)
                             throw new InvalidOperationException("Revocation was not committed after helper termination.");
+                        var reloaded = new CodeBadger.Services.SandboxPermissionService(
+                            services.GetRequiredService<CodeBadger.Services.WindowsTerminalSessionService>(),
+                            services.GetRequiredService<CodeBadger.Services.WindowsSandboxSessionService>(), lifetime, Path.Combine(root, "permissions.json"));
+                        if ((await reloaded.GetAsync(repository, root)).Single().RevokedAt is null ||
+                            (selected is not null && File.ReadAllText(selected) != "selected original\n"))
+                            throw new InvalidDataException("Mux revocation changed source or failed persistence.");
+                        if (checkEditedRevocation && (!guestToolCompleted || providerCalls < 3))
+                            throw new InvalidDataException("Revocation did not exercise an executed SDK tool turn.");
                     }
                     else if (checkSdkWorkspace || checkSdkSession || checkInteractive)
                     {
@@ -212,7 +254,7 @@ public class AppDelegate : MauiUIApplicationDelegate
                     }
                     else if (checkVsock) await helper.CheckVsockAsync();
                     else await helper.CheckBootAsync();
-                    Console.WriteLine(checkMux ? "MAC_SANDBOX_MUX_CHECK_PASS" : checkInteractive ? "MAC_SANDBOX_INTERACTIVE_CHECK_PASS" : checkControl ? "MAC_SANDBOX_CONTROL_CHECK_PASS" : checkHttps ? "MAC_SANDBOX_HTTPS_CHECK_PASS" : checkRevocation ? "MAC_SANDBOX_REVOCATION_CHECK_PASS" : checkSdkSession ? "MAC_SANDBOX_SDK_SESSION_CHECK_PASS" : checkSdkWorkspace ? "MAC_SANDBOX_SDK_WORKSPACE_CHECK_PASS" : checkSdkProvider ? "MAC_SANDBOX_SDK_PROVIDER_CHECK_PASS" : checkSdk ? "MAC_SANDBOX_SDK_CHECK_PASS" : checkRuntime ? "MAC_SANDBOX_RUNTIME_CHECK_PASS" : checkCancellation ? "MAC_SANDBOX_CANCELLATION_CHECK_PASS" : checkProvider ? "MAC_SANDBOX_PROVIDER_CHECK_PASS" : checkWorkspace ? "MAC_SANDBOX_WORKSPACE_CHECK_PASS" : checkVsock ? "MAC_SANDBOX_VSOCK_CHECK_PASS" : "MAC_SANDBOX_BOOT_CHECK_PASS");
+                    Console.WriteLine(checkEditedRevocation ? "MAC_SANDBOX_EDITED_REVOCATION_CHECK_PASS" : checkMuxRevocation ? "MAC_SANDBOX_MUX_REVOCATION_CHECK_PASS" : checkMux ? "MAC_SANDBOX_MUX_CHECK_PASS" : checkInteractive ? "MAC_SANDBOX_INTERACTIVE_CHECK_PASS" : checkControl ? "MAC_SANDBOX_CONTROL_CHECK_PASS" : checkHttps ? "MAC_SANDBOX_HTTPS_CHECK_PASS" : checkRevocation ? "MAC_SANDBOX_REVOCATION_CHECK_PASS" : checkSdkSession ? "MAC_SANDBOX_SDK_SESSION_CHECK_PASS" : checkSdkWorkspace ? "MAC_SANDBOX_SDK_WORKSPACE_CHECK_PASS" : checkSdkProvider ? "MAC_SANDBOX_SDK_PROVIDER_CHECK_PASS" : checkSdk ? "MAC_SANDBOX_SDK_CHECK_PASS" : checkRuntime ? "MAC_SANDBOX_RUNTIME_CHECK_PASS" : checkCancellation ? "MAC_SANDBOX_CANCELLATION_CHECK_PASS" : checkProvider ? "MAC_SANDBOX_PROVIDER_CHECK_PASS" : checkWorkspace ? "MAC_SANDBOX_WORKSPACE_CHECK_PASS" : checkVsock ? "MAC_SANDBOX_VSOCK_CHECK_PASS" : "MAC_SANDBOX_BOOT_CHECK_PASS");
                     Environment.Exit(0);
                 }
                 catch (Exception error)

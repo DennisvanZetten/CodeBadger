@@ -1,0 +1,148 @@
+import CryptoKit
+import Darwin
+import Foundation
+import Virtualization
+
+// This executable is native macOS, not Catalyst. It owns a no-network VM;
+// the Catalyst process will own approvals and HTTPS. No shared folders,
+// repository paths, network devices or provider credentials are accepted here.
+// Only the boot diagnostic is implemented. Session execution stays disabled.
+
+func emit(_ event: String, _ fields: [String: Any] = [:]) {
+    var payload = fields
+    payload["event"] = event
+    if let data = try? JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys]) {
+        FileHandle.standardOutput.write(data + Data([10]))
+    }
+}
+
+struct GuestManifest: Decodable {
+    let schema: Int
+    let architecture: String
+    let kernelSha256: String
+    let initramfsSha256: String
+}
+
+enum HelperError: Error { case invalidArguments, invalidGuest, bootTimedOut }
+
+final class BootCheck: NSObject, VZVirtualMachineDelegate {
+    private var vm: VZVirtualMachine!
+    private let input = Pipe()
+    private let output = Pipe()
+    private var tail = Data()
+    private var stopping = false
+    private let marker = "CB_BOOT_" + UUID().uuidString.replacingOccurrences(of: "-", with: "")
+
+    func start() throws {
+        guard VZVirtualMachine.isSupported,
+              let resources = Bundle.main.resourceURL else { throw HelperError.invalidGuest }
+        let guest = resources.appendingPathComponent("guest", isDirectory: true)
+        let manifest = try JSONDecoder().decode(GuestManifest.self,
+            from: Data(contentsOf: guest.appendingPathComponent("manifest.json")))
+        #if arch(arm64)
+        let architecture = "aarch64"
+        #else
+        let architecture = "x86_64"
+        #endif
+        guard manifest.schema == 1, manifest.architecture == architecture else { throw HelperError.invalidGuest }
+        let kernel = guest.appendingPathComponent("Image")
+        let initramfs = guest.appendingPathComponent("initramfs")
+        // These are immutable resources covered by the helper bundle signature.
+        // A later downloadable image needs a separately authenticated manifest.
+        try verify(kernel, manifest.kernelSha256, maximumBytes: 128 * 1024 * 1024)
+        try verify(initramfs, manifest.initramfsSha256, maximumBytes: 128 * 1024 * 1024)
+        let config = VZVirtualMachineConfiguration()
+        config.cpuCount = 2
+        config.memorySize = 1024 * 1024 * 1024
+        config.platform = VZGenericPlatformConfiguration()
+        let loader = VZLinuxBootLoader(kernelURL: kernel)
+        loader.initialRamdiskURL = initramfs
+        loader.commandLine = "console=hvc0 rdinit=/bin/sh"
+        config.bootLoader = loader
+        config.networkDevices = []
+        config.directorySharingDevices = []
+        config.storageDevices = []
+        config.socketDevices = [VZVirtioSocketDeviceConfiguration()]
+        let serial = VZVirtioConsoleDeviceSerialPortConfiguration()
+        serial.attachment = VZFileHandleSerialPortAttachment(
+            fileHandleForReading: input.fileHandleForReading,
+            fileHandleForWriting: output.fileHandleForWriting)
+        config.serialPorts = [serial]
+        try config.validate()
+        emit("configuration-valid", ["networkDevices": 0, "sharedDirectories": 0, "socketDevices": 1])
+        vm = VZVirtualMachine(configuration: config)
+        vm.delegate = self
+        // Drain before start; otherwise a full serial pipe can stall the guest.
+        output.fileHandleForReading.readabilityHandler = { [weak self] handle in
+            let bytes = handle.availableData
+            if bytes.isEmpty { handle.readabilityHandler = nil }
+            DispatchQueue.main.async { self?.receive(bytes) }
+        }
+        vm.start { result in
+            switch result {
+            case .success: emit("vm-started")
+            case .failure(let error): self.fail(error)
+            }
+        }
+        for second in 1...25 {
+            DispatchQueue.main.asyncAfter(deadline: .now() + Double(second)) {
+                if !self.stopping {
+                    self.input.fileHandleForWriting.write(Data("echo \(self.marker)\n".utf8))
+                }
+            }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 30) {
+            if !self.stopping { self.fail(HelperError.bootTimedOut) }
+        }
+    }
+
+    private func verify(_ url: URL, _ expected: String, maximumBytes: Int) throws {
+        let values = try url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey])
+        guard values.isRegularFile == true, values.isSymbolicLink != true,
+              let size = values.fileSize, size > 0, size <= maximumBytes else { throw HelperError.invalidGuest }
+        let data = try Data(contentsOf: url, options: .mappedIfSafe)
+        let actual = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+        guard actual == expected else { throw HelperError.invalidGuest }
+    }
+
+    private func receive(_ bytes: Data) {
+        if stopping { return }
+        tail.append(bytes)
+        if tail.count > 32768 { tail.removeFirst(tail.count - 32768) }
+        // Require a separate output line; seeing the echoed command is not proof.
+        if tail.range(of: Data("\n\(marker)\r\n".utf8)) != nil ||
+           tail.range(of: Data("\n\(marker)\n".utf8)) != nil {
+            stopping = true
+            emit("guest-booted")
+            vm.stop { error in
+                if let error { self.fail(error) }
+                else { emit("vm-stopped"); exit(0) }
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 10) {
+                self.fail(NSError(domain: "CodeBadger.StopTimeout", code: 1))
+            }
+        }
+    }
+
+    private func fail(_ error: Error) {
+        let ns = error as NSError
+        // Do not forward guest-controlled console bytes or paths through logs.
+        emit("failed", ["domain": ns.domain, "code": ns.code])
+        exit(2)
+    }
+
+    func virtualMachine(_ virtualMachine: VZVirtualMachine, didStopWithError error: Error) { fail(error) }
+}
+
+guard CommandLine.arguments == [CommandLine.arguments[0], "--boot-check"] else {
+    emit("failed", ["reason": "Only --boot-check is implemented; sandbox sessions are disabled."])
+    exit(2)
+}
+let bootCheck = BootCheck()
+do { try bootCheck.start() }
+catch {
+    let ns = error as NSError
+    emit("failed", ["domain": ns.domain, "code": ns.code])
+    exit(2)
+}
+dispatchMain()

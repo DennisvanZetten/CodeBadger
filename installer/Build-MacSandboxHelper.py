@@ -1,0 +1,83 @@
+#!/usr/bin/env python3
+"""Build an isolated native macOS boot-check helper. Never packages the MAUI app."""
+import argparse
+import hashlib
+import json
+from pathlib import Path
+import platform
+import shutil
+import struct
+import subprocess
+import tarfile
+import zlib
+
+
+def kernel_image(data):
+    """Alpine ARM64 vmlinuz is an EFI zboot wrapper, not a raw Linux Image."""
+    if data[56:60] == b"ARM\x64":
+        return data
+    if data[:8] != b"MZ\0\0zimg" or data[24:28] != b"gzip":
+        raise ValueError("Unsupported ARM64 kernel wrapper")
+    offset, length = struct.unpack_from("<II", data, 8)
+    if offset < 64 or length < 1 or offset + length > len(data):
+        raise ValueError("Invalid compressed kernel bounds")
+    decoder = zlib.decompressobj(31)
+    image = decoder.decompress(data[offset:offset + length], 128 * 1024 * 1024 + 1)
+    if len(image) > 128 * 1024 * 1024 or not decoder.eof or image[56:60] != b"ARM\x64":
+        raise ValueError("Invalid or oversized decompressed ARM64 Linux Image")
+    return image
+
+
+def build(args):
+    if platform.system() != "Darwin" or platform.machine() != "arm64":
+        raise ValueError("The boot-check milestone currently supports Apple Silicon only")
+    archive = Path(args.archive).resolve()
+    actual = hashlib.sha256(archive.read_bytes()).hexdigest()
+    if len(args.sha256) != 64 or actual != args.sha256.lower():
+        raise ValueError("Netboot archive SHA-256 does not match the trusted release checksum")
+    bundle = Path(args.output).resolve()
+    repository = Path(__file__).resolve().parent.parent
+    if bundle.suffix != ".app" or bundle == repository or repository in bundle.parents:
+        raise ValueError("Choose a .app output directory outside the repository")
+    if bundle.exists():
+        raise ValueError("Output already exists; choose a new path (nothing will be overwritten)")
+    source = repository / "Platforms/MacCatalyst/SandboxHelper"
+    guest = bundle / "Contents/Resources/guest"
+    executable = bundle / "Contents/MacOS/CodeBadgerSandboxHelper"
+    guest.mkdir(parents=True)
+    executable.parent.mkdir(parents=True)
+    with tarfile.open(archive, "r:gz") as tar:
+        # Read two exact regular entries; never extract archive-supplied paths/links.
+        entries = {}
+        for name in ("boot/vmlinuz-virt", "boot/initramfs-virt"):
+            matches = [m for m in tar.getmembers() if m.name.removeprefix("./") == name]
+            if len(matches) != 1 or not matches[0].isfile() or not 0 < matches[0].size <= 128 * 1024 * 1024:
+                raise ValueError("Invalid or duplicate netboot entry: " + name)
+            with tar.extractfile(matches[0]) as stream:
+                entries[name] = stream.read()
+    image = kernel_image(entries["boot/vmlinuz-virt"])
+    ramdisk = entries["boot/initramfs-virt"]
+    (guest / "Image").write_bytes(image)
+    (guest / "initramfs").write_bytes(ramdisk)
+    (guest / "manifest.json").write_text(json.dumps({
+        "schema": 1, "architecture": "aarch64",
+        "sourceArchiveSha256": actual,
+        "kernelSha256": hashlib.sha256(image).hexdigest(),
+        "initramfsSha256": hashlib.sha256(ramdisk).hexdigest(),
+    }, indent=2) + "\n")
+    shutil.copyfile(source / "Info.plist", bundle / "Contents/Info.plist")
+    subprocess.run(["xcrun", "swiftc", "-O", "-target", "arm64-apple-macos13.0",
+                    str(source / "main.swift"), "-o", str(executable)], check=True)
+    subprocess.run(["codesign", "--force", "--sign", args.sign,
+                    "--entitlements", str(source / "Entitlements.plist"), str(bundle)], check=True)
+    subprocess.run(["codesign", "--verify", "--strict", str(bundle)], check=True)
+    print(bundle)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--archive", required=True)
+    parser.add_argument("--sha256", required=True, help="Trusted upstream archive checksum, not a downloaded manifest")
+    parser.add_argument("--output", required=True, help="New .app directory outside the repository")
+    parser.add_argument("--sign", default="-", help="Signing identity; '-' is local ad-hoc development only")
+    build(parser.parse_args())

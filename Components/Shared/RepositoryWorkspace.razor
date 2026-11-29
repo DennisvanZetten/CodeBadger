@@ -249,7 +249,13 @@
                                             : L.T("{0}% used: {1} of {2} tokens", progress, contextUsage.Used.ToString("N0"), contextUsage.Limit.ToString("N0")))">
                                             <div class="repository-codebadger-agent-context-label">
                                                 <span>@RoleDisplayName(role)</span>
-                                                @if (!IsAgentRoleBusy(currentTerminalSession, role) && !currentTerminalSession.IsRotatingAgentRole)
+                                                @if (currentTerminalSession.IsRotatingAgentRole && currentTerminalSession.RotatingAgentRole == role)
+                                                {
+                                                    <MudTooltip Text="@L.T("Preparing handoff...")">
+                                                        <MudProgressCircular Indeterminate="true" Size="Size.Small" aria-label="@L.T("Preparing handoff...")" />
+                                                    </MudTooltip>
+                                                }
+                                                else if (!IsAgentRoleBusy(currentTerminalSession, role) && !currentTerminalSession.IsRotatingAgentRole)
                                                 {
                                                     <MudTooltip Text="@L.T("Continue in a new session with a summary")">
                                                         <MudIconButton Size="Size.Small" Icon="@Icons.Material.Filled.AutoAwesome"
@@ -1227,6 +1233,7 @@
             return;
 
         session.IsRotatingAgentRole = true;
+        session.RotatingAgentRole = role;
         await InvokeAsync(StateHasChanged);
         try
         {
@@ -1251,6 +1258,12 @@
             session.State.AgentContextTokens.Remove(GetRoleSessionKey(session, role));
             session.State.AgentContextModels.Remove(GetRoleSessionKey(session, role));
             _agentContextSnapshots.Remove(oldSessionId);
+            session.Messages.Add(new CodeBadgerTerminalMessage
+            {
+                Role = "assistant",
+                Text = L.T("Handoff complete. The new session is ready with the summary; send your next message to continue."),
+                IsCodeBadgerMessage = true
+            });
             await PersistTerminalStateAsync();
             Snackbar.Add(L.T("A new agent session is ready with a handoff summary."), Severity.Success);
         }
@@ -1261,6 +1274,7 @@
         finally
         {
             session.IsRotatingAgentRole = false;
+            session.RotatingAgentRole = string.Empty;
             await InvokeAsync(StateHasChanged);
         }
     }
@@ -3751,6 +3765,7 @@
         public IReadOnlyList<CodeBadgerAgentModel> AvailableAgentModels { get; set; } = [];
         public Dictionary<string, AgentRoleProgress> RoleProgress { get; } = new(StringComparer.Ordinal);
         public bool IsRotatingAgentRole { get; set; }
+        public string RotatingAgentRole { get; set; } = string.Empty;
         public bool IsSubmitting { get; set; }
         public bool PendingCommitMessage { get; set; }
         public string? Error { get; set; }

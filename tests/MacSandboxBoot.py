@@ -1,0 +1,35 @@
+"""Run the real Apple Silicon boot check against a previously built helper."""
+import argparse
+import json
+from pathlib import Path
+import plistlib
+import subprocess
+
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("bundle", type=Path)
+args = parser.parse_args()
+bundle = args.bundle.resolve()
+executable = bundle / "Contents/MacOS/CodeBadgerSandboxHelper"
+subprocess.run(["codesign", "--verify", "--strict", str(bundle)], check=True)
+signed = subprocess.run(["codesign", "-d", "--entitlements", ":-", str(bundle)],
+                        check=True, capture_output=True)
+entitlements = plistlib.loads(signed.stdout)
+assert entitlements == {
+    "com.apple.security.app-sandbox": True,
+    "com.apple.security.virtualization": True,
+}, entitlements
+boot = subprocess.run([str(executable), "--boot-check"],
+                      check=True, capture_output=True, text=True, timeout=45)
+events = [json.loads(line) for line in boot.stdout.splitlines()]
+assert [event["event"] for event in events] == [
+    "configuration-valid", "vm-started", "guest-booted", "vm-stopped",
+], events
+assert events[0]["networkDevices"] == 0
+assert events[0]["sharedDirectories"] == 0
+assert events[0]["socketDevices"] == 1
+for arguments in ([], ["--start"], ["--boot-check", "/a/repository"]):
+    refused = subprocess.run([str(executable), *arguments],
+                             capture_output=True, text=True, timeout=10)
+    assert refused.returncode == 2, refused
+    assert json.loads(refused.stdout)["event"] == "failed", refused.stdout
+print("PASS: signed sandboxed helper boots/stops Linux; no network/shared directories; session arguments refused")

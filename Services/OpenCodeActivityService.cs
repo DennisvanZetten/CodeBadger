@@ -505,7 +505,6 @@ public sealed class OpenCodeActivityService
         var payload = JsonSerializer.Serialize(new
         {
             text = "Session handoff summary from the previous agent session:\n\n" + summary,
-            description = "CodeBadger session handoff",
             resume = false
         });
         using var response = await RequestAsync($"/api/session/{sessionId}/synthetic", cancellationToken,

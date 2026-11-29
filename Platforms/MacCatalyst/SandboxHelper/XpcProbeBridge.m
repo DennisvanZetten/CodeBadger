@@ -63,7 +63,7 @@ int codebadger_xpc_probe(const char *bundle, int mode, int *servicePid) {
             }
             dispatch_semaphore_signal(done);
         });
-        if (dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, (mode >= 8 ? 70 : 10) * NSEC_PER_SEC)) != 0) {
+        if (dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, (mode == 11 ? 90 : mode >= 8 ? 70 : 10) * NSEC_PER_SEC)) != 0) {
             xpc_connection_cancel(peer);
             return 12;
         }

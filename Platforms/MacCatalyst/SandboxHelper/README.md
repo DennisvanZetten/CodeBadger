@@ -1,5 +1,26 @@
 # Native macOS VM helper — boot milestone
 
+## launchd restart deadline and session ownership — repeated probe validated
+
+Unified launchd logs show approximately 10-second spacing between successive
+short-lived worker launches. The old 10-second ready timeout raced that service
+restart policy. The probe now makes one bounded 15-second ready attempt (no
+retry, sleep or launchd policy changes). The five-call lifecycle probe has a
+separate 90-second total IPC bound; ordinary deadlines are unchanged.
+
+Each worker handshake now echoes a fresh supervisor-generated UUID session ID.
+All subsequent commands must carry that exact ID. The worker accepts one owner
+per process; replay/overlap cannot establish a second session in the same worker.
+The supervisor still keeps its fence after unexpected/unknown cleanup. Two
+consecutive complete lifecycle runs passed after this change; this establishes
+local repeatability, not production-grade PID-generation/race proof.
+
+The historical restart failure below was therefore a startup-deadline race, not
+evidence that a disconnect or timeout confirms cleanup. VM sessions, durable
+revocation, actual supervisor-crash tests and forced termination remain unproven.
+Do not exempt real unknown early termination merely because diagnostic fixture
+death cases have explicit expected refusal values.
+
 ## Synthetic worker lifetime faults — repeated-run race remains blocked
 
 One complete lifecycle run passed, but repetition exposed launchd/XPC restart

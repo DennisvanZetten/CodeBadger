@@ -3,10 +3,12 @@
 #include <unistd.h>
 extern int codebadger_verify_isolation(void);
 static NSString *expected;
+static NSLock *ownership;
 static void accept(xpc_connection_t peer) {
     if (xpc_connection_set_peer_code_signing_requirement(peer, expected.UTF8String) != 0) { xpc_connection_cancel(peer); return; }
     __block BOOL ready = NO;
     __block BOOL intentionalDisconnect = NO;
+    __block NSString *session = nil;
     xpc_connection_set_event_handler(peer, ^(xpc_object_t message) {
         if (xpc_get_type(message) == XPC_TYPE_ERROR) {
             // Supervisor loss cancels the worker; the fault-injection disconnect
@@ -18,14 +20,20 @@ static void accept(xpc_connection_t peer) {
         __block size_t fields = 0;
         xpc_dictionary_apply(message, ^bool(const char *key, xpc_object_t value) { (void)key; (void)value; fields++; return true; });
         const char *operation = xpc_dictionary_get_string(message, "operation");
-        if (fields != 1 || operation == NULL) { xpc_connection_cancel(peer); return; }
+        const char *requested = xpc_dictionary_get_string(message, "session");
+        NSString *binding = requested == NULL ? nil : [NSString stringWithUTF8String:requested];
+        if (fields != 2 || operation == NULL || binding.length != 36 || [[NSUUID alloc] initWithUUIDString:binding] == nil ||
+            (session != nil && ![binding isEqualToString:session])) { xpc_connection_cancel(peer); return; }
         if (!ready && strcmp(operation, "die-before-ready") == 0) {
             exit(2);
         } else if (!ready && strcmp(operation, "ready") == 0) {
+            if (![ownership tryLock]) { xpc_connection_cancel(peer); return; }
+            session = binding;
             ready = YES;
             xpc_object_t reply = xpc_dictionary_create_reply(message);
             if (reply == NULL) { xpc_connection_cancel(peer); return; }
             xpc_dictionary_set_bool(reply, "ready", true);
+            xpc_dictionary_set_string(reply, "session", session.UTF8String);
             xpc_connection_send_message(peer, reply);
         } else if (ready && strcmp(operation, "exit") == 0) {
             // No exit reply: supervisor must observe kernel NOTE_EXIT.
@@ -42,6 +50,7 @@ static void accept(xpc_connection_t peer) {
 int main(void) {
     @autoreleasepool {
         if (codebadger_verify_isolation() != 1) return 2;
+        ownership = [NSLock new];
         NSString *pin = [[NSBundle mainBundle] objectForInfoDictionaryKey:@"CodeBadgerXpcCertificateSha1"];
         if (pin.length != 40 || [pin rangeOfCharacterFromSet:[[NSCharacterSet characterSetWithCharactersInString:@"0123456789abcdef"] invertedSet]].location != NSNotFound) return 2;
         expected = [NSString stringWithFormat:@"identifier \"com.local.codebadger.sandbox-xpc-probe\" and certificate leaf = H\"%@\"", pin];

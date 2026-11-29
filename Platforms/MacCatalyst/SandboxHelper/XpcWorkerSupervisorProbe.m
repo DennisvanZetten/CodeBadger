@@ -14,18 +14,24 @@ int codebadger_worker_supervision(int fault) {
     xpc_connection_resume(worker);
     dispatch_semaphore_t ready = dispatch_semaphore_create(0);
     __block pid_t pid = 0;
+    NSString *session = NSUUID.UUID.UUIDString;
     xpc_object_t request = xpc_dictionary_create(NULL, NULL, 0);
     xpc_dictionary_set_string(request, "operation", fault == 2 ? "die-before-ready" : "ready");
+    xpc_dictionary_set_string(request, "session", session.UTF8String);
     xpc_connection_send_message_with_reply(worker, request, queue, ^(xpc_object_t reply) {
         __block size_t fields = 0;
         if (xpc_get_type(reply) == XPC_TYPE_DICTIONARY) {
             xpc_dictionary_apply(reply, ^bool(const char *key, xpc_object_t value) { (void)key; (void)value; fields++; return true; });
             xpc_object_t value = xpc_dictionary_get_value(reply, "ready");
-            if (fields == 1 && value != NULL && xpc_get_type(value) == XPC_TYPE_BOOL && xpc_bool_get_value(value)) pid = xpc_connection_get_pid(worker);
+            const char *returned = xpc_dictionary_get_string(reply, "session");
+            if (fields == 2 && returned != NULL && strcmp(returned, session.UTF8String) == 0 &&
+                value != NULL && xpc_get_type(value) == XPC_TYPE_BOOL && xpc_bool_get_value(value)) pid = xpc_connection_get_pid(worker);
         }
         dispatch_semaphore_signal(ready);
     });
-    if (dispatch_semaphore_wait(ready, dispatch_time(DISPATCH_TIME_NOW, 10 * NSEC_PER_SEC)) != 0) { xpc_connection_cancel(worker); return 43; }
+    // launchd imposes ~10s between short-lived service launches on this host.
+    // One bounded attempt only; no retry or synthetic delay masks failure.
+    if (dispatch_semaphore_wait(ready, dispatch_time(DISPATCH_TIME_NOW, 15 * NSEC_PER_SEC)) != 0) { xpc_connection_cancel(worker); return 43; }
     dispatch_sync(queue, ^{});
     if (pid <= 0) { xpc_connection_cancel(worker); return 44; }
     if (fault == 3) {
@@ -34,6 +40,7 @@ int codebadger_worker_supervision(int fault) {
         dispatch_semaphore_t gone = dispatch_semaphore_create(0);
         xpc_object_t early = xpc_dictionary_create(NULL, NULL, 0);
         xpc_dictionary_set_string(early, "operation", "exit");
+        xpc_dictionary_set_string(early, "session", session.UTF8String);
         xpc_connection_send_message_with_reply(worker, early, queue, ^(xpc_object_t reply) {
             (void)reply; dispatch_semaphore_signal(gone);
         });
@@ -49,6 +56,7 @@ int codebadger_worker_supervision(int fault) {
     // No signal by PID. Fixed cooperative worker only; not malicious-peer proof.
     xpc_object_t stop = xpc_dictionary_create(NULL, NULL, 0);
     xpc_dictionary_set_string(stop, "operation", fault == 1 ? "disconnect" : "exit");
+    xpc_dictionary_set_string(stop, "session", session.UTF8String);
     if (fault == 4) xpc_connection_cancel(worker); // Synthetic supervisor-EOF path.
     else xpc_connection_send_message(worker, stop);
     struct timespec timeout = {5, 0};

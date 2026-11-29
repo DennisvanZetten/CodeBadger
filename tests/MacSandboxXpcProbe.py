@@ -14,6 +14,7 @@ parser.add_argument("--worker-lifecycle", action="store_true", help="Early death
 parser.add_argument("--supervisor-crash", action="store_true", help="Actual supervisor SIGKILL; host must report unknown termination")
 parser.add_argument("--worker-vm", action="store_true", help="Worker-owned VM boot, explicit VZ stop and kernel workerexit")
 parser.add_argument("--worker-vm-eof", action="store_true", help="Worker-owned VM cleanup on supervisor connection EOF")
+parser.add_argument("--workspace", action="store_true", help="Selected-only anonymous snapshot transfer; fails until integrated import works")
 args = parser.parse_args()
 bundle = args.bundle.resolve()
 service = bundle / "Contents/XPCServices/CodeBadgerXpcProbe.xpc"
@@ -47,9 +48,15 @@ if args.worker_lifecycle: argument = "--mac-sandbox-worker-lifecycle-check"
 if args.supervisor_crash: argument = "--mac-sandbox-supervisor-crash-check"
 if args.worker_vm: argument = "--mac-sandbox-worker-vm-check"
 if args.worker_vm_eof: argument = "--mac-sandbox-worker-vm-eof-check"
+if args.workspace: argument = "--mac-sandbox-worker-workspace-check"
 result = subprocess.run([str(bundle / "Contents/MacOS" / executable), argument],
                         capture_output=True, text=True, timeout=95)
 output = result.stdout + result.stderr
+if args.workspace:
+    if result.returncode != 0 or "mode=15 result=0 " not in output or "MAC_SANDBOX_WORKER_WORKSPACE_PASS" not in output:
+        raise RuntimeError("Integrated workspace transfer is BLOCKED:\n" + output[-5000:])
+    print("PASS: selected host snapshot -> anonymous fd -> XPC worker -> no-network guest; original unchanged, VM/worker stopped")
+    raise SystemExit(0)
 if args.worker_vm or args.worker_vm_eof:
     mode = 14 if args.worker_vm_eof else 13
     marker = "MAC_SANDBOX_WORKER_VM_EOF_EXIT_PASS" if args.worker_vm_eof else "MAC_SANDBOX_WORKER_VM_STOP_EXIT_PASS"

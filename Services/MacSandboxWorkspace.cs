@@ -13,6 +13,7 @@ namespace CodeBadger.Services;
 public static class MacSandboxWorkspace
 {
     private const int NoFollow = 0x100, DirectoryFlag = 0x100000, CloseOnExec = 0x1000000;
+    private const int SearchOnly = 0x40000000;
     private const int NonBlock = 4, ReadOnly = 0, WriteOnly = 1, CreateFlag = 0x200, Exclusive = 0x800;
     private const ushort TypeMask = 0xf000, Regular = 0x8000;
 
@@ -476,10 +477,24 @@ public static class MacSandboxWorkspace
 
     private static SafeFileHandle OpenDirectory(string absolute)
     {
-        int fd = open("/", ReadOnly | NoFollow | DirectoryFlag | CloseOnExec, 0);
+        // Catalyst App Sandbox permits traversal to its container but not
+        // reading every host ancestor directory. Search-only handles retain
+        // descriptor-relative no-follow traversal without enumerating ancestors.
+        int fd = open("/", SearchOnly | NoFollow | DirectoryFlag | CloseOnExec, 0);
         if (fd < 0) throw NativeError();
-        using var root = new SafeFileHandle(fd, ownsHandle: true);
-        return Walk(root, absolute.Split('/', StringSplitOptions.RemoveEmptyEntries), create: false);
+        var current = new SafeFileHandle(fd, ownsHandle: true);
+        try
+        {
+            string[] parts = absolute.Split('/', StringSplitOptions.RemoveEmptyEntries);
+            for (int index = 0; index < parts.Length; index++)
+            {
+                var next = OpenAt(current, parts[index], DirectoryFlag | (index == parts.Length - 1 ? ReadOnly : SearchOnly));
+                current.Dispose();
+                current = next;
+            }
+            return current;
+        }
+        catch { current.Dispose(); throw; }
     }
 
     private static SafeFileHandle OpenAt(SafeFileHandle parent, string component, int flags, uint mode = 0)
@@ -511,7 +526,7 @@ public static class MacSandboxWorkspace
                 var info = Info(current);
                 if (info.Device == ancestor.Device && info.Inode == ancestor.Inode)
                     throw new UnauthorizedAccessException("Repository and snapshot directory identities overlap.");
-                var next = OpenAt(current, "..", ReadOnly | DirectoryFlag);
+                var next = OpenAt(current, "..", SearchOnly | DirectoryFlag);
                 var parent = Info(next);
                 if (parent.Device == info.Device && parent.Inode == info.Inode) { next.Dispose(); return; }
                 if (!ReferenceEquals(current, first)) current.Dispose();

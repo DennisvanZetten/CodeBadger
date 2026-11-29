@@ -8,9 +8,9 @@
 // Called on a host worker, never main/UI thread. Each probe uses a fresh
 // connection, one request, bounded wait and exact service-code identity.
 __attribute__((visibility("default")))
-int codebadger_xpc_probe(const char *bundle, int mode, int *servicePid) {
+int codebadger_xpc_probe(const char *bundle, int mode, int snapshotFd, int *servicePid) {
     @autoreleasepool {
-        if (bundle == NULL || servicePid == NULL || mode < 0 || mode > 14) return 1;
+        if (bundle == NULL || servicePid == NULL || mode < 0 || mode > 15) return 1;
         *servicePid = 0;
         NSString *requirement = CBRequirement([NSString stringWithUTF8String:bundle]);
         if (requirement == nil) return 2;
@@ -26,7 +26,11 @@ int codebadger_xpc_probe(const char *bundle, int mode, int *servicePid) {
         const char *payload = "codebadger bounded fixture";
         xpc_dictionary_set_data(request, "payload", payload, strlen(payload));
         xpc_dictionary_set_uint64(request, "sequence", mode == 2 ? 9 : 1);
-        xpc_dictionary_set_string(request, "operation", mode == 14 ? "worker-vm-eof" : mode == 13 ? "worker-vm" : mode == 12 ? "supervisor-crash" : mode == 11 ? "worker-lifecycle" : mode == 10 ? "worker-disconnect" : mode == 9 ? "worker" : mode == 8 ? "supervise" : mode == 3 ? "stop" : "echo");
+        xpc_dictionary_set_string(request, "operation", mode == 15 ? "worker-workspace" : mode == 14 ? "worker-vm-eof" : mode == 13 ? "worker-vm" : mode == 12 ? "supervisor-crash" : mode == 11 ? "worker-lifecycle" : mode == 10 ? "worker-disconnect" : mode == 9 ? "worker" : mode == 8 ? "supervise" : mode == 3 ? "stop" : "echo");
+        if (mode == 15) {
+            if (snapshotFd < 0) { xpc_connection_cancel(peer); return 1; }
+            xpc_dictionary_set_fd(request, "snapshot", snapshotFd);
+        }
         if (mode == 5) xpc_dictionary_set_bool(request, "unexpected", true);
         if (mode == 6) {
             NSMutableData *oversized = [NSMutableData dataWithLength:65537];

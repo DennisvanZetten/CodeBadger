@@ -10,10 +10,12 @@ final class WorkspaceTransfer: NSObject, VZVirtioSocketListenerDelegate {
     private var accepted = false
     private let completion: (Result<Void, Error>) -> Void
     private let retainInput: Bool
+    private let inputFd: Int32
 
-    init(device: VZVirtioSocketDevice, retainInput: Bool = false, completion: @escaping (Result<Void, Error>) -> Void) {
+    init(device: VZVirtioSocketDevice, retainInput: Bool = false, inputFd: Int32 = STDIN_FILENO, completion: @escaping (Result<Void, Error>) -> Void) {
         self.completion = completion
         self.retainInput = retainInput
+        self.inputFd = inputFd
         super.init()
         listener.delegate = self
         device.setSocketListener(listener, forPort: 4051)
@@ -24,7 +26,7 @@ final class WorkspaceTransfer: NSObject, VZVirtioSocketListenerDelegate {
         guard !accepted else { return false }
         accepted = true
         DispatchQueue.global().async {
-            let result = Result { try Self.exchange(connection.fileDescriptor, retainInput: self.retainInput) }
+            let result = Result { try Self.exchange(connection.fileDescriptor, retainInput: self.retainInput, inputFd: self.inputFd) }
             DispatchQueue.main.async {
                 connection.close()
                 self.completion(result)
@@ -33,13 +35,13 @@ final class WorkspaceTransfer: NSObject, VZVirtioSocketListenerDelegate {
         return true
     }
 
-    private static func exchange(_ guest: Int32, retainInput: Bool) throws {
+    private static func exchange(_ guest: Int32, retainInput: Bool, inputFd: Int32) throws {
         var timeout = timeval(tv_sec: 10, tv_usec: 0)
         var noSigPipe: Int32 = 1
         guard setsockopt(guest, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size)) == 0,
               setsockopt(guest, SOL_SOCKET, SO_SNDTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size)) == 0,
               setsockopt(guest, SOL_SOCKET, SO_NOSIGPIPE, &noSigPipe, socklen_t(MemoryLayout<Int32>.size)) == 0 else { throw failure() }
-        let header = try read(STDIN_FILENO, 20)
+        let header = try read(inputFd, 20)
         guard header.prefix(8) == Data("CBWS0001".utf8) else { throw failure() }
         let count = number(header.subdata(in: 8..<12))
         let fileLimit = number(header.subdata(in: 12..<16))
@@ -50,13 +52,13 @@ final class WorkspaceTransfer: NSObject, VZVirtioSocketListenerDelegate {
         var total: UInt64 = 0
         var paths = Set<String>()
         for _ in 0..<count {
-            let pathHeader = try read(STDIN_FILENO, 4)
+            let pathHeader = try read(inputFd, 4)
             let pathLength = number(pathHeader)
             guard pathLength > 0, pathLength <= 1024 else { throw failure() }
-            let pathBytes = try read(STDIN_FILENO, Int(pathLength))
+            let pathBytes = try read(inputFd, Int(pathLength))
             guard let path = String(data: pathBytes, encoding: .ascii), validPath(path),
                   paths.insert(path.lowercased()).inserted else { throw failure() }
-            let sizeHeader = try read(STDIN_FILENO, 4)
+            let sizeHeader = try read(inputFd, 4)
             let size = number(sizeHeader)
             total += UInt64(size)
             guard size <= fileLimit, total <= totalLimit else { throw failure() }
@@ -64,7 +66,7 @@ final class WorkspaceTransfer: NSObject, VZVirtioSocketListenerDelegate {
             var sentHash = SHA256()
             var remaining = Int(size)
             while remaining > 0 {
-                let chunk = try read(STDIN_FILENO, min(remaining, 65536))
+                let chunk = try read(inputFd, min(remaining, 65536))
                 sentHash.update(data: chunk)
                 try write(guest, chunk)
                 remaining -= chunk.count
@@ -79,10 +81,10 @@ final class WorkspaceTransfer: NSObject, VZVirtioSocketListenerDelegate {
             }
             guard sentHash.finalize() == storedHash.finalize() else { throw failure() }
         }
-        let end = try read(STDIN_FILENO, 8)
+        let end = try read(inputFd, 8)
         guard end == Data("CBWSDONE".utf8) else { throw failure() }
         var byte: UInt8 = 0
-        if !retainInput { guard Darwin.read(STDIN_FILENO, &byte, 1) == 0 else { throw failure() } }
+        if !retainInput { guard Darwin.read(inputFd, &byte, 1) == 0 else { throw failure() } }
         try write(guest, end)
         guard try read(guest, 8) == end else { throw failure() }
         shutdown(guest, SHUT_WR)

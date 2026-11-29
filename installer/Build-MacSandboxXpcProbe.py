@@ -44,7 +44,7 @@ worker_object = root / "worker.o"
 subprocess.run(["xcrun", "clang", "-target", "arm64-apple-macos13.0", "-fobjc-arc", "-fblocks", "-Wall", "-Wextra", "-Werror",
                 "-c", str(source / "XpcWorkerProbe.m"), "-o", str(worker_object)], check=True)
 subprocess.run(["xcrun", "swiftc", "-O", "-parse-as-library", "-target", "arm64-apple-macos13.0",
-                str(source / "XpcWorkerVm.swift"), str(source / "VsockCheck.swift"), str(worker_object), str(isolation),
+                str(source / "XpcWorkerVm.swift"), str(source / "VsockCheck.swift"), str(source / "WorkspaceTransfer.swift"), str(worker_object), str(isolation),
                 "-o", str(worker / "Contents/MacOS/CodeBadgerXpcWorker")], check=True)
 subprocess.run(["codesign", "--sign", args.sign, "--entitlements", str(source / "Entitlements.plist"), str(worker)], check=True)
 subprocess.run(["codesign", "--force", "--sign", args.sign, "--entitlements", str(source / "Entitlements.plist"), str(service)], check=True)

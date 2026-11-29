@@ -1,5 +1,36 @@
 # Native macOS VM helper — boot milestone
 
+## Release selected-snapshot XPC integration — guest import blocked
+
+The Release Catalyst diagnostic now creates a selected-only snapshot using the
+existing host manifest/hash/size rules, serializes it into an anonymous private
+file, and passes only that file descriptor over authenticated XPC to the worker.
+No repository path or shared directory crosses IPC. Worker verifies an anonymous
+regular file with bounded size, boots the workspace-import guest init and reuses
+`WorkspaceTransfer` with an explicit descriptor instead of helper stdin.
+
+Release App Sandbox refused readable ancestor traversal in snapshot preparation.
+Directory ancestry now uses `O_SEARCH` handles while preserving component-relative
+`O_NOFOLLOW`; final directories remain readable where needed. This works in the
+actual sandboxed parent and standalone host tests retain link/overlap refusals.
+No entitlement or permission fallback was added.
+
+Integrated transfer remains **failing** (result 52): the guest closes vsock before
+returning the first file's stored length/content. Testing freshly compiled guest
+transfer bytes did not resolve it. No snapshot is applied, no review or durable
+revocation succeeds. Temporary guest-status/console instrumentation was removed.
+Both worker transfer and host selection limits remain fail-closed.
+
+```sh
+python3 -B tests/MacSandboxXpcProbe.py \
+  bin/Release/net11.0-maccatalyst/maccatalyst-arm64/CodeBadger.app --workspace
+```
+
+This command must currently fail, rather than approving UI startup. Provider,
+general prompt/control and review persistence on this new Release route are still
+unconnected. Fix first-file import, then test actual SDK editing and broker
+revocation before enabling real Mac repository sessions.
+
 ## Release worker-owned VM via vsock — repeated boot/stop/exit validated
 
 The initial console-marker boot probe was intermittent. The worker now boots the

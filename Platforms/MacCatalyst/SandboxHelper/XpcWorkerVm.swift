@@ -12,8 +12,9 @@ private final class WorkerVm: NSObject, VZVirtualMachineDelegate {
     private var stopping = false
     private var stopRequested = false
     private var vsock: VsockCheck?
+    private var workspace: WorkspaceTransfer?
 
-    func start(_ completion: @escaping (Int32) -> Void) {
+    func start(snapshot: Int32 = -1, _ completion: @escaping (Int32) -> Void) {
         guard vm == nil, ready == nil, !stopping else { completion(1); return }
         ready = completion
         do {
@@ -25,6 +26,7 @@ private final class WorkerVm: NSObject, VZVirtualMachineDelegate {
                   manifest["architecture"] as? String == "aarch64",
                   manifest["schema"] as? Int == 1,
                   manifest["vsockCheck"] as? Bool == true else { throw Failure.invalid }
+            if snapshot >= 0 && manifest["workspaceCheck"] as? Bool != true { throw Failure.invalid }
             let kernel = guest.appendingPathComponent("Image")
             let ramdisk = guest.appendingPathComponent("initramfs")
             for (url, key, cap) in [(kernel, "kernelSha256", 128 * 1024 * 1024), (ramdisk, "initramfsSha256", 512 * 1024 * 1024)] {
@@ -41,7 +43,7 @@ private final class WorkerVm: NSObject, VZVirtualMachineDelegate {
             configuration.memorySize = 1024 * 1024 * 1024
             let loader = VZLinuxBootLoader(kernelURL: kernel)
             loader.initialRamdiskURL = ramdisk
-            loader.commandLine = "console=hvc0 rdinit=/codebadger/init"
+            loader.commandLine = snapshot >= 0 ? "console=hvc0 rdinit=/codebadger/workspace-init" : "console=hvc0 rdinit=/codebadger/init"
             configuration.bootLoader = loader
             configuration.networkDevices = []
             configuration.directorySharingDevices = []
@@ -56,12 +58,15 @@ private final class WorkerVm: NSObject, VZVirtualMachineDelegate {
             machine.delegate = self
             vm = machine
             guard let device = machine.socketDevices.first as? VZVirtioSocketDevice else { throw Failure.invalid }
-            vsock = VsockCheck(device: device) { result in
+            let imported: (Result<Void, Error>) -> Void = { result in
                 switch result {
                 case .success: self.finishReady(0)
                 case .failure: self.finishReady(6); self.stopAndExit()
                 }
             }
+            if snapshot >= 0 {
+                workspace = WorkspaceTransfer(device: device, inputFd: snapshot, completion: imported)
+            } else { vsock = VsockCheck(device: device, completion: imported) }
             output.fileHandleForReading.readabilityHandler = { handle in
                 let bytes = handle.availableData
                 if bytes.isEmpty { handle.readabilityHandler = nil }
@@ -121,6 +126,12 @@ private let workerVm = WorkerVm()
 func workerVmStart(_ callback: @escaping @convention(c) (Int32, UnsafeMutableRawPointer?) -> Void,
                    _ context: UnsafeMutableRawPointer?) {
     DispatchQueue.main.async { workerVm.start { callback($0, context) } }
+}
+
+@_cdecl("codebadger_worker_workspace_start")
+func workerWorkspaceStart(_ snapshot: Int32, _ callback: @escaping @convention(c) (Int32, UnsafeMutableRawPointer?) -> Void,
+                          _ context: UnsafeMutableRawPointer?) {
+    DispatchQueue.main.async { workerVm.start(snapshot: snapshot) { callback($0, context) } }
 }
 
 @_cdecl("codebadger_worker_vm_stop")

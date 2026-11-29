@@ -516,3 +516,29 @@ python3 -B tests/MacSandboxVsockControl.py /absolute/path/helper.app
 python3 -B tests/MacSandboxVsockControl.py /absolute/path/helper.app --malformed
 python3 -B tests/MacSandboxCatalystBoot.py bin/Debug/net11.0-maccatalyst/maccatalyst-arm64/CodeBadger.app --control
 ```
+
+## Interactive selected-file review diagnostic
+
+`--sdk-interactive-check` combines selected-file import, the real vsock control
+channel, two SDK prompt turns, an actual edit tool call on the guest copy,
+interrupt/stop, guest writer exit, review capture and VM-stop before delivery.
+The host sends the snapshot before command frames; no simultaneous readers
+consume helper stdin during the import phase. The native control parent joins
+Node exit before the fixed review executable runs.
+
+The actual Catalyst test checks the returned `selected.txt` modification and
+unchanged original fixture. Cancellation during a turn stops the VM and
+publishes no review. Host parser tests refuse reversed review/VM-stop order.
+The model remains a synthetic in-guest callback in this diagnostic; combining
+interactive controls with host provider replies requires separate authenticated
+IPC lanes or a single framed multiplexed channel to avoid sharing stdin readers.
+Do not enable repository sessions using the current diagnostic channels.
+
+Build with `--sdk-control-check` and `--sdk-review-check`, plus SDK runtime,
+vsock modules and workspace-transfer executable:
+
+```sh
+python3 -B tests/MacSandboxVsockControl.py /absolute/path/helper.app --interactive
+python3 -B tests/MacSandboxVsockControl.py /absolute/path/helper.app --interactive --cancel
+python3 -B tests/MacSandboxCatalystBoot.py bin/Debug/net11.0-maccatalyst/maccatalyst-arm64/CodeBadger.app --interactive
+```

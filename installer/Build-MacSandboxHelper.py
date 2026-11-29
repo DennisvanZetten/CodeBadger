@@ -118,6 +118,12 @@ export CODEBADGER_SDK_WORKSPACE_CHECK=1
 /codebadger/node /codebadger/sdk-smoke.mjs
 /codebadger/review-check""")
             sdk.append(("codebadger/sdk-workspace-init", 0o100500, workspace_init))
+            if args.sdk_control_check:
+                interactive_init = control_init.replace(b"/codebadger/control-check", b"""/codebadger/workspace-transfer
+export CODEBADGER_SDK_WORKSPACE_CHECK=1
+/codebadger/control-check
+/codebadger/review-check""")
+                sdk.append(("codebadger/sdk-interactive-init", 0o100500, interactive_init))
         if args.sdk_provider_proxy:
             binary = Path(args.sdk_provider_proxy).read_bytes()
             if len(binary) < 20 or len(binary) > 4 * 1024 * 1024 or binary[:6] != b"\x7fELF\x02\x01" or binary[18:20] != b"\xb7\x00":
@@ -159,6 +165,7 @@ wait "$proxy" || true""")
         "sdkWorkspaceCheck": bool(args.sdk_review_check),
         "sdkSessionCheck": bool(args.sdk_review_check and args.sdk_provider_proxy),
         "sdkControlCheck": bool(args.sdk_control_check),
+        "sdkInteractiveCheck": bool(args.sdk_control_check and args.sdk_review_check),
         "sourceArchiveSha256": actual,
         "kernelSha256": hashlib.sha256(image).hexdigest(),
         "initramfsSha256": hashlib.sha256(ramdisk).hexdigest(),

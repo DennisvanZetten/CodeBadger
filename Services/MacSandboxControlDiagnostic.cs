@@ -7,7 +7,8 @@ namespace CodeBadger.Services;
 /// channel. No arbitrary prompts, model settings or user credentials.</summary>
 internal static class MacSandboxControlDiagnostic
 {
-    public static async Task<string> RunAsync(StreamReader reader, StreamWriter writer, CancellationToken token)
+    public static async Task<string> RunAsync(StreamReader reader, StreamWriter writer, CancellationToken token,
+        bool interactive = false, Task? snapshotSent = null)
     {
         var diagnostics = new List<string>();
         var line = new StringBuilder();
@@ -19,7 +20,7 @@ internal static class MacSandboxControlDiagnostic
             {
                 if (buffer[i] != '\n')
                 {
-                    if (line.Length >= 90000) throw new InvalidDataException("Control diagnostic exceeds its bound.");
+                    if (line.Length >= (interactive ? 1404096 : 90000)) throw new InvalidDataException("Control diagnostic exceeds its bound.");
                     line.Append(buffer[i]);
                     continue;
                 }
@@ -32,7 +33,7 @@ internal static class MacSandboxControlDiagnostic
                     throw new InvalidDataException("Control diagnostic event required.");
                 if (eventName.GetString() != "control-event")
                 {
-                    if (raw.Length > 4096 || diagnostics.Count >= 5) throw new InvalidDataException("Unexpected control diagnostic.");
+                    if (raw.Length > (interactive ? 1404096 : 4096) || diagnostics.Count >= 5) throw new InvalidDataException("Unexpected control diagnostic.");
                     diagnostics.Add(raw);
                     continue;
                 }
@@ -50,6 +51,7 @@ internal static class MacSandboxControlDiagnostic
                 switch (phase, name)
                 {
                     case (0, "ready") when fields.SetEquals(["event"]):
+                        if (snapshotSent is not null) await snapshotSent.WaitAsync(token);
                         phase = 1;
                         await SendAsync(new { id = 1, operation = "prompt", text = "First synthetic turn" });
                         break;
@@ -79,6 +81,14 @@ internal static class MacSandboxControlDiagnostic
         }
         if (phase != 9 || replies != 2 || line.Length != 0 || diagnostics.Count != 5)
             throw new InvalidDataException("Incomplete guest control diagnostic.");
+        if (interactive)
+        {
+            MacSandboxHelperService.ValidateBootEvents(string.Join('\n', diagnostics.Take(3)) + "\n{\"event\":\"workspace-verified\"}\n" + diagnostics[3], checkWorkspace: true);
+            using var review = JsonDocument.Parse(diagnostics[4]);
+            if (!Fields(review.RootElement).SetEquals(["event", "bodyBase64"]) || review.RootElement.GetProperty("event").GetString() != "workspace-review")
+                throw new InvalidDataException("Interactive review missing after VM stop.");
+            return string.Join('\n', diagnostics);
+        }
         using (var complete = JsonDocument.Parse(diagnostics[3]))
             if (complete.RootElement.GetProperty("event").GetString() != "control-verified" || !Fields(complete.RootElement).SetEquals(["event"]))
                 throw new InvalidDataException("Control channel not confirmed closed.");

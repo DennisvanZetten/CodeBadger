@@ -65,8 +65,13 @@ try {
   if ((await host.server.info()).urls.length !== 0) throw new Error("SDK opened an unexpected listener.");
   const session = await host.sessions.create({ location: { directory: workspace } });
   if (process.env.CODEBADGER_SDK_CONTROL_CHECK === "1") {
+    if (editing) await host.sessions.update({ sessionID: session.id, permissions: [
+      { action: "shell", resource: "*", effect: "deny" }, { action: "edit", resource: "*", effect: "allow" },
+    ] });
     await runSessionControl({ host, sessionID: session.id, input: process.stdin, output: process.stdout,
       close: () => host.close() });
+    if (editing && fs.readFileSync("/workspace/selected.txt", "utf8") !== "selected reviewed edit\n")
+      throw new Error("Interactive selected-file edit failed.");
   } else if (editing) {
     await host.sessions.update({ sessionID: session.id, permissions: [
       { action: "shell", resource: "*", effect: "deny" }, { action: "edit", resource: "*", effect: "allow" },

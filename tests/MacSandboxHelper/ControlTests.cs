@@ -33,6 +33,23 @@ internal static class ControlTests
             catch (InvalidDataException) { refused = true; }
             if (!refused) throw new Exception("Unsafe control state accepted.");
         }
+        string review = "{\"event\":\"workspace-review\",\"bodyBase64\":\"AAAAAA==\"}\n";
+        using (var input = new StreamReader(new MemoryStream(Encoding.UTF8.GetBytes(prefix + controls + "{\"event\":\"vm-stopped\"}\n" + review))))
+        using (var bytes = new MemoryStream())
+        using (var output = new StreamWriter(bytes, leaveOpen: true))
+        {
+            string result = await MacSandboxControlDiagnostic.RunAsync(input, output, CancellationToken.None, interactive: true, snapshotSent: Task.CompletedTask);
+            if (!result.Contains("workspace-review")) throw new Exception("Stopped interactive review missing.");
+        }
+        bool reversed = false;
+        try
+        {
+            using var input = new StreamReader(new MemoryStream(Encoding.UTF8.GetBytes(prefix + controls + review + "{\"event\":\"vm-stopped\"}\n")));
+            using var output = new StreamWriter(new MemoryStream());
+            await MacSandboxControlDiagnostic.RunAsync(input, output, CancellationToken.None, interactive: true);
+        }
+        catch (InvalidDataException) { reversed = true; }
+        if (!reversed) throw new Exception("Interactive review accepted before VM stop.");
         Console.WriteLine("PASS: host control state ordering, IDs, isolated VM prerequisite and confirmed stop required.");
     }
 }

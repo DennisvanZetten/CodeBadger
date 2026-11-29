@@ -26,7 +26,8 @@ public class AppDelegate : MauiUIApplicationDelegate
         bool checkRevocation = NSProcessInfo.ProcessInfo.Arguments.Contains("--mac-sandbox-revocation-check");
         bool checkHttps = NSProcessInfo.ProcessInfo.Arguments.Contains("--mac-sandbox-https-check");
         bool checkControl = NSProcessInfo.ProcessInfo.Arguments.Contains("--mac-sandbox-control-check");
-        if (checkControl || checkHttps || checkRevocation || checkSdkSession || checkSdkWorkspace || checkSdkProvider || checkSdk || checkRuntime || checkCancellation || checkProvider || checkWorkspace || checkVsock || NSProcessInfo.ProcessInfo.Arguments.Contains("--mac-sandbox-boot-check"))
+        bool checkInteractive = NSProcessInfo.ProcessInfo.Arguments.Contains("--mac-sandbox-interactive-check");
+        if (checkInteractive || checkControl || checkHttps || checkRevocation || checkSdkSession || checkSdkWorkspace || checkSdkProvider || checkSdk || checkRuntime || checkCancellation || checkProvider || checkWorkspace || checkVsock || NSProcessInfo.ProcessInfo.Arguments.Contains("--mac-sandbox-boot-check"))
         {
             _ = Task.Run(async () =>
             {
@@ -156,7 +157,7 @@ public class AppDelegate : MauiUIApplicationDelegate
                         if (lifetime.IsRunning(repository) || (await permissions.GetAsync(repository, root)).Single().RevokedAt is null)
                             throw new InvalidOperationException("Revocation was not committed after helper termination.");
                     }
-                    else if (checkSdkWorkspace || checkSdkSession)
+                    else if (checkSdkWorkspace || checkSdkSession || checkInteractive)
                     {
                         string root = Path.Combine(Path.GetFullPath(FileSystem.CacheDirectory), "sandbox-review-check-" + Guid.NewGuid().ToString("N"));
                         string source = Path.Combine(root, "source"), snapshots = Path.Combine(root, "snapshots");
@@ -166,7 +167,7 @@ public class AppDelegate : MauiUIApplicationDelegate
                         File.WriteAllText(Path.Combine(source, "selected.txt"), "selected original\n");
                         File.WriteAllText(Path.Combine(source, "unselected.txt"), "not transferred");
                         var snapshot = CodeBadger.Services.MacSandboxWorkspace.Create(source, snapshots, ["selected.txt"], new(1, 1));
-                        var changes = await helper.CheckSdkWorkspaceAsync(snapshot, hostProvider: checkSdkSession);
+                        var changes = await helper.CheckSdkWorkspaceAsync(snapshot, hostProvider: checkSdkSession, interactive: checkInteractive);
                         if (changes.Count != 1 || changes[0].RelativePath != "selected.txt" ||
                             System.Text.Encoding.UTF8.GetString(changes[0].GetContent()) != "selected reviewed edit\n" ||
                             File.ReadAllText(Path.Combine(source, "selected.txt")) != "selected original\n")
@@ -210,7 +211,7 @@ public class AppDelegate : MauiUIApplicationDelegate
                     }
                     else if (checkVsock) await helper.CheckVsockAsync();
                     else await helper.CheckBootAsync();
-                    Console.WriteLine(checkControl ? "MAC_SANDBOX_CONTROL_CHECK_PASS" : checkHttps ? "MAC_SANDBOX_HTTPS_CHECK_PASS" : checkRevocation ? "MAC_SANDBOX_REVOCATION_CHECK_PASS" : checkSdkSession ? "MAC_SANDBOX_SDK_SESSION_CHECK_PASS" : checkSdkWorkspace ? "MAC_SANDBOX_SDK_WORKSPACE_CHECK_PASS" : checkSdkProvider ? "MAC_SANDBOX_SDK_PROVIDER_CHECK_PASS" : checkSdk ? "MAC_SANDBOX_SDK_CHECK_PASS" : checkRuntime ? "MAC_SANDBOX_RUNTIME_CHECK_PASS" : checkCancellation ? "MAC_SANDBOX_CANCELLATION_CHECK_PASS" : checkProvider ? "MAC_SANDBOX_PROVIDER_CHECK_PASS" : checkWorkspace ? "MAC_SANDBOX_WORKSPACE_CHECK_PASS" : checkVsock ? "MAC_SANDBOX_VSOCK_CHECK_PASS" : "MAC_SANDBOX_BOOT_CHECK_PASS");
+                    Console.WriteLine(checkInteractive ? "MAC_SANDBOX_INTERACTIVE_CHECK_PASS" : checkControl ? "MAC_SANDBOX_CONTROL_CHECK_PASS" : checkHttps ? "MAC_SANDBOX_HTTPS_CHECK_PASS" : checkRevocation ? "MAC_SANDBOX_REVOCATION_CHECK_PASS" : checkSdkSession ? "MAC_SANDBOX_SDK_SESSION_CHECK_PASS" : checkSdkWorkspace ? "MAC_SANDBOX_SDK_WORKSPACE_CHECK_PASS" : checkSdkProvider ? "MAC_SANDBOX_SDK_PROVIDER_CHECK_PASS" : checkSdk ? "MAC_SANDBOX_SDK_CHECK_PASS" : checkRuntime ? "MAC_SANDBOX_RUNTIME_CHECK_PASS" : checkCancellation ? "MAC_SANDBOX_CANCELLATION_CHECK_PASS" : checkProvider ? "MAC_SANDBOX_PROVIDER_CHECK_PASS" : checkWorkspace ? "MAC_SANDBOX_WORKSPACE_CHECK_PASS" : checkVsock ? "MAC_SANDBOX_VSOCK_CHECK_PASS" : "MAC_SANDBOX_BOOT_CHECK_PASS");
                     Environment.Exit(0);
                 }
                 catch (Exception error)

@@ -9,10 +9,17 @@ from pathlib import Path
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("bundle", type=Path)
 parser.add_argument("--malformed", action="store_true")
+parser.add_argument("--interactive", action="store_true")
+parser.add_argument("--cancel", action="store_true")
 args = parser.parse_args()
-process = subprocess.Popen([str(args.bundle.resolve() / "Contents/MacOS/CodeBadgerSandboxHelper"), "--sdk-control-check"],
+process = subprocess.Popen([str(args.bundle.resolve() / "Contents/MacOS/CodeBadgerSandboxHelper"), "--sdk-interactive-check" if args.interactive else "--sdk-control-check"],
                            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
 events, turns = [], 0
+if args.interactive:
+    path, content = b"selected.txt", b"selected original\n"
+    snapshot = b"CBWS0001" + struct.pack("<III", 1, 1048576, 1048576) + struct.pack("<I", len(path)) + path + struct.pack("<I", len(content)) + content + b"CBWSDONE"
+    process.stdin.write(snapshot)
+    process.stdin.flush()
 
 
 def send(command):
@@ -43,6 +50,14 @@ try:
                 send({"id": 1, "operation": "prompt", "text": "First synthetic turn"})
         elif control["event"] == "text":
             assert control["text"] == "guest synthetic reply", control
+        elif control["event"] == "busy" and args.cancel:
+            process.terminate()
+            remaining, errors = process.communicate(timeout=15)
+            events.extend(json.loads(line) for line in remaining.splitlines())
+            assert process.returncode != 0 and any(e["event"] == "vm-stopped" for e in events), (events, errors)
+            assert not any(e["event"] == "workspace-review" for e in events), events
+            print("PASS: cancellation during interactive turn stops VM without review")
+            raise SystemExit(0)
         elif control["event"] == "idle":
             turns += 1
             if turns == 1:
@@ -60,8 +75,15 @@ try:
         raise SystemExit(0)
     assert code == 0, (code, events, process.stderr.read())
     assert turns == 2, events
-    assert [event["event"] for event in events][-3:] == ["sdk-closed", "control-verified", "vm-stopped"], events
-    print("PASS: real vsock control, two host prompts/replies, interrupt and SDK-close before confirmed VM stop")
+    if args.interactive:
+        assert [event["event"] for event in events][-3:] == ["sdk-closed", "vm-stopped", "workspace-review"], events
+        review = base64.b64decode(events[-1]["bodyBase64"], validate=True)
+        assert struct.unpack_from("<I", review)[0] == len(review) - 4
+        assert review[4:] == b"selected reviewed edit\n", review
+    else:
+        assert [event["event"] for event in events][-3:] == ["sdk-closed", "control-verified", "vm-stopped"], events
+    print("PASS: real vsock control, two host prompts/replies, interrupt and SDK-close before confirmed VM stop" +
+          ("; selected-file edit returned for review after stop" if args.interactive else ""))
 finally:
     if process.poll() is None:
         process.kill()

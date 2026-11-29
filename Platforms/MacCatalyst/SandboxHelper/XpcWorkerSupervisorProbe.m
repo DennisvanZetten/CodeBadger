@@ -2,7 +2,7 @@
 #import <xpc/xpc.h>
 #include <sys/event.h>
 #include <unistd.h>
-int codebadger_worker_supervision(BOOL disconnectOnly) {
+int codebadger_worker_supervision(int fault) {
     NSString *pin = [[NSBundle mainBundle] objectForInfoDictionaryKey:@"CodeBadgerXpcCertificateSha1"];
     if (pin.length != 40) return 40;
     NSString *requirement = [NSString stringWithFormat:@"identifier \"com.local.codebadger.sandbox-xpc-worker\" and certificate leaf = H\"%@\"", pin];
@@ -15,14 +15,32 @@ int codebadger_worker_supervision(BOOL disconnectOnly) {
     dispatch_semaphore_t ready = dispatch_semaphore_create(0);
     __block pid_t pid = 0;
     xpc_object_t request = xpc_dictionary_create(NULL, NULL, 0);
-    xpc_dictionary_set_string(request, "operation", "ready");
+    xpc_dictionary_set_string(request, "operation", fault == 2 ? "die-before-ready" : "ready");
     xpc_connection_send_message_with_reply(worker, request, queue, ^(xpc_object_t reply) {
-        if (xpc_get_type(reply) == XPC_TYPE_DICTIONARY && xpc_dictionary_get_bool(reply, "ready")) pid = xpc_connection_get_pid(worker);
+        __block size_t fields = 0;
+        if (xpc_get_type(reply) == XPC_TYPE_DICTIONARY) {
+            xpc_dictionary_apply(reply, ^bool(const char *key, xpc_object_t value) { (void)key; (void)value; fields++; return true; });
+            xpc_object_t value = xpc_dictionary_get_value(reply, "ready");
+            if (fields == 1 && value != NULL && xpc_get_type(value) == XPC_TYPE_BOOL && xpc_bool_get_value(value)) pid = xpc_connection_get_pid(worker);
+        }
         dispatch_semaphore_signal(ready);
     });
     if (dispatch_semaphore_wait(ready, dispatch_time(DISPATCH_TIME_NOW, 10 * NSEC_PER_SEC)) != 0) { xpc_connection_cancel(worker); return 43; }
     dispatch_sync(queue, ^{});
     if (pid <= 0) { xpc_connection_cancel(worker); return 44; }
+    if (fault == 3) {
+        // Force death before watch registration and wait for the transport
+        // error. This is deliberately NOT confirmation of process exit.
+        dispatch_semaphore_t gone = dispatch_semaphore_create(0);
+        xpc_object_t early = xpc_dictionary_create(NULL, NULL, 0);
+        xpc_dictionary_set_string(early, "operation", "exit");
+        xpc_connection_send_message_with_reply(worker, early, queue, ^(xpc_object_t reply) {
+            (void)reply; dispatch_semaphore_signal(gone);
+        });
+        dispatch_semaphore_wait(gone, dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC));
+        xpc_connection_cancel(worker);
+        return 48; // Unknown termination, even if process actually exited.
+    }
     int monitor = kqueue();
     if (monitor < 0) { xpc_connection_cancel(worker); return 45; }
     struct kevent watch;
@@ -30,8 +48,9 @@ int codebadger_worker_supervision(BOOL disconnectOnly) {
     if (kevent(monitor, &watch, 1, NULL, 0, NULL) != 0) { close(monitor); xpc_connection_cancel(worker); return 46; }
     // No signal by PID. Fixed cooperative worker only; not malicious-peer proof.
     xpc_object_t stop = xpc_dictionary_create(NULL, NULL, 0);
-    xpc_dictionary_set_string(stop, "operation", disconnectOnly ? "disconnect" : "exit");
-    xpc_connection_send_message(worker, stop);
+    xpc_dictionary_set_string(stop, "operation", fault == 1 ? "disconnect" : "exit");
+    if (fault == 4) xpc_connection_cancel(worker); // Synthetic supervisor-EOF path.
+    else xpc_connection_send_message(worker, stop);
     struct timespec timeout = {5, 0};
     struct kevent event;
     int count = kevent(monitor, NULL, 0, &event, 1, &timeout);

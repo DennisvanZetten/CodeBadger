@@ -6,13 +6,22 @@ static NSString *expected;
 static void accept(xpc_connection_t peer) {
     if (xpc_connection_set_peer_code_signing_requirement(peer, expected.UTF8String) != 0) { xpc_connection_cancel(peer); return; }
     __block BOOL ready = NO;
+    __block BOOL intentionalDisconnect = NO;
     xpc_connection_set_event_handler(peer, ^(xpc_object_t message) {
-        if (xpc_get_type(message) != XPC_TYPE_DICTIONARY) return;
+        if (xpc_get_type(message) == XPC_TYPE_ERROR) {
+            // Supervisor loss cancels the worker; the fault-injection disconnect
+            // deliberately remains alive to test false termination detection.
+            if (ready && !intentionalDisconnect) exit(2);
+            return;
+        }
+        if (xpc_get_type(message) != XPC_TYPE_DICTIONARY) { xpc_connection_cancel(peer); return; }
         __block size_t fields = 0;
         xpc_dictionary_apply(message, ^bool(const char *key, xpc_object_t value) { (void)key; (void)value; fields++; return true; });
         const char *operation = xpc_dictionary_get_string(message, "operation");
         if (fields != 1 || operation == NULL) { xpc_connection_cancel(peer); return; }
-        if (!ready && strcmp(operation, "ready") == 0) {
+        if (!ready && strcmp(operation, "die-before-ready") == 0) {
+            exit(2);
+        } else if (!ready && strcmp(operation, "ready") == 0) {
             ready = YES;
             xpc_object_t reply = xpc_dictionary_create_reply(message);
             if (reply == NULL) { xpc_connection_cancel(peer); return; }
@@ -24,6 +33,7 @@ static void accept(xpc_connection_t peer) {
         } else if (ready && strcmp(operation, "disconnect") == 0) {
             // Adversarial fixture: transport disappears while process remains.
             // A kernel exit barrier must NOT accept this as termination.
+            intentionalDisconnect = YES;
             xpc_connection_cancel(peer);
         } else xpc_connection_cancel(peer);
     });

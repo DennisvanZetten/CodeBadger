@@ -10,6 +10,7 @@ parser.add_argument("--expect-exit-blocked", action="store_true", help="Check kn
 parser.add_argument("--expect-supervisor-blocked", action="store_true", help="Check known missing OS launch identity; NOT successful supervision")
 parser.add_argument("--worker", action="store_true", help="Native supervisor observes synthetic worker kernel exit")
 parser.add_argument("--worker-disconnect", action="store_true", help="Disconnected living worker must not count as exit")
+parser.add_argument("--worker-lifecycle", action="store_true", help="Early death refusal, kernel-confirmed EOF cleanup and restart")
 args = parser.parse_args()
 bundle = args.bundle.resolve()
 service = bundle / "Contents/XPCServices/CodeBadgerXpcProbe.xpc"
@@ -39,9 +40,15 @@ for path in (bundle, service, worker):
 argument = "--mac-sandbox-supervisor-check" if args.expect_supervisor_blocked else "--mac-sandbox-xpc-exit-check" if args.expect_exit_blocked else "--mac-sandbox-xpc-check"
 if args.worker: argument = "--mac-sandbox-worker-check"
 if args.worker_disconnect: argument = "--mac-sandbox-worker-disconnect-check"
+if args.worker_lifecycle: argument = "--mac-sandbox-worker-lifecycle-check"
 result = subprocess.run([str(bundle / "Contents/MacOS" / executable), argument],
                         capture_output=True, text=True, timeout=95)
 output = result.stdout + result.stderr
+if args.worker_lifecycle:
+    if result.returncode != 0 or "mode=11 result=0 " not in output or "MAC_SANDBOX_WORKER_LIFECYCLE_PASS" not in output:
+        raise RuntimeError("Worker lifecycle failed:\n" + output[-5000:])
+    print("PASS: pre-ready/pre-watch death fail closed; cooperative exit, connection-EOF cleanup and fresh restart kernel-confirmed. No VM/revocation claim.")
+    raise SystemExit(0)
 if args.worker or args.worker_disconnect:
     marker = "MAC_SANDBOX_WORKER_DISCONNECT_NOT_EXIT" if args.worker_disconnect else "MAC_SANDBOX_WORKER_KERNEL_EXIT_OBSERVED"
     expected = "mode=10 result=47 " if args.worker_disconnect else "mode=9 result=0 "

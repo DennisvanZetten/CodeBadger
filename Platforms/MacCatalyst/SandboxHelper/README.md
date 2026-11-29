@@ -1,5 +1,39 @@
 # Native macOS VM helper — boot milestone
 
+## Synthetic worker lifetime faults — repeated-run race remains blocked
+
+One complete lifecycle run passed, but repetition exposed launchd/XPC restart
+timing: EOF-call readiness timed out (43) and the subsequent start had no valid
+peer (44). This is a real blocker, not a successful restart milestone. The service
+now stops the sequence after its first unexpected outcome and keeps its worker
+gate fenced for the service lifetime on unknown cleanup; later starts are refused.
+No retries, sleeps or disconnect-as-exit fallback mask the race. VM integration
+remains disabled. Early death test exceptions below are synthetic fault fixtures,
+not permission to restart real sessions after unconfirmed termination.
+
+`--worker-lifecycle` exercises five separate calls inside the authenticated native
+supervisor: exit before ready (refusal 44), death before watch registration
+(refusal 48), ordinary kernel-confirmed exit, cleanup when the supervisor closes
+its worker connection, then a fresh worker start/exit. Early failures are never
+converted into successful termination based on an XPC error. The worker now exits
+on supervisor connection loss after ready, except the deliberate live-disconnect
+fixture. Each call uses a fresh connection; overlapping worker diagnostic runs
+are refused via a service-wide gate rather than sharing worker authority.
+
+```sh
+python3 -B tests/MacSandboxXpcProbe.py \
+  bin/Release/net11.0-maccatalyst/maccatalyst-arm64/CodeBadger.app --worker-lifecycle
+```
+
+This validates **connection-EOF cleanup**, not an actual supervisor process crash.
+The lifetime test does not prove PID reuse resistance or forced cleanup of a
+malicious worker, and creates no VM/repository/provider session or durable
+permission commit. A failure still leaves production starts disabled. The
+20-second worker fixture deadline remains diagnostic cleanup only. Before
+connecting a VM: real supervisor-crash testing, independently recorded process
+identity/generation, ownership fencing and cancellation while work is active are
+still required. The supervisor itself remains running.
+
 ## Nested native XPC worker — synthetic kernel exit locally proven
 
 The native supervisor XPC service can launch a nested native XPC worker using

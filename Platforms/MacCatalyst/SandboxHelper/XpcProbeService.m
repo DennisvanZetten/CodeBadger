@@ -3,9 +3,10 @@
 #include <unistd.h>
 extern int codebadger_verify_isolation(void);
 extern void codebadger_supervisor_probe(void (^completion)(int));
-extern int codebadger_worker_supervision(BOOL disconnectOnly);
+extern int codebadger_worker_supervision(int fault);
 
 static NSString *requirement;
+static NSLock *workerGate;
 static void acceptPeer(xpc_connection_t peer) {
             NSLog(@"CB_XPC_ACCEPT");
             if (xpc_connection_set_peer_code_signing_requirement(peer, requirement.UTF8String) != 0) { xpc_connection_cancel(peer); return; }
@@ -23,19 +24,43 @@ static void acceptPeer(xpc_connection_t peer) {
                 BOOL supervise = operation != NULL && strcmp(operation, "supervise") == 0;
                 BOOL worker = operation != NULL && strcmp(operation, "worker") == 0;
                 BOOL workerDisconnect = operation != NULL && strcmp(operation, "worker-disconnect") == 0;
+                BOOL lifecycle = operation != NULL && strcmp(operation, "worker-lifecycle") == 0;
                 if (fields != 3 || xpc_get_type(xpc_dictionary_get_value(message, "sequence")) != XPC_TYPE_UINT64 ||
                     sequence != next || next > 8 || payload == NULL || length > 65536 ||
-                    operation == NULL || (!stop && !supervise && !worker && !workerDisconnect && strcmp(operation, "echo") != 0)) { xpc_connection_cancel(peer); return; }
+                    operation == NULL || (!stop && !supervise && !worker && !workerDisconnect && !lifecycle && strcmp(operation, "echo") != 0)) { xpc_connection_cancel(peer); return; }
                 next++;
                 xpc_object_t reply = xpc_dictionary_create_reply(message);
                 if (reply == NULL) { xpc_connection_cancel(peer); return; }
                 xpc_dictionary_set_data(reply, "payload", payload, length);
                 xpc_dictionary_set_uint64(reply, "sequence", sequence);
                 xpc_dictionary_set_uint64(reply, "pid", (uint64_t)getpid());
-                if (worker || workerDisconnect) {
+                if (worker || workerDisconnect || lifecycle) {
                     stopped = YES;
                     dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
-                        xpc_dictionary_set_uint64(reply, "supervision", (uint64_t)codebadger_worker_supervision(workerDisconnect));
+                        if (![workerGate tryLock]) {
+                            xpc_dictionary_set_uint64(reply, "supervision", 50);
+                            xpc_connection_send_message(peer, reply);
+                            return;
+                        }
+                        int result;
+                        if (lifecycle) {
+                            result = 0;
+                            // No retries of a failed start. Separate synthetic
+                            // calls must each have the exact expected outcome.
+                            int beforeReady = codebadger_worker_supervision(2);
+                            int beforeWatch = beforeReady == 44 ? codebadger_worker_supervision(3) : -1;
+                            int first = beforeWatch == 48 ? codebadger_worker_supervision(0) : -1;
+                            int eof = first == 0 ? codebadger_worker_supervision(4) : -1;
+                            int restart = eof == 0 ? codebadger_worker_supervision(0) : -1;
+                            NSLog(@"CB_WORKER_LIFECYCLE beforeReady=%d beforeWatch=%d first=%d eof=%d restart=%d", beforeReady, beforeWatch, first, eof, restart);
+                            if (beforeReady != 44 || beforeWatch != 48 || first != 0 || eof != 0 || restart != 0) result = 49;
+                        } else result = codebadger_worker_supervision(workerDisconnect ? 1 : 0);
+                        // Keep the fence for this service lifetime if cleanup
+                        // is unknown. Never allow a racing restart after failure.
+                        // Intentional lifecycle faults are experimental only;
+                        // production may not exempt unknown early death.
+                        if (result == 0) [workerGate unlock];
+                        xpc_dictionary_set_uint64(reply, "supervision", (uint64_t)result);
                         xpc_connection_send_message(peer, reply);
                     });
                     return;
@@ -69,6 +94,7 @@ static void acceptPeer(xpc_connection_t peer) {
 int main(void) {
     @autoreleasepool {
         if (codebadger_verify_isolation() != 1) return 2;
+        workerGate = [NSLock new];
         NSString *hash = [[NSBundle mainBundle] objectForInfoDictionaryKey:@"CodeBadgerXpcCertificateSha1"];
         if (hash.length != 40 || [hash rangeOfCharacterFromSet:[[NSCharacterSet characterSetWithCharactersInString:@"0123456789abcdef"] invertedSet]].location != NSNotFound) {
             NSLog(@"CB_XPC_PARENT_TRUST_UNAVAILABLE");

@@ -23,6 +23,7 @@ public class AppDelegate : MauiUIApplicationDelegate
                     NSProcessInfo.ProcessInfo.Arguments.Contains("--mac-sandbox-supervisor-check") ||
                     NSProcessInfo.ProcessInfo.Arguments.Contains("--mac-sandbox-worker-check") ||
                     NSProcessInfo.ProcessInfo.Arguments.Contains("--mac-sandbox-worker-disconnect-check") ||
+                    NSProcessInfo.ProcessInfo.Arguments.Contains("--mac-sandbox-worker-lifecycle-check") ||
                     NSProcessInfo.ProcessInfo.Arguments.Contains("--mac-sandbox-xpc-exit-check"))
                 {
                     MacSandboxXpcDiagnostic.Run();

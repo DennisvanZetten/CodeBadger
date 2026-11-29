@@ -7,12 +7,15 @@ import Virtualization
 final class ProviderRelay: NSObject, VZVirtioSocketListenerDelegate {
     private let listener = VZVirtioSocketListener()
     private var accepted = false
+    private var requests = 0
     private let completion: (Result<Void, Error>) -> Void
     private let proxyMode: Bool
+    private let multiple: Bool
 
-    init(device: VZVirtioSocketDevice, proxyMode: Bool = false, completion: @escaping (Result<Void, Error>) -> Void) {
+    init(device: VZVirtioSocketDevice, proxyMode: Bool = false, multiple: Bool = false, completion: @escaping (Result<Void, Error>) -> Void) {
         self.completion = completion
         self.proxyMode = proxyMode
+        self.multiple = multiple
         super.init()
         listener.delegate = self
         device.setSocketListener(listener, forPort: proxyMode ? 4053 : 4052)
@@ -20,11 +23,13 @@ final class ProviderRelay: NSObject, VZVirtioSocketListenerDelegate {
 
     func listener(_ listener: VZVirtioSocketListener, shouldAcceptNewConnection connection: VZVirtioSocketConnection,
                   from socketDevice: VZVirtioSocketDevice) -> Bool {
-        guard !accepted else { return false }
+        guard !accepted, requests < 100 else { return false }
         accepted = true
+        requests += 1
         DispatchQueue.global().async {
-            let result = Result { try Self.exchange(connection.fileDescriptor, proxyMode: self.proxyMode) }
+            let result = Result { try Self.exchange(connection.fileDescriptor, proxyMode: self.proxyMode, multiple: self.multiple) }
             DispatchQueue.main.async {
+                if self.multiple { self.accepted = false }
                 connection.close()
                 self.completion(result)
             }
@@ -32,7 +37,7 @@ final class ProviderRelay: NSObject, VZVirtioSocketListenerDelegate {
         return true
     }
 
-    private static func exchange(_ fd: Int32, proxyMode: Bool) throws {
+    private static func exchange(_ fd: Int32, proxyMode: Bool, multiple: Bool) throws {
         var timeout = timeval(tv_sec: 10, tv_usec: 0)
         var noSigPipe: Int32 = 1
         guard setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size)) == 0,
@@ -52,6 +57,13 @@ final class ProviderRelay: NSObject, VZVirtioSocketListenerDelegate {
             guard Darwin.read(fd, &byte, 1) == 0 else { throw failure() }
         }
         var byte: UInt8 = 0
+        if multiple {
+            // VZ closes the reply side when its connection object is closed.
+            // Do not wait for guest close: the guest proxy waits for reply EOF.
+            // One bounded frame is handled; any trailing guest bytes are never
+            // parsed as another request on this connection.
+            return
+        }
         // Parent must close its response channel after the single response.
         var ready = pollfd(fd: STDIN_FILENO, events: Int16(POLLIN), revents: 0)
         guard poll(&ready, 1, 10000) > 0, Darwin.read(STDIN_FILENO, &byte, 1) == 0 else { throw failure() }
@@ -95,5 +107,5 @@ final class ProviderRelay: NSObject, VZVirtioSocketListenerDelegate {
             }
         }
     }
-    private static func failure() -> NSError { NSError(domain: "CodeBadger.ProviderRelay", code: 1) }
+    private static func failure(line: Int = #line) -> NSError { NSError(domain: "CodeBadger.ProviderRelay", code: line) }
 }

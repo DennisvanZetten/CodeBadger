@@ -9,9 +9,11 @@ final class WorkspaceTransfer: NSObject, VZVirtioSocketListenerDelegate {
     private let listener = VZVirtioSocketListener()
     private var accepted = false
     private let completion: (Result<Void, Error>) -> Void
+    private let retainInput: Bool
 
-    init(device: VZVirtioSocketDevice, completion: @escaping (Result<Void, Error>) -> Void) {
+    init(device: VZVirtioSocketDevice, retainInput: Bool = false, completion: @escaping (Result<Void, Error>) -> Void) {
         self.completion = completion
+        self.retainInput = retainInput
         super.init()
         listener.delegate = self
         device.setSocketListener(listener, forPort: 4051)
@@ -22,7 +24,7 @@ final class WorkspaceTransfer: NSObject, VZVirtioSocketListenerDelegate {
         guard !accepted else { return false }
         accepted = true
         DispatchQueue.global().async {
-            let result = Result { try Self.exchange(connection.fileDescriptor) }
+            let result = Result { try Self.exchange(connection.fileDescriptor, retainInput: self.retainInput) }
             DispatchQueue.main.async {
                 connection.close()
                 self.completion(result)
@@ -31,7 +33,7 @@ final class WorkspaceTransfer: NSObject, VZVirtioSocketListenerDelegate {
         return true
     }
 
-    private static func exchange(_ guest: Int32) throws {
+    private static func exchange(_ guest: Int32, retainInput: Bool) throws {
         var timeout = timeval(tv_sec: 10, tv_usec: 0)
         var noSigPipe: Int32 = 1
         guard setsockopt(guest, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size)) == 0,
@@ -80,7 +82,7 @@ final class WorkspaceTransfer: NSObject, VZVirtioSocketListenerDelegate {
         let end = try read(STDIN_FILENO, 8)
         guard end == Data("CBWSDONE".utf8) else { throw failure() }
         var byte: UInt8 = 0
-        guard Darwin.read(STDIN_FILENO, &byte, 1) == 0 else { throw failure() }
+        if !retainInput { guard Darwin.read(STDIN_FILENO, &byte, 1) == 0 else { throw failure() } }
         try write(guest, end)
         guard try read(guest, 8) == end else { throw failure() }
         shutdown(guest, SHUT_WR)

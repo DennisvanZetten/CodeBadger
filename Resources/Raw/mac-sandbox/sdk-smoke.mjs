@@ -40,6 +40,7 @@ const host = await OpenCode.create({
   fetch: brokerFetch({ async complete(body) {
     if (body.model !== "fixture-model" || !Array.isArray(body.messages)) throw new Error("Invalid synthetic request.");
     requests++;
+    if (external) return await external.complete(body);
     if (editing && !editIssued && body.tools?.some(tool => tool.function?.name === "edit")) {
       editIssued = true;
       return {
@@ -51,7 +52,6 @@ const host = await OpenCode.create({
         }] }, finish_reason: "tool_calls" }], usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },
       };
     }
-    if (external) return await external.complete(body);
     return {
       id: "fixture", object: "chat.completion", created: 1, model: "fixture-model",
       choices: [{ index: 0, message: { role: "assistant", content: "guest synthetic reply" }, finish_reason: "stop" }],
@@ -69,7 +69,7 @@ try {
     ] });
     await host.sessions.prompt({ sessionID: session.id, text: "Apply the synthetic selected-file edit." });
     await host.sessions.wait({ sessionID: session.id });
-    if (!editIssued || fs.readFileSync("/workspace/selected.txt", "utf8") !== "selected reviewed edit\n" || fs.existsSync("/workspace/unselected.txt"))
+    if ((!external && !editIssued) || fs.readFileSync("/workspace/selected.txt", "utf8") !== "selected reviewed edit\n" || fs.existsSync("/workspace/unselected.txt"))
       throw new Error(`Synthetic SDK tool edit failed (requests=${requests}, issued=${editIssued}).`);
   } else {
     const result = await host.sessions.generate({ sessionID: session.id, prompt: "Return the synthetic fixture reply." });

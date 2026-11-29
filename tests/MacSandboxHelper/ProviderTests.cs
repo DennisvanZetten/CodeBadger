@@ -63,6 +63,17 @@ internal static class ProviderTests
                 await MacSandboxHelperService.ReadProviderEventsAsync(input, output, protocol, CancellationToken.None);
             });
         }
+        string reviewSuffix = "{\"event\":\"vm-stopped\"}\n{\"event\":\"workspace-review\",\"bodyBase64\":\"AAAAAA==\"}\n";
+        using (var input = new StreamReader(new MemoryStream(System.Text.Encoding.UTF8.GetBytes(prefix + requestEvent + requestEvent + reviewSuffix))))
+        using (var bytes = new MemoryStream())
+        using (var output = new StreamWriter(bytes, leaveOpen: true))
+        {
+            await MacSandboxHelperService.ReadProviderEventsAsync(input, output, protocol, CancellationToken.None, checkSdkSession: true, snapshotSent: Task.CompletedTask);
+            byte[] frames = bytes.ToArray();
+            int first = checked((int)System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(frames)) + 4;
+            if (first >= frames.Length || System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(frames.AsSpan(first)) != frames.Length - first - 4)
+                throw new Exception("Multiple provider reply framing failed.");
+        }
         Console.WriteLine("PASS: Mac provider host model/authority binding, cancellation, quotas and response bounds.");
     }
 }

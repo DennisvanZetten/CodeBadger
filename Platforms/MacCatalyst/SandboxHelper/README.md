@@ -374,3 +374,29 @@ files; it is a bounded diagnostic, not the full session capture agent. Successfu
 guest output is not attestation against a compromised guest. SDK writer exit is
 ordered before capture by the fixed init script, and the VM is fully stopped
 before host review delivery. Original source is never shared with the VM.
+
+## Host-provider combined session diagnostic
+
+`--sdk-session-check` combines selected-only import, multiple SDK requests
+through Unix socket/vsock 4053 to a host-bound synthetic model, an actual SDK
+edit tool call, guest writer exit, review capture and VM-stop before delivery.
+The helper accepts one provider connection at a time with a 100-request quota;
+snapshot stdin remains open for subsequent bounded provider reply frames.
+Snapshot transfer completes before host provider reply writes begin.
+
+Build a diagnostic bundle with both `--sdk-review-check` and
+`--sdk-provider-proxy`, plus the offline SDK archive and workspace/vsock guest
+executables. No real provider/key is used by these entry points:
+
+```sh
+python3 -B tests/MacSandboxSession.py /absolute/path/helper.app
+python3 -B tests/MacSandboxSession.py /absolute/path/helper.app --cancel
+python3 -B tests/MacSandboxCatalystBoot.py bin/Debug/net11.0-maccatalyst/maccatalyst-arm64/CodeBadger.app --sdk-session
+```
+
+The combined test passes with three host requests (title, edit, continuation).
+Cancellation while awaiting the second host reply stops the VM and emits no
+review. The actual Catalyst test verifies returned modification and unchanged
+original fixture. These tests prove callback/transport/lifecycle ordering, not
+the durable permission store's revocation flow or real HTTPS provider access.
+Mac repository sessions are still disabled and Windows code is unchanged.

@@ -129,6 +129,11 @@ export CODEBADGER_SDK_PROVIDER_CHECK=1
 kill "$proxy"
 wait "$proxy" || true""")
             sdk.append(("codebadger/sdk-provider-init", 0o100500, proxy_init))
+            if args.sdk_review_check:
+                combined = proxy_init.replace(b"/bin/busybox mkdir -p /run/codebadger", b"/codebadger/workspace-transfer\n/bin/busybox mkdir -p /run/codebadger")
+                combined = combined.replace(b"export CODEBADGER_SDK_PROVIDER_CHECK=1", b"export CODEBADGER_SDK_PROVIDER_CHECK=1\nexport CODEBADGER_SDK_WORKSPACE_CHECK=1")
+                combined = combined.replace(b'wait "$proxy" || true', b'wait "$proxy" || true\n/codebadger/review-check')
+                sdk.append(("codebadger/sdk-session-init", 0o100500, combined))
         ramdisk += gzip.compress(cpio(sdk), mtime=0)
     (guest / "Image").write_bytes(image)
     (guest / "initramfs").write_bytes(ramdisk)
@@ -141,6 +146,7 @@ wait "$proxy" || true""")
         "sdkCheck": bool(args.sdk_runtime),
         "sdkProviderCheck": bool(args.sdk_provider_proxy),
         "sdkWorkspaceCheck": bool(args.sdk_review_check),
+        "sdkSessionCheck": bool(args.sdk_review_check and args.sdk_provider_proxy),
         "sourceArchiveSha256": actual,
         "kernelSha256": hashlib.sha256(image).hexdigest(),
         "initramfsSha256": hashlib.sha256(ramdisk).hexdigest(),

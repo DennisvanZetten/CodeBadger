@@ -53,15 +53,42 @@ public sealed class MacSandboxHelperService
         => CheckAsync(false, token, checkSdk: true);
 
     public async Task<IReadOnlyList<SandboxWorkspace.FileChange>> CheckSdkWorkspaceAsync(
-        SandboxWorkspace.PreparedWorkspace workspace, CancellationToken token = default)
+        SandboxWorkspace.PreparedWorkspace workspace, CancellationToken token = default, bool hostProvider = false)
     {
         if (workspace.Files.Count != 1 || workspace.Files[0].RelativePath != "selected.txt" || workspace.Files[0].Length != 18)
             throw new InvalidDataException("Combined diagnostic accepts only the synthetic selected.txt fixture.");
         if (!workspace.Files[0].Sha256.Equals(Convert.ToHexString(System.Security.Cryptography.SHA256.HashData("selected original\n"u8.ToArray())), StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException("Combined diagnostic fixture hash mismatch.");
         IReadOnlyList<SandboxWorkspace.FileChange>? review = null;
-        await CheckAsync(false, token, workspace: workspace, checkSdkWorkspace: true, capture: changes => review = changes);
+        var fixture = hostProvider ? CreateEditingFixtureProvider() : null;
+        await CheckAsync(false, token, workspace: workspace, provider: fixture, checkSdkWorkspace: true, capture: changes => review = changes, checkSdkSession: hostProvider);
         return review ?? throw new InvalidDataException("Combined diagnostic returned no review.");
+    }
+
+    private static MacSandboxProviderProtocol CreateEditingFixtureProvider()
+    {
+        bool issued = false;
+        return new("fixture-model", (body, token) =>
+        {
+            token.ThrowIfCancellationRequested();
+            using var document = JsonDocument.Parse(body);
+            bool canEdit = document.RootElement.TryGetProperty("tools", out var tools) && tools.EnumerateArray().Any(tool =>
+                tool.TryGetProperty("function", out var function) && function.TryGetProperty("name", out var name) && name.GetString() == "edit");
+            object message;
+            bool toolCall = canEdit && !issued;
+            if (toolCall)
+            {
+                issued = true;
+                message = new { role = "assistant", content = (string?)null, tool_calls = new[] { new {
+                    id = "fixture-edit", type = "function", function = new { name = "edit", arguments = JsonSerializer.Serialize(new {
+                        path = "/workspace/selected.txt", oldString = "selected original", newString = "selected reviewed edit" }) }
+                } } };
+            }
+            else message = new { role = "assistant", content = "guest synthetic reply" };
+            return Task.FromResult(JsonSerializer.Serialize(new { id = "fixture", @object = "chat.completion", created = 1,
+                model = "fixture-model", choices = new[] { new { index = 0, message, finish_reason = toolCall ? "tool_calls" : "stop" } },
+                usage = new { prompt_tokens = 1, completion_tokens = 1, total_tokens = 2 } }));
+        });
     }
 
     public Task CheckSdkProviderAsync(CancellationToken token = default)
@@ -73,7 +100,7 @@ public sealed class MacSandboxHelperService
 
     private async Task CheckAsync(bool checkVsock, CancellationToken cancellationToken,
         SandboxWorkspace.PreparedWorkspace? workspace = null, MacSandboxProviderProtocol? provider = null, bool checkRuntime = false, bool checkSdk = false, bool checkSdkProvider = false,
-        bool checkSdkWorkspace = false, Action<IReadOnlyList<SandboxWorkspace.FileChange>>? capture = null)
+        bool checkSdkWorkspace = false, Action<IReadOnlyList<SandboxWorkspace.FileChange>>? capture = null, bool checkSdkSession = false)
     {
         if (!IsAvailable) throw new InvalidOperationException("The native Mac sandbox helper is not packaged. Sandbox sessions remain disabled.");
         await _gate.WaitAsync(cancellationToken);
@@ -88,8 +115,8 @@ public sealed class MacSandboxHelperService
             string signature = await RunCheckedAsync("/usr/bin/codesign", ["-d", "--entitlements", ":-", HelperBundle], timeout.Token);
             ValidateEntitlements(signature);
             string output = await RunCheckedAsync(Executable,
-                [checkSdkWorkspace ? "--sdk-workspace-check" : checkSdkProvider ? "--sdk-provider-check" : checkSdk ? "--sdk-check" : checkRuntime ? "--runtime-check" : provider is not null ? "--provider-check" : workspace is not null ? "--workspace-check" : checkVsock ? "--vsock-check" : "--boot-check"], timeout.Token,
-                workspace is null ? null : (stream, token) => MacSandboxWorkspace.WriteTransferAsync(workspace, stream, token), provider, checkSdkProvider);
+                [checkSdkSession ? "--sdk-session-check" : checkSdkWorkspace ? "--sdk-workspace-check" : checkSdkProvider ? "--sdk-provider-check" : checkSdk ? "--sdk-check" : checkRuntime ? "--runtime-check" : provider is not null ? "--provider-check" : workspace is not null ? "--workspace-check" : checkVsock ? "--vsock-check" : "--boot-check"], timeout.Token,
+                workspace is null ? null : (stream, token) => MacSandboxWorkspace.WriteTransferAsync(workspace, stream, token), provider, checkSdkProvider, checkSdkSession);
             if (checkSdkWorkspace)
             {
                 capture!(await DecodeWorkspaceReviewAsync(output, workspace!, timeout.Token));
@@ -185,7 +212,7 @@ public sealed class MacSandboxHelperService
     }
 
     private static async Task<string> RunCheckedAsync(string executable, string[] arguments, CancellationToken token,
-        Func<Stream, CancellationToken, Task>? sendInput = null, MacSandboxProviderProtocol? provider = null, bool checkSdkProvider = false)
+        Func<Stream, CancellationToken, Task>? sendInput = null, MacSandboxProviderProtocol? provider = null, bool checkSdkProvider = false, bool checkSdkSession = false)
     {
         using var process = new Process();
         process.StartInfo = new ProcessStartInfo(executable)
@@ -203,14 +230,17 @@ public sealed class MacSandboxHelperService
         foreach (string argument in arguments) process.StartInfo.ArgumentList.Add(argument);
         process.Start();
         using var io = CancellationTokenSource.CreateLinkedTokenSource(token);
+        var snapshotSent = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        if (sendInput is null) snapshotSent.SetResult();
         Task<string> stdout = provider is null ? ReadBoundedAsync(process.StandardOutput, io.Token)
-            : ReadProviderEventsAsync(process.StandardOutput, process.StandardInput, provider, io.Token, checkSdkProvider);
+            : ReadProviderEventsAsync(process.StandardOutput, process.StandardInput, provider, io.Token, checkSdkProvider, checkSdkSession, snapshotSent.Task);
         Task<string> stderr = ReadBoundedAsync(process.StandardError, io.Token);
         Task stdin = sendInput is null ? Task.CompletedTask : SendInputAsync();
         async Task SendInputAsync()
         {
-            try { await sendInput!(process.StandardInput.BaseStream, io.Token); }
-            finally { process.StandardInput.Close(); }
+            try { await sendInput!(process.StandardInput.BaseStream, io.Token); snapshotSent.TrySetResult(); }
+            catch (Exception error) { snapshotSent.TrySetException(error); throw; }
+            finally { if (!checkSdkSession) process.StandardInput.Close(); }
         }
         // A malformed/oversized stream must cancel the wait immediately rather
         // than leave the child blocked on a full pipe until timeout.
@@ -248,10 +278,11 @@ public sealed class MacSandboxHelperService
     private static extern int kill(int pid, int signal);
 
     internal static async Task<string> ReadProviderEventsAsync(StreamReader reader, StreamWriter writer,
-        MacSandboxProviderProtocol provider, CancellationToken token, bool checkSdkProvider = false)
+        MacSandboxProviderProtocol provider, CancellationToken token, bool checkSdkProvider = false, bool checkSdkSession = false, Task? snapshotSent = null)
     {
         var events = new List<string>();
         bool requested = false;
+        int requests = 0;
         var line = new System.Text.StringBuilder();
         char[] buffer = new char[4096];
         int count;
@@ -271,7 +302,15 @@ public sealed class MacSandboxHelperService
         }
         if (!requested || line.Length != 0) throw new InvalidDataException("Incomplete provider relay.");
         string output = string.Join('\n', events);
-        ValidateBootEvents(output, checkProvider: true, checkSdkProvider: checkSdkProvider);
+        if (!checkSdkSession) ValidateBootEvents(output, checkProvider: true, checkSdkProvider: checkSdkProvider);
+        else
+        {
+            if (events.Count != 5) throw new InvalidDataException("Incomplete host-provider workspace diagnostic.");
+            ValidateBootEvents(string.Join('\n', events.Take(3)) + "\n{\"event\":\"workspace-verified\"}\n" + events[3], checkWorkspace: true);
+            using var last = JsonDocument.Parse(events[4]);
+            if (last.RootElement.GetProperty("event").GetString() != "workspace-review")
+                throw new InvalidDataException("Review was not delivered after VM stop.");
+        }
         return output;
 
         async Task HandleLineAsync(string text)
@@ -282,11 +321,12 @@ public sealed class MacSandboxHelperService
                 throw new InvalidDataException("Relay event must have a string event name.");
             if (eventName.GetString() != "provider-request")
             {
-                if (text.Length > 4096 || events.Count >= 5) throw new InvalidDataException("Unexpected provider diagnostics.");
+                if (text.Length > (checkSdkSession ? 1404096 : 4096) || events.Count >= 5) throw new InvalidDataException("Unexpected provider diagnostics.");
                 events.Add(text);
                 return;
             }
-            if (requested || events.Count != 3) throw new InvalidDataException("Unexpected or duplicate guest provider request.");
+            if ((!checkSdkSession && requested) || events.Count != 3 || ++requests > 100) throw new InvalidDataException("Unexpected or duplicate guest provider request.");
+            if (snapshotSent is not null) await snapshotSent.WaitAsync(token);
             // Authenticate the diagnostic state before any callback invocation.
             ValidateBootEvents(string.Join('\n', events) + "\n{\"event\":\"provider-verified\"}\n{\"event\":\"vm-stopped\"}", checkProvider: true);
             var names = new HashSet<string>(StringComparer.Ordinal);
@@ -304,7 +344,7 @@ public sealed class MacSandboxHelperService
             await writer.BaseStream.WriteAsync(header, token);
             await writer.BaseStream.WriteAsync(response, token);
             await writer.BaseStream.FlushAsync(token);
-            writer.Close();
+            if (!checkSdkSession) writer.Close();
         }
     }
 

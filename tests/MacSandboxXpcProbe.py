@@ -16,6 +16,8 @@ parser.add_argument("--worker-vm", action="store_true", help="Worker-owned VM bo
 parser.add_argument("--worker-vm-eof", action="store_true", help="Worker-owned VM cleanup on supervisor connection EOF")
 parser.add_argument("--workspace", action="store_true", help="Selected-only anonymous snapshot transfer; fails until integrated import works")
 parser.add_argument("--review", action="store_true", help="Selected-copy SDK edit/review after VM stop and workerexit, save/reload")
+parser.add_argument("--provider", action="store_true", help="Host-bound provider requests with SDK edit and review")
+parser.add_argument("--provider-cancel", action="store_true", help="Cancel pending hostrequest and confirm worker exit without review")
 args = parser.parse_args()
 bundle = args.bundle.resolve()
 service = bundle / "Contents/XPCServices/CodeBadgerXpcProbe.xpc"
@@ -51,9 +53,21 @@ if args.worker_vm: argument = "--mac-sandbox-worker-vm-check"
 if args.worker_vm_eof: argument = "--mac-sandbox-worker-vm-eof-check"
 if args.workspace: argument = "--mac-sandbox-worker-workspace-check"
 if args.review: argument = "--mac-sandbox-worker-review-check"
+if args.provider: argument = "--mac-sandbox-worker-provider-check"
+if args.provider_cancel: argument = "--mac-sandbox-worker-provider-cancel-check"
 result = subprocess.run([str(bundle / "Contents/MacOS" / executable), argument],
-                        capture_output=True, text=True, timeout=115 if args.review else 95)
+                        capture_output=True, text=True, timeout=115 if args.review or args.provider else 95)
 output = result.stdout + result.stderr
+if args.provider_cancel:
+    if result.returncode != 0 or "mode=17 result=55 " not in output or "MAC_SANDBOX_WORKER_PROVIDER_CANCEL_PASS" not in output:
+        raise RuntimeError("Provider cancellation cleanup is BLOCKED:\n" + output[-5000:])
+    print("PASS: canceled pending host provider; Mac lifetime barrier waits for kernel workerexit; no review/original edits/keys/costs")
+    raise SystemExit(0)
+if args.provider:
+    if result.returncode != 0 or "mode=17 result=0 " not in output or "MAC_SANDBOX_WORKER_PROVIDER_PASS" not in output:
+        raise RuntimeError("Integrated host provider is BLOCKED:\n" + output[-5000:])
+    print("PASS: selected snapshot -> SDK -> host-bound provider socketpair -> edit -> VM/worker stop -> validated persisted review; no keys/network/costs")
+    raise SystemExit(0)
 if args.review:
     if result.returncode != 0 or "mode=16 result=0 " not in output or "MAC_SANDBOX_WORKER_REVIEW_PASS" not in output:
         raise RuntimeError("Integrated SDK edit/review is BLOCKED:\n" + output[-5000:])

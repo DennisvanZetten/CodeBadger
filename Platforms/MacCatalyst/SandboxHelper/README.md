@@ -1,5 +1,39 @@
 # Native macOS VM helper — boot milestone
 
+## Release host-bound provider and cancellation — integrated diagnostics pass
+
+The Release SDK edit/review flow now uses a host-issued anonymous AF_UNIX
+socketpair capability transported over the authenticated XPC chain. No socket
+pathname/listener or TCP endpoint is introduced. `XpcProviderRelay.swift` forwards
+guest vsock completion frames with sequential request IDs, one outstanding
+request, 4 MiB request/1 MiB reply bounds and a 100-request quota. Host
+`MacSandboxProviderChannel` validates framing/IDs and invokes the existing
+host-bound `MacSandboxProviderProtocol`. Model/authority validation remains on
+the host. The diagnostic answers are synthetic and use no credentials/network.
+
+`--provider` passes selected snapshot -> SDK -> host callback -> actual edit ->
+VM stop -> kernel workerexit -> host manifest validation -> review save/reload.
+`--provider-cancel` holds the first host request pending, cancels it via the Mac
+repository lifetime barrier, shuts down the socketpair and requires supervisor
+kernel workerexit (result 55) before cancellation completes. No review or original
+edit is delivered. Provider failure with missing workerexit remains an error and
+fences starts. This uses `MacSandboxSessionLifetime`, not yet a durable permission
+store revocation/real approval broker test on this XPC route.
+
+```sh
+python3 -B tests/MacSandboxXpcProbe.py \
+  bin/Release/net11.0-maccatalyst/maccatalyst-arm64/CodeBadger.app --provider
+python3 -B tests/MacSandboxXpcProbe.py \
+  bin/Release/net11.0-maccatalyst/maccatalyst-arm64/CodeBadger.app --provider-cancel
+```
+
+Still pending: approval/broker revocation before durable commit, revocation after
+successful SDK edit, arbitrary user prompts/control, general models/manifests,
+descriptor capability hardening/disk quotas, production UI/session manager and
+authenticated runtime distribution. The supervisor remains a local diagnostic
+service. No real repository/keys/token costs were used and Mac startup stays
+fail-closed; these tests are not production enablement.
+
 ## Release SDK selected-copy edit/review — twice validated, broker still pending
 
 The nested XPC worker now boots the existing fixed `sdk-workspace-init` runtime

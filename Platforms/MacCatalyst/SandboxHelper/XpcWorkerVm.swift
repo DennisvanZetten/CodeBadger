@@ -19,8 +19,9 @@ private final class WorkerVm: NSObject, VZVirtualMachineDelegate {
     private var generated = false
     private var consoleTail = Data()
     private var reviewOutput: Int32 = -1
+    private var provider: XpcProviderRelay?
 
-    func start(snapshot: Int32 = -1, reviewOutput: Int32 = -1, _ completion: @escaping (Int32) -> Void) {
+    func start(snapshot: Int32 = -1, reviewOutput: Int32 = -1, providerFd: Int32 = -1, _ completion: @escaping (Int32) -> Void) {
         guard vm == nil, ready == nil, !stopping else { completion(1); return }
         ready = completion
         self.reviewOutput = reviewOutput
@@ -35,6 +36,7 @@ private final class WorkerVm: NSObject, VZVirtualMachineDelegate {
                   manifest["vsockCheck"] as? Bool == true else { throw Failure.invalid }
             if snapshot >= 0 && manifest["workspaceCheck"] as? Bool != true { throw Failure.invalid }
             if reviewOutput >= 0 && manifest["sdkWorkspaceCheck"] as? Bool != true { throw Failure.invalid }
+            if providerFd >= 0 && manifest["sdkSessionCheck"] as? Bool != true { throw Failure.invalid }
             let kernel = guest.appendingPathComponent("Image")
             let ramdisk = guest.appendingPathComponent("initramfs")
             for (url, key, cap) in [(kernel, "kernelSha256", 128 * 1024 * 1024), (ramdisk, "initramfsSha256", 512 * 1024 * 1024)] {
@@ -55,6 +57,7 @@ private final class WorkerVm: NSObject, VZVirtualMachineDelegate {
             loader.initialRamdiskURL = ramdisk
             loader.commandLine = snapshot >= 0 ? "console=hvc0 rdinit=/codebadger/workspace-init" : "console=hvc0 rdinit=/codebadger/init"
             if reviewOutput >= 0 { loader.commandLine = "console=hvc0 rdinit=/codebadger/sdk-workspace-init" }
+            if providerFd >= 0 { loader.commandLine = "console=hvc0 rdinit=/codebadger/sdk-session-init" }
             configuration.bootLoader = loader
             configuration.networkDevices = []
             configuration.directorySharingDevices = []
@@ -86,6 +89,11 @@ private final class WorkerVm: NSObject, VZVirtualMachineDelegate {
                     case .success(let spool): self.reviewSpool = spool; self.finishReviewReady()
                     case .failure: self.finishReady(7); self.stopAndExit()
                     }
+                }
+            }
+            if providerFd >= 0 {
+                provider = XpcProviderRelay(device: device, host: providerFd) { success in
+                    if !success { self.finishReady(8); self.stopAndExit() }
                 }
             }
             output.fileHandleForReading.readabilityHandler = { [weak self] handle in
@@ -182,6 +190,13 @@ func workerWorkspaceStart(_ snapshot: Int32, _ callback: @escaping @convention(c
 func workerReviewStart(_ snapshot: Int32, _ output: Int32, _ callback: @escaping @convention(c) (Int32, UnsafeMutableRawPointer?) -> Void,
                       _ context: UnsafeMutableRawPointer?) {
     DispatchQueue.main.async { workerVm.start(snapshot: snapshot, reviewOutput: output) { callback($0, context) } }
+}
+
+@_cdecl("codebadger_worker_provider_start")
+func workerProviderStart(_ snapshot: Int32, _ output: Int32, _ provider: Int32,
+                         _ callback: @escaping @convention(c) (Int32, UnsafeMutableRawPointer?) -> Void,
+                         _ context: UnsafeMutableRawPointer?) {
+    DispatchQueue.main.async { workerVm.start(snapshot: snapshot, reviewOutput: output, providerFd: provider) { callback($0, context) } }
 }
 
 @_cdecl("codebadger_worker_vm_stop")

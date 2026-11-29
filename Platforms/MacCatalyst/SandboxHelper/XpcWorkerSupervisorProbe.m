@@ -3,7 +3,7 @@
 #include <sys/event.h>
 #include <unistd.h>
 #include <signal.h>
-int codebadger_worker_supervision(int fault, int snapshotFd, int reviewFd) {
+int codebadger_worker_supervision(int fault, int snapshotFd, int reviewFd, int providerFd) {
     NSString *pin = [[NSBundle mainBundle] objectForInfoDictionaryKey:@"CodeBadgerXpcCertificateSha1"];
     if (pin.length != 40) return 40;
     NSString *requirement = [NSString stringWithFormat:@"identifier \"com.local.codebadger.sandbox-xpc-worker\" and certificate leaf = H\"%@\"", pin];
@@ -64,28 +64,40 @@ int codebadger_worker_supervision(int fault, int snapshotFd, int reviewFd) {
         dispatch_semaphore_t booted = dispatch_semaphore_create(0);
         __block BOOL valid = NO;
         xpc_object_t boot = xpc_dictionary_create(NULL, NULL, 0);
-        xpc_dictionary_set_string(boot, "operation", fault == 9 ? "review-start" : fault == 8 ? "workspace-start" : "vm-start");
+        xpc_dictionary_set_string(boot, "operation", fault == 10 ? "provider-start" : fault == 9 ? "review-start" : fault == 8 ? "workspace-start" : "vm-start");
         xpc_dictionary_set_string(boot, "session", session.UTF8String);
-        if (fault == 8 || fault == 9) xpc_dictionary_set_fd(boot, "snapshot", snapshotFd);
-        if (fault == 9) xpc_dictionary_set_fd(boot, "review", reviewFd);
+        if (fault >= 8) xpc_dictionary_set_fd(boot, "snapshot", snapshotFd);
+        if (fault >= 9) xpc_dictionary_set_fd(boot, "review", reviewFd);
+        if (fault == 10) xpc_dictionary_set_fd(boot, "provider", providerFd);
         xpc_connection_send_message_with_reply(worker, boot, queue, ^(xpc_object_t reply) {
             xpc_object_t value = xpc_get_type(reply) == XPC_TYPE_DICTIONARY ? xpc_dictionary_get_value(reply, "vm") : NULL;
             NSLog(@"CB_WORKER_BOOT_REPLY fault=%d result=%llu", fault, value != NULL ? xpc_uint64_get_value(value) : 999ULL);
             valid = value != NULL && xpc_get_type(value) == XPC_TYPE_UINT64 && xpc_uint64_get_value(value) == 0;
             dispatch_semaphore_signal(booted);
         });
-        if (dispatch_semaphore_wait(booted, dispatch_time(DISPATCH_TIME_NOW, (fault == 9 ? 65 : 35) * NSEC_PER_SEC)) != 0) {
+        if (dispatch_semaphore_wait(booted, dispatch_time(DISPATCH_TIME_NOW, (fault >= 9 ? 65 : 35) * NSEC_PER_SEC)) != 0) {
             close(monitor); xpc_connection_cancel(worker); return 51;
         }
         dispatch_sync(queue, ^{});
-        if (!valid) { close(monitor); xpc_connection_cancel(worker); return 52; }
+        if (!valid) {
+            // No review/success after provider failure. Observe actual worker
+            // exit before reporting a canceled operation as terminated.
+            xpc_connection_cancel(worker);
+            struct timespec timeout = {15, 0};
+            struct kevent event;
+            int count = kevent(monitor, NULL, 0, &event, 1, &timeout);
+            BOOL ended = count == 1 && event.ident == (uintptr_t)pid && event.filter == EVFILT_PROC &&
+                (event.fflags & NOTE_EXIT) != 0 && (event.flags & EV_ERROR) == 0;
+            close(monitor);
+            return fault == 10 && ended ? 55 : 52;
+        }
     }
     // No signal by PID. Fixed cooperative worker only; not malicious-peer proof.
     xpc_object_t stop = xpc_dictionary_create(NULL, NULL, 0);
     xpc_dictionary_set_string(stop, "operation", fault >= 6 ? "vm-stop" : fault == 1 ? "disconnect" : "exit");
     xpc_dictionary_set_string(stop, "session", session.UTF8String);
     if (fault == 4 || fault == 7) xpc_connection_cancel(worker); // Supervisor-EOF path.
-    else if (fault == 6 || fault == 8 || fault == 9) {
+    else if (fault == 6 || fault >= 8) {
         dispatch_semaphore_t stopped = dispatch_semaphore_create(0);
         __block BOOL clean = NO;
         xpc_connection_send_message_with_reply(worker, stop, queue, ^(xpc_object_t reply) {

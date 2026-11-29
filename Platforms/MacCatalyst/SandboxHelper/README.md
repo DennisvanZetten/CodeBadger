@@ -1,5 +1,28 @@
 # Native macOS VM helper — boot milestone
 
+## XPC process termination probe — peer/process binding blocked
+
+The actual sandboxed Release Catalyst host can register `kqueue`/`EVFILT_PROC`
+`NOTE_EXIT` for the service's reported PID. However, a reported PID is not an
+authenticated process handle. Catalyst's public SDK exposes neither
+`xpc_connection_get_pid` nor `SecCodeCopyGuestWithAttributes` for deriving/checking
+the live peer process. PID reuse/substitution must not be ignored. The probe
+therefore closes the watch and returns refusal 22 **before sending any exit
+command**. No signal or durable permission change is performed. Normal XPC IPC
+tests still pass; successful stop replies and connection invalidation remain
+insufficient proof of process exit. No VM has been connected to this XPC probe.
+
+```sh
+python3 -B tests/MacSandboxXpcProbe.py \
+  bin/Release/net11.0-maccatalyst/maccatalyst-arm64/CodeBadger.app \
+  --expect-exit-blocked
+```
+
+This is a known-negative regression, not a termination success test. Next
+architecture work must establish a supported OS-bound process lifetime identity,
+or move process supervision to a native macOS component that can obtain it,
+without weakening the host revocation barrier or using private Catalyst APIs.
+
 ## Local certificate-based XPC follow-up — synthetic runtime validated
 
 With explicit user permission, a 14-day self-signed code-signing identity named

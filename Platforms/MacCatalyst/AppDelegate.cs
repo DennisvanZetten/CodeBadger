@@ -19,7 +19,8 @@ public class AppDelegate : MauiUIApplicationDelegate
             try
             {
 #if MAC_SANDBOX_XPC_PROBE
-                if (NSProcessInfo.ProcessInfo.Arguments.Contains("--mac-sandbox-xpc-check"))
+                if (NSProcessInfo.ProcessInfo.Arguments.Contains("--mac-sandbox-xpc-check") ||
+                    NSProcessInfo.ProcessInfo.Arguments.Contains("--mac-sandbox-xpc-exit-check"))
                 {
                     MacSandboxXpcDiagnostic.Run();
                     Environment.Exit(0);

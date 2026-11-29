@@ -2,13 +2,15 @@
 #import <xpc/xpc.h>
 #import "XpcIdentity.h"
 #include <string.h>
+#include <sys/event.h>
+#include <unistd.h>
 
 // Called on a host worker, never main/UI thread. Each probe uses a fresh
 // connection, one request, bounded wait and exact service-code identity.
 __attribute__((visibility("default")))
 int codebadger_xpc_probe(const char *bundle, int mode, int *servicePid) {
     @autoreleasepool {
-        if (bundle == NULL || servicePid == NULL || mode < 0 || mode > 6) return 1;
+        if (bundle == NULL || servicePid == NULL || mode < 0 || mode > 7) return 1;
         *servicePid = 0;
         NSString *requirement = CBRequirement([NSString stringWithUTF8String:bundle]);
         if (requirement == nil) return 2;
@@ -61,6 +63,24 @@ int codebadger_xpc_probe(const char *bundle, int mode, int *servicePid) {
         // Synchronize with the callback before reading its results.
         dispatch_sync(queue, ^{});
         *servicePid = pid;
+        if (mode == 7 && result == 0) {
+            // Observe only; never signal a self-reported PID. This registration
+            // probes API support, NOT binding to the authenticated XPC peer.
+            int monitor = kqueue();
+            if (monitor < 0) { xpc_connection_cancel(peer); return 20; }
+            struct kevent watch;
+            EV_SET(&watch, (uintptr_t)pid, EVFILT_PROC, EV_ADD | EV_ENABLE | EV_ONESHOT, NOTE_EXIT, 0, NULL);
+            if (kevent(monitor, &watch, 1, NULL, 0, NULL) != 0) {
+                int failure = errno;
+                close(monitor); xpc_connection_cancel(peer);
+                NSLog(@"CB_XPC_EXIT_WATCH_REFUSED errno=%d", failure);
+                return 21;
+            }
+            // SecCodeCopyGuestWithAttributes is absent from the public Catalyst
+            // SDK. Therefore PID-to-authenticated-peer binding cannot be
+            // validated here. Never act on this PID or downgrade the barrier.
+            close(monitor); xpc_connection_cancel(peer); return 22;
+        }
         xpc_connection_cancel(peer);
         return result;
     }

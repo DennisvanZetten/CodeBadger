@@ -18,14 +18,18 @@ public class AppDelegate : MauiUIApplicationDelegate
         bool checkProvider = NSProcessInfo.ProcessInfo.Arguments.Contains("--mac-sandbox-provider-check");
         bool checkCancellation = NSProcessInfo.ProcessInfo.Arguments.Contains("--mac-sandbox-cancellation-check");
         bool checkRuntime = NSProcessInfo.ProcessInfo.Arguments.Contains("--mac-sandbox-runtime-check");
-        if (checkRuntime || checkCancellation || checkProvider || checkWorkspace || checkVsock || NSProcessInfo.ProcessInfo.Arguments.Contains("--mac-sandbox-boot-check"))
+        bool checkSdk = NSProcessInfo.ProcessInfo.Arguments.Contains("--mac-sandbox-sdk-check");
+        bool checkSdkProvider = NSProcessInfo.ProcessInfo.Arguments.Contains("--mac-sandbox-sdk-provider-check");
+        if (checkSdkProvider || checkSdk || checkRuntime || checkCancellation || checkProvider || checkWorkspace || checkVsock || NSProcessInfo.ProcessInfo.Arguments.Contains("--mac-sandbox-boot-check"))
         {
             _ = Task.Run(async () =>
             {
                 try
                 {
                     var helper = new Services.MacSandboxHelperService();
-                    if (checkRuntime) await helper.CheckRuntimeAsync();
+                    if (checkSdkProvider) await helper.CheckSdkProviderAsync();
+                    else if (checkSdk) await helper.CheckSdkAsync();
+                    else if (checkRuntime) await helper.CheckRuntimeAsync();
                     else if (checkCancellation)
                     {
                         using var cancel = new CancellationTokenSource();
@@ -61,7 +65,7 @@ public class AppDelegate : MauiUIApplicationDelegate
                     }
                     else if (checkVsock) await helper.CheckVsockAsync();
                     else await helper.CheckBootAsync();
-                    Console.WriteLine(checkRuntime ? "MAC_SANDBOX_RUNTIME_CHECK_PASS" : checkCancellation ? "MAC_SANDBOX_CANCELLATION_CHECK_PASS" : checkProvider ? "MAC_SANDBOX_PROVIDER_CHECK_PASS" : checkWorkspace ? "MAC_SANDBOX_WORKSPACE_CHECK_PASS" : checkVsock ? "MAC_SANDBOX_VSOCK_CHECK_PASS" : "MAC_SANDBOX_BOOT_CHECK_PASS");
+                    Console.WriteLine(checkSdkProvider ? "MAC_SANDBOX_SDK_PROVIDER_CHECK_PASS" : checkSdk ? "MAC_SANDBOX_SDK_CHECK_PASS" : checkRuntime ? "MAC_SANDBOX_RUNTIME_CHECK_PASS" : checkCancellation ? "MAC_SANDBOX_CANCELLATION_CHECK_PASS" : checkProvider ? "MAC_SANDBOX_PROVIDER_CHECK_PASS" : checkWorkspace ? "MAC_SANDBOX_WORKSPACE_CHECK_PASS" : checkVsock ? "MAC_SANDBOX_VSOCK_CHECK_PASS" : "MAC_SANDBOX_BOOT_CHECK_PASS");
                     Environment.Exit(0);
                 }
                 catch (Exception error)

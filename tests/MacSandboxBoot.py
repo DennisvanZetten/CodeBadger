@@ -9,6 +9,7 @@ parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("bundle", type=Path)
 parser.add_argument("--vsock", action="store_true")
 parser.add_argument("--runtime", action="store_true")
+parser.add_argument("--sdk", action="store_true")
 args = parser.parse_args()
 bundle = args.bundle.resolve()
 executable = bundle / "Contents/MacOS/CodeBadgerSandboxHelper"
@@ -20,11 +21,11 @@ assert entitlements == {
     "com.apple.security.app-sandbox": True,
     "com.apple.security.virtualization": True,
 }, entitlements
-boot = subprocess.run([str(executable), "--runtime-check" if args.runtime else "--vsock-check" if args.vsock else "--boot-check"],
-                      check=True, capture_output=True, text=True, timeout=45)
+boot = subprocess.run([str(executable), "--sdk-check" if args.sdk else "--runtime-check" if args.runtime else "--vsock-check" if args.vsock else "--boot-check"],
+                      check=True, capture_output=True, text=True, timeout=75)
 events = [json.loads(line) for line in boot.stdout.splitlines()]
 assert [event["event"] for event in events] == [
-    "isolation-verified", "configuration-valid", "vm-started", "runtime-verified" if args.runtime else "vsock-verified" if args.vsock else "guest-booted", "vm-stopped",
+    "isolation-verified", "configuration-valid", "vm-started", "sdk-verified" if args.sdk else "runtime-verified" if args.runtime else "vsock-verified" if args.vsock else "guest-booted", "vm-stopped",
 ], events
 assert events[0]["hostFilesDenied"] is True
 assert events[0]["networkDenied"] is True

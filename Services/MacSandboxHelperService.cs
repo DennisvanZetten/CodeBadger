@@ -49,15 +49,25 @@ public sealed class MacSandboxHelperService
     public Task CheckRuntimeAsync(CancellationToken token = default)
         => CheckAsync(false, token, checkRuntime: true);
 
+    public Task CheckSdkAsync(CancellationToken token = default)
+        => CheckAsync(false, token, checkSdk: true);
+
+    public Task CheckSdkProviderAsync(CancellationToken token = default)
+    {
+        var protocol = new MacSandboxProviderProtocol("fixture-model", (_, _) => Task.FromResult(
+            "{\"id\":\"fixture\",\"object\":\"chat.completion\",\"created\":1,\"model\":\"fixture-model\",\"choices\":[{\"index\":0,\"message\":{\"role\":\"assistant\",\"content\":\"guest synthetic reply\"},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":1,\"completion_tokens\":1,\"total_tokens\":2}}"));
+        return CheckAsync(false, token, provider: protocol, checkSdkProvider: true);
+    }
+
     private async Task CheckAsync(bool checkVsock, CancellationToken cancellationToken,
-        SandboxWorkspace.PreparedWorkspace? workspace = null, MacSandboxProviderProtocol? provider = null, bool checkRuntime = false)
+        SandboxWorkspace.PreparedWorkspace? workspace = null, MacSandboxProviderProtocol? provider = null, bool checkRuntime = false, bool checkSdk = false, bool checkSdkProvider = false)
     {
         if (!IsAvailable) throw new InvalidOperationException("The native Mac sandbox helper is not packaged. Sandbox sessions remain disabled.");
         await _gate.WaitAsync(cancellationToken);
         try
         {
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            timeout.CancelAfter(TimeSpan.FromSeconds(50));
+            timeout.CancelAfter(TimeSpan.FromSeconds(checkSdk || checkSdkProvider ? 80 : 50));
             // Verify the containing app too: checking only a replaceable nested
             // ad-hoc signature does not authenticate a helper to this bundle.
             await RunCheckedAsync("/usr/bin/codesign", ["--verify", "--strict", AppBundle], timeout.Token);
@@ -65,9 +75,9 @@ public sealed class MacSandboxHelperService
             string signature = await RunCheckedAsync("/usr/bin/codesign", ["-d", "--entitlements", ":-", HelperBundle], timeout.Token);
             ValidateEntitlements(signature);
             string output = await RunCheckedAsync(Executable,
-                [checkRuntime ? "--runtime-check" : provider is not null ? "--provider-check" : workspace is not null ? "--workspace-check" : checkVsock ? "--vsock-check" : "--boot-check"], timeout.Token,
-                workspace is null ? null : (stream, token) => MacSandboxWorkspace.WriteTransferAsync(workspace, stream, token), provider);
-            ValidateBootEvents(output, checkVsock, workspace is not null, provider is not null, checkRuntime);
+                [checkSdkProvider ? "--sdk-provider-check" : checkSdk ? "--sdk-check" : checkRuntime ? "--runtime-check" : provider is not null ? "--provider-check" : workspace is not null ? "--workspace-check" : checkVsock ? "--vsock-check" : "--boot-check"], timeout.Token,
+                workspace is null ? null : (stream, token) => MacSandboxWorkspace.WriteTransferAsync(workspace, stream, token), provider, checkSdkProvider);
+            ValidateBootEvents(output, checkVsock, workspace is not null, provider is not null, checkRuntime, checkSdk, checkSdkProvider);
         }
         finally { _gate.Release(); }
     }
@@ -102,10 +112,10 @@ public sealed class MacSandboxHelperService
             throw new InvalidDataException("Unexpected helper privileges; boot was refused.");
     }
 
-    internal static void ValidateBootEvents(string output, bool checkVsock = false, bool checkWorkspace = false, bool checkProvider = false, bool checkRuntime = false)
+    internal static void ValidateBootEvents(string output, bool checkVsock = false, bool checkWorkspace = false, bool checkProvider = false, bool checkRuntime = false, bool checkSdk = false, bool checkSdkProvider = false)
     {
         string[] lines = output.Split('\n', StringSplitOptions.RemoveEmptyEntries);
-        string[] expected = ["isolation-verified", "configuration-valid", "vm-started", checkRuntime ? "runtime-verified" : checkProvider ? "provider-verified" : checkWorkspace ? "workspace-verified" : checkVsock ? "vsock-verified" : "guest-booted", "vm-stopped"];
+        string[] expected = ["isolation-verified", "configuration-valid", "vm-started", checkSdkProvider ? "sdk-provider-verified" : checkSdk ? "sdk-verified" : checkRuntime ? "runtime-verified" : checkProvider ? "provider-verified" : checkWorkspace ? "workspace-verified" : checkVsock ? "vsock-verified" : "guest-booted", "vm-stopped"];
         if (lines.Length != expected.Length) throw new InvalidDataException("Incomplete helper boot check.");
         for (int index = 0; index < lines.Length; index++)
         {
@@ -130,7 +140,7 @@ public sealed class MacSandboxHelperService
     }
 
     private static async Task<string> RunCheckedAsync(string executable, string[] arguments, CancellationToken token,
-        Func<Stream, CancellationToken, Task>? sendInput = null, MacSandboxProviderProtocol? provider = null)
+        Func<Stream, CancellationToken, Task>? sendInput = null, MacSandboxProviderProtocol? provider = null, bool checkSdkProvider = false)
     {
         using var process = new Process();
         process.StartInfo = new ProcessStartInfo(executable)
@@ -149,7 +159,7 @@ public sealed class MacSandboxHelperService
         process.Start();
         using var io = CancellationTokenSource.CreateLinkedTokenSource(token);
         Task<string> stdout = provider is null ? ReadBoundedAsync(process.StandardOutput, io.Token)
-            : ReadProviderEventsAsync(process.StandardOutput, process.StandardInput, provider, io.Token);
+            : ReadProviderEventsAsync(process.StandardOutput, process.StandardInput, provider, io.Token, checkSdkProvider);
         Task<string> stderr = ReadBoundedAsync(process.StandardError, io.Token);
         Task stdin = sendInput is null ? Task.CompletedTask : SendInputAsync();
         async Task SendInputAsync()
@@ -193,7 +203,7 @@ public sealed class MacSandboxHelperService
     private static extern int kill(int pid, int signal);
 
     internal static async Task<string> ReadProviderEventsAsync(StreamReader reader, StreamWriter writer,
-        MacSandboxProviderProtocol provider, CancellationToken token)
+        MacSandboxProviderProtocol provider, CancellationToken token, bool checkSdkProvider = false)
     {
         var events = new List<string>();
         bool requested = false;
@@ -216,7 +226,7 @@ public sealed class MacSandboxHelperService
         }
         if (!requested || line.Length != 0) throw new InvalidDataException("Incomplete provider relay.");
         string output = string.Join('\n', events);
-        ValidateBootEvents(output, checkProvider: true);
+        ValidateBootEvents(output, checkProvider: true, checkSdkProvider: checkSdkProvider);
         return output;
 
         async Task HandleLineAsync(string text)

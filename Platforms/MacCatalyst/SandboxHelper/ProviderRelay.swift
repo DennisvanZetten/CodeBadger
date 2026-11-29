@@ -8,12 +8,14 @@ final class ProviderRelay: NSObject, VZVirtioSocketListenerDelegate {
     private let listener = VZVirtioSocketListener()
     private var accepted = false
     private let completion: (Result<Void, Error>) -> Void
+    private let proxyMode: Bool
 
-    init(device: VZVirtioSocketDevice, completion: @escaping (Result<Void, Error>) -> Void) {
+    init(device: VZVirtioSocketDevice, proxyMode: Bool = false, completion: @escaping (Result<Void, Error>) -> Void) {
         self.completion = completion
+        self.proxyMode = proxyMode
         super.init()
         listener.delegate = self
-        device.setSocketListener(listener, forPort: 4052)
+        device.setSocketListener(listener, forPort: proxyMode ? 4053 : 4052)
     }
 
     func listener(_ listener: VZVirtioSocketListener, shouldAcceptNewConnection connection: VZVirtioSocketConnection,
@@ -21,7 +23,7 @@ final class ProviderRelay: NSObject, VZVirtioSocketListenerDelegate {
         guard !accepted else { return false }
         accepted = true
         DispatchQueue.global().async {
-            let result = Result { try Self.exchange(connection.fileDescriptor) }
+            let result = Result { try Self.exchange(connection.fileDescriptor, proxyMode: self.proxyMode) }
             DispatchQueue.main.async {
                 connection.close()
                 self.completion(result)
@@ -30,7 +32,7 @@ final class ProviderRelay: NSObject, VZVirtioSocketListenerDelegate {
         return true
     }
 
-    private static func exchange(_ fd: Int32) throws {
+    private static func exchange(_ fd: Int32, proxyMode: Bool) throws {
         var timeout = timeval(tv_sec: 10, tv_usec: 0)
         var noSigPipe: Int32 = 1
         guard setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size)) == 0,
@@ -44,9 +46,12 @@ final class ProviderRelay: NSObject, VZVirtioSocketListenerDelegate {
         let reply = try readFrame(STDIN_FILENO, maximum: 1024 * 1024)
         guard String(data: reply, encoding: .utf8) != nil else { throw failure() }
         try writeFrame(fd, reply)
-        guard try readFrame(fd, maximum: 64) == Data("provider-verified".utf8) else { throw failure() }
+        if !proxyMode {
+            guard try readFrame(fd, maximum: 64) == Data("provider-verified".utf8) else { throw failure() }
+            var byte: UInt8 = 0
+            guard Darwin.read(fd, &byte, 1) == 0 else { throw failure() }
+        }
         var byte: UInt8 = 0
-        guard Darwin.read(fd, &byte, 1) == 0 else { throw failure() }
         // Parent must close its response channel after the single response.
         var ready = pollfd(fd: STDIN_FILENO, events: Int16(POLLIN), revents: 0)
         guard poll(&ready, 1, 10000) > 0, Darwin.read(STDIN_FILENO, &byte, 1) == 0 else { throw failure() }

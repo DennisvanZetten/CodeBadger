@@ -294,21 +294,53 @@ no HTTP listener. It does **not** prove Linux SDK dependencies/native modules,
 guest runtime packaging, agent tools, permission revocation or stop/review.
 Those are the next gates before a real repository session can be enabled.
 
-### Current Linux SDK blocker
+### Resolved Linux SDK crash and combined provider smoke test
 
 An exploratory Apple Silicon VM with Alpine Node 24.22.3 and locally restored
 `@opencode/sdk` 2.4.2 Linux ARM64/musl dependencies successfully starts the
 embedded SDK (`urls: []`) and creates a session. The first `sessions.generate`
-then terminates with **Segmentation fault**, before the synthetic fetch callback
-returns a result. The probe uses no real provider or credentials, no network
+initially terminated with **Segmentation fault**. The probe uses no real provider or credentials, no network
 devices and no host directory sharing. Host Node 24.11.0 executes the equivalent
-synthetic generation successfully. The native crash cause is not established.
+synthetic generation successfully.
 
 Exploratory dependencies/VM images are in the approved session temporary folder,
-not app assets. The Linux dependency restore used `--ignore-scripts`; missing
-native initialization or ABI/platform assumptions are possible and need actual
-diagnosis, not an unsafe workaround. The resolved dependency graph also warns
+not default app assets. A guest ptrace probe located the fault inside Node:
+`icu_78::Normalizer2::getInstance` returned null, followed by a null dereference.
+The manually assembled image omitted Alpine's separate ICU data dependency.
+Adding `icu-data-full` 78.1 and setting `ICU_DATA=/usr/share/icu/78.1` resolves
+the reproduction: Unicode normalization and synthetic SDK generation succeed.
+No sandbox rights, network adapter or original repository exposure were added.
+The resolved dependency graph also warns
 that `@opentui/core` expects Node >=26.4.0, so Node-version compatibility must be
 checked. Do not treat CLI `--version` success as proof of SDK/agent readiness.
-Mac repository execution remains disabled until this native crash, lifecycle,
-approval revocation and complete stop/review flow are tested end to end.
+The new `MacSandboxSdkRuntime.py` validates an offline diagnostic archive and
+requires Node ARM64 ELF, pinned SDK 2.4.2 and matching ICU data. It rejects links,
+duplicates, traversal, file/directory conflicts and oversized entries. The
+archive checksum verifies bytes only; dependency authenticity, lockfiles,
+licenses and authenticated updates still need a release workflow. Local
+experimental runtime archives are not GitHub-release-ready.
+
+`sdk-smoke.mjs` checks ICU presence before invoking normalization and requires
+successful synthetic generation from an embedded SDK with no listener. A
+native sandboxed helper now passes `--sdk-check`, including from actual Debug
+Catalyst. The optional builder arguments are `--sdk-runtime` and
+`--sdk-runtime-sha256`.
+
+With `--sdk-provider-proxy` (compiled `guest/provider-proxy.c`) and
+`--vsock-check` for kernel modules, `--sdk-provider-check` exercises a complete
+generation through guest SDK → Unix socket → vsock 4053 → native helper →
+Catalyst's host-bound synthetic provider callback → guest SDK. Success requires
+both the relay's completion and the SDK's exact synthetic result before VM
+shutdown. The helper accepts one provider connection only in this diagnostic;
+this is not a multiple-turn production session or guest attestation.
+
+```sh
+CODEBADGER_TEST_TEMP=/absolute/approved/temp python3 -B tests/MacSandboxSdkRuntime.py
+python3 -B tests/MacSandboxBoot.py /absolute/path/sdk-helper.app --sdk
+python3 -B tests/MacSandboxCatalystBoot.py bin/Debug/net11.0-maccatalyst/maccatalyst-arm64/CodeBadger.app --sdk
+python3 -B tests/MacSandboxCatalystBoot.py bin/Debug/net11.0-maccatalyst/maccatalyst-arm64/CodeBadger.app --sdk-provider
+```
+
+Mac repository execution remains disabled until agent tools, selected-file
+transfer plus generation in one session, permission revocation and complete
+stop/review lifecycle are tested end to end.

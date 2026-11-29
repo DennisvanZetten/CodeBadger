@@ -4,6 +4,12 @@ import { createProviderTransport, brokerFetch } from "./provider-transport.mjs";
 // This runner is not launched by the app yet. The verified guest runtime must
 // provide SDK dependencies and a guest vsock-to-Unix agent before enablement.
 if (process.platform !== "linux" || process.cwd() !== "/workspace") throw new Error("Runner requires the isolated Linux workspace.");
+const icu = process.env.ICU_DATA;
+if (!icu || !/^\/usr\/share\/icu\/[0-9]+\.[0-9]+$/.test(icu)) throw new Error("Verified ICU runtime data required.");
+const icuData = fs.lstatSync(`${icu}/icudt${process.versions.icu.split(".")[0]}l.dat`);
+if (!icuData.isFile() || icuData.isSymbolicLink() || icuData.size < 1024 || icuData.size > 64 * 1024 * 1024)
+  throw new Error("ICU data missing or invalid; refusing native normalization.");
+if ("e\u0301".normalize("NFC") !== "é") throw new Error("Guest Unicode normalization failed.");
 const home = "/codebadger/home";
 for (const key of ["HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME"]) process.env[key] = home;
 const configPath = "/codebadger/session.json";

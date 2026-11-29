@@ -12,6 +12,7 @@ import tarfile
 import zlib
 from MacSandboxGuest import overlay
 from MacSandboxRuntime import runtime_entries
+from MacSandboxSdkRuntime import sdk_entries
 
 
 def kernel_image(data):
@@ -68,6 +69,54 @@ def build(args):
                           Path(args.provider_check).read_bytes() if args.provider_check else None,
                           Path(args.runtime_check).read_bytes() if args.runtime_check else None,
                           runtime_entries(args) if args.runtime_check else ())
+    if args.sdk_runtime:
+        from MacSandboxGuest import cpio
+        import gzip
+        sdk, icu = sdk_entries(args.sdk_runtime, args.sdk_runtime_sha256)
+        if not args.vsock_check:
+            sdk.insert(0, ("codebadger", 0o040700, b""))
+        sdk.extend([
+            ("codebadger/sdk-smoke.mjs", 0o100500, (repository / "Resources/Raw/mac-sandbox/sdk-smoke.mjs").read_bytes()),
+            ("codebadger/provider-transport.mjs", 0o100500, (repository / "Resources/Raw/mac-sandbox/provider-transport.mjs").read_bytes()),
+        ])
+        init = f"""#!/bin/sh
+set -e
+/bin/busybox mkdir -p /root /tmp /proc /sys /dev
+/bin/busybox mount -t proc proc /proc
+/bin/busybox mount -t sysfs sysfs /sys
+/bin/busybox mount -t devtmpfs devtmpfs /dev
+/bin/busybox mkdir -p /dev/shm
+/bin/busybox mount -t tmpfs tmpfs /dev/shm
+export HOME=/root
+export LD_LIBRARY_PATH=/usr/lib
+export ICU_DATA=/usr/share/icu/{icu}
+/codebadger/node /codebadger/sdk-smoke.mjs
+while :; do /bin/busybox sleep 60; done
+""".encode()
+        sdk.append(("codebadger/sdk-init", 0o100500, init))
+        if args.sdk_provider_proxy:
+            binary = Path(args.sdk_provider_proxy).read_bytes()
+            if len(binary) < 20 or len(binary) > 4 * 1024 * 1024 or binary[:6] != b"\x7fELF\x02\x01" or binary[18:20] != b"\xb7\x00":
+                raise ValueError("Invalid static guest provider proxy")
+            sdk.append(("codebadger/provider-proxy", 0o100500, binary))
+            proxy_init = init.replace(b"/codebadger/node /codebadger/sdk-smoke.mjs", b"""/bin/busybox insmod /codebadger/vsock.ko
+/bin/busybox insmod /codebadger/vmw_vsock_virtio_transport_common.ko
+/bin/busybox insmod /codebadger/vmw_vsock_virtio_transport.ko
+/bin/busybox mkdir -p /run/codebadger
+/codebadger/provider-proxy &
+proxy=$!
+i=0
+while [ ! -S /run/codebadger/provider.sock ]; do
+  i=$((i + 1))
+  [ "$i" -lt 100 ] || exit 2
+  /bin/busybox sleep 0.05
+done
+export CODEBADGER_SDK_PROVIDER_CHECK=1
+/codebadger/node /codebadger/sdk-smoke.mjs
+kill "$proxy"
+wait "$proxy" || true""")
+            sdk.append(("codebadger/sdk-provider-init", 0o100500, proxy_init))
+        ramdisk += gzip.compress(cpio(sdk), mtime=0)
     (guest / "Image").write_bytes(image)
     (guest / "initramfs").write_bytes(ramdisk)
     (guest / "manifest.json").write_text(json.dumps({
@@ -76,6 +125,8 @@ def build(args):
         "workspaceCheck": bool(args.workspace_check),
         "providerCheck": bool(args.provider_check),
         "runtimeCheck": bool(args.runtime_check),
+        "sdkCheck": bool(args.sdk_runtime),
+        "sdkProviderCheck": bool(args.sdk_provider_proxy),
         "sourceArchiveSha256": actual,
         "kernelSha256": hashlib.sha256(image).hexdigest(),
         "initramfsSha256": hashlib.sha256(ramdisk).hexdigest(),
@@ -108,10 +159,19 @@ if __name__ == "__main__":
     parser.add_argument("--workspace-check", help="Static ARM64 workspace diagnostic; requires --vsock-check")
     parser.add_argument("--provider-check", help="Static ARM64 provider diagnostic; requires --vsock-check")
     parser.add_argument("--runtime-check", help="Static ARM64 runtime diagnostic; requires --vsock-check and verified archives")
+    parser.add_argument("--sdk-runtime", help="Offline diagnostic Linux Node/SDK/runtime archive")
+    parser.add_argument("--sdk-runtime-sha256", help="Trusted checksum of the offline SDK archive")
+    parser.add_argument("--sdk-provider-proxy", help="Static guest provider proxy; requires --sdk-runtime and --vsock-check")
     for name in ("opencode", "libgcc", "libstdcpp"):
         parser.add_argument("--" + name + "-archive")
         parser.add_argument("--" + name + "-sha256")
     args = parser.parse_args()
+    if bool(args.sdk_runtime) != bool(args.sdk_runtime_sha256):
+        parser.error("SDK runtime path and trusted SHA-256 must be supplied together")
+    if args.sdk_runtime and args.runtime_check:
+        parser.error("Use separate diagnostic bundles for the CLI and SDK runtimes")
+    if args.sdk_provider_proxy and (not args.sdk_runtime or not args.vsock_check):
+        parser.error("SDK provider proxy requires an offline SDK runtime and vsock modules")
     if (args.workspace_check or args.provider_check or args.runtime_check) and not args.vsock_check:
         parser.error("workspace/provider diagnostics require --vsock-check")
     if args.runtime_check and any(not getattr(args, name + suffix) for name in ("opencode", "libgcc", "libstdcpp") for suffix in ("_archive", "_sha256")):

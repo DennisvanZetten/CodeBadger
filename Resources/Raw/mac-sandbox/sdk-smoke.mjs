@@ -1,0 +1,54 @@
+import fs from "node:fs";
+import { brokerFetch, createProviderTransport } from "./provider-transport.mjs";
+
+// Fixed synthetic Linux runtime diagnostic, not a user session entry point.
+if (process.platform !== "linux") throw new Error("SDK runtime smoke test requires Linux.");
+const icu = process.env.ICU_DATA;
+if (!icu || !icu.startsWith("/usr/share/icu/")) throw new Error("Verified ICU data directory required.");
+const data = `${icu}/icudt${process.versions.icu.split(".")[0]}l.dat`;
+const info = fs.lstatSync(data);
+if (!info.isFile() || info.isSymbolicLink() || info.size < 1024 || info.size > 64 * 1024 * 1024)
+  throw new Error("Required ICU runtime data is missing or invalid.");
+// This call reproduced the native failure in the incomplete Alpine image.
+if ("e\u0301".normalize("NFC") !== "é" || "é".normalize("NFD") !== "e\u0301")
+  throw new Error("Unicode normalization failed.");
+
+const home = "/codebadger/smoke-home", workspace = "/workspace";
+for (const key of ["HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME"]) process.env[key] = home;
+fs.mkdirSync(home, { recursive: true, mode: 0o700 });
+fs.mkdirSync(workspace, { recursive: true, mode: 0o700 });
+const configFile = `${home}/opencode.json`;
+fs.writeFileSync(configFile, JSON.stringify({
+  "$schema": "https://opencode.ai/config.json", model: "codebadger/fixture-model", snapshots: false,
+  providers: { codebadger: {
+    name: "Synthetic guest fixture", package: "@opencode/ai/providers/openai-compatible",
+    settings: { baseURL: "https://codebadger.invalid/v1", apiKey: "not-a-provider-key" },
+    models: { "fixture-model": { name: "fixture-model", limit: { context: 32000, output: 4096 } } },
+  } },
+  policies: [{ action: "provider.use", resource: "*", effect: "deny" }, { action: "provider.use", resource: "codebadger", effect: "allow" }],
+}), { mode: 0o600 });
+let requests = 0;
+const external = process.env.CODEBADGER_SDK_PROVIDER_CHECK === "1" ? createProviderTransport() : null;
+const { OpenCode } = await import("@opencode/sdk");
+const host = await OpenCode.create({
+  config: { directory: home, project: false, claude: false, file: configFile },
+  models: { fetch: false }, fs: { filewatcher: false, fff: false },
+  fetch: brokerFetch({ async complete(body) {
+    if (body.model !== "fixture-model" || !Array.isArray(body.messages)) throw new Error("Invalid synthetic request.");
+    requests++;
+    if (external) return await external.complete(body);
+    return {
+      id: "fixture", object: "chat.completion", created: 1, model: "fixture-model",
+      choices: [{ index: 0, message: { role: "assistant", content: "guest synthetic reply" }, finish_reason: "stop" }],
+      usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },
+    };
+  } }),
+  log: { level: "error", emit: () => {} },
+});
+try {
+  if ((await host.server.info()).urls.length !== 0) throw new Error("SDK opened an unexpected listener.");
+  const session = await host.sessions.create({ location: { directory: workspace } });
+  const result = await host.sessions.generate({ sessionID: session.id, prompt: "Return the synthetic fixture reply." });
+  if (result.text !== "guest synthetic reply" || requests !== 1) throw new Error("Synthetic guest generation failed.");
+} finally { external?.close(); await host.close(); }
+console.log("CB_SDK_GENERATION_OK");

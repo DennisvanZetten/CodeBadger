@@ -10,7 +10,7 @@
 __attribute__((visibility("default")))
 int codebadger_xpc_probe(const char *bundle, int mode, int *servicePid) {
     @autoreleasepool {
-        if (bundle == NULL || servicePid == NULL || mode < 0 || mode > 7) return 1;
+        if (bundle == NULL || servicePid == NULL || mode < 0 || mode > 10) return 1;
         *servicePid = 0;
         NSString *requirement = CBRequirement([NSString stringWithUTF8String:bundle]);
         if (requirement == nil) return 2;
@@ -26,7 +26,7 @@ int codebadger_xpc_probe(const char *bundle, int mode, int *servicePid) {
         const char *payload = "codebadger bounded fixture";
         xpc_dictionary_set_data(request, "payload", payload, strlen(payload));
         xpc_dictionary_set_uint64(request, "sequence", mode == 2 ? 9 : 1);
-        xpc_dictionary_set_string(request, "operation", mode == 3 ? "stop" : "echo");
+        xpc_dictionary_set_string(request, "operation", mode == 10 ? "worker-disconnect" : mode == 9 ? "worker" : mode == 8 ? "supervise" : mode == 3 ? "stop" : "echo");
         if (mode == 5) xpc_dictionary_set_bool(request, "unexpected", true);
         if (mode == 6) {
             NSMutableData *oversized = [NSMutableData dataWithLength:65537];
@@ -48,15 +48,22 @@ int codebadger_xpc_probe(const char *bundle, int mode, int *servicePid) {
                 // to signal a process or claim confirmed termination.
                 uint64_t reported = xpc_dictionary_get_uint64(reply, "pid");
                 pid = reported > 0 && reported <= INT_MAX ? (int)reported : 0;
-                if (fields == 3 && bytes != NULL && length == strlen(payload) && memcmp(bytes, payload, length) == 0 &&
+                if (fields == (mode >= 8 ? 4 : 3) && bytes != NULL && length == strlen(payload) && memcmp(bytes, payload, length) == 0 &&
                     xpc_get_type(xpc_dictionary_get_value(reply, "sequence")) == XPC_TYPE_UINT64 &&
                     xpc_get_type(xpc_dictionary_get_value(reply, "pid")) == XPC_TYPE_UINT64 &&
                     xpc_dictionary_get_uint64(reply, "sequence") == 1 && pid > 0 &&
-                    xpc_dictionary_get_uint64(reply, "pid") == (uint64_t)pid) result = 0;
+                    xpc_dictionary_get_uint64(reply, "pid") == (uint64_t)pid) {
+                    result = 0;
+                    if (mode >= 8) {
+                        xpc_object_t supervision = xpc_dictionary_get_value(reply, "supervision");
+                        result = supervision != NULL && xpc_get_type(supervision) == XPC_TYPE_UINT64
+                            ? (int)xpc_dictionary_get_uint64(reply, "supervision") : 5;
+                    }
+                }
             }
             dispatch_semaphore_signal(done);
         });
-        if (dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 10 * NSEC_PER_SEC)) != 0) {
+        if (dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, (mode >= 8 ? 70 : 10) * NSEC_PER_SEC)) != 0) {
             xpc_connection_cancel(peer);
             return 12;
         }

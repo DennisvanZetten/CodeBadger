@@ -27,9 +27,18 @@ info = {"CFBundleIdentifier": "com.local.codebadger.sandbox-xpc-probe", "CFBundl
 isolation = root / "isolation.o"
 subprocess.run(["xcrun", "clang", "-target", "arm64-apple-macos13.0", "-c", str(source / "isolation.c"), "-o", str(isolation)], check=True)
 subprocess.run(["xcrun", "clang", "-target", "arm64-apple-macos13.0", "-fobjc-arc", "-fblocks", "-Wall", "-Wextra", "-Werror",
-                str(source / "XpcProbeService.m"), str(isolation), "-framework", "Foundation", "-framework", "Security",
+                str(source / "XpcProbeService.m"), str(source / "XpcSupervisorProbe.m"), str(source / "XpcWorkerSupervisorProbe.m"), str(isolation),
+                "-framework", "Foundation", "-framework", "Security", "-framework", "AppKit",
                 "-o", str(service / "Contents/MacOS/CodeBadgerXpcProbe")], check=True)
 subprocess.run(["codesign", "--sign", args.sign, "--entitlements", str(source / "Entitlements.plist"), str(service)], check=True)
+worker = service / "Contents/XPCServices/CodeBadgerXpcWorker.xpc"
+(worker / "Contents/MacOS").mkdir(parents=True)
+worker_info = {**info, "CFBundleIdentifier": "com.local.codebadger.sandbox-xpc-worker", "CFBundleExecutable": "CodeBadgerXpcWorker"}
+(worker / "Contents/Info.plist").write_bytes(plistlib.dumps(worker_info))
+subprocess.run(["xcrun", "clang", "-target", "arm64-apple-macos13.0", "-fobjc-arc", "-fblocks", "-Wall", "-Wextra", "-Werror",
+                str(source / "XpcWorkerProbe.m"), str(isolation), "-framework", "Foundation", "-o", str(worker / "Contents/MacOS/CodeBadgerXpcWorker")], check=True)
+subprocess.run(["codesign", "--sign", args.sign, "--entitlements", str(source / "Entitlements.plist"), str(worker)], check=True)
+subprocess.run(["codesign", "--force", "--sign", args.sign, "--entitlements", str(source / "Entitlements.plist"), str(service)], check=True)
 obj = root / "XpcProbeBridge.o"
 subprocess.run(["xcrun", "clang", "-target", "arm64-apple-ios17.0-macabi", "-fobjc-arc", "-fblocks", "-Wall", "-Wextra", "-Werror",
                 "-c", str(source / "XpcProbeBridge.m"), "-o", str(obj)], check=True)

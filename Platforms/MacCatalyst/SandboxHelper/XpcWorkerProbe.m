@@ -1,0 +1,42 @@
+#import <Foundation/Foundation.h>
+#import <xpc/xpc.h>
+#include <unistd.h>
+extern int codebadger_verify_isolation(void);
+static NSString *expected;
+static void accept(xpc_connection_t peer) {
+    if (xpc_connection_set_peer_code_signing_requirement(peer, expected.UTF8String) != 0) { xpc_connection_cancel(peer); return; }
+    __block BOOL ready = NO;
+    xpc_connection_set_event_handler(peer, ^(xpc_object_t message) {
+        if (xpc_get_type(message) != XPC_TYPE_DICTIONARY) return;
+        __block size_t fields = 0;
+        xpc_dictionary_apply(message, ^bool(const char *key, xpc_object_t value) { (void)key; (void)value; fields++; return true; });
+        const char *operation = xpc_dictionary_get_string(message, "operation");
+        if (fields != 1 || operation == NULL) { xpc_connection_cancel(peer); return; }
+        if (!ready && strcmp(operation, "ready") == 0) {
+            ready = YES;
+            xpc_object_t reply = xpc_dictionary_create_reply(message);
+            if (reply == NULL) { xpc_connection_cancel(peer); return; }
+            xpc_dictionary_set_bool(reply, "ready", true);
+            xpc_connection_send_message(peer, reply);
+        } else if (ready && strcmp(operation, "exit") == 0) {
+            // No exit reply: supervisor must observe kernel NOTE_EXIT.
+            exit(0);
+        } else if (ready && strcmp(operation, "disconnect") == 0) {
+            // Adversarial fixture: transport disappears while process remains.
+            // A kernel exit barrier must NOT accept this as termination.
+            xpc_connection_cancel(peer);
+        } else xpc_connection_cancel(peer);
+    });
+    xpc_connection_resume(peer);
+}
+int main(void) {
+    @autoreleasepool {
+        if (codebadger_verify_isolation() != 1) return 2;
+        NSString *pin = [[NSBundle mainBundle] objectForInfoDictionaryKey:@"CodeBadgerXpcCertificateSha1"];
+        if (pin.length != 40 || [pin rangeOfCharacterFromSet:[[NSCharacterSet characterSetWithCharactersInString:@"0123456789abcdef"] invertedSet]].location != NSNotFound) return 2;
+        expected = [NSString stringWithFormat:@"identifier \"com.local.codebadger.sandbox-xpc-probe\" and certificate leaf = H\"%@\"", pin];
+        // Fixed diagnostic cleanup deadline only, not host-confirmed revocation.
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 20 * NSEC_PER_SEC), dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{ exit(2); });
+        xpc_main(accept);
+    }
+}

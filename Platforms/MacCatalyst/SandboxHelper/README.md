@@ -1,5 +1,68 @@
 # Native macOS VM helper — boot milestone
 
+## Nested native XPC worker — synthetic kernel exit locally proven
+
+The native supervisor XPC service can launch a nested native XPC worker using
+public C-XPC APIs. Both retain exactly App Sandbox + virtualization, and both
+run host-file/loopback isolation checks. Connections are mutually pinned to the
+local certificate plus expected identifiers. After an authenticated ready reply,
+the native supervisor obtains `xpc_connection_get_pid`, registers kernel
+`EVFILT_PROC/NOTE_EXIT`, sends exit over XPC (never signals by reported PID), and
+returns success to Catalyst only after observing kernel exit. This works in the
+actual certificate-signed sandboxed Release Catalyst app.
+
+Negative test: a worker that cancels XPC but stays alive yields refusal 47 after
+five seconds, not exit success. Its fixed 20-second diagnostic self-cleanup is
+not a revocation barrier. The ordinary worker exits without an exit reply, avoiding
+the previous service-reply authentication race. Worker signatures/entitlements
+are resealed before the containing service and app in local probe packaging.
+
+```sh
+python3 -B tests/MacSandboxXpcProbe.py \
+  bin/Release/net11.0-maccatalyst/maccatalyst-arm64/CodeBadger.app --worker
+python3 -B tests/MacSandboxXpcProbe.py \
+  bin/Release/net11.0-maccatalyst/maccatalyst-arm64/CodeBadger.app --worker-disconnect
+```
+
+This is **synthetic cooperative process supervision**, not completed revocation:
+no VM is owned by the worker yet, no broker request is canceled, and no permission
+store commits here. The supervisor remains running. Before production use,
+validate PID/watch registration races with early worker death/restart, explicit
+per-session worker ownership, cancellation/EOF cleanup, bounded forced termination
+and supervisor failure. Do not count kernel death of a replaced process or
+supervisor/XPC disconnect as confirmation. If rights require the supervisor too
+to exit, that process needs its own confirmed lifetime barrier. The historical
+LaunchServices and direct Catalyst limitations below still apply.
+
+## Native supervisor launch identity probe — blocked
+
+The certificate-authenticated XPC service now has a fixed `supervise` diagnostic:
+native `NSWorkspace.openApplicationAtURL` launches only the bundled helper, then
+requires an OS-returned live `NSRunningApplication`, kernel exit watch and native
+dynamic identity check before reporting helper exit. The helper retains exactly
+App Sandbox + virtualization; no file/network/inherit rights were added.
+
+On this machine, launch acceptance returns an unusable running-application
+object: PID -1 and no bundle URL. The supervisor returns refusal 31; no process
+watch, signal or successful revocation is performed. Five-second preboot delay
+and explicit AppKit finishLaunching in a separate helper experiment did not fix
+this. Those helper alterations were removed from source; experimental bundles
+remain only in approved temp storage. The normal helper/Windows path is unchanged.
+The fixed boot helper can launch independently and self-stop, but this does not
+prove a supervisor-controlled lifetime or successful VM boot from this route.
+
+```sh
+python3 -B tests/MacSandboxXpcProbe.py \
+  bin/Release/net11.0-maccatalyst/maccatalyst-arm64/CodeBadger.app \
+  --expect-supervisor-blocked
+```
+
+This is a negative regression only. Direct Catalyst exit observation remains
+blocked separately. Before adding more supervisor machinery, investigate a VM
+owned directly by the native XPC service: it removes this extra app-launch/PID
+handoff, but service exit itself and the durable revocation contract still need
+a supported confirmation mechanism. Never infer exit from XPC disconnect alone.
+
 ## XPC process termination probe — peer/process binding blocked
 
 The actual sandboxed Release Catalyst host can register `kqueue`/`EVFILT_PROC`

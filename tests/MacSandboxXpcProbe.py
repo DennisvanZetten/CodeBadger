@@ -7,14 +7,18 @@ import subprocess
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("bundle", type=Path)
 parser.add_argument("--expect-exit-blocked", action="store_true", help="Check known missing peer/process binding; NOT successful termination")
+parser.add_argument("--expect-supervisor-blocked", action="store_true", help="Check known missing OS launch identity; NOT successful supervision")
+parser.add_argument("--worker", action="store_true", help="Native supervisor observes synthetic worker kernel exit")
+parser.add_argument("--worker-disconnect", action="store_true", help="Disconnected living worker must not count as exit")
 args = parser.parse_args()
 bundle = args.bundle.resolve()
 service = bundle / "Contents/XPCServices/CodeBadgerXpcProbe.xpc"
-for path in (bundle, service):
+worker = service / "Contents/XPCServices/CodeBadgerXpcWorker.xpc"
+for path in (bundle, service, worker):
     subprocess.run(["codesign", "--verify", "--strict", str(path)], check=True)
     result = subprocess.run(["codesign", "-d", "--entitlements", ":-", str(path)], check=True, capture_output=True)
     entitlements = plistlib.loads(result.stdout)
-    if path == service:
+    if path != bundle:
         if entitlements != {"com.apple.security.app-sandbox": True, "com.apple.security.virtualization": True}:
             raise RuntimeError("XPC service privileges changed")
     elif entitlements.get("com.apple.security.app-sandbox") is not True or set(entitlements) - {
@@ -30,11 +34,26 @@ with (bundle / "Contents/Info.plist").open("rb") as stream:
     executable = parent["CFBundleExecutable"]
 if parent.get("CodeBadgerXpcCertificateSha1") != pin:
     raise RuntimeError("Parent/service certificate pin mismatch")
-for path in (bundle, service):
+for path in (bundle, service, worker):
     subprocess.run(["codesign", "--verify", "--strict", "-R", '=certificate leaf = H"' + pin + '"', str(path)], check=True)
-result = subprocess.run([str(bundle / "Contents/MacOS" / executable), "--mac-sandbox-xpc-exit-check" if args.expect_exit_blocked else "--mac-sandbox-xpc-check"],
-                        capture_output=True, text=True, timeout=45)
+argument = "--mac-sandbox-supervisor-check" if args.expect_supervisor_blocked else "--mac-sandbox-xpc-exit-check" if args.expect_exit_blocked else "--mac-sandbox-xpc-check"
+if args.worker: argument = "--mac-sandbox-worker-check"
+if args.worker_disconnect: argument = "--mac-sandbox-worker-disconnect-check"
+result = subprocess.run([str(bundle / "Contents/MacOS" / executable), argument],
+                        capture_output=True, text=True, timeout=95)
 output = result.stdout + result.stderr
+if args.worker or args.worker_disconnect:
+    marker = "MAC_SANDBOX_WORKER_DISCONNECT_NOT_EXIT" if args.worker_disconnect else "MAC_SANDBOX_WORKER_KERNEL_EXIT_OBSERVED"
+    expected = "mode=10 result=47 " if args.worker_disconnect else "mode=9 result=0 "
+    if result.returncode != 0 or marker not in output or expected not in output:
+        raise RuntimeError("Worker supervision failed:\n" + output[-5000:])
+    print("PASS: " + ("living disconnected worker NOT accepted as exit" if args.worker_disconnect else "native supervisor kernel-observed synthetic XPC worker exit") + "; no VM/durable-revocation claim")
+    raise SystemExit(0)
+if args.expect_supervisor_blocked:
+    if result.returncode != 2 or "mode=8 result=31 " not in output or "Native supervisor blocked: 31" not in output:
+        raise RuntimeError("Expected fail-closed supervisor launch identity refusal missing:\n" + output[-5000:])
+    print("PASS: native supervisor refuses unusable LaunchServices process identity; no exit/revocation success claimed. Supervision remains BLOCKED.")
+    raise SystemExit(0)
 if args.expect_exit_blocked:
     if result.returncode != 2 or "mode=7 result=22 " not in output or "XPC process exit observation blocked: 22" not in output:
         raise RuntimeError("Expected fail-closed exit binding refusal missing:\n" + output[-5000:])

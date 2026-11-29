@@ -21,7 +21,9 @@ path = app / "Contents/Info.plist"
 parent = plistlib.loads(path.read_bytes())
 parent["CodeBadgerXpcCertificateSha1"] = pin
 path.write_bytes(plistlib.dumps(parent))
+worker = service / "Contents/XPCServices/CodeBadgerXpcWorker.xpc"
+subprocess.run(["codesign", "--force", "--sign", args.identity, "--entitlements", str(args.entitlements.resolve()), str(worker)], check=True)
 subprocess.run(["codesign", "--force", "--sign", args.identity, "--entitlements", str(args.entitlements.resolve()), str(service)], check=True)
 subprocess.run(["codesign", "--force", "--sign", args.identity, "--preserve-metadata=entitlements", str(app)], check=True)
-for bundle in (service, app):
+for bundle in (worker, service, app):
     subprocess.run(["codesign", "--verify", "--strict", "-R", '=certificate leaf = H"' + pin + '"', str(bundle)], check=True)

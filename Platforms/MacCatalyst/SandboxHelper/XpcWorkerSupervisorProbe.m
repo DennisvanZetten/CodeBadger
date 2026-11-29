@@ -1,0 +1,43 @@
+#import <Foundation/Foundation.h>
+#import <xpc/xpc.h>
+#include <sys/event.h>
+#include <unistd.h>
+int codebadger_worker_supervision(BOOL disconnectOnly) {
+    NSString *pin = [[NSBundle mainBundle] objectForInfoDictionaryKey:@"CodeBadgerXpcCertificateSha1"];
+    if (pin.length != 40) return 40;
+    NSString *requirement = [NSString stringWithFormat:@"identifier \"com.local.codebadger.sandbox-xpc-worker\" and certificate leaf = H\"%@\"", pin];
+    dispatch_queue_t queue = dispatch_queue_create("codebadger.worker.supervision", DISPATCH_QUEUE_SERIAL);
+    xpc_connection_t worker = xpc_connection_create("com.local.codebadger.sandbox-xpc-worker", queue);
+    if (worker == NULL) return 41;
+    if (xpc_connection_set_peer_code_signing_requirement(worker, requirement.UTF8String) != 0) { xpc_connection_cancel(worker); return 42; }
+    xpc_connection_set_event_handler(worker, ^(xpc_object_t event) { (void)event; });
+    xpc_connection_resume(worker);
+    dispatch_semaphore_t ready = dispatch_semaphore_create(0);
+    __block pid_t pid = 0;
+    xpc_object_t request = xpc_dictionary_create(NULL, NULL, 0);
+    xpc_dictionary_set_string(request, "operation", "ready");
+    xpc_connection_send_message_with_reply(worker, request, queue, ^(xpc_object_t reply) {
+        if (xpc_get_type(reply) == XPC_TYPE_DICTIONARY && xpc_dictionary_get_bool(reply, "ready")) pid = xpc_connection_get_pid(worker);
+        dispatch_semaphore_signal(ready);
+    });
+    if (dispatch_semaphore_wait(ready, dispatch_time(DISPATCH_TIME_NOW, 10 * NSEC_PER_SEC)) != 0) { xpc_connection_cancel(worker); return 43; }
+    dispatch_sync(queue, ^{});
+    if (pid <= 0) { xpc_connection_cancel(worker); return 44; }
+    int monitor = kqueue();
+    if (monitor < 0) { xpc_connection_cancel(worker); return 45; }
+    struct kevent watch;
+    EV_SET(&watch, (uintptr_t)pid, EVFILT_PROC, EV_ADD | EV_ENABLE | EV_ONESHOT, NOTE_EXIT, 0, NULL);
+    if (kevent(monitor, &watch, 1, NULL, 0, NULL) != 0) { close(monitor); xpc_connection_cancel(worker); return 46; }
+    // No signal by PID. Fixed cooperative worker only; not malicious-peer proof.
+    xpc_object_t stop = xpc_dictionary_create(NULL, NULL, 0);
+    xpc_dictionary_set_string(stop, "operation", disconnectOnly ? "disconnect" : "exit");
+    xpc_connection_send_message(worker, stop);
+    struct timespec timeout = {5, 0};
+    struct kevent event;
+    int count = kevent(monitor, NULL, 0, &event, 1, &timeout);
+    BOOL observed = count == 1 && event.ident == (uintptr_t)pid && event.filter == EVFILT_PROC &&
+        (event.fflags & NOTE_EXIT) != 0 && (event.flags & EV_ERROR) == 0;
+    close(monitor);
+    xpc_connection_cancel(worker);
+    return observed ? 0 : 47;
+}

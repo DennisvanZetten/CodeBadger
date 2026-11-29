@@ -678,3 +678,51 @@ individual changed file contents and the helper's 16 MiB diagnostic capture
 are still bounded in-memory. The diagnostic cap is intentionally unchanged.
 This is not durable recoverable review storage: crash recovery UI and production
 helper-side streaming remain work before enabling real repository sessions.
+
+## Helper-side anonymous review spool
+
+The native helper now captures guest review into its own anonymous 0600 file,
+not a whole-review `Data` buffer. It unlinks the pathname before later setup,
+checks host ownership/mode and zero hardlink count, sets close-on-exec, hashes
+incrementally and reads at most 64 KiB per transmitted chunk after VM-stop.
+Cancel/error paths close the descriptor or terminate the helper, leaving no
+named guest-content file. Legacy noninteractive diagnostics still refuse
+large single-event output rather than silently allocating it.
+
+The >2 MiB multi-file interactive VM test, actual Catalyst mux test and
+revocation-after-edit tests pass. A native spool regression checks contents,
+chunk order/hash, no named files, cleanup and 16 MiB bound refusal:
+
+```sh
+CODEBADGER_TEST_TEMP=/absolute/approved/temp python3 -B tests/MacSandboxReviewSpool.py
+```
+
+Both helper and Catalyst now use anonymous staging for the review stream. The
+16 MiB diagnostic cap remains until larger limits and storage exhaustion are
+tested. Changed file content is still decoded into bounded host `FileChange`
+objects. Durable review recovery and an installable verified runtime remain
+separate requirements; user repository execution remains disabled.
+
+## Completed review persistence
+
+`MacSandboxReviewStore` stores only completed host-decoded changes, bound to a
+repository ID/path with original and updated hashes. The caller must confirm
+helper exit before saving. Records are bounded, use host-private 0600 files in
+a no-follow pinned private directory, and publish via same-directory link
+without overwriting any existing record. File content is flushed before
+publication and the directory is fsynced. Pending files never have valid
+`review-<id>.json` names and are not loaded as completed reviews.
+
+Loading checks binding, limits, regular file/no hardlinks, ACLs, private mode,
+unique safe paths and content hashes. It never applies edits, starts a VM or
+changes repository content. A malformed/corrupt/missing review is an error,
+not permission to silently discard it or resume work. This is local host-owned
+integrity checking, not protection against a malicious same-user host process
+capable of rewriting both record and hashes.
+
+The actual Catalyst mux diagnostic saves its completed VM review, reconstructs
+the store service, reloads it and checks original source is unchanged. Unit
+tests cover reload, binding, permissions, content tampering, truncation,
+pending-file refusal and symlink refusal. Durable records persist until an
+explicit future review/discard workflow; startup discovery, recovery UI,
+pending cleanup and full crash-point testing are still not connected.

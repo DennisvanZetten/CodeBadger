@@ -182,7 +182,7 @@ wait "$proxy" || true""")
         subprocess.run(["xcrun", "clang", "-target", "arm64-apple-macos13.0", "-c",
                         str(source / "isolation.c"), "-o", str(isolation)], check=True)
         subprocess.run(["xcrun", "swiftc", "-O", "-target", "arm64-apple-macos13.0",
-                        str(source / "main.swift"), str(source / "VsockCheck.swift"), str(source / "WorkspaceTransfer.swift"), str(source / "ProviderRelay.swift"), str(source / "ReviewCheck.swift"), str(source / "ControlRelay.swift"), str(source / "HostInputMux.swift"), str(isolation), "-o", str(executable)], check=True)
+                        str(source / "main.swift"), str(source / "VsockCheck.swift"), str(source / "WorkspaceTransfer.swift"), str(source / "ProviderRelay.swift"), str(source / "ReviewCheck.swift"), str(source / "ReviewSpool.swift"), str(source / "ControlRelay.swift"), str(source / "HostInputMux.swift"), str(isolation), "-o", str(executable)], check=True)
     finally:
         if isolation.exists():
             isolation.unlink()

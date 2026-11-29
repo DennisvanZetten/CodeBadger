@@ -218,6 +218,16 @@ public class AppDelegate : MauiUIApplicationDelegate
                             System.Text.Encoding.UTF8.GetString(changes[0].GetContent()) != "selected reviewed edit\n" ||
                             File.ReadAllText(Path.Combine(source, "selected.txt")) != "selected original\n")
                             throw new InvalidDataException("Combined selected-file edit/review failed.");
+                        string reviews = Path.Combine(root, "completed-reviews");
+                        Directory.CreateDirectory(reviews);
+                        File.SetUnixFileMode(reviews, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+                        Guid reviewRepository = Guid.NewGuid();
+                        var store = new CodeBadger.Services.MacSandboxReviewStore(reviews);
+                        Guid reviewId = store.Save(reviewRepository, source, changes);
+                        var recovered = new CodeBadger.Services.MacSandboxReviewStore(reviews).Load(reviewId, reviewRepository, source);
+                        if (recovered.Count != 1 || System.Text.Encoding.UTF8.GetString(recovered[0].GetContent()) != "selected reviewed edit\n" ||
+                            File.ReadAllText(Path.Combine(source, "selected.txt")) != "selected original\n")
+                            throw new InvalidDataException("Completed VM review recovery changed original or lost contents.");
                     }
                     else if (checkSdkProvider) await helper.CheckSdkProviderAsync();
                     else if (checkSdk) await helper.CheckSdkAsync();

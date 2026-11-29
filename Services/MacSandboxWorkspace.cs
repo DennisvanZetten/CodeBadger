@@ -38,6 +38,64 @@ public static class MacSandboxWorkspace
         catch { file.Dispose(); throw; }
     }
 
+    internal static void WriteReviewRecord(string privateParent, string name, byte[] bytes)
+    {
+        RequireMac();
+        ValidateRecordName(name);
+        using var parent = OpenDirectory(Absolute(privateParent));
+        ValidatePrivateStorage(parent);
+        string temporary = ".pending-" + Guid.NewGuid().ToString("N");
+        using var handle = OpenAt(parent, temporary, 2 | CreateFlag | Exclusive, 0x180);
+        try
+        {
+            RefuseAcl(handle);
+            var info = Info(handle);
+            if (info.User != geteuid() || (info.Mode & 0x3f) != 0 || info.Links != 1)
+                throw new UnauthorizedAccessException("Review record is not host-private.");
+            using var stream = new FileStream(handle, FileAccess.ReadWrite);
+            stream.Write(bytes);
+            stream.Flush(flushToDisk: true);
+            // linkat publishes without overwriting an existing review. Both
+            // paths are in the same pinned private directory; original repo
+            // paths are never used for publication.
+            if (linkat(Fd(parent), temporary, Fd(parent), name, 0) != 0) throw NativeError();
+            if (unlinkat(Fd(parent), temporary, 0) != 0 || fsync(Fd(parent)) != 0) throw NativeError();
+        }
+        finally { unlinkat(Fd(parent), temporary, 0); }
+    }
+
+    internal static byte[] ReadReviewRecord(string privateParent, string name, int maximumBytes)
+    {
+        RequireMac();
+        ValidateRecordName(name);
+        using var parent = OpenDirectory(Absolute(privateParent));
+        ValidatePrivateStorage(parent);
+        using var handle = OpenAt(parent, name, ReadOnly | NonBlock);
+        var before = Info(handle);
+        ValidateFile(before);
+        RefuseAcl(handle);
+        if (before.User != geteuid() || (before.Mode & 0x3f) != 0 || before.Size > maximumBytes)
+            throw new UnauthorizedAccessException("Review record storage or size is invalid.");
+        using var stream = new FileStream(handle, FileAccess.Read);
+        byte[] bytes = new byte[checked((int)before.Size)];
+        stream.ReadExactly(bytes);
+        if (stream.ReadByte() != -1 || !Unchanged(before, Info(handle))) throw new IOException("Review record changed during read.");
+        return bytes;
+    }
+
+    private static void ValidatePrivateStorage(SafeFileHandle parent)
+    {
+        var info = Info(parent);
+        if (info.User != geteuid() || (info.Mode & 0x3f) != 0)
+            throw new UnauthorizedAccessException("Durable review directory must be host-private.");
+        RefuseAcl(parent);
+    }
+    private static void ValidateRecordName(string name)
+    {
+        if (name.Length != 44 || !name.StartsWith("review-", StringComparison.Ordinal) || !name.EndsWith(".json", StringComparison.Ordinal) ||
+            !Guid.TryParseExact(name.Substring(7, 32), "N", out _)) throw new ArgumentException("Invalid host review identifier.");
+    }
+
     /// <summary>Decodes stopped-guest output in host manifest order. The guest
     /// supplies no paths. Missing files are review-only deletions, never applied.</summary>
     public static async Task<IReadOnlyList<SandboxWorkspace.FileChange>> ReadReviewAsync(
@@ -460,6 +518,8 @@ public static class MacSandboxWorkspace
     [DllImport("/usr/lib/libSystem.B.dylib", SetLastError = true)] private static extern int fchmod(int fd, uint mode);
     [DllImport("/usr/lib/libSystem.B.dylib", SetLastError = true)] private static extern int flock(int fd, int operation);
     [DllImport("/usr/lib/libSystem.B.dylib", SetLastError = true)] private static extern int unlinkat(int directory, string path, int flags);
+    [DllImport("/usr/lib/libSystem.B.dylib", SetLastError = true)] private static extern int linkat(int fromDirectory, string from, int toDirectory, string to, int flags);
+    [DllImport("/usr/lib/libSystem.B.dylib", SetLastError = true)] private static extern int fsync(int fd);
     [DllImport("/usr/lib/libSystem.B.dylib", EntryPoint = "fstat", SetLastError = true)] private static extern int fstat(int fd, out Stat info);
     [DllImport("/usr/lib/libSystem.B.dylib")] private static extern uint geteuid();
     [DllImport("/usr/lib/libSystem.B.dylib", SetLastError = true)] private static extern IntPtr acl_get_fd_np(int fd, int type);

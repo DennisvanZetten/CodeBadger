@@ -6,8 +6,8 @@ import Virtualization
 final class ReviewCheck: NSObject, VZVirtioSocketListenerDelegate {
     private let listener = VZVirtioSocketListener()
     private var accepted = false
-    private let completion: (Result<Data, Error>) -> Void
-    init(device: VZVirtioSocketDevice, completion: @escaping (Result<Data, Error>) -> Void) {
+    private let completion: (Result<ReviewSpool, Error>) -> Void
+    init(device: VZVirtioSocketDevice, completion: @escaping (Result<ReviewSpool, Error>) -> Void) {
         self.completion = completion
         super.init()
         listener.delegate = self
@@ -23,7 +23,7 @@ final class ReviewCheck: NSObject, VZVirtioSocketListenerDelegate {
         }
         return true
     }
-    private static func capture(_ fd: Int32) throws -> Data {
+    private static func capture(_ fd: Int32) throws -> ReviewSpool {
         var timeout = timeval(tv_sec: 10, tv_usec: 0)
         var noSigPipe: Int32 = 1
         guard setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size)) == 0,
@@ -32,16 +32,21 @@ final class ReviewCheck: NSObject, VZVirtioSocketListenerDelegate {
         let manifestHeader = try read(fd, 4)
         let files = number(manifestHeader)
         guard files > 0, files <= 10000 else { throw failure() }
-        var result = Data()
+        let result = try ReviewSpool()
         var total: UInt64 = 0
         for _ in 0..<files {
             let header = try read(fd, 4)
             let count = number(header)
-            result.append(header)
+            try result.append(header)
             if count == UInt32.max { continue }
             total += UInt64(count)
             guard total + UInt64(files) * 4 <= 16 * 1024 * 1024 else { throw failure() }
-            result.append(try read(fd, Int(count)))
+            var remaining = Int(count)
+            while remaining > 0 {
+                let chunk = try read(fd, min(remaining, 65536))
+                try result.append(chunk)
+                remaining -= chunk.count
+            }
         }
         var byte: UInt8 = 0
         guard try read(fd, 8) == Data("CBRVDONE".utf8) else { throw failure() }

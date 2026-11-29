@@ -5,11 +5,13 @@
 #include <sys/stat.h>
 #include <sys/socket.h>
 extern void codebadger_worker_provider_start(int fd, int output, int provider, void (*callback)(int, void *), void *context);
+extern void codebadger_worker_control_start(int fd, int output, int provider, int control, void (*callback)(int, void *), void *context);
 extern void codebadger_worker_workspace_start(int fd, void (*callback)(int, void *), void *context);
 extern void codebadger_worker_review_start(int fd, int output, void (*callback)(int, void *), void *context);
 static int snapshotFd = -1;
 static int reviewFd = -1;
 static int providerFd = -1;
+static int controlFd = -1;
 extern int codebadger_verify_isolation(void);
 extern void codebadger_worker_vm_start(void (*callback)(int, void *), void *context);
 extern void codebadger_worker_vm_stop(void);
@@ -26,6 +28,7 @@ static void vmStopReady(int result, void *context) {
     vmStopped = result == 0;
     if (reviewFd >= 0) { close(reviewFd); reviewFd = -1; }
     if (providerFd >= 0) { close(providerFd); providerFd = -1; }
+    if (controlFd >= 0) { close(controlFd); controlFd = -1; }
     xpc_dictionary_set_uint64(reply, "stopped", (uint64_t)result);
     xpc_connection_send_message(xpc_dictionary_get_remote_connection(reply), reply);
 }
@@ -52,10 +55,11 @@ static void acceptWorkerPeer(xpc_connection_t peer) {
         const char *operation = xpc_dictionary_get_string(message, "operation");
         const char *requested = xpc_dictionary_get_string(message, "session");
         NSString *binding = requested == NULL ? nil : [NSString stringWithUTF8String:requested];
-        BOOL providing = operation != NULL && strcmp(operation, "provider-start") == 0;
+        BOOL controlling = operation != NULL && strcmp(operation, "control-start") == 0;
+        BOOL providing = controlling || (operation != NULL && strcmp(operation, "provider-start") == 0);
         BOOL reviewing = providing || (operation != NULL && strcmp(operation, "review-start") == 0);
         BOOL importing = reviewing || (operation != NULL && strcmp(operation, "workspace-start") == 0);
-        if (fields != (providing ? 5 : reviewing ? 4 : importing ? 3 : 2) || operation == NULL || binding.length != 36 || [[NSUUID alloc] initWithUUIDString:binding] == nil ||
+        if (fields != (controlling ? 6 : providing ? 5 : reviewing ? 4 : importing ? 3 : 2) || operation == NULL || binding.length != 36 || [[NSUUID alloc] initWithUUIDString:binding] == nil ||
             (session != nil && ![binding isEqualToString:session])) { xpc_connection_cancel(peer); return; }
         if (!ready && strcmp(operation, "die-before-ready") == 0) {
             exit(2);
@@ -92,7 +96,14 @@ static void acceptWorkerPeer(xpc_connection_t peer) {
                             if (providerFd >= 0) close(providerFd);
                             providerFd = -1; xpc_connection_cancel(peer); return;
                         }
-                        codebadger_worker_provider_start(snapshotFd, reviewFd, providerFd, vmReady, (__bridge_retained void *)reply);
+                        if (controlling) {
+                            controlFd = xpc_dictionary_dup_fd(message, "control");
+                            if (controlFd < 0 || fstat(controlFd, &info) != 0 || !S_ISSOCK(info.st_mode)) {
+                                if (controlFd >= 0) close(controlFd);
+                                controlFd = -1; xpc_connection_cancel(peer); return;
+                            }
+                            codebadger_worker_control_start(snapshotFd, reviewFd, providerFd, controlFd, vmReady, (__bridge_retained void *)reply);
+                        } else codebadger_worker_provider_start(snapshotFd, reviewFd, providerFd, vmReady, (__bridge_retained void *)reply);
                     } else codebadger_worker_review_start(snapshotFd, reviewFd, vmReady, (__bridge_retained void *)reply);
                 } else codebadger_worker_workspace_start(snapshotFd, vmReady, (__bridge_retained void *)reply);
             } else codebadger_worker_vm_start(vmReady, (__bridge_retained void *)reply);

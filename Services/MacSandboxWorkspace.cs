@@ -163,6 +163,64 @@ public static class MacSandboxWorkspace
         if (unlinkat(Fd(parent), name, 0) != 0 || fsync(Fd(parent)) != 0) throw NativeError();
     }
 
+    // Host permission metadata only. Never accepts a guest-selected pathname.
+    internal static byte[]? ReadPermissionRecord(string path)
+    {
+        RequireMac();
+        using var parent = OpenDirectory(Absolute(Path.GetDirectoryName(path)!));
+        ValidatePermissionParent(parent);
+        string name = PermissionName(path);
+        try { return ReadReviewRecord(parent, name, 4 * 1024 * 1024); }
+        catch (IOException error) when (error.InnerException is Win32Exception { NativeErrorCode: 2 }) { return null; }
+    }
+
+    internal static void WritePermissionRecord(string path, byte[] bytes, Action<string>? checkpoint = null)
+    {
+        RequireMac();
+        if (bytes.Length is 0 or > 4 * 1024 * 1024) throw new InvalidDataException("Permission metadata exceeds bounds.");
+        using var parent = OpenDirectory(Absolute(Path.GetDirectoryName(path)!));
+        ValidatePermissionParent(parent);
+        string name = PermissionName(path);
+        // Existing links/nonprivate/nonregular entries are not silently replaced.
+        try { ReadReviewRecord(parent, name, 4 * 1024 * 1024); }
+        catch (IOException error) when (error.InnerException is Win32Exception { NativeErrorCode: 2 }) { }
+        string temporary = ".permission-pending-" + Guid.NewGuid().ToString("N");
+        using var handle = OpenAt(parent, temporary, 2 | CreateFlag | Exclusive, 0x180);
+        try
+        {
+            RefuseAcl(handle);
+            checkpoint?.Invoke("created");
+            using var stream = new FileStream(handle, FileAccess.ReadWrite);
+            stream.Write(bytes);
+            checkpoint?.Invoke("written");
+            stream.Flush(flushToDisk: true);
+            // Darwin fullfsync requests flush through the storage device cache.
+            // Fail closed rather than claiming durability on unsupported media.
+            if (fcntl(Fd(handle), 51, 0) != 0) throw NativeError(); // F_FULLFSYNC
+            checkpoint?.Invoke("flushed");
+            if (renameat(Fd(parent), temporary, Fd(parent), name) != 0) throw NativeError();
+            checkpoint?.Invoke("published");
+            if (fsync(Fd(parent)) != 0) throw NativeError();
+            checkpoint?.Invoke("synced");
+        }
+        finally { unlinkat(Fd(parent), temporary, 0); }
+    }
+
+    private static string PermissionName(string path)
+    {
+        string name = Path.GetFileName(path);
+        if (name is not ("sandbox-permissions.json" or "diagnostic-permissions.json" or "permissions.json"))
+            throw new ArgumentException("Fixed host permission metadata filename required.");
+        return name;
+    }
+    private static void ValidatePermissionParent(SafeFileHandle parent)
+    {
+        var info = Info(parent);
+        if (info.User != geteuid() || (info.Mode & 0x12) != 0)
+            throw new UnauthorizedAccessException("Permission directory must be host-owned and not writable by others.");
+        RefuseAcl(parent);
+    }
+
     private static void ValidatePrivateStorage(SafeFileHandle parent)
     {
         var info = Info(parent);
@@ -614,6 +672,8 @@ public static class MacSandboxWorkspace
     [DllImport("/usr/lib/libSystem.B.dylib", SetLastError = true)] private static extern int unlinkat(int directory, string path, int flags);
     [DllImport("/usr/lib/libSystem.B.dylib", SetLastError = true)] private static extern int linkat(int fromDirectory, string from, int toDirectory, string to, int flags);
     [DllImport("/usr/lib/libSystem.B.dylib", SetLastError = true)] private static extern int fsync(int fd);
+    [DllImport("/usr/lib/libSystem.B.dylib", SetLastError = true)] private static extern int fcntl(int fd, int command, int argument);
+    [DllImport("/usr/lib/libSystem.B.dylib", SetLastError = true)] private static extern int renameat(int fromDirectory, string from, int toDirectory, string to);
     [DllImport("/usr/lib/libSystem.B.dylib", SetLastError = true)] private static extern int dup(int fd);
     [DllImport("/usr/lib/libSystem.B.dylib")] private static extern int close(int fd);
     [DllImport("/usr/lib/libSystem.B.dylib", SetLastError = true)] private static extern IntPtr fdopendir(int fd);

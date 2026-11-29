@@ -22,11 +22,14 @@ internal sealed class MacSandboxProviderChannel : IDisposable
 
     public MacSandboxProviderChannel(Services.MacSandboxProviderProtocol provider)
     {
+        (_host, _worker) = CreatePair();
+        Completion = ServeAsync(provider);
+    }
+    internal static (Socket Host, Socket Worker) CreatePair()
+    {
         int[] fds = [-1, -1];
         if (socketpair(1, 1, 0, fds) != 0) throw new IOException("Provider socketpair refused.");
-        _host = new Socket(new SafeSocketHandle((IntPtr)fds[0], true));
-        _worker = new Socket(new SafeSocketHandle((IntPtr)fds[1], true));
-        Completion = ServeAsync(provider);
+        return (new Socket(new SafeSocketHandle((IntPtr)fds[0], true)), new Socket(new SafeSocketHandle((IntPtr)fds[1], true)));
     }
 
     private async Task ServeAsync(Services.MacSandboxProviderProtocol provider)

@@ -18,6 +18,10 @@ parser.add_argument("--workspace", action="store_true", help="Selected-only anon
 parser.add_argument("--review", action="store_true", help="Selected-copy SDK edit/review after VM stop and workerexit, save/reload")
 parser.add_argument("--provider", action="store_true", help="Host-bound provider requests with SDK edit and review")
 parser.add_argument("--provider-cancel", action="store_true", help="Cancel pending hostrequest and confirm worker exit without review")
+parser.add_argument("--revocation", action="store_true", help="Actual broker approval cancellation and private permissionstore revoke after workerexit")
+parser.add_argument("--edited-revocation", action="store_true", help="Revoke during continuation after successful SDK edit")
+parser.add_argument("--control", action="store_true", help="Two host prompts, interrupt, stop, SDK join/review/worker exit")
+parser.add_argument("--control-invalid", action="store_true", help="Invalid prompt ID refused without review")
 args = parser.parse_args()
 bundle = args.bundle.resolve()
 service = bundle / "Contents/XPCServices/CodeBadgerXpcProbe.xpc"
@@ -55,9 +59,29 @@ if args.workspace: argument = "--mac-sandbox-worker-workspace-check"
 if args.review: argument = "--mac-sandbox-worker-review-check"
 if args.provider: argument = "--mac-sandbox-worker-provider-check"
 if args.provider_cancel: argument = "--mac-sandbox-worker-provider-cancel-check"
+if args.revocation: argument = "--mac-sandbox-xpc-revocation-check"
+if args.edited_revocation: argument = "--mac-sandbox-xpc-edited-revocation-check"
+if args.control: argument = "--mac-sandbox-xpc-control-check"
+if args.control_invalid: argument = "--mac-sandbox-xpc-control-invalid-check"
 result = subprocess.run([str(bundle / "Contents/MacOS" / executable), argument],
                         capture_output=True, text=True, timeout=115 if args.review or args.provider else 95)
 output = result.stdout + result.stderr
+if args.control_invalid:
+    if result.returncode != 0 or "mode=18 result=52 " not in output or "MAC_SANDBOX_XPC_CONTROL_INVALID_PASS" not in output:
+        raise RuntimeError("Invalid XPC control was not safely refused:\n" + output[-5000:])
+    print("PASS: invalid prompt ID rejected, IPC failure stops flow, no review/source changes; not successful session/revocation")
+    raise SystemExit(0)
+if args.control:
+    if result.returncode != 0 or "mode=18 result=0 " not in output or "MAC_SANDBOX_XPC_CONTROL_PASS" not in output:
+        raise RuntimeError("Integrated XPC control failed:\n" + output[-5000:])
+    print("PASS: two prompts, interrupt/stop over separate host control/provider socketpairs; SDK edit, join, VM-stop, kernel workerexit and persisted review; no keys/costs")
+    raise SystemExit(0)
+if args.revocation or args.edited_revocation:
+    marker = "MAC_SANDBOX_XPC_EDITED_REVOCATION_PASS" if args.edited_revocation else "MAC_SANDBOX_XPC_REVOCATION_PASS"
+    if result.returncode != 0 or "mode=17 result=55 " not in output or marker not in output:
+        raise RuntimeError("Integrated broker revocation is BLOCKED:\n" + output[-5000:])
+    print("PASS: actual broker cancels pending approval " + ("after successful guest SDK edit" if args.edited_revocation else "before first modelresponse") + "; kernel workerexit precedes persisted revocation/reload, racing restart refused, no review/source edits/keys/network/costs")
+    raise SystemExit(0)
 if args.provider_cancel:
     if result.returncode != 0 or "mode=17 result=55 " not in output or "MAC_SANDBOX_WORKER_PROVIDER_CANCEL_PASS" not in output:
         raise RuntimeError("Provider cancellation cleanup is BLOCKED:\n" + output[-5000:])

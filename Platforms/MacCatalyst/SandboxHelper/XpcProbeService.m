@@ -3,7 +3,7 @@
 #include <unistd.h>
 extern int codebadger_verify_isolation(void);
 extern void codebadger_supervisor_probe(void (^completion)(int));
-extern int codebadger_worker_supervision(int fault, int snapshotFd, int reviewFd, int providerFd);
+extern int codebadger_worker_supervision(int fault, int snapshotFd, int reviewFd, int providerFd, int controlFd);
 
 static NSString *requirement;
 static NSLock *workerGate;
@@ -28,10 +28,11 @@ static void acceptPeer(xpc_connection_t peer) {
                 BOOL crash = operation != NULL && strcmp(operation, "supervisor-crash") == 0;
                 BOOL vm = operation != NULL && strcmp(operation, "worker-vm") == 0;
                 BOOL vmEof = operation != NULL && strcmp(operation, "worker-vm-eof") == 0;
-                BOOL providing = operation != NULL && strcmp(operation, "worker-provider") == 0;
+                BOOL controlling = operation != NULL && strcmp(operation, "worker-control") == 0;
+                BOOL providing = controlling || (operation != NULL && strcmp(operation, "worker-provider") == 0);
                 BOOL review = providing || (operation != NULL && strcmp(operation, "worker-review") == 0);
                 BOOL workspace = review || (operation != NULL && strcmp(operation, "worker-workspace") == 0);
-                if (fields != (providing ? 6 : review ? 5 : workspace ? 4 : 3) || xpc_get_type(xpc_dictionary_get_value(message, "sequence")) != XPC_TYPE_UINT64 ||
+                if (fields != (controlling ? 7 : providing ? 6 : review ? 5 : workspace ? 4 : 3) || xpc_get_type(xpc_dictionary_get_value(message, "sequence")) != XPC_TYPE_UINT64 ||
                     sequence != next || next > 8 || payload == NULL || length > 65536 ||
                     operation == NULL || (!stop && !supervise && !worker && !workerDisconnect && !lifecycle && !crash && !vm && !vmEof && !workspace && strcmp(operation, "echo") != 0)) { xpc_connection_cancel(peer); return; }
                 next++;
@@ -53,21 +54,23 @@ static void acceptPeer(xpc_connection_t peer) {
                             result = 0;
                             // No retries of a failed start. Separate synthetic
                             // calls must each have the exact expected outcome.
-                            int beforeReady = codebadger_worker_supervision(2, -1, -1, -1);
-                            int beforeWatch = beforeReady == 44 ? codebadger_worker_supervision(3, -1, -1, -1) : -1;
-                            int first = beforeWatch == 48 ? codebadger_worker_supervision(0, -1, -1, -1) : -1;
-                            int eof = first == 0 ? codebadger_worker_supervision(4, -1, -1, -1) : -1;
-                            int restart = eof == 0 ? codebadger_worker_supervision(0, -1, -1, -1) : -1;
+                            int beforeReady = codebadger_worker_supervision(2, -1, -1, -1, -1);
+                            int beforeWatch = beforeReady == 44 ? codebadger_worker_supervision(3, -1, -1, -1, -1) : -1;
+                            int first = beforeWatch == 48 ? codebadger_worker_supervision(0, -1, -1, -1, -1) : -1;
+                            int eof = first == 0 ? codebadger_worker_supervision(4, -1, -1, -1, -1) : -1;
+                            int restart = eof == 0 ? codebadger_worker_supervision(0, -1, -1, -1, -1) : -1;
                             NSLog(@"CB_WORKER_LIFECYCLE beforeReady=%d beforeWatch=%d first=%d eof=%d restart=%d", beforeReady, beforeWatch, first, eof, restart);
                             if (beforeReady != 44 || beforeWatch != 48 || first != 0 || eof != 0 || restart != 0) result = 49;
                         } else {
                             int fd = workspace ? xpc_dictionary_dup_fd(message, "snapshot") : -1;
                             int output = review ? xpc_dictionary_dup_fd(message, "review") : -1;
                             int provider = providing ? xpc_dictionary_dup_fd(message, "provider") : -1;
-                            result = (workspace && fd < 0) || (review && output < 0) || (providing && provider < 0) ? 54 : codebadger_worker_supervision(providing ? 10 : review ? 9 : workspace ? 8 : vmEof ? 7 : vm ? 6 : crash ? 5 : workerDisconnect ? 1 : 0, fd, output, provider);
+                            int control = controlling ? xpc_dictionary_dup_fd(message, "control") : -1;
+                            result = (workspace && fd < 0) || (review && output < 0) || (providing && provider < 0) || (controlling && control < 0) ? 54 : codebadger_worker_supervision(controlling ? 11 : providing ? 10 : review ? 9 : workspace ? 8 : vmEof ? 7 : vm ? 6 : crash ? 5 : workerDisconnect ? 1 : 0, fd, output, provider, control);
                             if (fd >= 0) close(fd);
                             if (output >= 0) close(output);
                             if (provider >= 0) close(provider);
+                            if (control >= 0) close(control);
                         }
                         // Keep the fence for this service lifetime if cleanup
                         // is unknown. Never allow a racing restart after failure.

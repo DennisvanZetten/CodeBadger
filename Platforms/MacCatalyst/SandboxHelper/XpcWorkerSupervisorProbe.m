@@ -3,7 +3,7 @@
 #include <sys/event.h>
 #include <unistd.h>
 #include <signal.h>
-int codebadger_worker_supervision(int fault, int snapshotFd, int reviewFd, int providerFd) {
+int codebadger_worker_supervision(int fault, int snapshotFd, int reviewFd, int providerFd, int controlFd) {
     NSString *pin = [[NSBundle mainBundle] objectForInfoDictionaryKey:@"CodeBadgerXpcCertificateSha1"];
     if (pin.length != 40) return 40;
     NSString *requirement = [NSString stringWithFormat:@"identifier \"com.local.codebadger.sandbox-xpc-worker\" and certificate leaf = H\"%@\"", pin];
@@ -64,11 +64,12 @@ int codebadger_worker_supervision(int fault, int snapshotFd, int reviewFd, int p
         dispatch_semaphore_t booted = dispatch_semaphore_create(0);
         __block BOOL valid = NO;
         xpc_object_t boot = xpc_dictionary_create(NULL, NULL, 0);
-        xpc_dictionary_set_string(boot, "operation", fault == 10 ? "provider-start" : fault == 9 ? "review-start" : fault == 8 ? "workspace-start" : "vm-start");
+        xpc_dictionary_set_string(boot, "operation", fault == 11 ? "control-start" : fault == 10 ? "provider-start" : fault == 9 ? "review-start" : fault == 8 ? "workspace-start" : "vm-start");
         xpc_dictionary_set_string(boot, "session", session.UTF8String);
         if (fault >= 8) xpc_dictionary_set_fd(boot, "snapshot", snapshotFd);
         if (fault >= 9) xpc_dictionary_set_fd(boot, "review", reviewFd);
-        if (fault == 10) xpc_dictionary_set_fd(boot, "provider", providerFd);
+        if (fault >= 10) xpc_dictionary_set_fd(boot, "provider", providerFd);
+        if (fault == 11) xpc_dictionary_set_fd(boot, "control", controlFd);
         xpc_connection_send_message_with_reply(worker, boot, queue, ^(xpc_object_t reply) {
             xpc_object_t value = xpc_get_type(reply) == XPC_TYPE_DICTIONARY ? xpc_dictionary_get_value(reply, "vm") : NULL;
             NSLog(@"CB_WORKER_BOOT_REPLY fault=%d result=%llu", fault, value != NULL ? xpc_uint64_get_value(value) : 999ULL);

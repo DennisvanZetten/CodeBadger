@@ -47,6 +47,7 @@ subprocess.run(["xcrun", "swiftc", "-O", "-D", "CODEBADGER_XPC_WORKER", "-parse-
                 str(source / "XpcWorkerVm.swift"), str(source / "VsockCheck.swift"), str(source / "WorkspaceTransfer.swift"),
                 str(source / "ReviewCheck.swift"), str(source / "ReviewSpool.swift"), str(worker_object), str(isolation),
                 str(source / "XpcProviderRelay.swift"),
+                str(source / "XpcControlRelay.swift"),
                 "-o", str(worker / "Contents/MacOS/CodeBadgerXpcWorker")], check=True)
 subprocess.run(["codesign", "--sign", args.sign, "--entitlements", str(source / "Entitlements.plist"), str(worker)], check=True)
 subprocess.run(["codesign", "--force", "--sign", args.sign, "--entitlements", str(source / "Entitlements.plist"), str(service)], check=True)

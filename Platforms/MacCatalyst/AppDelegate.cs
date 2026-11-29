@@ -31,6 +31,10 @@ public class AppDelegate : MauiUIApplicationDelegate
                     NSProcessInfo.ProcessInfo.Arguments.Contains("--mac-sandbox-worker-review-check") ||
                     NSProcessInfo.ProcessInfo.Arguments.Contains("--mac-sandbox-worker-provider-check") ||
                     NSProcessInfo.ProcessInfo.Arguments.Contains("--mac-sandbox-worker-provider-cancel-check") ||
+                    NSProcessInfo.ProcessInfo.Arguments.Contains("--mac-sandbox-xpc-revocation-check") ||
+                    NSProcessInfo.ProcessInfo.Arguments.Contains("--mac-sandbox-xpc-edited-revocation-check") ||
+                    NSProcessInfo.ProcessInfo.Arguments.Contains("--mac-sandbox-xpc-control-check") ||
+                    NSProcessInfo.ProcessInfo.Arguments.Contains("--mac-sandbox-xpc-control-invalid-check") ||
                     NSProcessInfo.ProcessInfo.Arguments.Contains("--mac-sandbox-xpc-exit-check"))
                 {
                     MacSandboxXpcDiagnostic.Run();

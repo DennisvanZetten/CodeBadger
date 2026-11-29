@@ -1,5 +1,11 @@
 using CodeBadger.Services;
 
+if (args.Length > 0 && args[0] == "--permission-record-child")
+{
+    PermissionRecordTests.Child(args);
+    return;
+}
+
 if (args.Length > 0 && args[0] == "--review-store-child")
 {
     ReviewStoreTests.Child(args);
@@ -55,3 +61,4 @@ await LifetimeTests.RunAsync();
 await ControlTests.RunAsync();
 ReviewChunkTests.Run();
 ReviewStoreTests.Run();
+PermissionRecordTests.Run();

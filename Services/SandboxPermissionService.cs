@@ -98,6 +98,13 @@ public sealed class SandboxPermissionService
 
     private async Task<List<SandboxPermission>> LoadAsync()
     {
+        if (OperatingSystem.IsMacCatalyst())
+        {
+            byte[]? bytes = await Task.Run(() => MacSandboxWorkspace.ReadPermissionRecord(_path));
+            if (bytes is null) return [];
+            return JsonSerializer.Deserialize<List<SandboxPermission>>(bytes)
+                ?? throw new InvalidDataException("The sandbox permission store is invalid.");
+        }
         if (!File.Exists(_path)) return [];
         await using var stream = File.OpenRead(_path);
         // Corruption fails closed; do not silently reset the user's approvals.
@@ -107,6 +114,12 @@ public sealed class SandboxPermissionService
 
     private async Task SaveAsync(List<SandboxPermission> permissions)
     {
+        if (OperatingSystem.IsMacCatalyst())
+        {
+            byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(permissions, new JsonSerializerOptions { WriteIndented = true });
+            await Task.Run(() => MacSandboxWorkspace.WritePermissionRecord(_path, bytes));
+            return;
+        }
         Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
         string temporary = _path + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try

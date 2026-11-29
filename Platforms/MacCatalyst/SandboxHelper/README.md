@@ -1,5 +1,89 @@
 # Native macOS VM helper — boot milestone
 
+## Interactive Release control/provider/review — integrated diagnostics validated
+
+The worker now supports a separate anonymous control socketpair in addition to
+provider IPC. `XpcControlRelay` relays only bounded <=64 KiB framed controls/events
+over vsock 4055, with 1,000-message bounds and no pathname/listener/networkdevice.
+It closes only after host stop and guest sdk-closed; malformed/EOF paths stop the
+flow. The existing SDK mux guest runtime joins/closes writers before review.
+
+Actual Release Catalyst `--control` passes two host prompts, two replies,
+interrupt, stop, successful SDK edit, SDK join, VZ stop, kernel workerexit, host
+manifest/content validation and completed review save/reload. `--control-invalid`
+sends invalid prompt ID 0: the guest validation closes the SDK, host control
+channel shuts down, no review/source change is accepted and supervisor reports
+flow failure. The negative test PASS is rejection behavior, not session success.
+
+```sh
+python3 -B tests/MacSandboxXpcProbe.py \
+  bin/Release/net11.0-maccatalyst/maccatalyst-arm64/CodeBadger.app --control
+python3 -B tests/MacSandboxXpcProbe.py \
+  bin/Release/net11.0-maccatalyst/maccatalyst-arm64/CodeBadger.app --control-invalid
+```
+
+The host controller remains a fixed two-turn diagnostic, not a general user
+session manager. Normal Mac repository startup is still fail-closed. Production
+still needs arbitrary host-configured model/prompt/manifest runner, selection/UI,
+control cancellation/revocation integration, supervisor termination/authority
+semantics, read-only descriptor capability hardening, quotas and runtime packaging.
+No real repository/provider keys/model costs are used by these tests.
+
+## Mac permission record publication — filesystem durability barrier added
+
+Mac Catalyst permission reads/writes now use descriptor-relative no-follow host
+storage. Reads enforce regular single-link host-private records and a 4 MiB bound;
+only a missing record yields empty permissions. Existing unsafe/link/nonprivate
+records fail closed; no silent chmod/migration resets approvals. Parent storage
+must be host-owned, not writable by others and have no explicit/inherited ACL.
+The writer creates a 0600 temp record in the pinned parent, flushes file contents,
+requests Darwin `F_FULLFSYNC`, atomically renames over the validated existing
+record, and directory-fsyncs before reporting success. Unsupported/failed flush
+does not become a successful durable commit. Windows uses its existing path.
+
+Standalone tests terminate separate processes after create/write/full-flush/
+rename/directory-sync and reopen the record: old or new complete bytes only,
+never partial publication. Public records and links are refused. Temp remnants
+are not loaded or auto-deleted. Actual Release XPC after-edit broker revocation
+also passes with this storage path. These are process-exit tests, not physical
+power-loss/filesystem crash simulations or malicious same-user host protection.
+
+Normal Mac usersessions remain blocked. Supervisor termination, general control
+and UI flow are not solved by durable metadata; successful workerexit must still
+precede successful permission publication.
+
+## Release broker permission revocation — integrated before/after-edit tests pass
+
+Two actual sandboxed Release-Catalyst XPC tests now connect the real
+`SandboxNetworkBroker`, private `SandboxPermissionService` and
+`MacSandboxSessionLifetime` to the worker SDK/provider route. The approved fixture
+origin is example.com; a different example.org request stays pending in host
+approval and opens no HTTP connection. Tests revoke before first modelresponse
+and during continuation after the exact successful SDK edit-toolresult. All
+earlier edit-turn provider replies are synthetic; no stored keys/token costs.
+
+Broker pending approval cancellation precedes lifetime termination; socketpair
+shutdown causes worker cleanup, native supervisor kernel-observes workerexit,
+and only then does permission revoke return and reload with RevokedAt. No review
+bytes or source edits are delivered, and same-lifetime restart is refused. This
+uses the existing permissionstore writer: reload persistence is validated, not
+power-loss durability/crash fsync guarantees. The supervisor remains running;
+this proves worker/VM termination, not supervisor termination or a production
+claim that every helper process has exited.
+
+```sh
+python3 -B tests/MacSandboxXpcProbe.py \
+  bin/Release/net11.0-maccatalyst/maccatalyst-arm64/CodeBadger.app --revocation
+python3 -B tests/MacSandboxXpcProbe.py \
+  bin/Release/net11.0-maccatalyst/maccatalyst-arm64/CodeBadger.app --edited-revocation
+```
+
+Normal Mac usersessions remain unavailable. Next integrated work is a bounded
+general control/session runner, not more synthetic provider variants. Permission
+store durability and supervisor authority/lifetime semantics must be resolved
+before production enables the hard durable-revocation contract. The guest has no
+networkadapter, receives copied selections only, and never receives provider keys.
+
 ## Release host-bound provider and cancellation — integrated diagnostics pass
 
 The Release SDK edit/review flow now uses a host-issued anonymous AF_UNIX

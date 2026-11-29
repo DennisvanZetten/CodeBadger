@@ -30,6 +30,7 @@ struct GuestManifest: Decodable {
     let runtimeCheck: Bool?
     let sdkCheck: Bool?
     let sdkProviderCheck: Bool?
+    let sdkWorkspaceCheck: Bool?
 }
 
 enum HelperError: Error { case invalidArguments, invalidGuest, bootTimedOut }
@@ -47,6 +48,10 @@ final class BootCheck: NSObject, VZVirtualMachineDelegate {
     private var workspace: WorkspaceTransfer?
     private var provider: ProviderRelay?
     private var termination: DispatchSourceSignal?
+    private var review: ReviewCheck?
+    private var reviewData: Data?
+    private var workspaceImported = false
+    private let checkingSdkWorkspace = CommandLine.arguments.last == "--sdk-workspace-check"
     private let checkingProvider = CommandLine.arguments.last == "--provider-check"
     private let checkingRuntime = CommandLine.arguments.last == "--runtime-check"
     private let checkingSdk = CommandLine.arguments.last == "--sdk-check"
@@ -77,15 +82,16 @@ final class BootCheck: NSObject, VZVirtualMachineDelegate {
         guard !checkingRuntime || manifest.runtimeCheck == true else { throw HelperError.invalidGuest }
         guard !checkingSdk || manifest.sdkCheck == true else { throw HelperError.invalidGuest }
         guard !checkingSdkProvider || manifest.sdkProviderCheck == true else { throw HelperError.invalidGuest }
+        guard !checkingSdkWorkspace || manifest.sdkWorkspaceCheck == true else { throw HelperError.invalidGuest }
         let kernel = guest.appendingPathComponent("Image")
         let initramfs = guest.appendingPathComponent("initramfs")
         // These are immutable resources covered by the helper bundle signature.
         // A later downloadable image needs a separately authenticated manifest.
         try verify(kernel, manifest.kernelSha256, maximumBytes: 128 * 1024 * 1024)
-        try verify(initramfs, manifest.initramfsSha256, maximumBytes: checkingRuntime || checkingSdk || checkingSdkProvider ? 512 * 1024 * 1024 : 128 * 1024 * 1024)
+        try verify(initramfs, manifest.initramfsSha256, maximumBytes: checkingRuntime || checkingSdk || checkingSdkProvider || checkingSdkWorkspace ? 512 * 1024 * 1024 : 128 * 1024 * 1024)
         let config = VZVirtualMachineConfiguration()
         config.cpuCount = 2
-        config.memorySize = checkingRuntime || checkingSdk || checkingSdkProvider ? 2 * 1024 * 1024 * 1024 : 1024 * 1024 * 1024
+        config.memorySize = checkingRuntime || checkingSdk || checkingSdkProvider || checkingSdkWorkspace ? 2 * 1024 * 1024 * 1024 : 1024 * 1024 * 1024
         config.platform = VZGenericPlatformConfiguration()
         let loader = VZLinuxBootLoader(kernelURL: kernel)
         loader.initialRamdiskURL = initramfs
@@ -95,6 +101,7 @@ final class BootCheck: NSObject, VZVirtualMachineDelegate {
         if checkingRuntime { loader.commandLine = "console=hvc0 rdinit=/codebadger/runtime-init" }
         if checkingSdk { loader.commandLine = "console=hvc0 rdinit=/codebadger/sdk-init" }
         if checkingSdkProvider { loader.commandLine = "console=hvc0 rdinit=/codebadger/sdk-provider-init" }
+        if checkingSdkWorkspace { loader.commandLine = "console=hvc0 rdinit=/codebadger/sdk-workspace-init" }
         config.bootLoader = loader
         config.networkDevices = []
         config.directorySharingDevices = []
@@ -127,11 +134,22 @@ final class BootCheck: NSObject, VZVirtualMachineDelegate {
                 }
             }
         }
-        if checkingWorkspace {
+        if checkingWorkspace || checkingSdkWorkspace {
             guard let device = vm.socketDevices.first as? VZVirtioSocketDevice else { throw HelperError.invalidGuest }
             workspace = WorkspaceTransfer(device: device) { result in
                 switch result {
-                case .success: emit("workspace-verified"); self.stop()
+                case .success:
+                    if self.checkingSdkWorkspace { self.workspaceImported = true; self.finishWorkspaceReview() }
+                    else { emit("workspace-verified"); self.stop() }
+                case .failure(let error): self.fail(error)
+                }
+            }
+        }
+        if checkingSdkWorkspace {
+            guard let device = vm.socketDevices.first as? VZVirtioSocketDevice else { throw HelperError.invalidGuest }
+            review = ReviewCheck(device: device) { result in
+                switch result {
+                case .success(let data): self.reviewData = data; self.finishWorkspaceReview()
                 case .failure(let error): self.fail(error)
                 }
             }
@@ -161,12 +179,12 @@ final class BootCheck: NSObject, VZVirtualMachineDelegate {
         }
         for second in 1...25 {
             DispatchQueue.main.asyncAfter(deadline: .now() + Double(second)) {
-                if !self.stopping && !self.checkingVsock && !self.checkingWorkspace && !self.checkingProvider && !self.checkingRuntime && !self.checkingSdk && !self.checkingSdkProvider {
+                if !self.stopping && !self.checkingVsock && !self.checkingWorkspace && !self.checkingProvider && !self.checkingRuntime && !self.checkingSdk && !self.checkingSdkProvider && !self.checkingSdkWorkspace {
                     self.input.fileHandleForWriting.write(Data("echo \(self.marker)\n".utf8))
                 }
             }
         }
-        DispatchQueue.main.asyncAfter(deadline: .now() + (checkingSdk || checkingSdkProvider ? 60 : 30)) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + (checkingSdk || checkingSdkProvider || checkingSdkWorkspace ? 60 : 30)) {
             if !self.stopping { self.fail(HelperError.bootTimedOut) }
         }
     }
@@ -184,6 +202,11 @@ final class BootCheck: NSObject, VZVirtualMachineDelegate {
         if stopping { return }
         tail.append(bytes)
         if tail.count > 32768 { tail.removeFirst(tail.count - 32768) }
+        if checkingSdkWorkspace && tail.range(of: Data("\nCB_SDK_GENERATION_OK\r\n".utf8)) != nil {
+            sdkGenerated = true
+            finishWorkspaceReview()
+            return
+        }
         if checkingSdkProvider && tail.range(of: Data("\nCB_SDK_GENERATION_OK\r\n".utf8)) != nil {
             sdkGenerated = true
             finishSdkProvider()
@@ -195,7 +218,7 @@ final class BootCheck: NSObject, VZVirtualMachineDelegate {
             return
         }
         // Require a separate output line; seeing the echoed command is not proof.
-        if !checkingVsock && !checkingWorkspace && !checkingProvider && !checkingRuntime && !checkingSdk && !checkingSdkProvider && (tail.range(of: Data("\n\(marker)\r\n".utf8)) != nil ||
+        if !checkingVsock && !checkingWorkspace && !checkingProvider && !checkingRuntime && !checkingSdk && !checkingSdkProvider && !checkingSdkWorkspace && (tail.range(of: Data("\n\(marker)\r\n".utf8)) != nil ||
            tail.range(of: Data("\n\(marker)\n".utf8)) != nil) {
             emit("guest-booted")
             stop()
@@ -209,6 +232,10 @@ final class BootCheck: NSObject, VZVirtualMachineDelegate {
         }
     }
 
+    private func finishWorkspaceReview() {
+        if !stopping && workspaceImported && sdkGenerated && reviewData != nil { stop() }
+    }
+
     private func stop(exitCode: Int32 = 0) {
         if stopping { return }
         stopping = true
@@ -218,7 +245,15 @@ final class BootCheck: NSObject, VZVirtualMachineDelegate {
                 emit("failed", ["domain": ns.domain, "code": ns.code])
                 exit(2)
             }
-            else { emit("vm-stopped"); exit(exitCode) }
+            else {
+                emit("vm-stopped")
+                // Only publish review after VM termination. The host still
+                // validates manifest order, bounds and contents before review.
+                if exitCode == 0, self.checkingSdkWorkspace, let data = self.reviewData {
+                    emit("workspace-review", ["bodyBase64": data.base64EncodedString()])
+                }
+                exit(exitCode)
+            }
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 10) {
             emit("failed", ["domain": "CodeBadger.StopTimeout", "code": 1])
@@ -238,7 +273,7 @@ final class BootCheck: NSObject, VZVirtualMachineDelegate {
     func virtualMachine(_ virtualMachine: VZVirtualMachine, didStopWithError error: Error) { fail(error) }
 }
 
-guard CommandLine.arguments.count == 2, ["--boot-check", "--vsock-check", "--workspace-check", "--provider-check", "--runtime-check", "--sdk-check", "--sdk-provider-check"].contains(CommandLine.arguments[1]) else {
+guard CommandLine.arguments.count == 2, ["--boot-check", "--vsock-check", "--workspace-check", "--provider-check", "--runtime-check", "--sdk-check", "--sdk-provider-check", "--sdk-workspace-check"].contains(CommandLine.arguments[1]) else {
     emit("failed", ["reason": "Only boot/vsock diagnostics are implemented; sandbox sessions are disabled."])
     exit(2)
 }

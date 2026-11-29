@@ -13,6 +13,7 @@ parser.add_argument("--cancellation", action="store_true")
 parser.add_argument("--runtime", action="store_true")
 parser.add_argument("--sdk", action="store_true")
 parser.add_argument("--sdk-provider", action="store_true")
+parser.add_argument("--sdk-workspace", action="store_true")
 args = parser.parse_args()
 bundle = args.bundle.resolve()
 subprocess.run(["codesign", "--verify", "--strict", str(bundle)], check=True)
@@ -32,6 +33,8 @@ if args.sdk:
     argument, marker = "--mac-sandbox-sdk-check", "MAC_SANDBOX_SDK_CHECK_PASS"
 if args.sdk_provider:
     argument, marker = "--mac-sandbox-sdk-provider-check", "MAC_SANDBOX_SDK_PROVIDER_CHECK_PASS"
+if args.sdk_workspace:
+    argument, marker = "--mac-sandbox-sdk-workspace-check", "MAC_SANDBOX_SDK_WORKSPACE_CHECK_PASS"
 process = subprocess.run([str(bundle / "Contents/MacOS" / executable), argument],
                          capture_output=True, text=True, timeout=95)
 output = process.stdout + process.stderr

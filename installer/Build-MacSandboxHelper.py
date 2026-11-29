@@ -94,6 +94,19 @@ export ICU_DATA=/usr/share/icu/{icu}
 while :; do /bin/busybox sleep 60; done
 """.encode()
         sdk.append(("codebadger/sdk-init", 0o100500, init))
+        if args.sdk_review_check:
+            binary = Path(args.sdk_review_check).read_bytes()
+            if len(binary) < 20 or len(binary) > 4 * 1024 * 1024 or binary[:6] != b"\x7fELF\x02\x01" or binary[18:20] != b"\xb7\x00":
+                raise ValueError("Invalid guest review diagnostic")
+            sdk.append(("codebadger/review-check", 0o100500, binary))
+            workspace_init = init.replace(b"/codebadger/node /codebadger/sdk-smoke.mjs", b"""/bin/busybox insmod /codebadger/vsock.ko
+/bin/busybox insmod /codebadger/vmw_vsock_virtio_transport_common.ko
+/bin/busybox insmod /codebadger/vmw_vsock_virtio_transport.ko
+/codebadger/workspace-transfer
+export CODEBADGER_SDK_WORKSPACE_CHECK=1
+/codebadger/node /codebadger/sdk-smoke.mjs
+/codebadger/review-check""")
+            sdk.append(("codebadger/sdk-workspace-init", 0o100500, workspace_init))
         if args.sdk_provider_proxy:
             binary = Path(args.sdk_provider_proxy).read_bytes()
             if len(binary) < 20 or len(binary) > 4 * 1024 * 1024 or binary[:6] != b"\x7fELF\x02\x01" or binary[18:20] != b"\xb7\x00":
@@ -127,6 +140,7 @@ wait "$proxy" || true""")
         "runtimeCheck": bool(args.runtime_check),
         "sdkCheck": bool(args.sdk_runtime),
         "sdkProviderCheck": bool(args.sdk_provider_proxy),
+        "sdkWorkspaceCheck": bool(args.sdk_review_check),
         "sourceArchiveSha256": actual,
         "kernelSha256": hashlib.sha256(image).hexdigest(),
         "initramfsSha256": hashlib.sha256(ramdisk).hexdigest(),
@@ -139,7 +153,7 @@ wait "$proxy" || true""")
         subprocess.run(["xcrun", "clang", "-target", "arm64-apple-macos13.0", "-c",
                         str(source / "isolation.c"), "-o", str(isolation)], check=True)
         subprocess.run(["xcrun", "swiftc", "-O", "-target", "arm64-apple-macos13.0",
-                        str(source / "main.swift"), str(source / "VsockCheck.swift"), str(source / "WorkspaceTransfer.swift"), str(source / "ProviderRelay.swift"), str(isolation), "-o", str(executable)], check=True)
+                        str(source / "main.swift"), str(source / "VsockCheck.swift"), str(source / "WorkspaceTransfer.swift"), str(source / "ProviderRelay.swift"), str(source / "ReviewCheck.swift"), str(isolation), "-o", str(executable)], check=True)
     finally:
         if isolation.exists():
             isolation.unlink()
@@ -162,6 +176,7 @@ if __name__ == "__main__":
     parser.add_argument("--sdk-runtime", help="Offline diagnostic Linux Node/SDK/runtime archive")
     parser.add_argument("--sdk-runtime-sha256", help="Trusted checksum of the offline SDK archive")
     parser.add_argument("--sdk-provider-proxy", help="Static guest provider proxy; requires --sdk-runtime and --vsock-check")
+    parser.add_argument("--sdk-review-check", help="Static review diagnostic; requires SDK runtime, vsock and workspace transfer")
     for name in ("opencode", "libgcc", "libstdcpp"):
         parser.add_argument("--" + name + "-archive")
         parser.add_argument("--" + name + "-sha256")
@@ -172,6 +187,8 @@ if __name__ == "__main__":
         parser.error("Use separate diagnostic bundles for the CLI and SDK runtimes")
     if args.sdk_provider_proxy and (not args.sdk_runtime or not args.vsock_check):
         parser.error("SDK provider proxy requires an offline SDK runtime and vsock modules")
+    if args.sdk_review_check and (not args.sdk_runtime or not args.vsock_check or not args.workspace_check):
+        parser.error("SDK review diagnostic requires SDK runtime, vsock modules and workspace transfer")
     if (args.workspace_check or args.provider_check or args.runtime_check) and not args.vsock_check:
         parser.error("workspace/provider diagnostics require --vsock-check")
     if args.runtime_check and any(not getattr(args, name + suffix) for name in ("opencode", "libgcc", "libstdcpp") for suffix in ("_archive", "_sha256")):

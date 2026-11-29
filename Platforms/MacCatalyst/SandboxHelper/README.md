@@ -344,3 +344,33 @@ python3 -B tests/MacSandboxCatalystBoot.py bin/Debug/net11.0-maccatalyst/maccata
 Mac repository execution remains disabled until agent tools, selected-file
 transfer plus generation in one session, permission revocation and complete
 stop/review lifecycle are tested end to end.
+
+## Combined selected-file edit and review diagnostic
+
+`--sdk-workspace-check` now imports only a synthetic `selected.txt` snapshot,
+runs an OpenCode SDK agent turn with an actual `edit` tool call supplied by a
+synthetic model callback, waits for the turn, closes the SDK, and captures the
+file through vsock port 4054. The helper waits for import, SDK completion and
+captured output, stops the VM, and only then emits `workspace-review`.
+
+The host binds returned bytes to its snapshot manifest and checks the original
+synthetic source remains unchanged. No automatic application occurs, no user
+repository is used, no credentials enter the guest, and no network device or
+shared host folder exists. This diagnostic uses an in-guest synthetic provider;
+the separate SDK-provider diagnostic covers the host provider path. Combining
+both with multiple requests and revocation is still required for real sessions.
+
+Build `guest/review-check.c` and supply `--sdk-review-check` alongside the offline
+SDK runtime, `--vsock-check`, and `--workspace-check` executable. Then:
+
+```sh
+python3 -B tests/MacSandboxWorkspaceReview.py /absolute/path/helper.app
+# Package this helper in the Debug Catalyst build:
+python3 -B tests/MacSandboxCatalystBoot.py bin/Debug/net11.0-maccatalyst/maccatalyst-arm64/CodeBadger.app --sdk-workspace
+```
+
+The one-file review helper does not support arbitrary paths, deletion or new
+files; it is a bounded diagnostic, not the full session capture agent. Successful
+guest output is not attestation against a compromised guest. SDK writer exit is
+ordered before capture by the fixed init script, and the VM is fully stopped
+before host review delivery. Original source is never shared with the VM.

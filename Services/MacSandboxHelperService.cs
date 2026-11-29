@@ -52,6 +52,18 @@ public sealed class MacSandboxHelperService
     public Task CheckSdkAsync(CancellationToken token = default)
         => CheckAsync(false, token, checkSdk: true);
 
+    public async Task<IReadOnlyList<SandboxWorkspace.FileChange>> CheckSdkWorkspaceAsync(
+        SandboxWorkspace.PreparedWorkspace workspace, CancellationToken token = default)
+    {
+        if (workspace.Files.Count != 1 || workspace.Files[0].RelativePath != "selected.txt" || workspace.Files[0].Length != 18)
+            throw new InvalidDataException("Combined diagnostic accepts only the synthetic selected.txt fixture.");
+        if (!workspace.Files[0].Sha256.Equals(Convert.ToHexString(System.Security.Cryptography.SHA256.HashData("selected original\n"u8.ToArray())), StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException("Combined diagnostic fixture hash mismatch.");
+        IReadOnlyList<SandboxWorkspace.FileChange>? review = null;
+        await CheckAsync(false, token, workspace: workspace, checkSdkWorkspace: true, capture: changes => review = changes);
+        return review ?? throw new InvalidDataException("Combined diagnostic returned no review.");
+    }
+
     public Task CheckSdkProviderAsync(CancellationToken token = default)
     {
         var protocol = new MacSandboxProviderProtocol("fixture-model", (_, _) => Task.FromResult(
@@ -60,14 +72,15 @@ public sealed class MacSandboxHelperService
     }
 
     private async Task CheckAsync(bool checkVsock, CancellationToken cancellationToken,
-        SandboxWorkspace.PreparedWorkspace? workspace = null, MacSandboxProviderProtocol? provider = null, bool checkRuntime = false, bool checkSdk = false, bool checkSdkProvider = false)
+        SandboxWorkspace.PreparedWorkspace? workspace = null, MacSandboxProviderProtocol? provider = null, bool checkRuntime = false, bool checkSdk = false, bool checkSdkProvider = false,
+        bool checkSdkWorkspace = false, Action<IReadOnlyList<SandboxWorkspace.FileChange>>? capture = null)
     {
         if (!IsAvailable) throw new InvalidOperationException("The native Mac sandbox helper is not packaged. Sandbox sessions remain disabled.");
         await _gate.WaitAsync(cancellationToken);
         try
         {
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            timeout.CancelAfter(TimeSpan.FromSeconds(checkSdk || checkSdkProvider ? 80 : 50));
+            timeout.CancelAfter(TimeSpan.FromSeconds(checkSdk || checkSdkProvider || checkSdkWorkspace ? 80 : 50));
             // Verify the containing app too: checking only a replaceable nested
             // ad-hoc signature does not authenticate a helper to this bundle.
             await RunCheckedAsync("/usr/bin/codesign", ["--verify", "--strict", AppBundle], timeout.Token);
@@ -75,11 +88,43 @@ public sealed class MacSandboxHelperService
             string signature = await RunCheckedAsync("/usr/bin/codesign", ["-d", "--entitlements", ":-", HelperBundle], timeout.Token);
             ValidateEntitlements(signature);
             string output = await RunCheckedAsync(Executable,
-                [checkSdkProvider ? "--sdk-provider-check" : checkSdk ? "--sdk-check" : checkRuntime ? "--runtime-check" : provider is not null ? "--provider-check" : workspace is not null ? "--workspace-check" : checkVsock ? "--vsock-check" : "--boot-check"], timeout.Token,
+                [checkSdkWorkspace ? "--sdk-workspace-check" : checkSdkProvider ? "--sdk-provider-check" : checkSdk ? "--sdk-check" : checkRuntime ? "--runtime-check" : provider is not null ? "--provider-check" : workspace is not null ? "--workspace-check" : checkVsock ? "--vsock-check" : "--boot-check"], timeout.Token,
                 workspace is null ? null : (stream, token) => MacSandboxWorkspace.WriteTransferAsync(workspace, stream, token), provider, checkSdkProvider);
-            ValidateBootEvents(output, checkVsock, workspace is not null, provider is not null, checkRuntime, checkSdk, checkSdkProvider);
+            if (checkSdkWorkspace)
+            {
+                capture!(await DecodeWorkspaceReviewAsync(output, workspace!, timeout.Token));
+            }
+            else ValidateBootEvents(output, checkVsock, workspace is not null, provider is not null, checkRuntime, checkSdk, checkSdkProvider);
         }
         finally { _gate.Release(); }
+    }
+
+    internal static async Task<IReadOnlyList<SandboxWorkspace.FileChange>> DecodeWorkspaceReviewAsync(string output,
+        SandboxWorkspace.PreparedWorkspace workspace, CancellationToken token = default)
+    {
+        string[] lines = output.Split('\n', StringSplitOptions.RemoveEmptyEntries);
+        if (lines.Length != 5) throw new InvalidDataException("Incomplete combined workspace check.");
+        // Require VM-stop before decoding untrusted review bytes. The process
+        // owner must also verify successful helper exit before calling this.
+        ValidateBootEvents(string.Join('\n', lines.Take(3)) + "\n{\"event\":\"workspace-verified\"}\n" + lines[3], checkWorkspace: true);
+        using var document = JsonDocument.Parse(lines[4], new JsonDocumentOptions { MaxDepth = 4 });
+        var root = document.RootElement;
+        if (root.ValueKind != JsonValueKind.Object) throw new InvalidDataException("Review event must be an object.");
+        var names = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var property in root.EnumerateObject())
+            if (!names.Add(property.Name)) throw new InvalidDataException("Duplicate review fields.");
+        if (!names.SetEquals(["event", "bodyBase64"]) || root.GetProperty("event").ValueKind != JsonValueKind.String ||
+            root.GetProperty("event").GetString() != "workspace-review" || root.GetProperty("bodyBase64").ValueKind != JsonValueKind.String)
+            throw new InvalidDataException("Unexpected workspace review event.");
+        string encoded = root.GetProperty("bodyBase64").GetString()!;
+        // The current fixed one-file diagnostic is intentionally much smaller
+        // than a production review stream. Never allocate arbitrary guest data.
+        if (encoded.Length > 1400000) throw new InvalidDataException("Review event exceeds its bound.");
+        byte[] bytes;
+        try { bytes = Convert.FromBase64String(encoded); }
+        catch (FormatException error) { throw new InvalidDataException("Review payload is not valid base64.", error); }
+        using var review = new MemoryStream(bytes, writable: false);
+        return await MacSandboxWorkspace.ReadReviewAsync(workspace, review, token);
     }
 
     private static string AppBundle

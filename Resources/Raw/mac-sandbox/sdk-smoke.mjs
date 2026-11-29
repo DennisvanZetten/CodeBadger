@@ -28,7 +28,11 @@ fs.writeFileSync(configFile, JSON.stringify({
   policies: [{ action: "provider.use", resource: "*", effect: "deny" }, { action: "provider.use", resource: "codebadger", effect: "allow" }],
 }), { mode: 0o600 });
 let requests = 0;
+let editIssued = false;
 const external = process.env.CODEBADGER_SDK_PROVIDER_CHECK === "1" ? createProviderTransport() : null;
+const editing = process.env.CODEBADGER_SDK_WORKSPACE_CHECK === "1";
+if (editing && (fs.readFileSync("/workspace/selected.txt", "utf8") !== "selected original\n" || fs.existsSync("/workspace/unselected.txt")))
+  throw new Error("Selected-only workspace fixture failed.");
 const { OpenCode } = await import("@opencode/sdk");
 const host = await OpenCode.create({
   config: { directory: home, project: false, claude: false, file: configFile },
@@ -36,6 +40,17 @@ const host = await OpenCode.create({
   fetch: brokerFetch({ async complete(body) {
     if (body.model !== "fixture-model" || !Array.isArray(body.messages)) throw new Error("Invalid synthetic request.");
     requests++;
+    if (editing && !editIssued && body.tools?.some(tool => tool.function?.name === "edit")) {
+      editIssued = true;
+      return {
+        id: "fixture-edit", object: "chat.completion", created: 1, model: "fixture-model",
+        choices: [{ index: 0, message: { role: "assistant", content: null, tool_calls: [{
+          id: "fixture-tool", type: "function", function: { name: "edit", arguments: JSON.stringify({
+            path: "/workspace/selected.txt", oldString: "selected original", newString: "selected reviewed edit",
+          }) },
+        }] }, finish_reason: "tool_calls" }], usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },
+      };
+    }
     if (external) return await external.complete(body);
     return {
       id: "fixture", object: "chat.completion", created: 1, model: "fixture-model",
@@ -48,7 +63,17 @@ const host = await OpenCode.create({
 try {
   if ((await host.server.info()).urls.length !== 0) throw new Error("SDK opened an unexpected listener.");
   const session = await host.sessions.create({ location: { directory: workspace } });
-  const result = await host.sessions.generate({ sessionID: session.id, prompt: "Return the synthetic fixture reply." });
-  if (result.text !== "guest synthetic reply" || requests !== 1) throw new Error("Synthetic guest generation failed.");
+  if (editing) {
+    await host.sessions.update({ sessionID: session.id, permissions: [
+      { action: "shell", resource: "*", effect: "deny" }, { action: "edit", resource: "*", effect: "allow" },
+    ] });
+    await host.sessions.prompt({ sessionID: session.id, text: "Apply the synthetic selected-file edit." });
+    await host.sessions.wait({ sessionID: session.id });
+    if (!editIssued || fs.readFileSync("/workspace/selected.txt", "utf8") !== "selected reviewed edit\n" || fs.existsSync("/workspace/unselected.txt"))
+      throw new Error(`Synthetic SDK tool edit failed (requests=${requests}, issued=${editIssued}).`);
+  } else {
+    const result = await host.sessions.generate({ sessionID: session.id, prompt: "Return the synthetic fixture reply." });
+    if (result.text !== "guest synthetic reply" || requests !== 1) throw new Error("Synthetic guest generation failed.");
+  }
 } finally { external?.close(); await host.close(); }
 console.log("CB_SDK_GENERATION_OK");

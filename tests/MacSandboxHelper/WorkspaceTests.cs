@@ -67,6 +67,18 @@ internal static class WorkspaceTests
             try { MacSandboxWorkspace.ApplyModification(repository, changes[0], snapshots); throw new Exception("Deletion applied unexpectedly."); }
             catch (NotSupportedException) { }
         }
+        string prefix = "{\"event\":\"isolation-verified\",\"hostFilesDenied\":true,\"networkDenied\":true}\n{\"event\":\"configuration-valid\",\"networkDevices\":0,\"sharedDirectories\":0,\"socketDevices\":1}\n{\"event\":\"vm-started\"}\n";
+        byte[] payload = new byte[4 + edited.Length];
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(payload, (uint)edited.Length);
+        edited.CopyTo(payload, 4);
+        string eventLine = "{\"event\":\"workspace-review\",\"bodyBase64\":\"" + Convert.ToBase64String(payload) + "\"}";
+        string output = prefix + "{\"event\":\"vm-stopped\"}\n" + eventLine;
+        var decoded = MacSandboxHelperService.DecodeWorkspaceReviewAsync(output, workspace).GetAwaiter().GetResult();
+        if (decoded.Count != 1) throw new Exception("Stopped VM review decoding failed.");
+        foreach (string invalid in new[] { prefix + eventLine + "\n{\"event\":\"vm-stopped\"}",
+            output.Replace("vm-stopped", "vm-started"), output + "\n{}", output.Replace("bodyBase64", "guestPath"),
+            prefix + "{\"event\":\"vm-stopped\"}\n{\"event\":\"workspace-review\",\"bodyBase64\":\"not base64\"}" })
+            Refuse(() => MacSandboxHelperService.DecodeWorkspaceReviewAsync(invalid, workspace).GetAwaiter().GetResult());
         foreach (string path in new[] { "../unselected.txt", "/etc/passwd", "src/../one.txt", ".env", "opencode.json", "src\\one.txt", "src//one.txt", "src" })
             Refuse(() => MacSandboxWorkspace.Create(repository, snapshots, [path]));
         Refuse(() => MacSandboxWorkspace.Create(repository, snapshots, []));

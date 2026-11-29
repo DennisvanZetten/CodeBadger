@@ -53,7 +53,7 @@
                     <TabContent>
                         <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="1" Class="repository-tab-header-content">
                             <span class="repository-tab-label" data-repository-id="@repository.Id">
-                            @if (AgentTools.Normalize(repository.AgentTool) == AgentTools.OpenCode && repository.OpenCodeSandboxEnabled)
+                            @if (!OperatingSystem.IsMacCatalyst() && AgentTools.Normalize(repository.AgentTool) == AgentTools.OpenCode && repository.OpenCodeSandboxEnabled)
                             {
                                 <MudTooltip Class="repository-sandbox-indicator" Text="@L.T(SandboxSessions.IsRunning(repository.Id) ? "Sandbox active" : "Sandbox enabled; not running")">
                                     <MudIcon Icon="@Icons.Material.Filled.Shield" Size="Size.Small"
@@ -434,6 +434,7 @@
             try
             {
                 var repository = _activeRepositories.FirstOrDefault(repository => repository.Id == request.RepositoryId &&
+                    !OperatingSystem.IsMacCatalyst() &&
                     repository.OpenCodeSandboxEnabled && AgentTools.Normalize(repository.AgentTool) == AgentTools.OpenCode);
                 if (repository is null || request.CancellationToken.IsCancellationRequested)
                 {

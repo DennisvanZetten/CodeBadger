@@ -40,7 +40,13 @@
                                 @L.T("Session notifications could not be configured: {0}", _notificationSetupError)
                             </MudAlert>
                         }
-                        @if (AgentTools.Normalize(Repository.AgentTool) == AgentTools.OpenCode && Repository.OpenCodeSandboxEnabled)
+                        @if (OperatingSystem.IsMacCatalyst() && AgentTools.Normalize(Repository.AgentTool) == AgentTools.OpenCode && Repository.OpenCodeSandboxEnabled)
+                        {
+                            <MudAlert Severity="Severity.Warning" Variant="Variant.Outlined">
+                                @L.T("The isolated Mac VM sandbox is not available yet. This repository requested sandbox execution, so OpenCode was not started outside the sandbox.")
+                            </MudAlert>
+                        }
+                        else if (!OperatingSystem.IsMacCatalyst() && AgentTools.Normalize(Repository.AgentTool) == AgentTools.OpenCode && Repository.OpenCodeSandboxEnabled)
                         {
                             <SandboxRepositoryTerminal @key="TerminalKey" RepositoryId="Repository.Id"
                                 RepositoryPath="@Repository.Path" RepositoryName="@RepositoryTitle"
@@ -60,7 +66,7 @@
                             {
                                 <RepositoryTerminal @key="TerminalKey" SessionId="Repository.Id" RepositoryPath="@Repository.Path"
                                                     Command="@_agentCommand"
-                                                    OpenCodeSandboxEnabled="@(AgentTools.Normalize(Repository.AgentTool) == AgentTools.OpenCode && Repository.OpenCodeSandboxEnabled)"
+                                                     OpenCodeSandboxEnabled="@(!OperatingSystem.IsMacCatalyst() && AgentTools.Normalize(Repository.AgentTool) == AgentTools.OpenCode && Repository.OpenCodeSandboxEnabled)"
                                                     OpenCodeSessionId="@OpenCodeSessionId"
                                                     IsVisible="@IsVisible" />
                             }
@@ -699,7 +705,13 @@
                     @L.T("Session notifications could not be configured: {0}", _notificationSetupError)
                 </MudAlert>
             }
-            @if (AgentTools.Normalize(Repository.AgentTool) == AgentTools.OpenCode && Repository.OpenCodeSandboxEnabled)
+            @if (OperatingSystem.IsMacCatalyst() && AgentTools.Normalize(Repository.AgentTool) == AgentTools.OpenCode && Repository.OpenCodeSandboxEnabled)
+            {
+                <MudAlert Severity="Severity.Warning" Variant="Variant.Outlined">
+                    @L.T("The isolated Mac VM sandbox is not available yet. This repository requested sandbox execution, so OpenCode was not started outside the sandbox.")
+                </MudAlert>
+            }
+            else if (!OperatingSystem.IsMacCatalyst() && AgentTools.Normalize(Repository.AgentTool) == AgentTools.OpenCode && Repository.OpenCodeSandboxEnabled)
             {
                 <SandboxRepositoryTerminal @key="TerminalKey" RepositoryId="Repository.Id"
                     RepositoryPath="@Repository.Path" RepositoryName="@RepositoryTitle"
@@ -710,7 +722,7 @@
             {
                 <RepositoryTerminal @key="TerminalKey" SessionId="Repository.Id" RepositoryPath="@Repository.Path"
                                     Command="@_agentCommand"
-                                    OpenCodeSandboxEnabled="@(AgentTools.Normalize(Repository.AgentTool) == AgentTools.OpenCode && Repository.OpenCodeSandboxEnabled)"
+                                     OpenCodeSandboxEnabled="@(!OperatingSystem.IsMacCatalyst() && AgentTools.Normalize(Repository.AgentTool) == AgentTools.OpenCode && Repository.OpenCodeSandboxEnabled)"
                                     OpenCodeSessionId="@OpenCodeSessionId"
                                     IsVisible="@IsVisible" />
             }
@@ -764,7 +776,7 @@
     [Parameter] public EventCallback OnGitStatusRefresh { get; set; }
 
     private string TerminalKey =>
-        $"{Repository.Id}:{Repository.Path}:{AgentTools.Normalize(Repository.AgentTool)}:{Repository.OpenCodeSandboxEnabled}:{Repository.OpenCodeSandboxModel}:{Repository.OpenCodeSandboxFiles}:{OpenCodeSessionId}";
+        $"{Repository.Id}:{Repository.Path}:{AgentTools.Normalize(Repository.AgentTool)}:{(!OperatingSystem.IsMacCatalyst() && Repository.OpenCodeSandboxEnabled)}:{Repository.OpenCodeSandboxModel}:{Repository.OpenCodeSandboxFiles}:{OpenCodeSessionId}";
 
     private IReadOnlyDictionary<string, string> OpenCodeSessions
     {
@@ -1318,7 +1330,7 @@
             {
                 try
                 {
-                    _agentModelReference = Repository.OpenCodeSandboxEnabled
+                    _agentModelReference = !OperatingSystem.IsMacCatalyst() && Repository.OpenCodeSandboxEnabled
                         ? Repository.OpenCodeSandboxModel
                         : !string.IsNullOrWhiteSpace(_settings.CodeBadgerTerminalModel)
                             ? _settings.CodeBadgerTerminalModel
@@ -1522,7 +1534,7 @@
 
     private IReadOnlyList<(string Command, string Description)> GetAvailableTerminalCommands() =>
         AgentTools.Normalize(Repository.AgentTool) == AgentTools.OpenCode
-            ? TerminalCommands.Where(command => command.Command != "/commit" || !Repository.OpenCodeSandboxEnabled).ToArray()
+            ? TerminalCommands.Where(command => command.Command != "/commit" || OperatingSystem.IsMacCatalyst() || !Repository.OpenCodeSandboxEnabled).ToArray()
             : TerminalCommands.Where(command => command.Command is not ("/model" or "/commit")).ToArray();
 
     private IReadOnlyList<(string Command, string Description)> GetTerminalCommandSuggestions(CodeBadgerTerminalSession session)
@@ -2573,7 +2585,7 @@
     {
         try
         {
-            if (AgentTools.Normalize(Repository.AgentTool) != AgentTools.OpenCode || Repository.OpenCodeSandboxEnabled)
+            if (AgentTools.Normalize(Repository.AgentTool) != AgentTools.OpenCode || (!OperatingSystem.IsMacCatalyst() && Repository.OpenCodeSandboxEnabled))
             {
                 AddTerminalCommandResponse(session,
                     L.T("The /commit command requires a configured, non-sandboxed OpenCode repository."));
@@ -2582,7 +2594,7 @@
 
             var settings = await SettingsService.LoadAsync();
             var repository = settings.Repositories.FirstOrDefault(candidate =>
-                AgentTools.Normalize(candidate.AgentTool) == AgentTools.OpenCode && !candidate.OpenCodeSandboxEnabled &&
+                AgentTools.Normalize(candidate.AgentTool) == AgentTools.OpenCode && (OperatingSystem.IsMacCatalyst() || !candidate.OpenCodeSandboxEnabled) &&
                 string.Equals(OpenCodeActivityService.NormalizePath(candidate.Path),
                     OpenCodeActivityService.NormalizePath(Repository.Path), StringComparison.OrdinalIgnoreCase));
             if (repository is null)

@@ -67,6 +67,8 @@ public sealed partial class WindowsSandboxSessionService : IAsyncDisposable
         IReadOnlyList<string> selectedFiles, Uri endpoint, string model, string hostApiKey,
         SandboxNetworkBroker broker, SandboxApprovalService approvals, SandboxWorkspace.Limits? limits = null)
     {
+        if (!OperatingSystem.IsWindows())
+            throw new PlatformNotSupportedException("The isolated OpenCode sandbox is not available on this platform yet. OpenCode was not started.");
         _logger.LogInformation("Starting sandbox session for repository {RepositoryId}; selected file count {SelectedFileCount}.",
             repositoryId, selectedFiles.Count);
         using var repositoryScope = _logger.BeginScope(new Dictionary<string, object?>

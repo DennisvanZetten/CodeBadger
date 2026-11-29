@@ -594,7 +594,25 @@
                     <MudNumericField T="int" @bind-Value="Settings.SandboxMaxFileMb" Label="@L.T("Maximum per file (MB)")" Min="1" Max="512" Variant="Variant.Outlined" />
                     <MudNumericField T="int" @bind-Value="Settings.SandboxMaxTotalMb" Label="@L.T("Maximum total selection (MB)")" Min="1" Max="2048" Variant="Variant.Outlined" />
                     <MudText Typo="Typo.caption">@L.T("Applies to new sandbox sessions. Larger limits increase disk and memory use.")</MudText>
-                    <MudAlert Severity="Severity.Info">@L.T("Automatic mode: selections within both limits use copy and review. Exceeding either limit uses direct SDK chat with immediate changes to existing selected files.")</MudAlert>
+                    @if (OperatingSystem.IsMacCatalyst())
+                    {
+                        <MudAlert Severity="Severity.Info">@L.T("On Mac, sandbox sessions will use copy and review only. A selection over either limit will be refused; it will never switch to direct access.")</MudAlert>
+                        <MudDivider Class="my-2" />
+                        <MudText Typo="Typo.h6">@L.T("Mac sandbox VM")</MudText>
+                        <MudAlert Severity="Severity.Warning" Variant="Variant.Outlined">
+                            @L.T("The isolated Linux VM is not available yet. Repository sandbox settings are read-only until the VM runtime is ready.")
+                        </MudAlert>
+                        <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2" Class="flex-wrap">
+                            <MudChip T="string" Color="Color.Warning" Variant="Variant.Outlined">@L.T("VM unavailable")</MudChip>
+                            <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.CloudDownload" Disabled="true">
+                                @L.T("Prepare Linux VM")
+                            </MudButton>
+                        </MudStack>
+                    }
+                    else
+                    {
+                        <MudAlert Severity="Severity.Info">@L.T("Automatic mode: selections within both limits use copy and review. Exceeding either limit uses direct SDK chat with immediate changes to existing selected files.")</MudAlert>
+                    }
                 </MudStack>
             </MudTabPanel>
             <MudTabPanel Text="@L.T("Logging")" Icon="@Icons.Material.Filled.Article">

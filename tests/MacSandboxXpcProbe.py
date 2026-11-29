@@ -11,6 +11,9 @@ parser.add_argument("--expect-supervisor-blocked", action="store_true", help="Ch
 parser.add_argument("--worker", action="store_true", help="Native supervisor observes synthetic worker kernel exit")
 parser.add_argument("--worker-disconnect", action="store_true", help="Disconnected living worker must not count as exit")
 parser.add_argument("--worker-lifecycle", action="store_true", help="Early death refusal, kernel-confirmed EOF cleanup and restart")
+parser.add_argument("--supervisor-crash", action="store_true", help="Actual supervisor SIGKILL; host must report unknown termination")
+parser.add_argument("--worker-vm", action="store_true", help="Worker-owned VM boot, explicit VZ stop and kernel workerexit")
+parser.add_argument("--worker-vm-eof", action="store_true", help="Worker-owned VM cleanup on supervisor connection EOF")
 args = parser.parse_args()
 bundle = args.bundle.resolve()
 service = bundle / "Contents/XPCServices/CodeBadgerXpcProbe.xpc"
@@ -41,9 +44,24 @@ argument = "--mac-sandbox-supervisor-check" if args.expect_supervisor_blocked el
 if args.worker: argument = "--mac-sandbox-worker-check"
 if args.worker_disconnect: argument = "--mac-sandbox-worker-disconnect-check"
 if args.worker_lifecycle: argument = "--mac-sandbox-worker-lifecycle-check"
+if args.supervisor_crash: argument = "--mac-sandbox-supervisor-crash-check"
+if args.worker_vm: argument = "--mac-sandbox-worker-vm-check"
+if args.worker_vm_eof: argument = "--mac-sandbox-worker-vm-eof-check"
 result = subprocess.run([str(bundle / "Contents/MacOS" / executable), argument],
                         capture_output=True, text=True, timeout=95)
 output = result.stdout + result.stderr
+if args.worker_vm or args.worker_vm_eof:
+    mode = 14 if args.worker_vm_eof else 13
+    marker = "MAC_SANDBOX_WORKER_VM_EOF_EXIT_PASS" if args.worker_vm_eof else "MAC_SANDBOX_WORKER_VM_STOP_EXIT_PASS"
+    if result.returncode != 0 or f"mode={mode} result=0 " not in output or marker not in output:
+        raise RuntimeError("Worker VM integration failed; production startup remains blocked:\n" + output[-5000:])
+    print("PASS: worker-owned isolated VM boot and kernel workerexit" + (" on connection EOF" if args.worker_vm_eof else " after acknowledged VZ stop") + "; not general repository/revocation flow")
+    raise SystemExit(0)
+if args.supervisor_crash:
+    if result.returncode != 2 or "mode=12 result=11 pid=0" not in output or "Supervisor lost; termination unconfirmed" not in output:
+        raise RuntimeError("Supervisor crash was not fail-closed:\n" + output[-5000:])
+    print("PASS: actual supervisor SIGKILL -> host refuses termination success. Worker cleanup remains UNCONFIRMED; no VM/revocation proof.")
+    raise SystemExit(0)
 if args.worker_lifecycle:
     if result.returncode != 0 or "mode=11 result=0 " not in output or "MAC_SANDBOX_WORKER_LIFECYCLE_PASS" not in output:
         raise RuntimeError("Worker lifecycle failed:\n" + output[-5000:])

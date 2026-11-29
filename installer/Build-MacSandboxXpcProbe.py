@@ -8,6 +8,7 @@ parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("output", type=Path)
 parser.add_argument("--sign", required=True, help="Explicit local test signing certificate identity")
 parser.add_argument("--certificate-sha1", required=True, help="Exact lowercase test certificate SHA-1 pin")
+parser.add_argument("--guest-helper", required=True, type=Path, help="Verified local helper bundle supplying fixed guest resources")
 args = parser.parse_args()
 if len(args.certificate_sha1) != 40 or any(c not in "0123456789abcdef" for c in args.certificate_sha1):
     raise ValueError("Canonical certificate pin required")
@@ -35,8 +36,16 @@ worker = service / "Contents/XPCServices/CodeBadgerXpcWorker.xpc"
 (worker / "Contents/MacOS").mkdir(parents=True)
 worker_info = {**info, "CFBundleIdentifier": "com.local.codebadger.sandbox-xpc-worker", "CFBundleExecutable": "CodeBadgerXpcWorker"}
 (worker / "Contents/Info.plist").write_bytes(plistlib.dumps(worker_info))
+import shutil
+guest_helper = args.guest_helper.resolve()
+subprocess.run(["codesign", "--verify", "--strict", str(guest_helper)], check=True)
+shutil.copytree(guest_helper / "Contents/Resources/guest", worker / "Contents/Resources/guest")
+worker_object = root / "worker.o"
 subprocess.run(["xcrun", "clang", "-target", "arm64-apple-macos13.0", "-fobjc-arc", "-fblocks", "-Wall", "-Wextra", "-Werror",
-                str(source / "XpcWorkerProbe.m"), str(isolation), "-framework", "Foundation", "-o", str(worker / "Contents/MacOS/CodeBadgerXpcWorker")], check=True)
+                "-c", str(source / "XpcWorkerProbe.m"), "-o", str(worker_object)], check=True)
+subprocess.run(["xcrun", "swiftc", "-O", "-parse-as-library", "-target", "arm64-apple-macos13.0",
+                str(source / "XpcWorkerVm.swift"), str(source / "VsockCheck.swift"), str(worker_object), str(isolation),
+                "-o", str(worker / "Contents/MacOS/CodeBadgerXpcWorker")], check=True)
 subprocess.run(["codesign", "--sign", args.sign, "--entitlements", str(source / "Entitlements.plist"), str(worker)], check=True)
 subprocess.run(["codesign", "--force", "--sign", args.sign, "--entitlements", str(source / "Entitlements.plist"), str(service)], check=True)
 obj = root / "XpcProbeBridge.o"

@@ -1,5 +1,95 @@
 # Native macOS VM helper — boot milestone
 
+## Release worker-owned VM via vsock — repeated boot/stop/exit validated
+
+The initial console-marker boot probe was intermittent. The worker now boots the
+already bundled vsock diagnostic init, uses `VsockCheck` for bounded framed
+request/echo/ack/clean EOF, and drains serial output without treating it as proof.
+Four consecutive actual Release-Catalyst runs passed: two explicit VM stops
+and two supervisor-connection-EOF cleanups, each followed by kernel-observed
+workerexit. No synthetic boot sleeps, retries or filesystem fallback are used.
+
+Explicit stop is two-phase: VZ stop completes while the worker is alive, the
+authenticated reply is validated, then the supervisor requests workerexit and
+waits for NOTE_EXIT. EOF cleanup has no VZ-success reply; it establishes kernel
+worker death, not the same graceful-stop evidence. A worker stop failure, boot
+timeout, invalid IPC or missing process observation remains a failure. This
+milestone still does not prove malicious worker replacement/PID reuse resistance.
+
+Builder invocation now additionally requires a verified diagnostic helper:
+`--guest-helper /absolute/helper.app`. The worker bundle receives only immutable
+guest resources from that helper, not any host repository. Both nested XPC
+components remain sandboxed with exactly virtualization + App Sandbox. The
+supervisor remains alive; it is not yet a completed repository-session manager.
+
+**Remaining production gates:** bounded snapshot/provider/control/review traffic
+over this XPC route; original-manifest validation; broker cancellation and durable
+revocation through the Mac lifetime service; forced cleanup and supervisor-loss
+fencing; full user-session UI; runtime provenance/licenses/updates; distribution
+signing and end-to-end Windows regression validation. The working Debug SDK-edit
+flow and this Release VM-lifetime flow are still separate. Normal Mac repository
+startup remains fail-closed, not enabled by these test flags.
+
+## Integrated Release XPC worker VM — boot/stop works, repeatability still blocked
+
+`XpcWorkerVm.swift` now owns a real Virtualization.framework VM inside the nested
+certificate-authenticated XPC worker. Guest assets are copied at build time from
+an explicitly signature-verified local diagnostic helper; startup validates
+bundled hashes/sizes. No networkdevices, directoryshares or host disks exist; only
+virtio socket and bounded serial boot-marker diagnostics are configured. No host
+repository or provider key is passed. Builder now requires `--guest-helper`.
+
+Actual sandboxed Release-Catalyst `--worker-vm` booted Linux, obtained its distinct
+console marker, acknowledged `VZVirtualMachine.stop` while worker remained alive,
+then exited worker and observed kernel NOTE_EXIT before reporting success. Kernel
+NOTE_EXITSTATUS is refused for this nested process on this host, so clean VZ stop
+uses authenticated acknowledgement followed by separately kernel-confirmed exit;
+the acknowledgement alone never counts as workerexit.
+
+The next `--worker-vm-eof` run failed before EOF injection: no validated guest boot
+marker arrived within the 30-second bound (result 52). It remains a genuine
+failing integration test, not marked as PASS or retried automatically. Worker
+ready/start failure, VM stop failure or timeout fences the supervisor and leaves
+normal Mac session startup disabled. There is still no general user session,
+repository transfer or durable permission revocation on this new XPC route.
+
+```sh
+python3 -B tests/MacSandboxXpcProbe.py \
+  bin/Release/net11.0-maccatalyst/maccatalyst-arm64/CodeBadger.app --worker-vm
+python3 -B tests/MacSandboxXpcProbe.py \
+  bin/Release/net11.0-maccatalyst/maccatalyst-arm64/CodeBadger.app --worker-vm-eof
+```
+
+Next gate is reliable repeated boot and VZ-stop cleanup across supervisor EOF,
+not UI enablement. VM failures must not fall back to original repository access.
+
+## Actual supervisor process failure — host fail-closed validated
+
+`--supervisor-crash` performs a real `SIGKILL` of the fixed native XPC supervisor
+itself after an authenticated worker ready response. It never signals a reported
+PID. Catalyst receives an XPC failure and exits the diagnostic unsuccessfully,
+explicitly reporting termination unconfirmed. It does not retry, restart a
+session, save review or commit any approval revocation.
+
+launchd logs show the supervisor disappearing and its active nested worker being
+removed. This is not host kernel-confirmed workerexit. A worker-container EOF
+evidence experiment failed to produce reliable evidence: launchd may remove the
+worker before its handler completes. That file mechanism was removed; no shared
+path or filesystem evidence is used as a substitute termination barrier. Normal
+connection-EOF cleanup previously tested must not be generalized to process crash.
+
+```sh
+python3 -B tests/MacSandboxXpcProbe.py \
+  bin/Release/net11.0-maccatalyst/maccatalyst-arm64/CodeBadger.app --supervisor-crash
+```
+
+This test's PASS means only correct host failure behavior after genuine supervisor
+death. Worker cleanup, supervisor generation fencing across launchd restart and
+durable permission state remain unresolved. VM integration stays disabled until
+an independent surviving observer can confirm the worker's OS process lifetime,
+or the host keeps the operation blocked after supervisor failure. No success may
+be inferred from launchd logs, XPC error or a worker-written completion record.
+
 ## launchd restart deadline and session ownership — repeated probe validated
 
 Unified launchd logs show approximately 10-second spacing between successive

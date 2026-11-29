@@ -25,16 +25,19 @@ static void acceptPeer(xpc_connection_t peer) {
                 BOOL worker = operation != NULL && strcmp(operation, "worker") == 0;
                 BOOL workerDisconnect = operation != NULL && strcmp(operation, "worker-disconnect") == 0;
                 BOOL lifecycle = operation != NULL && strcmp(operation, "worker-lifecycle") == 0;
+                BOOL crash = operation != NULL && strcmp(operation, "supervisor-crash") == 0;
+                BOOL vm = operation != NULL && strcmp(operation, "worker-vm") == 0;
+                BOOL vmEof = operation != NULL && strcmp(operation, "worker-vm-eof") == 0;
                 if (fields != 3 || xpc_get_type(xpc_dictionary_get_value(message, "sequence")) != XPC_TYPE_UINT64 ||
                     sequence != next || next > 8 || payload == NULL || length > 65536 ||
-                    operation == NULL || (!stop && !supervise && !worker && !workerDisconnect && !lifecycle && strcmp(operation, "echo") != 0)) { xpc_connection_cancel(peer); return; }
+                    operation == NULL || (!stop && !supervise && !worker && !workerDisconnect && !lifecycle && !crash && !vm && !vmEof && strcmp(operation, "echo") != 0)) { xpc_connection_cancel(peer); return; }
                 next++;
                 xpc_object_t reply = xpc_dictionary_create_reply(message);
                 if (reply == NULL) { xpc_connection_cancel(peer); return; }
                 xpc_dictionary_set_data(reply, "payload", payload, length);
                 xpc_dictionary_set_uint64(reply, "sequence", sequence);
                 xpc_dictionary_set_uint64(reply, "pid", (uint64_t)getpid());
-                if (worker || workerDisconnect || lifecycle) {
+                if (worker || workerDisconnect || lifecycle || crash || vm || vmEof) {
                     stopped = YES;
                     dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
                         if (![workerGate tryLock]) {
@@ -54,7 +57,7 @@ static void acceptPeer(xpc_connection_t peer) {
                             int restart = eof == 0 ? codebadger_worker_supervision(0) : -1;
                             NSLog(@"CB_WORKER_LIFECYCLE beforeReady=%d beforeWatch=%d first=%d eof=%d restart=%d", beforeReady, beforeWatch, first, eof, restart);
                             if (beforeReady != 44 || beforeWatch != 48 || first != 0 || eof != 0 || restart != 0) result = 49;
-                        } else result = codebadger_worker_supervision(workerDisconnect ? 1 : 0);
+                        } else result = codebadger_worker_supervision(vmEof ? 7 : vm ? 6 : crash ? 5 : workerDisconnect ? 1 : 0);
                         // Keep the fence for this service lifetime if cleanup
                         // is unknown. Never allow a racing restart after failure.
                         // Intentional lifecycle faults are experimental only;

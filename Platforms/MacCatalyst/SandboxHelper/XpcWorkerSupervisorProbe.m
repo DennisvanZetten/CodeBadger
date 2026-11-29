@@ -2,6 +2,7 @@
 #import <xpc/xpc.h>
 #include <sys/event.h>
 #include <unistd.h>
+#include <signal.h>
 int codebadger_worker_supervision(int fault) {
     NSString *pin = [[NSBundle mainBundle] objectForInfoDictionaryKey:@"CodeBadgerXpcCertificateSha1"];
     if (pin.length != 40) return 40;
@@ -34,6 +35,12 @@ int codebadger_worker_supervision(int fault) {
     if (dispatch_semaphore_wait(ready, dispatch_time(DISPATCH_TIME_NOW, 15 * NSEC_PER_SEC)) != 0) { xpc_connection_cancel(worker); return 43; }
     dispatch_sync(queue, ^{});
     if (pid <= 0) { xpc_connection_cancel(worker); return 44; }
+    if (fault == 5) {
+        // Genuine process failure of this diagnostic supervisor, not merely
+        // cancellation of the worker connection. Never signal a reported PID.
+        kill(getpid(), SIGKILL);
+        _exit(2);
+    }
     if (fault == 3) {
         // Force death before watch registration and wait for the transport
         // error. This is deliberately NOT confirmation of process exit.
@@ -53,13 +60,47 @@ int codebadger_worker_supervision(int fault) {
     struct kevent watch;
     EV_SET(&watch, (uintptr_t)pid, EVFILT_PROC, EV_ADD | EV_ENABLE | EV_ONESHOT, NOTE_EXIT, 0, NULL);
     if (kevent(monitor, &watch, 1, NULL, 0, NULL) != 0) { close(monitor); xpc_connection_cancel(worker); return 46; }
+    if (fault == 6 || fault == 7) {
+        dispatch_semaphore_t booted = dispatch_semaphore_create(0);
+        __block BOOL valid = NO;
+        xpc_object_t boot = xpc_dictionary_create(NULL, NULL, 0);
+        xpc_dictionary_set_string(boot, "operation", "vm-start");
+        xpc_dictionary_set_string(boot, "session", session.UTF8String);
+        xpc_connection_send_message_with_reply(worker, boot, queue, ^(xpc_object_t reply) {
+            xpc_object_t value = xpc_get_type(reply) == XPC_TYPE_DICTIONARY ? xpc_dictionary_get_value(reply, "vm") : NULL;
+            valid = value != NULL && xpc_get_type(value) == XPC_TYPE_UINT64 && xpc_uint64_get_value(value) == 0;
+            dispatch_semaphore_signal(booted);
+        });
+        if (dispatch_semaphore_wait(booted, dispatch_time(DISPATCH_TIME_NOW, 35 * NSEC_PER_SEC)) != 0) {
+            close(monitor); xpc_connection_cancel(worker); return 51;
+        }
+        dispatch_sync(queue, ^{});
+        if (!valid) { close(monitor); xpc_connection_cancel(worker); return 52; }
+    }
     // No signal by PID. Fixed cooperative worker only; not malicious-peer proof.
     xpc_object_t stop = xpc_dictionary_create(NULL, NULL, 0);
-    xpc_dictionary_set_string(stop, "operation", fault == 1 ? "disconnect" : "exit");
+    xpc_dictionary_set_string(stop, "operation", fault == 6 || fault == 7 ? "vm-stop" : fault == 1 ? "disconnect" : "exit");
     xpc_dictionary_set_string(stop, "session", session.UTF8String);
-    if (fault == 4) xpc_connection_cancel(worker); // Synthetic supervisor-EOF path.
-    else xpc_connection_send_message(worker, stop);
-    struct timespec timeout = {5, 0};
+    if (fault == 4 || fault == 7) xpc_connection_cancel(worker); // Supervisor-EOF path.
+    else if (fault == 6) {
+        dispatch_semaphore_t stopped = dispatch_semaphore_create(0);
+        __block BOOL clean = NO;
+        xpc_connection_send_message_with_reply(worker, stop, queue, ^(xpc_object_t reply) {
+            xpc_object_t value = xpc_get_type(reply) == XPC_TYPE_DICTIONARY ? xpc_dictionary_get_value(reply, "stopped") : NULL;
+            clean = value != NULL && xpc_get_type(value) == XPC_TYPE_UINT64 && xpc_uint64_get_value(value) == 0;
+            dispatch_semaphore_signal(stopped);
+        });
+        if (dispatch_semaphore_wait(stopped, dispatch_time(DISPATCH_TIME_NOW, 12 * NSEC_PER_SEC)) != 0) {
+            close(monitor); xpc_connection_cancel(worker); return 53;
+        }
+        dispatch_sync(queue, ^{});
+        if (!clean) { close(monitor); xpc_connection_cancel(worker); return 53; }
+        xpc_object_t finish = xpc_dictionary_create(NULL, NULL, 0);
+        xpc_dictionary_set_string(finish, "operation", "exit");
+        xpc_dictionary_set_string(finish, "session", session.UTF8String);
+        xpc_connection_send_message(worker, finish);
+    } else xpc_connection_send_message(worker, stop);
+    struct timespec timeout = {fault == 6 || fault == 7 ? 15 : 5, 0};
     struct kevent event;
     int count = kevent(monitor, NULL, 0, &event, 1, &timeout);
     BOOL observed = count == 1 && event.ident == (uintptr_t)pid && event.filter == EVFILT_PROC &&

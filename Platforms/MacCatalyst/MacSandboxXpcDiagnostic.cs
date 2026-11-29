@@ -17,10 +17,15 @@ internal static class MacSandboxXpcDiagnostic
         bool worker = NSProcessInfo.ProcessInfo.Arguments.Contains("--mac-sandbox-worker-check");
         bool workerDisconnect = NSProcessInfo.ProcessInfo.Arguments.Contains("--mac-sandbox-worker-disconnect-check");
         bool lifecycle = NSProcessInfo.ProcessInfo.Arguments.Contains("--mac-sandbox-worker-lifecycle-check");
-        foreach (int mode in lifecycle ? new[] { 11 } : workerDisconnect ? new[] { 10 } : worker ? new[] { 9 } : supervisor ? new[] { 8 } : exitProbe ? new[] { 7 } : new[] { 0, 1, 4, 2, 5, 6, 3 })
+        bool crash = NSProcessInfo.ProcessInfo.Arguments.Contains("--mac-sandbox-supervisor-crash-check");
+        bool vm = NSProcessInfo.ProcessInfo.Arguments.Contains("--mac-sandbox-worker-vm-check");
+        bool vmEof = NSProcessInfo.ProcessInfo.Arguments.Contains("--mac-sandbox-worker-vm-eof-check");
+        foreach (int mode in vmEof ? new[] { 14 } : vm ? new[] { 13 } : crash ? new[] { 12 } : lifecycle ? new[] { 11 } : workerDisconnect ? new[] { 10 } : worker ? new[] { 9 } : supervisor ? new[] { 8 } : exitProbe ? new[] { 7 } : new[] { 0, 1, 4, 2, 5, 6, 3 })
         {
             int result = codebadger_xpc_probe(bundle, mode, out int pid);
             Console.WriteLine($"MAC_SANDBOX_XPC_PROBE mode={mode} result={result} pid={pid}");
+            if (mode == 12) throw new InvalidDataException("Supervisor lost; termination unconfirmed, starts remain blocked. XPC result=" + result);
+            if (mode is 13 or 14 && result != 0) throw new InvalidDataException("XPC worker VM boot/stop/exit failed: " + result);
             if (mode == 0 && result == 11)
                 throw new InvalidDataException("XPC bootstrap blocked: service has no stable authenticated parent identity; no weaker fallback allowed.");
             if (mode == 7 && result != 0) throw new InvalidDataException("XPC process exit observation blocked: " + result);
@@ -31,7 +36,7 @@ internal static class MacSandboxXpcDiagnostic
             if ((mode is 0 or 3 && result != 0) || (mode is 1 or 4 && result != 10) || (mode is 2 or 5 or 6 && result is not (11 or 12)))
                 throw new InvalidDataException("Synthetic XPC identity/protocol probe failed.");
         }
-        Console.WriteLine(lifecycle ? "MAC_SANDBOX_WORKER_LIFECYCLE_PASS" : workerDisconnect ? "MAC_SANDBOX_WORKER_DISCONNECT_NOT_EXIT" : worker ? "MAC_SANDBOX_WORKER_KERNEL_EXIT_OBSERVED" : supervisor ? "MAC_SANDBOX_SUPERVISOR_EXIT_OBSERVED" : "MAC_SANDBOX_XPC_CHECK_PASS_NOT_VM_OR_TERMINATION_PROOF");
+        Console.WriteLine(vmEof ? "MAC_SANDBOX_WORKER_VM_EOF_EXIT_PASS" : vm ? "MAC_SANDBOX_WORKER_VM_STOP_EXIT_PASS" : lifecycle ? "MAC_SANDBOX_WORKER_LIFECYCLE_PASS" : workerDisconnect ? "MAC_SANDBOX_WORKER_DISCONNECT_NOT_EXIT" : worker ? "MAC_SANDBOX_WORKER_KERNEL_EXIT_OBSERVED" : supervisor ? "MAC_SANDBOX_SUPERVISOR_EXIT_OBSERVED" : "MAC_SANDBOX_XPC_CHECK_PASS_NOT_VM_OR_TERMINATION_PROOF");
     }
 }
 #endif

@@ -1,7 +1,23 @@
 #import <Foundation/Foundation.h>
 #import <xpc/xpc.h>
 #include <unistd.h>
+#include <stdatomic.h>
 extern int codebadger_verify_isolation(void);
+extern void codebadger_worker_vm_start(void (*callback)(int, void *), void *context);
+extern void codebadger_worker_vm_stop(void);
+extern void codebadger_worker_vm_prepare_stop(void (*callback)(int, void *), void *context);
+static atomic_bool vmStopped;
+static void vmReady(int result, void *context) {
+    xpc_object_t reply = (__bridge_transfer xpc_object_t)context;
+    xpc_dictionary_set_uint64(reply, "vm", (uint64_t)result);
+    xpc_connection_send_message(xpc_dictionary_get_remote_connection(reply), reply);
+}
+static void vmStopReady(int result, void *context) {
+    xpc_object_t reply = (__bridge_transfer xpc_object_t)context;
+    vmStopped = result == 0;
+    xpc_dictionary_set_uint64(reply, "stopped", (uint64_t)result);
+    xpc_connection_send_message(xpc_dictionary_get_remote_connection(reply), reply);
+}
 static NSString *expected;
 static NSLock *ownership;
 static void accept(xpc_connection_t peer) {
@@ -9,11 +25,14 @@ static void accept(xpc_connection_t peer) {
     __block BOOL ready = NO;
     __block BOOL intentionalDisconnect = NO;
     __block NSString *session = nil;
+    __block BOOL vmActive = NO;
     xpc_connection_set_event_handler(peer, ^(xpc_object_t message) {
         if (xpc_get_type(message) == XPC_TYPE_ERROR) {
             // Supervisor loss cancels the worker; the fault-injection disconnect
             // deliberately remains alive to test false termination detection.
-            if (ready && !intentionalDisconnect) exit(2);
+            if (ready && !intentionalDisconnect) {
+                if (vmActive) codebadger_worker_vm_stop(); else exit(2);
+            }
             return;
         }
         if (xpc_get_type(message) != XPC_TYPE_DICTIONARY) { xpc_connection_cancel(peer); return; }
@@ -35,9 +54,18 @@ static void accept(xpc_connection_t peer) {
             xpc_dictionary_set_bool(reply, "ready", true);
             xpc_dictionary_set_string(reply, "session", session.UTF8String);
             xpc_connection_send_message(peer, reply);
+        } else if (ready && !vmActive && strcmp(operation, "vm-start") == 0) {
+            xpc_object_t reply = xpc_dictionary_create_reply(message);
+            if (reply == NULL) { xpc_connection_cancel(peer); return; }
+            vmActive = YES;
+            codebadger_worker_vm_start(vmReady, (__bridge_retained void *)reply);
+        } else if (ready && vmActive && strcmp(operation, "vm-stop") == 0) {
+            xpc_object_t reply = xpc_dictionary_create_reply(message);
+            if (reply == NULL) { xpc_connection_cancel(peer); return; }
+            codebadger_worker_vm_prepare_stop(vmStopReady, (__bridge_retained void *)reply);
         } else if (ready && strcmp(operation, "exit") == 0) {
             // No exit reply: supervisor must observe kernel NOTE_EXIT.
-            exit(0);
+            if (vmActive && !vmStopped) codebadger_worker_vm_stop(); else exit(0);
         } else if (ready && strcmp(operation, "disconnect") == 0) {
             // Adversarial fixture: transport disappears while process remains.
             // A kernel exit barrier must NOT accept this as termination.
@@ -55,7 +83,7 @@ int main(void) {
         if (pin.length != 40 || [pin rangeOfCharacterFromSet:[[NSCharacterSet characterSetWithCharactersInString:@"0123456789abcdef"] invertedSet]].location != NSNotFound) return 2;
         expected = [NSString stringWithFormat:@"identifier \"com.local.codebadger.sandbox-xpc-probe\" and certificate leaf = H\"%@\"", pin];
         // Fixed diagnostic cleanup deadline only, not host-confirmed revocation.
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 20 * NSEC_PER_SEC), dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{ exit(2); });
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 60 * NSEC_PER_SEC), dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{ codebadger_worker_vm_stop(); });
         xpc_main(accept);
     }
 }

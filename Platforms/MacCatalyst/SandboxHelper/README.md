@@ -1,5 +1,48 @@
 # Native macOS VM helper — boot milestone
 
+## Release SDK selected-copy edit/review — twice validated, broker still pending
+
+The nested XPC worker now boots the existing fixed `sdk-workspace-init` runtime
+with 2 GiB, imports the host-selected snapshot through an anonymous descriptor,
+executes the real embedded SDK edit tool using its synthetic in-guest provider,
+joins/closes the SDK and captures manifest-order review into anonymous spool.
+Ready requires import completion, generation marker and completed review capture.
+Explicit VZ stop then copies spool bytes into a host-owned anonymous output fd;
+there is no named output path/shared repository. Host decoding happens only after
+supervisor acknowledges VZ stop and kernel-observes workerexit.
+
+The actual Release Catalyst diagnostic validates original manifest/order/hashes,
+expected edited content and unchanged original, then saves/reloads a completed
+host review. Two consecutive `--review` runs passed. XPC-worker builds disable
+stdout/base64 spool publishing; the legacy standalone helper uses its unchanged
+publishing path. Host and native spool regressions also pass.
+
+```sh
+python3 -B tests/MacSandboxXpcProbe.py \
+  bin/Release/net11.0-maccatalyst/maccatalyst-arm64/CodeBadger.app --review
+```
+
+This remains a fixed synthetic edit, **not general sandbox readiness**. The guest
+has no network, but hostbroker provider traffic, arbitrary session prompts,
+network approval and durable revocation are not wired to this new XPC flow yet.
+Production must enforce read-only input descriptor capabilities, bounded output
+file growth/chunk validation, original-manifest authority and cancellation before
+durable review publication. Current diagnostic output cap is validated on reload,
+not an OS-enforced malicious-worker disk quota. No real repository/keys/costs are
+used, and normal Mac UI startup remains fail-closed.
+
+## Release workspace import fixed — SDK image memory requirement
+
+The first-file import failure was narrowed to writing the guest manifest. The
+new XPC workspace VM allocated only 1 GiB for the bundled SDK initramfs, whereas
+the established SDK helper uses 2 GiB. Giving workspace runs that same 2 GiB
+allocation fixes the import. Actual sandboxed Release-Catalyst now passes the
+selected snapshot -> anonymous descriptor -> authenticated XPC -> guest transfer,
+original unchanged, explicit VM stop and kernel-observed workerexit. Temporary
+guest stage/error-frame instrumentation was removed. No entitlements or direct
+repository fallback changed. This is still transfer only; SDK edit, broker,
+general control/review and durable revocation on this route remain unconnected.
+
 ## Release selected-snapshot XPC integration — guest import blocked
 
 The Release Catalyst diagnostic now creates a selected-only snapshot using the

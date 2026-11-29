@@ -8,9 +8,9 @@
 // Called on a host worker, never main/UI thread. Each probe uses a fresh
 // connection, one request, bounded wait and exact service-code identity.
 __attribute__((visibility("default")))
-int codebadger_xpc_probe(const char *bundle, int mode, int snapshotFd, int *servicePid) {
+int codebadger_xpc_probe(const char *bundle, int mode, int snapshotFd, int reviewFd, int *servicePid) {
     @autoreleasepool {
-        if (bundle == NULL || servicePid == NULL || mode < 0 || mode > 15) return 1;
+        if (bundle == NULL || servicePid == NULL || mode < 0 || mode > 16) return 1;
         *servicePid = 0;
         NSString *requirement = CBRequirement([NSString stringWithUTF8String:bundle]);
         if (requirement == nil) return 2;
@@ -26,10 +26,14 @@ int codebadger_xpc_probe(const char *bundle, int mode, int snapshotFd, int *serv
         const char *payload = "codebadger bounded fixture";
         xpc_dictionary_set_data(request, "payload", payload, strlen(payload));
         xpc_dictionary_set_uint64(request, "sequence", mode == 2 ? 9 : 1);
-        xpc_dictionary_set_string(request, "operation", mode == 15 ? "worker-workspace" : mode == 14 ? "worker-vm-eof" : mode == 13 ? "worker-vm" : mode == 12 ? "supervisor-crash" : mode == 11 ? "worker-lifecycle" : mode == 10 ? "worker-disconnect" : mode == 9 ? "worker" : mode == 8 ? "supervise" : mode == 3 ? "stop" : "echo");
-        if (mode == 15) {
+        xpc_dictionary_set_string(request, "operation", mode == 16 ? "worker-review" : mode == 15 ? "worker-workspace" : mode == 14 ? "worker-vm-eof" : mode == 13 ? "worker-vm" : mode == 12 ? "supervisor-crash" : mode == 11 ? "worker-lifecycle" : mode == 10 ? "worker-disconnect" : mode == 9 ? "worker" : mode == 8 ? "supervise" : mode == 3 ? "stop" : "echo");
+        if (mode >= 15) {
             if (snapshotFd < 0) { xpc_connection_cancel(peer); return 1; }
             xpc_dictionary_set_fd(request, "snapshot", snapshotFd);
+            if (mode == 16) {
+                if (reviewFd < 0) { xpc_connection_cancel(peer); return 1; }
+                xpc_dictionary_set_fd(request, "review", reviewFd);
+            }
         }
         if (mode == 5) xpc_dictionary_set_bool(request, "unexpected", true);
         if (mode == 6) {
@@ -67,7 +71,7 @@ int codebadger_xpc_probe(const char *bundle, int mode, int snapshotFd, int *serv
             }
             dispatch_semaphore_signal(done);
         });
-        if (dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, (mode == 11 ? 90 : mode >= 8 ? 70 : 10) * NSEC_PER_SEC)) != 0) {
+        if (dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, (mode == 11 || mode == 16 ? 95 : mode >= 8 ? 70 : 10) * NSEC_PER_SEC)) != 0) {
             xpc_connection_cancel(peer);
             return 12;
         }

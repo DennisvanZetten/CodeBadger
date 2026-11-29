@@ -13,10 +13,17 @@ private final class WorkerVm: NSObject, VZVirtualMachineDelegate {
     private var stopRequested = false
     private var vsock: VsockCheck?
     private var workspace: WorkspaceTransfer?
+    private var review: ReviewCheck?
+    private var reviewSpool: ReviewSpool?
+    private var imported = false
+    private var generated = false
+    private var consoleTail = Data()
+    private var reviewOutput: Int32 = -1
 
-    func start(snapshot: Int32 = -1, _ completion: @escaping (Int32) -> Void) {
+    func start(snapshot: Int32 = -1, reviewOutput: Int32 = -1, _ completion: @escaping (Int32) -> Void) {
         guard vm == nil, ready == nil, !stopping else { completion(1); return }
         ready = completion
+        self.reviewOutput = reviewOutput
         do {
             guard VZVirtualMachine.isSupported, let root = Bundle.main.resourceURL else { throw Failure.invalid }
             let guest = root.appendingPathComponent("guest")
@@ -27,6 +34,7 @@ private final class WorkerVm: NSObject, VZVirtualMachineDelegate {
                   manifest["schema"] as? Int == 1,
                   manifest["vsockCheck"] as? Bool == true else { throw Failure.invalid }
             if snapshot >= 0 && manifest["workspaceCheck"] as? Bool != true { throw Failure.invalid }
+            if reviewOutput >= 0 && manifest["sdkWorkspaceCheck"] as? Bool != true { throw Failure.invalid }
             let kernel = guest.appendingPathComponent("Image")
             let ramdisk = guest.appendingPathComponent("initramfs")
             for (url, key, cap) in [(kernel, "kernelSha256", 128 * 1024 * 1024), (ramdisk, "initramfsSha256", 512 * 1024 * 1024)] {
@@ -40,10 +48,13 @@ private final class WorkerVm: NSObject, VZVirtualMachineDelegate {
             let configuration = VZVirtualMachineConfiguration()
             configuration.platform = VZGenericPlatformConfiguration()
             configuration.cpuCount = 2
-            configuration.memorySize = 1024 * 1024 * 1024
+            // The bundled SDK image requires the same 2 GiB allocation used by
+            // the established helper SDK/workspace diagnostics.
+            configuration.memorySize = snapshot >= 0 ? 2 * 1024 * 1024 * 1024 : 1024 * 1024 * 1024
             let loader = VZLinuxBootLoader(kernelURL: kernel)
             loader.initialRamdiskURL = ramdisk
             loader.commandLine = snapshot >= 0 ? "console=hvc0 rdinit=/codebadger/workspace-init" : "console=hvc0 rdinit=/codebadger/init"
+            if reviewOutput >= 0 { loader.commandLine = "console=hvc0 rdinit=/codebadger/sdk-workspace-init" }
             configuration.bootLoader = loader
             configuration.networkDevices = []
             configuration.directorySharingDevices = []
@@ -60,16 +71,35 @@ private final class WorkerVm: NSObject, VZVirtualMachineDelegate {
             guard let device = machine.socketDevices.first as? VZVirtioSocketDevice else { throw Failure.invalid }
             let imported: (Result<Void, Error>) -> Void = { result in
                 switch result {
-                case .success: self.finishReady(0)
+                case .success:
+                    self.imported = true
+                    if self.reviewOutput >= 0 { self.finishReviewReady() } else { self.finishReady(0) }
                 case .failure: self.finishReady(6); self.stopAndExit()
                 }
             }
             if snapshot >= 0 {
                 workspace = WorkspaceTransfer(device: device, inputFd: snapshot, completion: imported)
             } else { vsock = VsockCheck(device: device, completion: imported) }
-            output.fileHandleForReading.readabilityHandler = { handle in
+            if reviewOutput >= 0 {
+                review = ReviewCheck(device: device) { result in
+                    switch result {
+                    case .success(let spool): self.reviewSpool = spool; self.finishReviewReady()
+                    case .failure: self.finishReady(7); self.stopAndExit()
+                    }
+                }
+            }
+            output.fileHandleForReading.readabilityHandler = { [weak self] handle in
                 let bytes = handle.availableData
                 if bytes.isEmpty { handle.readabilityHandler = nil }
+                DispatchQueue.main.async {
+                    guard let self, self.reviewOutput >= 0, !self.stopping else { return }
+                    self.consoleTail.append(bytes)
+                    if self.consoleTail.count > 32768 { self.consoleTail.removeFirst(self.consoleTail.count - 32768) }
+                    if self.consoleTail.range(of: Data("\nCB_SDK_GENERATION_OK\r\n".utf8)) != nil ||
+                       self.consoleTail.range(of: Data("\nCB_SDK_GENERATION_OK\n".utf8)) != nil {
+                        self.generated = true; self.finishReviewReady()
+                    }
+                }
             }
             machine.start { result in
                 switch result {
@@ -79,10 +109,14 @@ private final class WorkerVm: NSObject, VZVirtualMachineDelegate {
                 case .failure: self.finishReady(2); exit(2)
                 }
             }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 30) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + (reviewOutput >= 0 ? 60 : 30)) {
                 if self.ready != nil { self.finishReady(3); self.stopAndExit() }
             }
         } catch { finishReady(4); exit(2) }
+    }
+
+    private func finishReviewReady() {
+        if imported && generated && reviewSpool != nil { finishReady(0) }
     }
 
     private func finishReady(_ result: Int32) {
@@ -111,7 +145,17 @@ private final class WorkerVm: NSObject, VZVirtualMachineDelegate {
         guard !stopping, let machine = vm, machine.state == .running else { completion(1); return }
         stopping = true
         output.fileHandleForReading.readabilityHandler = nil
-        machine.stop { error in completion(error == nil ? 0 : 2) }
+        machine.stop { error in
+            guard error == nil else { completion(2); return }
+            if self.reviewOutput >= 0 {
+                do {
+                    guard let spool = self.reviewSpool else { completion(3); return }
+                    try spool.copyToDescriptor(self.reviewOutput)
+                    self.reviewSpool = nil
+                } catch { completion(4); return }
+            }
+            completion(0)
+        }
         DispatchQueue.main.asyncAfter(deadline: .now() + 10) { exit(2) }
     }
 
@@ -132,6 +176,12 @@ func workerVmStart(_ callback: @escaping @convention(c) (Int32, UnsafeMutableRaw
 func workerWorkspaceStart(_ snapshot: Int32, _ callback: @escaping @convention(c) (Int32, UnsafeMutableRawPointer?) -> Void,
                           _ context: UnsafeMutableRawPointer?) {
     DispatchQueue.main.async { workerVm.start(snapshot: snapshot) { callback($0, context) } }
+}
+
+@_cdecl("codebadger_worker_review_start")
+func workerReviewStart(_ snapshot: Int32, _ output: Int32, _ callback: @escaping @convention(c) (Int32, UnsafeMutableRawPointer?) -> Void,
+                      _ context: UnsafeMutableRawPointer?) {
+    DispatchQueue.main.async { workerVm.start(snapshot: snapshot, reviewOutput: output) { callback($0, context) } }
 }
 
 @_cdecl("codebadger_worker_vm_stop")

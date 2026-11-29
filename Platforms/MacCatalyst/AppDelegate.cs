@@ -28,6 +28,7 @@ public class AppDelegate : MauiUIApplicationDelegate
                     NSProcessInfo.ProcessInfo.Arguments.Contains("--mac-sandbox-worker-vm-check") ||
                     NSProcessInfo.ProcessInfo.Arguments.Contains("--mac-sandbox-worker-vm-eof-check") ||
                     NSProcessInfo.ProcessInfo.Arguments.Contains("--mac-sandbox-worker-workspace-check") ||
+                    NSProcessInfo.ProcessInfo.Arguments.Contains("--mac-sandbox-worker-review-check") ||
                     NSProcessInfo.ProcessInfo.Arguments.Contains("--mac-sandbox-xpc-exit-check"))
                 {
                     MacSandboxXpcDiagnostic.Run();

@@ -4,7 +4,9 @@
 #include <stdatomic.h>
 #include <sys/stat.h>
 extern void codebadger_worker_workspace_start(int fd, void (*callback)(int, void *), void *context);
+extern void codebadger_worker_review_start(int fd, int output, void (*callback)(int, void *), void *context);
 static int snapshotFd = -1;
+static int reviewFd = -1;
 extern int codebadger_verify_isolation(void);
 extern void codebadger_worker_vm_start(void (*callback)(int, void *), void *context);
 extern void codebadger_worker_vm_stop(void);
@@ -19,6 +21,7 @@ static void vmReady(int result, void *context) {
 static void vmStopReady(int result, void *context) {
     xpc_object_t reply = (__bridge_transfer xpc_object_t)context;
     vmStopped = result == 0;
+    if (reviewFd >= 0) { close(reviewFd); reviewFd = -1; }
     xpc_dictionary_set_uint64(reply, "stopped", (uint64_t)result);
     xpc_connection_send_message(xpc_dictionary_get_remote_connection(reply), reply);
 }
@@ -45,8 +48,9 @@ static void accept(xpc_connection_t peer) {
         const char *operation = xpc_dictionary_get_string(message, "operation");
         const char *requested = xpc_dictionary_get_string(message, "session");
         NSString *binding = requested == NULL ? nil : [NSString stringWithUTF8String:requested];
-        BOOL importing = operation != NULL && strcmp(operation, "workspace-start") == 0;
-        if (fields != (importing ? 3 : 2) || operation == NULL || binding.length != 36 || [[NSUUID alloc] initWithUUIDString:binding] == nil ||
+        BOOL reviewing = operation != NULL && strcmp(operation, "review-start") == 0;
+        BOOL importing = reviewing || (operation != NULL && strcmp(operation, "workspace-start") == 0);
+        if (fields != (reviewing ? 4 : importing ? 3 : 2) || operation == NULL || binding.length != 36 || [[NSUUID alloc] initWithUUIDString:binding] == nil ||
             (session != nil && ![binding isEqualToString:session])) { xpc_connection_cancel(peer); return; }
         if (!ready && strcmp(operation, "die-before-ready") == 0) {
             exit(2);
@@ -71,7 +75,14 @@ static void accept(xpc_connection_t peer) {
                     if (snapshotFd >= 0) close(snapshotFd);
                     snapshotFd = -1; xpc_connection_cancel(peer); return;
                 }
-                codebadger_worker_workspace_start(snapshotFd, vmReady, (__bridge_retained void *)reply);
+                if (reviewing) {
+                    reviewFd = xpc_dictionary_dup_fd(message, "review");
+                    if (reviewFd < 0 || fstat(reviewFd, &info) != 0 || !S_ISREG(info.st_mode) || info.st_nlink != 0 || info.st_size != 0) {
+                        if (reviewFd >= 0) close(reviewFd);
+                        reviewFd = -1; xpc_connection_cancel(peer); return;
+                    }
+                    codebadger_worker_review_start(snapshotFd, reviewFd, vmReady, (__bridge_retained void *)reply);
+                } else codebadger_worker_workspace_start(snapshotFd, vmReady, (__bridge_retained void *)reply);
             } else codebadger_worker_vm_start(vmReady, (__bridge_retained void *)reply);
         } else if (ready && vmActive && strcmp(operation, "vm-stop") == 0) {
             xpc_object_t reply = xpc_dictionary_create_reply(message);

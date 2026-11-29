@@ -35,6 +35,9 @@ final class ReviewSpool {
         length += data.count
     }
     func publish(chunked: Bool) throws {
+        #if CODEBADGER_XPC_WORKER
+        throw Self.error() // XPC review delivery uses only the host-owned fd.
+        #else
         try file.synchronize()
         try file.seek(toOffset: 0)
         if chunked {
@@ -57,6 +60,27 @@ final class ReviewSpool {
             guard data.count == length else { throw Self.error() }
             emit("workspace-review", ["bodyBase64": data.base64EncodedString()])
         }
+        #endif
+    }
+    func copyToDescriptor(_ descriptor: Int32) throws {
+        try file.synchronize()
+        try file.seek(toOffset: 0)
+        var sent = 0
+        while sent < length {
+            let chunk = try file.read(upToCount: min(65536, length - sent)) ?? Data()
+            guard !chunk.isEmpty else { throw Self.error() }
+            try chunk.withUnsafeBytes { bytes in
+                var offset = 0
+                while offset < bytes.count {
+                    let written = Darwin.write(descriptor, bytes.baseAddress!.advanced(by: offset), bytes.count - offset)
+                    if written < 0 && errno == EINTR { continue }
+                    guard written > 0 else { throw Self.error() }
+                    offset += written
+                }
+            }
+            sent += chunk.count
+        }
+        guard fsync(descriptor) == 0 else { throw Self.error() }
     }
     deinit { try? file.close() }
     private static func error() -> NSError { NSError(domain: "CodeBadger.ReviewSpool", code: 1) }

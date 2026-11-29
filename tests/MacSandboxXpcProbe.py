@@ -15,6 +15,7 @@ parser.add_argument("--supervisor-crash", action="store_true", help="Actual supe
 parser.add_argument("--worker-vm", action="store_true", help="Worker-owned VM boot, explicit VZ stop and kernel workerexit")
 parser.add_argument("--worker-vm-eof", action="store_true", help="Worker-owned VM cleanup on supervisor connection EOF")
 parser.add_argument("--workspace", action="store_true", help="Selected-only anonymous snapshot transfer; fails until integrated import works")
+parser.add_argument("--review", action="store_true", help="Selected-copy SDK edit/review after VM stop and workerexit, save/reload")
 args = parser.parse_args()
 bundle = args.bundle.resolve()
 service = bundle / "Contents/XPCServices/CodeBadgerXpcProbe.xpc"
@@ -49,9 +50,15 @@ if args.supervisor_crash: argument = "--mac-sandbox-supervisor-crash-check"
 if args.worker_vm: argument = "--mac-sandbox-worker-vm-check"
 if args.worker_vm_eof: argument = "--mac-sandbox-worker-vm-eof-check"
 if args.workspace: argument = "--mac-sandbox-worker-workspace-check"
+if args.review: argument = "--mac-sandbox-worker-review-check"
 result = subprocess.run([str(bundle / "Contents/MacOS" / executable), argument],
-                        capture_output=True, text=True, timeout=95)
+                        capture_output=True, text=True, timeout=115 if args.review else 95)
 output = result.stdout + result.stderr
+if args.review:
+    if result.returncode != 0 or "mode=16 result=0 " not in output or "MAC_SANDBOX_WORKER_REVIEW_PASS" not in output:
+        raise RuntimeError("Integrated SDK edit/review is BLOCKED:\n" + output[-5000:])
+    print("PASS: selected snapshot -> isolated XPC VM SDK edit -> stopped VM/worker -> host manifest/content validation and save/reload; original unchanged, synthetic provider only")
+    raise SystemExit(0)
 if args.workspace:
     if result.returncode != 0 or "mode=15 result=0 " not in output or "MAC_SANDBOX_WORKER_WORKSPACE_PASS" not in output:
         raise RuntimeError("Integrated workspace transfer is BLOCKED:\n" + output[-5000:])

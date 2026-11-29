@@ -3,7 +3,7 @@
 #include <sys/event.h>
 #include <unistd.h>
 #include <signal.h>
-int codebadger_worker_supervision(int fault, int snapshotFd) {
+int codebadger_worker_supervision(int fault, int snapshotFd, int reviewFd) {
     NSString *pin = [[NSBundle mainBundle] objectForInfoDictionaryKey:@"CodeBadgerXpcCertificateSha1"];
     if (pin.length != 40) return 40;
     NSString *requirement = [NSString stringWithFormat:@"identifier \"com.local.codebadger.sandbox-xpc-worker\" and certificate leaf = H\"%@\"", pin];
@@ -60,20 +60,21 @@ int codebadger_worker_supervision(int fault, int snapshotFd) {
     struct kevent watch;
     EV_SET(&watch, (uintptr_t)pid, EVFILT_PROC, EV_ADD | EV_ENABLE | EV_ONESHOT, NOTE_EXIT, 0, NULL);
     if (kevent(monitor, &watch, 1, NULL, 0, NULL) != 0) { close(monitor); xpc_connection_cancel(worker); return 46; }
-    if (fault == 6 || fault == 7 || fault == 8) {
+    if (fault >= 6) {
         dispatch_semaphore_t booted = dispatch_semaphore_create(0);
         __block BOOL valid = NO;
         xpc_object_t boot = xpc_dictionary_create(NULL, NULL, 0);
-        xpc_dictionary_set_string(boot, "operation", fault == 8 ? "workspace-start" : "vm-start");
+        xpc_dictionary_set_string(boot, "operation", fault == 9 ? "review-start" : fault == 8 ? "workspace-start" : "vm-start");
         xpc_dictionary_set_string(boot, "session", session.UTF8String);
-        if (fault == 8) xpc_dictionary_set_fd(boot, "snapshot", snapshotFd);
+        if (fault == 8 || fault == 9) xpc_dictionary_set_fd(boot, "snapshot", snapshotFd);
+        if (fault == 9) xpc_dictionary_set_fd(boot, "review", reviewFd);
         xpc_connection_send_message_with_reply(worker, boot, queue, ^(xpc_object_t reply) {
             xpc_object_t value = xpc_get_type(reply) == XPC_TYPE_DICTIONARY ? xpc_dictionary_get_value(reply, "vm") : NULL;
             NSLog(@"CB_WORKER_BOOT_REPLY fault=%d result=%llu", fault, value != NULL ? xpc_uint64_get_value(value) : 999ULL);
             valid = value != NULL && xpc_get_type(value) == XPC_TYPE_UINT64 && xpc_uint64_get_value(value) == 0;
             dispatch_semaphore_signal(booted);
         });
-        if (dispatch_semaphore_wait(booted, dispatch_time(DISPATCH_TIME_NOW, 35 * NSEC_PER_SEC)) != 0) {
+        if (dispatch_semaphore_wait(booted, dispatch_time(DISPATCH_TIME_NOW, (fault == 9 ? 65 : 35) * NSEC_PER_SEC)) != 0) {
             close(monitor); xpc_connection_cancel(worker); return 51;
         }
         dispatch_sync(queue, ^{});
@@ -84,7 +85,7 @@ int codebadger_worker_supervision(int fault, int snapshotFd) {
     xpc_dictionary_set_string(stop, "operation", fault >= 6 ? "vm-stop" : fault == 1 ? "disconnect" : "exit");
     xpc_dictionary_set_string(stop, "session", session.UTF8String);
     if (fault == 4 || fault == 7) xpc_connection_cancel(worker); // Supervisor-EOF path.
-    else if (fault == 6 || fault == 8) {
+    else if (fault == 6 || fault == 8 || fault == 9) {
         dispatch_semaphore_t stopped = dispatch_semaphore_create(0);
         __block BOOL clean = NO;
         xpc_connection_send_message_with_reply(worker, stop, queue, ^(xpc_object_t reply) {

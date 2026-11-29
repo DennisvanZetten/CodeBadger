@@ -7,7 +7,7 @@ namespace CodeBadger;
 internal static class MacSandboxXpcDiagnostic
 {
     [DllImport("__Internal")]
-    private static extern int codebadger_xpc_probe(string bundle, int mode, int snapshotFd, out int servicePid);
+    private static extern int codebadger_xpc_probe(string bundle, int mode, int snapshotFd, int reviewFd, out int servicePid);
 
     internal static void Run()
     {
@@ -20,8 +20,11 @@ internal static class MacSandboxXpcDiagnostic
         bool crash = NSProcessInfo.ProcessInfo.Arguments.Contains("--mac-sandbox-supervisor-crash-check");
         bool vm = NSProcessInfo.ProcessInfo.Arguments.Contains("--mac-sandbox-worker-vm-check");
         bool vmEof = NSProcessInfo.ProcessInfo.Arguments.Contains("--mac-sandbox-worker-vm-eof-check");
-        bool workspace = NSProcessInfo.ProcessInfo.Arguments.Contains("--mac-sandbox-worker-workspace-check");
+        bool review = NSProcessInfo.ProcessInfo.Arguments.Contains("--mac-sandbox-worker-review-check");
+        bool workspace = review || NSProcessInfo.ProcessInfo.Arguments.Contains("--mac-sandbox-worker-workspace-check");
         FileStream? transfer = null;
+        FileStream? reviewStream = null;
+        Services.SandboxWorkspace.PreparedWorkspace? prepared = null;
         string? original = null;
         if (workspace)
         {
@@ -35,20 +38,41 @@ internal static class MacSandboxXpcDiagnostic
             File.WriteAllText(original, "selected original\n");
             File.WriteAllText(Path.Combine(source, "unselected.txt"), "not transferred");
             var snapshot = Services.MacSandboxWorkspace.Create(source, copies, ["selected.txt"], new(1, 1));
+            prepared = snapshot;
             transfer = Services.MacSandboxWorkspace.CreateReviewStagingStream(parent);
             Services.MacSandboxWorkspace.WriteTransferAsync(snapshot, transfer).GetAwaiter().GetResult();
             transfer.Flush(flushToDisk: true);
             transfer.Position = 0;
+            if (review) reviewStream = Services.MacSandboxWorkspace.CreateReviewStagingStream(parent);
         }
         using var ownedTransfer = transfer;
-        foreach (int mode in workspace ? new[] { 15 } : vmEof ? new[] { 14 } : vm ? new[] { 13 } : crash ? new[] { 12 } : lifecycle ? new[] { 11 } : workerDisconnect ? new[] { 10 } : worker ? new[] { 9 } : supervisor ? new[] { 8 } : exitProbe ? new[] { 7 } : new[] { 0, 1, 4, 2, 5, 6, 3 })
+        using var ownedReview = reviewStream;
+        foreach (int mode in review ? new[] { 16 } : workspace ? new[] { 15 } : vmEof ? new[] { 14 } : vm ? new[] { 13 } : crash ? new[] { 12 } : lifecycle ? new[] { 11 } : workerDisconnect ? new[] { 10 } : worker ? new[] { 9 } : supervisor ? new[] { 8 } : exitProbe ? new[] { 7 } : new[] { 0, 1, 4, 2, 5, 6, 3 })
         {
-            int result = codebadger_xpc_probe(bundle, mode, transfer is null ? -1 : checked((int)transfer.SafeFileHandle.DangerousGetHandle()), out int pid);
+            int result = codebadger_xpc_probe(bundle, mode, transfer is null ? -1 : checked((int)transfer.SafeFileHandle.DangerousGetHandle()),
+                reviewStream is null ? -1 : checked((int)reviewStream.SafeFileHandle.DangerousGetHandle()), out int pid);
             Console.WriteLine($"MAC_SANDBOX_XPC_PROBE mode={mode} result={result} pid={pid}");
             if (mode == 12) throw new InvalidDataException("Supervisor lost; termination unconfirmed, starts remain blocked. XPC result=" + result);
             if (mode is 13 or 14 && result != 0) throw new InvalidDataException("XPC worker VM boot/stop/exit failed: " + result);
             if (mode == 15 && (result != 0 || File.ReadAllText(original!) != "selected original\n"))
                 throw new InvalidDataException("XPC selected-only copy transfer/termination failed: " + result);
+            if (mode == 16)
+            {
+                if (result != 0 || reviewStream!.Length > Services.MacSandboxReviewChunks.MaximumBytes)
+                    throw new InvalidDataException("XPC SDK edit/review/termination failed: " + result);
+                reviewStream.Position = 0;
+                var changes = Services.MacSandboxWorkspace.ReadReviewAsync(prepared!, reviewStream).GetAwaiter().GetResult();
+                if (changes.Count != 1 || changes[0].RelativePath != "selected.txt" ||
+                    System.Text.Encoding.UTF8.GetString(changes[0].GetContent()) != "selected reviewed edit\n" ||
+                    File.ReadAllText(original!) != "selected original\n")
+                    throw new InvalidDataException("XPC SDK review changed original or failed content/manifest checks.");
+                string privateRoot = Services.MacSandboxWorkspace.PrepareReviewDirectory(Path.GetDirectoryName(Path.GetDirectoryName(original!))!);
+                Guid repository = Guid.NewGuid();
+                var store = new Services.MacSandboxReviewStore(privateRoot);
+                Guid id = store.Save(repository, Path.GetDirectoryName(original!)!, changes);
+                if (store.Load(id, repository, Path.GetDirectoryName(original!)!).Count != 1)
+                    throw new InvalidDataException("XPC completed review persistence failed.");
+            }
             if (mode == 0 && result == 11)
                 throw new InvalidDataException("XPC bootstrap blocked: service has no stable authenticated parent identity; no weaker fallback allowed.");
             if (mode == 7 && result != 0) throw new InvalidDataException("XPC process exit observation blocked: " + result);
@@ -59,7 +83,7 @@ internal static class MacSandboxXpcDiagnostic
             if ((mode is 0 or 3 && result != 0) || (mode is 1 or 4 && result != 10) || (mode is 2 or 5 or 6 && result is not (11 or 12)))
                 throw new InvalidDataException("Synthetic XPC identity/protocol probe failed.");
         }
-        Console.WriteLine(workspace ? "MAC_SANDBOX_WORKER_WORKSPACE_PASS" : vmEof ? "MAC_SANDBOX_WORKER_VM_EOF_EXIT_PASS" : vm ? "MAC_SANDBOX_WORKER_VM_STOP_EXIT_PASS" : lifecycle ? "MAC_SANDBOX_WORKER_LIFECYCLE_PASS" : workerDisconnect ? "MAC_SANDBOX_WORKER_DISCONNECT_NOT_EXIT" : worker ? "MAC_SANDBOX_WORKER_KERNEL_EXIT_OBSERVED" : supervisor ? "MAC_SANDBOX_SUPERVISOR_EXIT_OBSERVED" : "MAC_SANDBOX_XPC_CHECK_PASS_NOT_VM_OR_TERMINATION_PROOF");
+        Console.WriteLine(review ? "MAC_SANDBOX_WORKER_REVIEW_PASS" : workspace ? "MAC_SANDBOX_WORKER_WORKSPACE_PASS" : vmEof ? "MAC_SANDBOX_WORKER_VM_EOF_EXIT_PASS" : vm ? "MAC_SANDBOX_WORKER_VM_STOP_EXIT_PASS" : lifecycle ? "MAC_SANDBOX_WORKER_LIFECYCLE_PASS" : workerDisconnect ? "MAC_SANDBOX_WORKER_DISCONNECT_NOT_EXIT" : worker ? "MAC_SANDBOX_WORKER_KERNEL_EXIT_OBSERVED" : supervisor ? "MAC_SANDBOX_SUPERVISOR_EXIT_OBSERVED" : "MAC_SANDBOX_XPC_CHECK_PASS_NOT_VM_OR_TERMINATION_PROOF");
     }
 }
 #endif

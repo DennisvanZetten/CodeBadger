@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import { createProviderTransport, brokerFetch } from "./provider-transport.mjs";
+import { runSessionControl } from "./session-control.mjs";
 
 // This runner is not launched by the app yet. The verified guest runtime must
 // provide SDK dependencies and a guest vsock-to-Unix agent before enablement.
@@ -13,6 +14,9 @@ if ("e\u0301".normalize("NFC") !== "é") throw new Error("Guest Unicode normaliz
 const home = "/codebadger/home";
 for (const key of ["HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME"]) process.env[key] = home;
 const configPath = "/codebadger/session.json";
+const configInfo = fs.lstatSync(configPath);
+if (!configInfo.isFile() || configInfo.isSymbolicLink() || configInfo.size > 16384)
+  throw new Error("Invalid guest session configuration file.");
 const config = fs.readFileSync(configPath);
 if (config.length > 16384) throw new Error("Guest session configuration exceeds its bound.");
 const settings = JSON.parse(config.toString("utf8"));
@@ -40,6 +44,10 @@ const host = await OpenCode.create({
   models: { fetch: false }, fs: { filewatcher: false, fff: false }, fetch: brokerFetch(transport),
   log: { level: "error", emit: () => {} },
 });
+let sdkClosed = false;
+const close = async () => {
+  if (!sdkClosed) { sdkClosed = true; transport.close(); await host.close(); }
+};
 try {
   if ((await host.server.info()).urls.length !== 0) throw new Error("Embedded SDK opened an unexpected listener.");
   const session = await host.sessions.create({ location: { directory: "/workspace" } });
@@ -47,7 +55,9 @@ try {
     { action: "shell", resource: "*", effect: "deny" },
     { action: "edit", resource: "*", effect: "allow" },
   ] });
-  // No ad-hoc stdin chat or automatic prompt loop: the guest lifecycle agent
-  // must implement bounded control messages and stop/capture before this runs.
-  throw new Error("Mac guest session control is not connected; execution remains disabled.");
-} finally { transport.close(); await host.close(); }
+  // Only inherited guest control pipes, never a TCP listener or SDK API route.
+  // Host VM session launch/UI remains disabled until the lifecycle agent and
+  // verified runtime distribution are connected and tested end to end.
+  await runSessionControl({ host, sessionID: session.id, input: process.stdin, output: process.stdout,
+    close });
+} finally { await close(); }

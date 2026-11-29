@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import { brokerFetch, createProviderTransport } from "./provider-transport.mjs";
+import { createSessionController } from "./session-control.mjs";
 
 // Fixed synthetic Linux runtime diagnostic, not a user session entry point.
 if (process.platform !== "linux") throw new Error("SDK runtime smoke test requires Linux.");
@@ -67,8 +68,18 @@ try {
     await host.sessions.update({ sessionID: session.id, permissions: [
       { action: "shell", resource: "*", effect: "deny" }, { action: "edit", resource: "*", effect: "allow" },
     ] });
-    await host.sessions.prompt({ sessionID: session.id, text: "Apply the synthetic selected-file edit." });
-    await host.sessions.wait({ sessionID: session.id });
+    let resolveTurn;
+    const completed = new Promise(resolve => { resolveTurn = resolve; });
+    const controller = createSessionController({ host, sessionID: session.id, close: async () => {}, emit(event) {
+      if (event.event === "idle" || event.event === "failed-state") resolveTurn();
+    } });
+    await controller.start();
+    await controller.command({ id: 1, operation: "prompt", text: "Apply the synthetic selected-file edit." });
+    await completed;
+    if (controller.state !== "ready") throw new Error("Guest control turn failed.");
+    await controller.command({ id: 2, operation: "interrupt" });
+    await controller.command({ id: 3, operation: "stop" });
+    if (controller.state !== "stopped") throw new Error("Guest control stop failed.");
     if ((!external && !editIssued) || fs.readFileSync("/workspace/selected.txt", "utf8") !== "selected reviewed edit\n" || fs.existsSync("/workspace/unselected.txt"))
       throw new Error(`Synthetic SDK tool edit failed (requests=${requests}, issued=${editIssued}).`);
   } else {

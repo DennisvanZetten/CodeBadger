@@ -24,14 +24,81 @@ public class AppDelegate : MauiUIApplicationDelegate
         bool checkSdkWorkspace = NSProcessInfo.ProcessInfo.Arguments.Contains("--mac-sandbox-sdk-workspace-check");
         bool checkSdkSession = NSProcessInfo.ProcessInfo.Arguments.Contains("--mac-sandbox-sdk-session-check");
         bool checkRevocation = NSProcessInfo.ProcessInfo.Arguments.Contains("--mac-sandbox-revocation-check");
-        if (checkRevocation || checkSdkSession || checkSdkWorkspace || checkSdkProvider || checkSdk || checkRuntime || checkCancellation || checkProvider || checkWorkspace || checkVsock || NSProcessInfo.ProcessInfo.Arguments.Contains("--mac-sandbox-boot-check"))
+        bool checkHttps = NSProcessInfo.ProcessInfo.Arguments.Contains("--mac-sandbox-https-check");
+        if (checkHttps || checkRevocation || checkSdkSession || checkSdkWorkspace || checkSdkProvider || checkSdk || checkRuntime || checkCancellation || checkProvider || checkWorkspace || checkVsock || NSProcessInfo.ProcessInfo.Arguments.Contains("--mac-sandbox-boot-check"))
         {
             _ = Task.Run(async () =>
             {
                 try
                 {
                     var helper = new Services.MacSandboxHelperService();
-                    if (checkRevocation)
+                    if (checkHttps)
+                    {
+                        var services = IPlatformApplication.Current!.Services;
+                        var lifetime = services.GetRequiredService<CodeBadger.Services.MacSandboxSessionLifetime>();
+                        string root = Path.Combine(Path.GetFullPath(FileSystem.CacheDirectory), "sandbox-https-check-" + Guid.NewGuid().ToString("N"));
+                        Directory.CreateDirectory(root);
+                        var permissions = new CodeBadger.Services.SandboxPermissionService(
+                            services.GetRequiredService<CodeBadger.Services.WindowsTerminalSessionService>(),
+                            services.GetRequiredService<CodeBadger.Services.WindowsSandboxSessionService>(), lifetime, Path.Combine(root, "permissions.json"));
+                        using var broker = new CodeBadger.Services.SandboxNetworkBroker(permissions,
+                            Microsoft.Extensions.Logging.Abstractions.NullLogger<CodeBadger.Services.SandboxNetworkBroker>.Instance);
+                        Guid repository = Guid.NewGuid();
+                        int approvals = 0, requests = 0;
+                        var destination = new Uri("https://example.com/");
+                        var protocol = new CodeBadger.Services.MacSandboxProviderProtocol("fixture-model", async (_, token) =>
+                        {
+                            requests++;
+                            // Deliberately ignore guest destination and prompt.
+                            // Fixed key-free GET; no user data or credentials.
+                            string page = await broker.GetAsync(repository, root, destination, (origin, approvalToken) =>
+                            {
+                                approvalToken.ThrowIfCancellationRequested();
+                                if (origin.AbsoluteUri != "https://example.com/") throw new InvalidDataException("Unexpected HTTPS diagnostic origin.");
+                                approvals++;
+                                return Task.FromResult(true);
+                            }, token);
+                            if (!page.Contains("Example Domain", StringComparison.Ordinal)) throw new InvalidDataException("Public HTTPS fixture was not received.");
+                            // Do not send remote HTML to the guest; return only
+                            // the known response its fixed diagnostic expects.
+                            return "{\"choices\":[{\"message\":{\"content\":\"synthetic provider reply\"}}]}";
+                        });
+                        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(35));
+                        await helper.CheckRepositoryProviderAsync(repository, protocol, lifetime, deadline.Token);
+                        var granted = (await permissions.GetAsync(repository, root)).Single();
+                        if (requests != 1 || approvals != 1 || granted.Origin != "https://example.com" || lifetime.IsRunning(repository))
+                            throw new InvalidDataException("HTTPS diagnostic approval or termination failed.");
+                        await permissions.RevokeAsync(repository, root, granted.Id);
+                        if (await permissions.IsAllowedAsync(repository, root, destination)) throw new InvalidDataException("HTTPS approval remained active after revocation.");
+                        var reloaded = new CodeBadger.Services.SandboxPermissionService(
+                            services.GetRequiredService<CodeBadger.Services.WindowsTerminalSessionService>(),
+                            services.GetRequiredService<CodeBadger.Services.WindowsSandboxSessionService>(), lifetime, Path.Combine(root, "permissions.json"));
+                        if ((await reloaded.GetAsync(repository, root)).Single().RevokedAt is null)
+                            throw new InvalidDataException("HTTPS revocation was not durable.");
+                        bool denied = false;
+                        Guid deniedRepository = Guid.NewGuid();
+                        try
+                        {
+                            await broker.GetAsync(deniedRepository, root, new Uri("https://example.org/"), (_, token) =>
+                            {
+                                token.ThrowIfCancellationRequested();
+                                return Task.FromResult(false);
+                            });
+                        }
+                        catch (CodeBadger.Services.SandboxBrokerException) { denied = true; }
+                        if (!denied || (await permissions.GetAsync(deniedRepository, root)).Count != 0)
+                            throw new InvalidDataException("Denied origin was not refused without granting access.");
+                        // Local/private endpoints must still fail before an
+                        // approval callback or any connection attempt.
+                        foreach (var blocked in new[] { "http://example.com/", "https://127.0.0.1/", "https://10.0.0.1/" })
+                        {
+                            bool refused = false;
+                            try { await broker.GetAsync(repository, root, new Uri(blocked), (_, _) => throw new InvalidOperationException("Blocked destination reached approval.")); }
+                            catch (Exception error) when (error is ArgumentException or UnauthorizedAccessException) { refused = true; }
+                            if (!refused) throw new InvalidDataException("Unsafe diagnostic destination was accepted.");
+                        }
+                    }
+                    else if (checkRevocation)
                     {
                         var services = IPlatformApplication.Current!.Services;
                         var lifetime = services.GetRequiredService<CodeBadger.Services.MacSandboxSessionLifetime>();
@@ -141,7 +208,7 @@ public class AppDelegate : MauiUIApplicationDelegate
                     }
                     else if (checkVsock) await helper.CheckVsockAsync();
                     else await helper.CheckBootAsync();
-                    Console.WriteLine(checkRevocation ? "MAC_SANDBOX_REVOCATION_CHECK_PASS" : checkSdkSession ? "MAC_SANDBOX_SDK_SESSION_CHECK_PASS" : checkSdkWorkspace ? "MAC_SANDBOX_SDK_WORKSPACE_CHECK_PASS" : checkSdkProvider ? "MAC_SANDBOX_SDK_PROVIDER_CHECK_PASS" : checkSdk ? "MAC_SANDBOX_SDK_CHECK_PASS" : checkRuntime ? "MAC_SANDBOX_RUNTIME_CHECK_PASS" : checkCancellation ? "MAC_SANDBOX_CANCELLATION_CHECK_PASS" : checkProvider ? "MAC_SANDBOX_PROVIDER_CHECK_PASS" : checkWorkspace ? "MAC_SANDBOX_WORKSPACE_CHECK_PASS" : checkVsock ? "MAC_SANDBOX_VSOCK_CHECK_PASS" : "MAC_SANDBOX_BOOT_CHECK_PASS");
+                    Console.WriteLine(checkHttps ? "MAC_SANDBOX_HTTPS_CHECK_PASS" : checkRevocation ? "MAC_SANDBOX_REVOCATION_CHECK_PASS" : checkSdkSession ? "MAC_SANDBOX_SDK_SESSION_CHECK_PASS" : checkSdkWorkspace ? "MAC_SANDBOX_SDK_WORKSPACE_CHECK_PASS" : checkSdkProvider ? "MAC_SANDBOX_SDK_PROVIDER_CHECK_PASS" : checkSdk ? "MAC_SANDBOX_SDK_CHECK_PASS" : checkRuntime ? "MAC_SANDBOX_RUNTIME_CHECK_PASS" : checkCancellation ? "MAC_SANDBOX_CANCELLATION_CHECK_PASS" : checkProvider ? "MAC_SANDBOX_PROVIDER_CHECK_PASS" : checkWorkspace ? "MAC_SANDBOX_WORKSPACE_CHECK_PASS" : checkVsock ? "MAC_SANDBOX_VSOCK_CHECK_PASS" : "MAC_SANDBOX_BOOT_CHECK_PASS");
                     Environment.Exit(0);
                 }
                 catch (Exception error)

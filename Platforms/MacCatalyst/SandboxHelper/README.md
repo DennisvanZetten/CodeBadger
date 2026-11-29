@@ -432,3 +432,60 @@ Remaining gates include HTTPS provider requests, full multi-turn repository
 session ownership, revocation during those sessions, image distribution and
 runtime provenance/licensing. A genuine provider request requires an explicit
 test choice and must not silently use stored user credentials or spend tokens.
+
+## Key-free HTTPS broker diagnostic
+
+The explicit Debug-only `--mac-sandbox-https-check` (test wrapper `--https`)
+runs a real isolated guest request through vsock into the actual host broker.
+The host ignores guest prompt/destination data and performs one fixed GET to
+`https://example.com/`, using a dedicated cache approvalstore and a synthetic
+repository ID. No stored settings, provider credentials or model tokens are
+used. The diagnostic grants only that origin, checks the public fixture, sends
+the guest only its fixed synthetic reply, confirms helper exit and durably
+revokes the test grant. A fresh permission service verifies the saved revocation.
+
+The same diagnostic checks refusal of denied approvals, plaintext HTTP,
+loopback and private IPv4 endpoints. These checks do not open another HTTPS
+connection. A failure remains an unsuccessful diagnostic, never a reason to
+enable repository sandbox execution or bypass TLS/public-address checks.
+
+```sh
+# Requires a packaged helper built with --provider-check. Explicit network test:
+python3 -B tests/MacSandboxCatalystBoot.py bin/Debug/net11.0-maccatalyst/maccatalyst-arm64/CodeBadger.app --https
+```
+
+This demonstrates host HTTPS, approval persistence, revocation and guest relay,
+not real chat-completions authentication or model execution. End-user Mac
+repository sessions and Release helper packaging remain disabled.
+
+## Guest session control module
+
+`Resources/Raw/mac-sandbox/session-control.mjs` implements a bounded framed guest
+control protocol for `prompt`, `interrupt` and `stop`. IDs must increase, only
+documented fields are accepted, prompts/assistant text and queued events are
+bounded, and concurrent prompt turns are refused. Interrupt joins the admitted
+turn; stop joins writers and closes the SDK before emitting `sdk-closed`.
+Unexpected control EOF also shuts down the SDK. Failed event delivery or turns
+fail closed, and raw provider/tool error bodies are not sent through events.
+
+`sdk-runner.mjs` now uses this controller with inherited guest pipes and fixed
+host-staged guest paths. It checks ICU data and session-config file type/size
+before startup. It is still **not launched for user repositories**: the verified
+guest lifecycle launcher and full app/helper/vsock control channel are not yet
+wired. `sdk-closed` is not VM termination or approval to apply edits; host VM
+stop and review validation remain mandatory.
+
+Unit tests cover fragmented/truncated frames, replay/extra fields, overlapping
+prompts, interrupt/stop joining, failed outputs and EOF cleanup. The host SDK
+compatibility test exercises a real agent turn through this controller. The
+Linux combined diagnostic uses it for prompt/interrupt/stop and still passes
+selected-file edit, three host-provider requests and review after VM-stop.
+
+```sh
+node tests/MacSandboxControl.mjs
+CODEBADGER_SDK_TEST_MODULES=/absolute/isolated/node_modules \
+CODEBADGER_TEST_TEMP=/absolute/approved/temp node tests/MacSandboxSdkProbe.mjs
+```
+
+Pending: interactive controls across the host boundary, runtime installation,
+session UI, full-session revocation, and authenticated model-provider testing.

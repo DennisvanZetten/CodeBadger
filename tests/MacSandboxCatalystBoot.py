@@ -16,6 +16,7 @@ parser.add_argument("--sdk-provider", action="store_true")
 parser.add_argument("--sdk-workspace", action="store_true")
 parser.add_argument("--sdk-session", action="store_true")
 parser.add_argument("--revocation", action="store_true")
+parser.add_argument("--https", action="store_true", help="Opt-in fixed key-free HTTPS GET to example.com using isolated approvals")
 args = parser.parse_args()
 bundle = args.bundle.resolve()
 subprocess.run(["codesign", "--verify", "--strict", str(bundle)], check=True)
@@ -41,9 +42,14 @@ if args.sdk_session:
     argument, marker = "--mac-sandbox-sdk-session-check", "MAC_SANDBOX_SDK_SESSION_CHECK_PASS"
 if args.revocation:
     argument, marker = "--mac-sandbox-revocation-check", "MAC_SANDBOX_REVOCATION_CHECK_PASS"
+if args.https:
+    argument, marker = "--mac-sandbox-https-check", "MAC_SANDBOX_HTTPS_CHECK_PASS"
 process = subprocess.run([str(bundle / "Contents/MacOS" / executable), argument],
                          capture_output=True, text=True, timeout=95)
 output = process.stdout + process.stderr
 if process.returncode != 0 or marker not in output:
     raise RuntimeError("Catalyst boot check failed:\n" + output[-4000:])
-print("PASS: actual Catalyst app verifies nested signatures/privileges; isolated helper completes diagnostic and stops VM")
+if args.https:
+    print("PASS: actual Catalyst guest relay -> approved host HTTPS GET; VM stopped, durable test approval revoked; denied/private/HTTP destinations refused; no credentials/model costs")
+else:
+    print("PASS: actual Catalyst app verifies nested signatures/privileges; isolated helper completes diagnostic and stops VM")

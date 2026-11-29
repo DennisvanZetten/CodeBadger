@@ -5,6 +5,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { brokerFetch } from "../Resources/Raw/mac-sandbox/provider-transport.mjs";
+import { createSessionController } from "../Resources/Raw/mac-sandbox/session-control.mjs";
 
 const dependencies = process.env.CODEBADGER_SDK_TEST_MODULES;
 const parent = process.env.CODEBADGER_TEST_TEMP;
@@ -49,5 +50,19 @@ try {
   const generated = await host.sessions.generate({ sessionID: session.id, prompt: "Return the synthetic reply" });
   assert.equal(generated.text, "synthetic SDK reply");
   assert.equal(requests, 1);
+  const events = [];
+  let idle;
+  const done = new Promise(resolve => { idle = resolve; });
+  const controller = createSessionController({ host, sessionID: session.id, close: () => host.close(), emit(event) {
+    events.push(event);
+    if (event.event === "idle" || event.event === "failed-state") idle();
+  } });
+  await controller.start();
+  await controller.command({ id: 1, operation: "prompt", text: "Return the synthetic reply through the agent loop" });
+  await Promise.race([done, new Promise((_, reject) => { const timer = setTimeout(() => reject(new Error("Control turn timeout")), 30000); timer.unref(); })]);
+  assert.equal(controller.state, "ready");
+  assert.ok(events.some(event => event.event === "text" && event.text.includes("synthetic SDK reply")), JSON.stringify(events));
+  await controller.command({ id: 2, operation: "stop" });
+  assert.equal(events.at(-1).event, "sdk-closed");
   console.log("PASS: pinned SDK creates embedded host without HTTP listener and generates through Mac broker fetch; synthetic callback only");
 } finally { await host.close(); }

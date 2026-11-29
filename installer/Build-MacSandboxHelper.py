@@ -78,6 +78,7 @@ def build(args):
         sdk.extend([
             ("codebadger/sdk-smoke.mjs", 0o100500, (repository / "Resources/Raw/mac-sandbox/sdk-smoke.mjs").read_bytes()),
             ("codebadger/provider-transport.mjs", 0o100500, (repository / "Resources/Raw/mac-sandbox/provider-transport.mjs").read_bytes()),
+            ("codebadger/session-control.mjs", 0o100500, (repository / "Resources/Raw/mac-sandbox/session-control.mjs").read_bytes()),
         ])
         init = f"""#!/bin/sh
 set -e

@@ -1,5 +1,43 @@
 # Native macOS VM helper — boot milestone
 
+## Sandboxed Release-parent launch probe — BLOCKED
+
+The opt-in `MacSandboxReleaseLaunchDiagnostic=true` build permits only Release
+ARM64 with an explicit diagnostic helper. It adds a compile-time fixed boot-only
+entrypoint, uses the existing Release parent App Sandbox/network-client profile,
+and leaves ordinary Release helper bundling refused. It is an experiment that
+automatically exits, not an app to distribute. No repository/provider/credential
+flow is enabled. The .NET SDK also supplies the parent's existing allow-jit
+entitlement; the helper retains exactly App Sandbox + virtualization, no inherit.
+
+Locally reproduced on Apple Silicon/macOS 26.7.3: the same nested Release helper
+boots and stops successfully when launched standalone. From the sandboxed
+Catalyst parent, existing `Process.Start` spawning exits 133 with empty output
+before helper `main`. Crash reports identify `EXC_BREAKPOINT / SIGTRAP` in
+`_libsecinit_appsandbox`, annotation `SYSCALL_SET_USERLAND_PROFILE`. Thus signature
+checks run but the helper cannot establish its separate sandbox under this spawn
+route. VM startup and provider/file IPC never occur. Do not "fix" this by granting
+inherit, host paths or network to the helper: that breaks the isolation contract.
+
+```sh
+dotnet build CodeBadger.csproj -f net11.0-maccatalyst -c Release --no-restore \
+  -p:RuntimeIdentifier=maccatalyst-arm64 \
+  -p:MacSandboxReleaseLaunchDiagnostic=true \
+  -p:MacSandboxHelperBundle=/absolute/path/diagnostic-helper.app
+python3 -B tests/MacSandboxReleaseLaunch.py \
+  bin/Release/net11.0-maccatalyst/maccatalyst-arm64/CodeBadger.app \
+  --expect-spawn-refusal
+```
+
+Without `--expect-spawn-refusal` the test fails on the blocked launch; the explicit
+flag tests the known negative result, never marks the sandbox Release-ready.
+Next architecture gate: independently launched helper via LaunchServices/XPC with
+authenticated, bounded host IPC and the same cancellation/termination barrier.
+Current stdin/stdout transport cannot simply be preserved with LaunchServices.
+Validate Catalyst support and capability binding before replacing it. Hardened
+runtime, signing identity and Gatekeeper/GitHub install behavior remain separate
+unproven gates; no Developer ID or notarization was used in this probe.
+
 ## Completed-review recovery milestone
 
 Mac startup now discovers completed review records for configured active OpenCode

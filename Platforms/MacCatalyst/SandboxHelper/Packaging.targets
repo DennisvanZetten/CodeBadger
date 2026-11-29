@@ -1,4 +1,15 @@
 <Project>
+    <PropertyGroup Condition="'$(TargetPlatformIdentifier)' == 'maccatalyst' and '$(MacSandboxReleaseLaunchDiagnostic)' == 'true'">
+        <CodesignEntitlements>$(MSBuildThisFileDirectory)../Entitlements.plist</CodesignEntitlements>
+    </PropertyGroup>
+    <Target Name="ConfigureMacSandboxReleaseLaunchDiagnostic" BeforeTargets="CoreCompile"
+            Condition="'$(TargetPlatformIdentifier)' == 'maccatalyst' and '$(MacSandboxReleaseLaunchDiagnostic)' == 'true'">
+        <Error Condition="'$(Configuration)' != 'Release' or '$(RuntimeIdentifier)' != 'maccatalyst-arm64' or '$(MacSandboxHelperBundle)' == ''"
+               Text="The experimental sandboxed-parent launch probe requires Release, maccatalyst-arm64 and an explicit diagnostic helper bundle. It is not a distribution build." />
+        <PropertyGroup>
+            <DefineConstants>$(DefineConstants);MAC_SANDBOX_RELEASE_LAUNCH_DIAGNOSTIC</DefineConstants>
+        </PropertyGroup>
+    </Target>
     <!-- Explicit opt-in to the diagnostic helper, not to sandbox sessions. -->
     <Target Name="PackageMacSandboxHelper" BeforeTargets="_CollectCodesigningData"
             Condition="'$(TargetPlatformIdentifier)' == 'maccatalyst' and '$(MacSandboxHelperBundle)' != '' and '$(DesignTimeBuild)' != 'true'">
@@ -6,8 +17,8 @@
                Text="MacSandboxHelperBundle must point to a built native helper app." />
         <Error Condition="'$(RuntimeIdentifier)' != 'maccatalyst-arm64'"
                Text="The Mac sandbox boot diagnostic currently supports Apple Silicon only." />
-        <Error Condition="'$(Configuration)' != 'Debug'"
-               Text="The Mac helper packaging milestone is local Debug only; sandboxed-parent launch and release signing are not validated." />
+        <Error Condition="'$(Configuration)' != 'Debug' and !('$(Configuration)' == 'Release' and '$(MacSandboxReleaseLaunchDiagnostic)' == 'true')"
+                Text="The Mac helper packaging milestone is local Debug only; sandboxed-parent launch and release signing are not validated." />
         <PropertyGroup>
             <_MacSandboxHelperDestination>$([System.IO.Path]::GetFullPath('$(AppBundleDir)/Contents/Helpers/CodeBadgerSandboxHelper.app'))</_MacSandboxHelperDestination>
         </PropertyGroup>

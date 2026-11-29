@@ -8,6 +8,30 @@ public class AppDelegate : MauiUIApplicationDelegate
 {
 	protected override MauiApp CreateMauiApp() => MauiProgram.CreateMauiApp();
 
+#if MAC_SANDBOX_RELEASE_LAUNCH_DIAGNOSTIC && !DEBUG
+    public override bool FinishedLaunching(UIKit.UIApplication application, NSDictionary? launchOptions)
+    {
+        bool launched = base.FinishedLaunching(application, launchOptions);
+        // Opt-in experimental Release build: fixed boot only, never repositories,
+        // provider settings or keys. This does not enable normal sandbox starts.
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await new Services.MacSandboxHelperService().CheckBootAsync();
+                Console.WriteLine("MAC_SANDBOX_RELEASE_LAUNCH_CHECK_PASS");
+                Environment.Exit(0);
+            }
+            catch (Exception error)
+            {
+                Console.WriteLine("MAC_SANDBOX_RELEASE_LAUNCH_CHECK_FAILED " + error);
+                Environment.Exit(2);
+            }
+        });
+        return launched;
+    }
+#endif
+
 #if DEBUG
     public override bool FinishedLaunching(UIKit.UIApplication application, NSDictionary? launchOptions)
     {

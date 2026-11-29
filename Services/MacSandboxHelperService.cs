@@ -269,7 +269,15 @@ public sealed class MacSandboxHelperService
         {
             await process.WaitForExitAsync(io.Token);
             await Task.WhenAll(stdout, stderr, stdin);
-            if (process.ExitCode != 0) throw new InvalidOperationException("The Mac sandbox helper check failed; sandbox sessions remain disabled.");
+            if (process.ExitCode != 0)
+            {
+#if MAC_SANDBOX_RELEASE_LAUNCH_DIAGNOSTIC
+                // Fixed key-free Release boot experiment only. Never enable
+                // child-output logging for normal provider/repository sessions.
+                Console.WriteLine("RELEASE_LAUNCH_CHILD_FAILED " + executable + " exit=" + process.ExitCode + " stdout=" + await stdout + " stderr=" + await stderr);
+#endif
+                throw new InvalidOperationException("The Mac sandbox helper check failed; sandbox sessions remain disabled.");
+            }
             return await stdout;
         }
         finally

@@ -88,3 +88,129 @@ helper packaging refuses Release and non-ARM64 configurations for now.
    revocation, crash cleanup and Windows regressions before enabling the UI.
 
 Intel Macs are not supported by this milestone; they remain fail-closed.
+
+## Vsock milestone
+
+`--vsock-check` now performs a real bounded guest-to-host request, host echo and
+guest acknowledgment over virtio-socket port 4050. The listener accepts a single
+connection, checks fixed versioned payloads with little-endian length framing,
+rejects trailing bytes and requires guest EOF. Reads/writes run off the VZ queue
+with socket timeouts. No URL, command, file path or credentials are accepted.
+The diagnostic passes standalone and from the actual Debug Catalyst app.
+
+Alpine's vsock drivers are modules absent from the stock initramfs. For this
+diagnostic, the builder reads only the three needed modules from the verified
+archive's `modloop-virt` SquashFS. It appends a deterministic CPIO overlay with
+those modules, a fixed init script and the locally compiled test executable.
+It does not extract archive paths into the host filesystem.
+
+Compile `guest/vsock-check.c` using a trusted ARM64 Linux static cross-compiler,
+for example a checksum-verified Zig toolchain:
+
+```sh
+zig cc -target aarch64-linux-musl -static -Os -Wall -Wextra -Werror \
+  Platforms/MacCatalyst/SandboxHelper/guest/vsock-check.c -o /absolute/temp/vsock-check
+# In an isolated Python environment install dissect.squashfs==1.10.
+# Add --vsock-check /absolute/temp/vsock-check to the helper builder invocation.
+python3 -B tests/MacSandboxGuest.py
+python3 -B tests/MacSandboxBoot.py /absolute/path/helper.app --vsock
+# Build Catalyst with MacSandboxHelperBundle pointing to this new helper.
+python3 -B tests/MacSandboxCatalystBoot.py bin/Debug/net11.0-maccatalyst/maccatalyst-arm64/CodeBadger.app --vsock
+```
+
+Settings exposes **Test VM connection**. It fails closed if the packaged image
+has no vsock diagnostic. This is not yet the provider/file-transfer protocol.
+
+## Mac snapshot milestone
+
+`Services/MacSandboxWorkspace.cs` prepares a selected-only private snapshot on
+Apple Silicon, independently of Windows workspace code. It opens every source
+component with descriptor-relative `openat` and `O_NOFOLLOW`, rejects nonregular
+files and hardlinks, hashes copied bytes, checks source metadata before/after,
+and enforces both size limits during copying. It never returns direct mode.
+Snapshot and repository ancestry must not overlap; output directories are 0700
+and files 0600. Errors leave a private partial snapshot, never a runnable result.
+Snapshot storage with explicit or inherited macOS ACLs is refused, even when
+its Unix mode appears private.
+
+Only explicit file selections work yet. Directory expansion, UI browsing,
+guest transfer, capture/review and safe application are not connected. Host
+source writers are not locked out by these Unix descriptor checks; metadata
+checks detect ordinary concurrent modifications, not a malicious host process
+with the same user's privileges. Broader host-process compromise is not covered.
+
+```sh
+CODEBADGER_TEST_TEMP=/absolute/approved/canonical/temp \
+  dotnet run --project tests/MacSandboxHelper/MacSandboxHelper.csproj
+```
+
+Tests cover selected-only contents/hashes, exact size boundaries, both size-limit
+refusals, traversal, sensitive paths, symlinks in any selected component,
+hardlinks, FIFO refusal, overlapping trees and unsafe snapshot-parent modes.
+Fixtures are left in the indicated temporary directory for inspection.
+
+## Selected-file transfer milestone
+
+`MacSandboxWorkspace.WriteTransferAsync` streams only the prepared snapshot's
+manifest paths, rechecking file types, lengths, hashes, private root permissions,
+ACLs and size limits. It sends a bounded binary stream to helper stdin, not a
+repository/snapshot host path. The helper forwards validated entries over vsock
+port 4051. The guest creates `/workspace` privately and uses no-follow
+descriptor-relative creation with exclusive files, never archive extraction.
+
+For diagnostics the guest reads each created file back and the helper compares
+SHA-256 with the sent content. Success requires the final marker and clean EOF,
+then the VM is stopped. This exercises storage/transport correctness, not guest
+attestation: a compromised guest could fake its responses. Per-file traffic is
+chunked at 64 KiB, and only conservative ASCII paths are supported for now.
+
+Build `guest/workspace-transfer.c` with the same static Linux cross-compiler and
+add `--workspace-check /absolute/temp/workspace-transfer` to the helper builder
+(together with `--vsock-check`). Then run:
+
+```sh
+python3 -B tests/MacSandboxTransfer.py /absolute/path/helper.app
+# Build Catalyst with MacSandboxHelperBundle pointing to that helper.
+python3 -B tests/MacSandboxCatalystBoot.py bin/Debug/net11.0-maccatalyst/maccatalyst-arm64/CodeBadger.app --workspace
+```
+
+The real Catalyst diagnostic creates synthetic selected/unselected fixtures in
+its cache, snapshots only the selected files and checks VM transfer/shutdown.
+There is no repository session entry point or UI enablement. Malicious protocol
+tests cover traversal, sensitive paths, duplicate files, limits, truncation and
+trailing bytes. Snapshot mutation is rejected by the host stream writer.
+
+## Provider preparation and runtime probe
+
+`Services/MacSandboxProviderProtocol.cs` adds a separate Mac host-bound request
+handler using the existing approval broker. It accepts completion JSON only,
+pins the host model, rejects guest authority/credential fields and duplicates,
+requires non-streaming bodies, propagates cancellation and bounds requests,
+replies and request count. This is **not wired to a live VM session** yet;
+protocol unit tests use a synthetic callback, not the network.
+
+A local exploratory Linux runtime probe ran OpenCode 2.4.2 ARM64 musl
+`--version` in a no-network VM. The CLI npm archive was verified against its
+published SHA-512. The musl CLI also needs Alpine libstdc++/libgcc and a normal
+guest `/dev` setup with devtmpfs and `/dev/shm`; without that setup Bun aborted.
+The exploratory probe also disabled JSC JIT, so it does not establish whether
+that setting is required. Runtime libraries, licensing/provenance verification,
+image packaging and real provider/agent execution remain unimplemented; no
+exploratory runtime was bundled into the production helper.
+
+## Review primitives
+
+`MacSandboxWorkspace.ReadReviewAsync` decodes bounded stopped-guest contents in
+the host's original manifest order. It accepts no guest file paths, refuses extra
+entries/trailing bytes and represents missing files as review-only deletions.
+`ApplyModification` is an explicit host approval operation for existing files:
+it checks the original hash, pins no-follow directory/file descriptors, rejects
+hardlinks, uses an advisory exclusive lock, saves a private durable backup and
+restores the original if a write fails. Deletion and new-file application are
+not supported. No automatic guest-to-repository write is enabled.
+
+The review stream is not connected to the guest/session shutdown yet. Callers
+must stop guest writers before retrieving output. Unix advisory locks do not
+exclude malicious same-user host processes; a full host compromise is outside
+this threat model. Tests cover review path binding, backups, successful
+application, original conflicts, extra output and refusal to apply deletions.

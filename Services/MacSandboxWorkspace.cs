@@ -1,0 +1,445 @@
+using System.ComponentModel;
+using System.Runtime.InteropServices;
+using System.Security.Cryptography;
+using Microsoft.Win32.SafeHandles;
+
+namespace CodeBadger.Services;
+
+/// <summary>
+/// Mac-only snapshot preparation. Every source path component is opened relative
+/// to a pinned directory descriptor with O_NOFOLLOW. No direct access fallback.
+/// Only explicit regular-file selections are supported in this milestone.
+/// </summary>
+public static class MacSandboxWorkspace
+{
+    private const int NoFollow = 0x100, DirectoryFlag = 0x100000, CloseOnExec = 0x1000000;
+    private const int NonBlock = 4, ReadOnly = 0, WriteOnly = 1, CreateFlag = 0x200, Exclusive = 0x800;
+    private const ushort TypeMask = 0xf000, Regular = 0x8000;
+
+    /// <summary>Decodes stopped-guest output in host manifest order. The guest
+    /// supplies no paths. Missing files are review-only deletions, never applied.</summary>
+    public static async Task<IReadOnlyList<SandboxWorkspace.FileChange>> ReadReviewAsync(
+        SandboxWorkspace.PreparedWorkspace workspace, Stream input, CancellationToken token = default)
+    {
+        RequireMac();
+        if (workspace.Files.Count == 0 || workspace.Files.Count > 10000 ||
+            workspace.Files.Select(f => ValidateSelection(f.RelativePath)).Distinct(StringComparer.OrdinalIgnoreCase).Count() != workspace.Files.Count)
+            throw new InvalidDataException("Invalid Mac review manifest.");
+        var changes = new List<SandboxWorkspace.FileChange>();
+        byte[] header = new byte[4];
+        long total = 0;
+        foreach (var original in workspace.Files)
+        {
+            await input.ReadExactlyAsync(header, token);
+            uint length = System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(header);
+            if (length == uint.MaxValue)
+            {
+                changes.Add(new(original.RelativePath, original.Sha256, null, workspace.Limits));
+                continue;
+            }
+            if (length > workspace.Limits.FileBytes || checked(total += length) > workspace.Limits.TotalBytes)
+                throw new InvalidDataException("Guest review exceeds the configured Mac copy limits.");
+            byte[] content = new byte[checked((int)length)];
+            await input.ReadExactlyAsync(content, token);
+            var change = new SandboxWorkspace.FileChange(original.RelativePath, original.Sha256, content, workspace.Limits);
+            if (!string.Equals(change.UpdatedSha256, original.Sha256, StringComparison.OrdinalIgnoreCase)) changes.Add(change);
+        }
+        byte[] trailing = new byte[1];
+        if (await input.ReadAsync(trailing, token) != 0) throw new InvalidDataException("Unexpected guest review entries or trailing bytes.");
+        return changes.AsReadOnly();
+    }
+
+    /// <summary>Host-only explicit approval operation. Opens and validates the
+    /// original through the same no-follow descriptor used to write it. Advisory
+    /// flock cannot defend against malicious same-user host writers.</summary>
+    public static string ApplyModification(string repositoryPath, SandboxWorkspace.FileChange change, string backupParent)
+    {
+        RequireMac();
+        if (change.Deleted) throw new NotSupportedException("Deletion requires a separate explicitly reviewed operation.");
+        string root = Absolute(repositoryPath), backupRoot = Absolute(backupParent);
+        if (Within(root, backupRoot) || Within(backupRoot, root)) throw new ArgumentException("Backup and repository trees must not overlap.");
+        string relative = ValidateSelection(change.RelativePath);
+        byte[] updated = change.GetContent();
+        if (updated.LongLength > change.Limits.FileBytes) throw new InvalidDataException("Approved modification exceeds its limit.");
+        using var repository = OpenDirectory(root);
+        using var backups = OpenDirectory(backupRoot);
+        var backupInfo = Info(backups);
+        if (backupInfo.User != geteuid() || (backupInfo.Mode & 0x3f) != 0) throw new UnauthorizedAccessException("Backup storage must be host-private.");
+        RefuseAcl(backups);
+        RefuseAncestor(repository, backups);
+        RefuseAncestor(backups, repository);
+        using var parent = Walk(repository, relative.Split('/')[..^1], create: false);
+        using var target = OpenAt(parent, Path.GetFileName(relative), 2 | NonBlock); // O_RDWR
+        if (flock(Fd(target), 2 | 4) != 0) throw NativeError(); // LOCK_EX | LOCK_NB
+        var before = Info(target);
+        ValidateFile(before);
+        if (before.Size > change.Limits.FileBytes) throw new InvalidDataException("Original file exceeds review limits.");
+        using var stream = new FileStream(target, FileAccess.ReadWrite);
+        byte[] original = new byte[checked((int)before.Size)];
+        stream.ReadExactly(original);
+        if (stream.ReadByte() != -1 || !Unchanged(before, Info(target)) ||
+            !Convert.ToHexString(SHA256.HashData(original)).Equals(change.OriginalSha256, StringComparison.OrdinalIgnoreCase))
+            throw new IOException("Original changed since snapshot creation; modification was not applied.");
+        string name = "mac-sandbox-original-" + Guid.NewGuid().ToString("N") + ".bak";
+        using (var backup = OpenAt(backups, name, WriteOnly | CreateFlag | Exclusive, 0x180))
+        {
+            RefuseAcl(backup);
+            using var backupStream = new FileStream(backup, FileAccess.Write);
+            backupStream.Write(original);
+            backupStream.Flush(flushToDisk: true);
+        }
+        string backupPath = Path.Combine(backupRoot, name);
+        // Reopen via pinned parent: refuse a renamed/replaced directory entry
+        // rather than silently writing an unlinked or newly substituted file.
+        using (var current = OpenAt(parent, Path.GetFileName(relative), ReadOnly | NonBlock))
+        {
+            var currentInfo = Info(current);
+            if (!Unchanged(before, currentInfo) || currentInfo.Links != 1)
+                throw new IOException("Original path changed before application. Backup: " + backupPath);
+        }
+        try
+        {
+            stream.Position = 0;
+            stream.Write(updated);
+            stream.SetLength(updated.Length);
+            stream.Flush(flushToDisk: true);
+        }
+        catch (Exception writeError)
+        {
+            try
+            {
+                stream.Position = 0;
+                stream.Write(original);
+                stream.SetLength(original.Length);
+                stream.Flush(flushToDisk: true);
+            }
+            catch (Exception restoreError)
+            {
+                throw new IOException("Modification and restoration failed. Original backup: " + backupPath,
+                    new AggregateException(writeError, restoreError));
+            }
+            throw new IOException("Modification failed; original restored. Backup: " + backupPath, writeError);
+        }
+        return backupPath;
+    }
+
+    /// <summary>Streams a previously prepared snapshot, not the original repository.
+    /// Rechecks regular files, lengths, hashes and limits. Diagnostic ASCII paths only.</summary>
+    public static async Task WriteTransferAsync(SandboxWorkspace.PreparedWorkspace workspace, Stream output,
+        CancellationToken token = default)
+    {
+        RequireMac();
+        if (workspace.Files.Count == 0 || workspace.Files.Count > 10000)
+            throw new InvalidDataException("Invalid Mac snapshot manifest.");
+        using var root = OpenDirectory(Absolute(workspace.Directory));
+        var rootInfo = Info(root);
+        if (rootInfo.User != geteuid() || (rootInfo.Mode & 0x3f) != 0)
+            throw new UnauthorizedAccessException("Snapshot is no longer host-private.");
+        RefuseAcl(root);
+        var paths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        long total = 0;
+        // Validate the complete manifest before sending any bytes to the guest.
+        foreach (var file in workspace.Files)
+        {
+            string path = ValidateSelection(file.RelativePath);
+            if (path.Length > 1024 || path.Any(c => !(char.IsAsciiLetterOrDigit(c) || c is '/' or '.' or '_' or '-')) ||
+                !paths.Add(path) || file.Length < 0 || file.Length > workspace.Limits.FileBytes ||
+                checked(total += file.Length) > workspace.Limits.TotalBytes)
+                throw new InvalidDataException("Snapshot is outside the diagnostic transfer bounds.");
+        }
+        await output.WriteAsync("CBWS0001"u8.ToArray(), token);
+        await NumberAsync(output, (uint)workspace.Files.Count, token);
+        await NumberAsync(output, checked((uint)workspace.Limits.FileBytes), token);
+        await NumberAsync(output, checked((uint)workspace.Limits.TotalBytes), token);
+        byte[] buffer = new byte[65536];
+        foreach (var file in workspace.Files)
+        {
+            token.ThrowIfCancellationRequested();
+            using var handle = OpenFile(root, file.RelativePath);
+            var before = Info(handle);
+            ValidateFile(before);
+            RefuseAcl(handle);
+            if (before.Size != file.Length) throw new IOException("Snapshot file length changed before transfer.");
+            using var input = new FileStream(handle, FileAccess.Read);
+            using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+            byte[] path = System.Text.Encoding.ASCII.GetBytes(file.RelativePath);
+            await NumberAsync(output, (uint)path.Length, token);
+            await output.WriteAsync(path, token);
+            await NumberAsync(output, checked((uint)file.Length), token);
+            long remaining = file.Length;
+            while (remaining > 0)
+            {
+                int count = await input.ReadAsync(buffer.AsMemory(0, (int)Math.Min(remaining, buffer.Length)), token);
+                if (count == 0) throw new IOException("Snapshot truncated during transfer.");
+                hash.AppendData(buffer, 0, count);
+                await output.WriteAsync(buffer.AsMemory(0, count), token);
+                remaining -= count;
+            }
+            if (input.ReadByte() != -1 || !Unchanged(before, Info(handle)) ||
+                !Convert.ToHexString(hash.GetHashAndReset()).Equals(file.Sha256, StringComparison.OrdinalIgnoreCase))
+                throw new IOException("Snapshot changed during transfer. No session was started.");
+        }
+        await output.WriteAsync("CBWSDONE"u8.ToArray(), token);
+        await output.FlushAsync(token);
+    }
+
+    private static async Task NumberAsync(Stream stream, uint value, CancellationToken token)
+    {
+        byte[] bytes = new byte[4];
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes, value);
+        await stream.WriteAsync(bytes, token);
+    }
+
+    public static SandboxWorkspace.PreparedWorkspace Create(string repositoryPath, string privateParent,
+        IEnumerable<string> selectedFiles, SandboxWorkspace.Limits? limits = null)
+    {
+        RequireMac();
+        limits ??= new();
+        string root = Absolute(repositoryPath), parent = Absolute(privateParent);
+        if (Within(parent, root) || Within(root, parent))
+            throw new ArgumentException("Repository and snapshot trees must not overlap.");
+        string[] selections = selectedFiles.Select(ValidateSelection).ToArray();
+        if (selections.Length == 0 || selections.Length > 10000 ||
+            selections.Distinct(StringComparer.OrdinalIgnoreCase).Count() != selections.Length)
+            throw new ArgumentException("Select 1–10,000 distinct regular files.");
+        using var repository = OpenDirectory(root);
+        using var destinationParent = OpenDirectory(parent);
+        var parentInfo = Info(destinationParent);
+        if (parentInfo.User != geteuid() || (parentInfo.Mode & 0x12) != 0)
+            throw new UnauthorizedAccessException("Snapshot parent must be owned by the host user and not writable by others.");
+        RefuseAcl(destinationParent);
+        // Check descriptor identities as well as lexical paths. Directory aliases
+        // or renamed ancestors must not put the snapshot inside the source tree.
+        RefuseAncestor(repository, destinationParent);
+        RefuseAncestor(destinationParent, repository);
+        string name = "mac-workspace-" + Guid.NewGuid().ToString("N");
+        if (mkdirat(Fd(destinationParent), name, 0x1c0) != 0) throw NativeError(); // 0700
+        using var destination = OpenAt(destinationParent, name, ReadOnly | DirectoryFlag);
+        var destinationInfo = Info(destination);
+        if (destinationInfo.User != geteuid() || (destinationInfo.Mode & 0x3f) != 0)
+            throw new UnauthorizedAccessException("Snapshot directory is not host-private.");
+        RefuseAcl(destination);
+        var files = new List<SandboxWorkspace.PreparedFile>();
+        long total = 0;
+        // A failure leaves only a new private partial snapshot, never a runnable
+        // workspace. No original source is changed and nothing is auto-deleted.
+        foreach (string relative in selections)
+        {
+            using var source = OpenFile(repository, relative);
+            var before = Info(source);
+            ValidateFile(before);
+            if (before.Size > limits.FileBytes || checked(total + before.Size) > limits.TotalBytes)
+                throw new InvalidDataException("Selected files exceed the Mac copy limit. Direct access is not permitted.");
+            using var targetParent = EnsureDirectories(destination, relative);
+            using var target = OpenAt(targetParent, Path.GetFileName(relative), WriteOnly | CreateFlag | Exclusive, 0x180); // 0600
+            RefuseAcl(targetParent);
+            RefuseAcl(target);
+            using var input = new FileStream(source, FileAccess.Read);
+            using var output = new FileStream(target, FileAccess.Write);
+            using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+            byte[] buffer = new byte[8192];
+            long copied = 0;
+            int count;
+            while ((count = input.Read(buffer)) != 0)
+            {
+                copied = checked(copied + count);
+                if (copied > limits.FileBytes || checked(total + copied) > limits.TotalBytes)
+                    throw new InvalidDataException("Selection grew beyond the Mac copy limits. No session was started.");
+                hash.AppendData(buffer, 0, count);
+                output.Write(buffer, 0, count);
+            }
+            var after = Info(source);
+            ValidateFile(after);
+            if (copied != before.Size || !Unchanged(before, after))
+                throw new IOException("Selected file changed during snapshot preparation.");
+            output.Flush(flushToDisk: true);
+            files.Add(new(relative, Convert.ToHexString(hash.GetHashAndReset()), copied));
+            total = checked(total + copied);
+        }
+        string snapshotPath = Path.Combine(parent, name);
+        using var resolvedSnapshot = OpenDirectory(snapshotPath);
+        var resolvedInfo = Info(resolvedSnapshot);
+        if (resolvedInfo.Device != destinationInfo.Device || resolvedInfo.Inode != destinationInfo.Inode)
+            throw new IOException("Snapshot location changed during preparation.");
+        return new(snapshotPath, files.AsReadOnly(), limits);
+    }
+
+    internal static string ValidateSelection(string relative)
+    {
+        if (string.IsNullOrWhiteSpace(relative) || Path.IsPathRooted(relative) ||
+            relative.Contains('\\') || relative.Contains(':') || relative.Any(char.IsControl) || relative.Length > 4096)
+            throw new ArgumentException("Only canonical relative file paths are allowed.");
+        string[] parts = relative.Split('/');
+        if (parts.Length > 21) throw new InvalidDataException("Selection nesting exceeds the Mac sandbox limit.");
+        foreach (string part in parts)
+        {
+            if (part.Length == 0 || part is "." or ".." || part.EndsWith(' ') || part.EndsWith('.') ||
+                System.Text.Encoding.UTF8.GetByteCount(part) > 255)
+                throw new ArgumentException("Non-canonical selection path.");
+            string lower = part.ToLowerInvariant();
+            if (lower is ".git" or ".hg" or ".svn" or ".ssh" or ".aws" or ".azure" or ".opencode" or ".claude" or ".codex" or
+                ".mcp.json" or ".npmrc" or ".pypirc" or ".netrc" or "opencode.json" or "opencode.jsonc" ||
+                lower.Contains(".env") || lower.Contains("secret") || lower.Contains("credential") ||
+                lower.StartsWith("id_rsa") || lower.StartsWith("id_ed25519") ||
+                new[] { ".pem", ".key", ".pfx", ".p12", ".kdbx" }.Contains(Path.GetExtension(lower)))
+                throw new UnauthorizedAccessException("Sensitive or agent configuration paths cannot be copied.");
+        }
+        return relative;
+    }
+
+    private static SafeFileHandle OpenFile(SafeFileHandle root, string relative)
+    {
+        using var directory = Walk(root, relative.Split('/')[..^1], create: false);
+        // O_NONBLOCK prevents FIFOs/devices from blocking before fstat rejects them.
+        return OpenAt(directory, Path.GetFileName(relative), ReadOnly | NonBlock);
+    }
+
+    private static SafeFileHandle EnsureDirectories(SafeFileHandle root, string relative)
+        => Walk(root, relative.Split('/')[..^1], create: true);
+
+    private static SafeFileHandle Walk(SafeFileHandle root, IEnumerable<string> parts, bool create)
+    {
+        var current = OpenAt(root, ".", ReadOnly | DirectoryFlag);
+        try
+        {
+            foreach (string part in parts)
+            {
+                if (create && mkdirat(Fd(current), part, 0x1c0) != 0 && Marshal.GetLastPInvokeError() != 17)
+                    throw NativeError(); // EEXIST; next open must still be a no-follow directory.
+                var next = OpenAt(current, part, ReadOnly | DirectoryFlag);
+                current.Dispose();
+                current = next;
+            }
+            return current;
+        }
+        catch { current.Dispose(); throw; }
+    }
+
+    private static SafeFileHandle OpenDirectory(string absolute)
+    {
+        int fd = open("/", ReadOnly | NoFollow | DirectoryFlag | CloseOnExec, 0);
+        if (fd < 0) throw NativeError();
+        using var root = new SafeFileHandle(fd, ownsHandle: true);
+        return Walk(root, absolute.Split('/', StringSplitOptions.RemoveEmptyEntries), create: false);
+    }
+
+    private static SafeFileHandle OpenAt(SafeFileHandle parent, string component, int flags, uint mode = 0)
+    {
+        int fd = RuntimeInformation.ProcessArchitecture == Architecture.Arm64
+            ? openatArm64(Fd(parent), component, flags | NoFollow | CloseOnExec, 0, 0, 0, 0, 0, mode)
+            : openat(Fd(parent), component, flags | NoFollow | CloseOnExec, mode);
+        if (fd < 0) throw NativeError();
+        var handle = new SafeFileHandle(fd, ownsHandle: true);
+        // Explicit permissions also avoid relying on the inherited umask.
+        if ((flags & (CreateFlag | Exclusive)) == (CreateFlag | Exclusive) && fchmod(fd, mode) != 0)
+        {
+            var error = NativeError();
+            handle.Dispose();
+            throw error;
+        }
+        return handle;
+    }
+
+    private static void RefuseAncestor(SafeFileHandle possibleAncestor, SafeFileHandle child)
+    {
+        var ancestor = Info(possibleAncestor);
+        using var first = OpenAt(child, ".", ReadOnly | DirectoryFlag);
+        SafeFileHandle current = first;
+        try
+        {
+            for (int depth = 0; depth < 256; depth++)
+            {
+                var info = Info(current);
+                if (info.Device == ancestor.Device && info.Inode == ancestor.Inode)
+                    throw new UnauthorizedAccessException("Repository and snapshot directory identities overlap.");
+                var next = OpenAt(current, "..", ReadOnly | DirectoryFlag);
+                var parent = Info(next);
+                if (parent.Device == info.Device && parent.Inode == info.Inode) { next.Dispose(); return; }
+                if (!ReferenceEquals(current, first)) current.Dispose();
+                current = next;
+            }
+            throw new InvalidDataException("Directory ancestry exceeds its safety bound.");
+        }
+        finally { if (!ReferenceEquals(current, first)) current.Dispose(); }
+    }
+
+    private static void ValidateFile(Stat info)
+    {
+        if ((info.Mode & TypeMask) != Regular || info.Links != 1 || info.Size < 0)
+            throw new UnauthorizedAccessException("Only unlinked regular files may be copied; directory selections are not supported yet.");
+    }
+
+    private static bool Unchanged(Stat a, Stat b) => a.Device == b.Device && a.Inode == b.Inode && a.Size == b.Size &&
+        a.ModifiedSeconds == b.ModifiedSeconds && a.ModifiedNanos == b.ModifiedNanos &&
+        a.ChangedSeconds == b.ChangedSeconds && a.ChangedNanos == b.ChangedNanos;
+    private static Stat Info(SafeFileHandle handle)
+    {
+        if (fstat(Fd(handle), out Stat info) != 0) throw NativeError();
+        return info;
+    }
+    private static void RefuseAcl(SafeFileHandle handle)
+    {
+        IntPtr acl = acl_get_fd_np(Fd(handle), 0x100); // ACL_TYPE_EXTENDED
+        if (acl == IntPtr.Zero)
+        {
+            if (Marshal.GetLastPInvokeError() == 2) return; // ENOENT: no extended ACL
+            throw NativeError();
+        }
+        try
+        {
+            int result = acl_get_entry(acl, 0, out _); // ACL_FIRST_ENTRY
+            // Darwin returns 0 for an entry and -1/EINVAL at the end. Reject
+            // every explicit ACL conservatively, including inherited entries.
+            if (result == 0) throw new UnauthorizedAccessException("Explicit or inherited ACLs are not permitted on Mac snapshot storage.");
+            if (result != -1 || Marshal.GetLastPInvokeError() != 22) throw NativeError();
+        }
+        finally { acl_free(acl); }
+    }
+    private static int Fd(SafeFileHandle handle) => checked((int)handle.DangerousGetHandle());
+    private static Exception NativeError() => new IOException("Mac sandbox file access was refused.", new Win32Exception(Marshal.GetLastPInvokeError()));
+    private static string Absolute(string path)
+    {
+        if (!Path.IsPathFullyQualified(path) || path.Split('/').Any(part => part is "." or ".."))
+            throw new ArgumentException("A canonical absolute directory path is required.");
+        return Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
+    }
+    private static bool Within(string path, string root) => path.Equals(root, StringComparison.OrdinalIgnoreCase) ||
+        path.StartsWith(root + "/", StringComparison.OrdinalIgnoreCase);
+    private static void RequireMac()
+    {
+        if (!OperatingSystem.IsMacOS() && !OperatingSystem.IsMacCatalyst()) throw new PlatformNotSupportedException();
+        if (RuntimeInformation.ProcessArchitecture != Architecture.Arm64)
+            throw new PlatformNotSupportedException("Mac snapshots are validated on Apple Silicon only at this milestone.");
+    }
+
+    // Darwin's 64-bit-inode ABI, used on both ARM64 and x64 macOS. Never used on Linux/Windows.
+    [StructLayout(LayoutKind.Sequential)]
+    private struct Stat
+    {
+        public int Device;
+        public ushort Mode, Links;
+        public ulong Inode;
+        public uint User, Group;
+        public int SpecialDevice;
+        public long AccessSeconds, AccessNanos, ModifiedSeconds, ModifiedNanos, ChangedSeconds, ChangedNanos, BirthSeconds, BirthNanos;
+        public long Size, Blocks;
+        public int BlockSize;
+        public uint Flags, Generation;
+        public int Spare;
+        public long Reserved1, Reserved2;
+    }
+    [DllImport("/usr/lib/libSystem.B.dylib", SetLastError = true)] private static extern int open(string path, int flags, uint mode);
+    [DllImport("/usr/lib/libSystem.B.dylib", SetLastError = true)] private static extern int openat(int directory, string path, int flags, uint mode);
+    // Apple ARM64 puts variadic arguments on the stack. Fill the remaining
+    // argument registers so mode is in the first stack argument slot.
+    [DllImport("/usr/lib/libSystem.B.dylib", EntryPoint = "openat", SetLastError = true)]
+    private static extern int openatArm64(int directory, string path, int flags, long x3, long x4, long x5, long x6, long x7, uint mode);
+    [DllImport("/usr/lib/libSystem.B.dylib", SetLastError = true)] private static extern int mkdirat(int directory, string path, uint mode);
+    [DllImport("/usr/lib/libSystem.B.dylib", SetLastError = true)] private static extern int fchmod(int fd, uint mode);
+    [DllImport("/usr/lib/libSystem.B.dylib", SetLastError = true)] private static extern int flock(int fd, int operation);
+    [DllImport("/usr/lib/libSystem.B.dylib", EntryPoint = "fstat", SetLastError = true)] private static extern int fstat(int fd, out Stat info);
+    [DllImport("/usr/lib/libSystem.B.dylib")] private static extern uint geteuid();
+    [DllImport("/usr/lib/libSystem.B.dylib", SetLastError = true)] private static extern IntPtr acl_get_fd_np(int fd, int type);
+    [DllImport("/usr/lib/libSystem.B.dylib", SetLastError = true)] private static extern int acl_get_entry(IntPtr acl, int entryId, out IntPtr entry);
+    [DllImport("/usr/lib/libSystem.B.dylib")] private static extern int acl_free(IntPtr acl);
+}

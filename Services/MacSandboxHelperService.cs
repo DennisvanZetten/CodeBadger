@@ -28,7 +28,10 @@ public sealed class MacSandboxHelperService
     public async Task CheckVsockAsync(CancellationToken cancellationToken = default)
         => await CheckAsync(checkVsock: true, cancellationToken);
 
-    private async Task CheckAsync(bool checkVsock, CancellationToken cancellationToken)
+    public async Task CheckWorkspaceAsync(SandboxWorkspace.PreparedWorkspace workspace, CancellationToken cancellationToken = default)
+        => await CheckAsync(checkVsock: false, cancellationToken, workspace);
+
+    private async Task CheckAsync(bool checkVsock, CancellationToken cancellationToken, SandboxWorkspace.PreparedWorkspace? workspace = null)
     {
         if (!IsAvailable) throw new InvalidOperationException("The native Mac sandbox helper is not packaged. Sandbox sessions remain disabled.");
         await _gate.WaitAsync(cancellationToken);
@@ -42,8 +45,10 @@ public sealed class MacSandboxHelperService
             await RunCheckedAsync("/usr/bin/codesign", ["--verify", "--strict", HelperBundle], timeout.Token);
             string signature = await RunCheckedAsync("/usr/bin/codesign", ["-d", "--entitlements", ":-", HelperBundle], timeout.Token);
             ValidateEntitlements(signature);
-            string output = await RunCheckedAsync(Executable, [checkVsock ? "--vsock-check" : "--boot-check"], timeout.Token);
-            ValidateBootEvents(output, checkVsock);
+            string output = await RunCheckedAsync(Executable,
+                [workspace is not null ? "--workspace-check" : checkVsock ? "--vsock-check" : "--boot-check"], timeout.Token,
+                workspace is null ? null : (stream, token) => MacSandboxWorkspace.WriteTransferAsync(workspace, stream, token));
+            ValidateBootEvents(output, checkVsock, workspace is not null);
         }
         finally { _gate.Release(); }
     }
@@ -78,10 +83,10 @@ public sealed class MacSandboxHelperService
             throw new InvalidDataException("Unexpected helper privileges; boot was refused.");
     }
 
-    internal static void ValidateBootEvents(string output, bool checkVsock = false)
+    internal static void ValidateBootEvents(string output, bool checkVsock = false, bool checkWorkspace = false)
     {
         string[] lines = output.Split('\n', StringSplitOptions.RemoveEmptyEntries);
-        string[] expected = ["isolation-verified", "configuration-valid", "vm-started", checkVsock ? "vsock-verified" : "guest-booted", "vm-stopped"];
+        string[] expected = ["isolation-verified", "configuration-valid", "vm-started", checkWorkspace ? "workspace-verified" : checkVsock ? "vsock-verified" : "guest-booted", "vm-stopped"];
         if (lines.Length != expected.Length) throw new InvalidDataException("Incomplete helper boot check.");
         for (int index = 0; index < lines.Length; index++)
         {
@@ -105,12 +110,14 @@ public sealed class MacSandboxHelperService
         }
     }
 
-    private static async Task<string> RunCheckedAsync(string executable, string[] arguments, CancellationToken token)
+    private static async Task<string> RunCheckedAsync(string executable, string[] arguments, CancellationToken token,
+        Func<Stream, CancellationToken, Task>? sendInput = null)
     {
         using var process = new Process();
         process.StartInfo = new ProcessStartInfo(executable)
         {
             UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true,
+            RedirectStandardInput = sendInput is not null,
             // Catalyst posix_spawn does not support an explicit working directory.
             // The helper accepts no relative paths and uses only bundle resources.
             CreateNoWindow = true
@@ -124,14 +131,21 @@ public sealed class MacSandboxHelperService
         using var io = CancellationTokenSource.CreateLinkedTokenSource(token);
         Task<string> stdout = ReadBoundedAsync(process.StandardOutput, io.Token);
         Task<string> stderr = ReadBoundedAsync(process.StandardError, io.Token);
+        Task stdin = sendInput is null ? Task.CompletedTask : SendInputAsync();
+        async Task SendInputAsync()
+        {
+            try { await sendInput!(process.StandardInput.BaseStream, io.Token); }
+            finally { process.StandardInput.Close(); }
+        }
         // A malformed/oversized stream must cancel the wait immediately rather
         // than leave the child blocked on a full pipe until timeout.
-        _ = Task.WhenAll(stdout, stderr).ContinueWith(_ => io.Cancel(), CancellationToken.None,
-            TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+        foreach (Task task in new Task[] { stdout, stderr, stdin })
+            _ = task.ContinueWith(_ => io.Cancel(), CancellationToken.None,
+                TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
         try
         {
             await process.WaitForExitAsync(io.Token);
-            await Task.WhenAll(stdout, stderr);
+            await Task.WhenAll(stdout, stderr, stdin);
             if (process.ExitCode != 0) throw new InvalidOperationException("The Mac sandbox helper check failed; sandbox sessions remain disabled.");
             return await stdout;
         }
@@ -139,7 +153,7 @@ public sealed class MacSandboxHelperService
         {
             if (!process.HasExited) { process.Kill(entireProcessTree: true); await process.WaitForExitAsync(CancellationToken.None); }
             io.Cancel();
-            try { await Task.WhenAll(stdout, stderr); } catch { /* Observe drain failures during shutdown. */ }
+            try { await Task.WhenAll(stdout, stderr, stdin); } catch { /* Observe IO failures during shutdown. */ }
         }
     }
 

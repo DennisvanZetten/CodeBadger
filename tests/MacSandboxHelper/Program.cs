@@ -22,6 +22,8 @@ const string events = """
 """;
 MacSandboxHelperService.ValidateBootEvents(events);
 MacSandboxHelperService.ValidateBootEvents(events.Replace("guest-booted", "vsock-verified"), checkVsock: true);
+MacSandboxHelperService.ValidateBootEvents(events.Replace("guest-booted", "workspace-verified"), checkWorkspace: true);
+Refuse(() => MacSandboxHelperService.ValidateBootEvents(events, checkWorkspace: true));
 Refuse(() => MacSandboxHelperService.ValidateBootEvents(events, checkVsock: true));
 Refuse(() => MacSandboxHelperService.ValidateBootEvents(events.Replace("guest-booted", "vsock-verified")));
 Refuse(() => MacSandboxHelperService.ValidateBootEvents(events.Replace("\"networkDenied\":true", "\"networkDenied\":false")));
@@ -34,3 +36,6 @@ Refuse(() => MacSandboxHelperService.ValidateBootEvents(events.Replace("guest-bo
 Refuse(() => MacSandboxHelperService.ValidateBootEvents(events.Replace("\"event\":\"guest-booted\"", "\"event\":\"guest-booted\",\"path\":\"/a/repository\"")));
 Refuse(() => MacSandboxHelperService.ValidateBootEvents(events + "\n{}"));
 Console.WriteLine("PASS: helper privileges and complete boot/shutdown sequence validated; unsafe/duplicate/incomplete diagnostics refused.");
+
+WorkspaceTests.Run();
+await ProviderTests.RunAsync();

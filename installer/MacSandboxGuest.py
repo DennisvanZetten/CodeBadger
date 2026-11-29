@@ -17,9 +17,9 @@ def cpio(entries):
     return bytes(result)
 
 
-def overlay(ramdisk, modloop, binary):
+def overlay(ramdisk, modloop, binary, workspace_binary=None):
     from dissect.squashfs import SquashFS
-    if len(binary) > 4 * 1024 * 1024 or binary[:4] != b"\x7fELF" or struct.unpack_from("<H", binary, 18)[0] != 183:
+    if len(binary) < 20 or len(binary) > 4 * 1024 * 1024 or binary[:4] != b"\x7fELF" or struct.unpack_from("<H", binary, 18)[0] != 183:
         raise ValueError("Expected a bounded ARM64 Linux vsock executable")
     filesystem = SquashFS(io.BytesIO(modloop))
     versions = [node.name for node in filesystem.get("modules").iterdir() if node.name != "firmware"]
@@ -44,4 +44,9 @@ while :; do /bin/busybox sleep 60; done
 """
     entries = [("codebadger", 0o040700, b""), *modules,
                ("codebadger/vsock-check", 0o100500, binary), ("codebadger/init", 0o100500, init)]
+    if workspace_binary is not None:
+        if len(workspace_binary) < 20 or len(workspace_binary) > 4 * 1024 * 1024 or workspace_binary[:4] != b"\x7fELF" or struct.unpack_from("<H", workspace_binary, 18)[0] != 183:
+            raise ValueError("Expected a bounded ARM64 workspace diagnostic")
+        entries.extend([("codebadger/workspace-transfer", 0o100500, workspace_binary),
+                        ("codebadger/workspace-init", 0o100500, init.replace(b"/codebadger/vsock-check", b"/codebadger/workspace-transfer"))])
     return ramdisk + gzip.compress(cpio(entries), mtime=0)

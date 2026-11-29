@@ -66,8 +66,17 @@ def build(args):
         "initramfsSha256": hashlib.sha256(ramdisk).hexdigest(),
     }, indent=2) + "\n")
     shutil.copyfile(source / "Info.plist", bundle / "Contents/Info.plist")
-    subprocess.run(["xcrun", "swiftc", "-O", "-target", "arm64-apple-macos13.0",
-                    str(source / "main.swift"), "-o", str(executable)], check=True)
+    isolation = bundle.parent / (bundle.stem + "-isolation.o")
+    if isolation.exists():
+        raise ValueError("Isolation build object already exists; choose another output name")
+    try:
+        subprocess.run(["xcrun", "clang", "-target", "arm64-apple-macos13.0", "-c",
+                        str(source / "isolation.c"), "-o", str(isolation)], check=True)
+        subprocess.run(["xcrun", "swiftc", "-O", "-target", "arm64-apple-macos13.0",
+                        str(source / "main.swift"), str(isolation), "-o", str(executable)], check=True)
+    finally:
+        if isolation.exists():
+            isolation.unlink()
     subprocess.run(["codesign", "--force", "--sign", args.sign,
                     "--entitlements", str(source / "Entitlements.plist"), str(bundle)], check=True)
     subprocess.run(["codesign", "--verify", "--strict", str(bundle)], check=True)

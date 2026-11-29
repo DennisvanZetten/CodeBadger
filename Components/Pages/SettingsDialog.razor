@@ -10,6 +10,7 @@
 @inject IJSRuntime JS
 @inject IDialogService DialogService
 @inject ApplicationLogService ApplicationLogs
+@inject MacSandboxHelperService MacSandboxHelper
 @inject GitHostService GitHosts
 @inject ILogger<GitHostService> GitLogger
 @implements IDisposable
@@ -607,7 +608,14 @@
                             <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.CloudDownload" Disabled="true">
                                 @L.T("Prepare Linux VM")
                             </MudButton>
+                            <MudButton Variant="Variant.Outlined" Disabled="@(_checkingMacVm || !MacSandboxHelper.IsAvailable)" OnClick="CheckMacVmBootAsync">
+                                @L.T("Test VM boot")
+                            </MudButton>
                         </MudStack>
+                        @if (_macVmBootStatus is not null)
+                        {
+                            <MudText Typo="Typo.body2">@_macVmBootStatus</MudText>
+                        }
                     }
                     else
                     {
@@ -645,6 +653,25 @@
 </MudDialog>
 
 @code {
+    private bool _checkingMacVm;
+    private string? _macVmBootStatus;
+
+    private async Task CheckMacVmBootAsync()
+    {
+        _checkingMacVm = true;
+        _macVmBootStatus = null;
+        try
+        {
+            await MacSandboxHelper.CheckBootAsync();
+            _macVmBootStatus = L.T("VM boot check passed. Sandbox sessions remain disabled.");
+        }
+        catch
+        {
+            _macVmBootStatus = L.T("VM boot check failed. Sandbox sessions remain disabled.");
+        }
+        finally { _checkingMacVm = false; }
+    }
+
     protected override async Task OnInitializedAsync()
     {
         L.LanguageChanged += HandleLanguageChanged;

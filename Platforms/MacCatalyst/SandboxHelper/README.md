@@ -14,6 +14,19 @@ boot Alpine Linux through Virtualization.framework and stop the VM. It has:
 - one virtio-socket device, reserved for future host/guest IPC;
 - a bounded serial boot check, not a user terminal or OpenCode session.
 
+The actual Debug MAUI/Catalyst app now packages the helper in `Contents/Helpers`
+when explicitly requested. `MacSandboxHelperService` checks the containing app
+signature, the nested helper signature, the exact two helper entitlements, and
+the complete diagnostic event sequence. It starts only `--boot-check`, clears
+the child environment, bounds diagnostic output, and terminates the child on
+failure/cancellation/timeout. Catalyst spawning must not specify a working
+directory (macOS returns errno 45); the helper uses absolute bundle resources.
+
+Before starting the VM, the helper verifies that opening `/Users/Shared` and
+connecting to loopback TCP are denied with a permissions error. The same checks
+pass when launched by the real Debug CodeBadger app. This is a targeted runtime
+check, not a proof covering every host path or every possible network operation.
+
 The Alpine ARM64 `vmlinuz-virt` is a compressed EFI **zboot** executable.
 `VZLinuxBootLoader` needs the decompressed Linux `Image` (ARM64 magic at offset
 56). Passing the wrapper caused the previous VM-start failure. The builder
@@ -32,6 +45,10 @@ python3 -B installer/Build-MacSandboxHelper.py \
   --sha256 <trusted-upstream-sha256> \
   --output /absolute/path/outside-repository/CodeBadgerSandboxHelper.app
 python3 -B tests/MacSandboxBoot.py /absolute/path/outside-repository/CodeBadgerSandboxHelper.app
+dotnet run --project tests/MacSandboxHelper/MacSandboxHelper.csproj
+dotnet build CodeBadger.csproj -f net11.0-maccatalyst -c Debug --no-restore \
+  -p:MacSandboxHelperBundle=/absolute/path/outside-repository/CodeBadgerSandboxHelper.app
+python3 -B tests/MacSandboxCatalystBoot.py bin/Debug/net11.0-maccatalyst/maccatalyst-arm64/CodeBadger.app
 ```
 
 The default signing identity `-` is for local development only. It is **not**
@@ -39,12 +56,18 @@ Developer ID signing, notarization, or a Gatekeeper-ready GitHub release.
 Bundle resources contain a hash manifest and are covered by the bundle
 signature. This is not a protocol for trusting remotely supplied manifests.
 
+Settings → Sandbox exposes **Test VM boot** only when a helper is packaged.
+A successful diagnostic never enables repository sandbox settings or starts
+OpenCode. The normal build does not download or build a guest image. Opt-in
+helper packaging refuses Release and non-ARM64 configurations for now.
+
 ## Remaining security gates before enabling sessions
 
-1. Package and launch the native helper from the actual Catalyst application.
-   The local standalone test does **not** prove parent sandbox inheritance,
-   LaunchServices/XPC behavior, helper authentication, release signing, or
-   distribution. Do not add host file/network exceptions to make it work.
+1. Validate a supported launch path for a **sandboxed Release parent** and
+   Developer ID distribution. The current process-spawn test covers the local
+   unsandboxed Debug Catalyst host only, with a separately sandboxed helper.
+   LaunchServices/XPC behavior, hardened runtime, notarization and distribution
+   are not proven. Do not add host file/network exceptions to make it work.
 2. Build an immutable guest runtime containing OpenCode and a vsock agent.
    Validate actual host/guest transport; configuring a socket device alone
    does not prove transport. No virtual network adapter is allowed.

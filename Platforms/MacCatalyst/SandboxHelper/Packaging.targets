@@ -1,0 +1,25 @@
+<Project>
+    <!-- Explicit opt-in to the diagnostic helper, not to sandbox sessions. -->
+    <Target Name="PackageMacSandboxHelper" BeforeTargets="_CollectCodesigningData"
+            Condition="'$(TargetPlatformIdentifier)' == 'maccatalyst' and '$(MacSandboxHelperBundle)' != '' and '$(DesignTimeBuild)' != 'true'">
+        <Error Condition="!Exists('$(MacSandboxHelperBundle)/Contents/MacOS/CodeBadgerSandboxHelper')"
+               Text="MacSandboxHelperBundle must point to a built native helper app." />
+        <Error Condition="'$(RuntimeIdentifier)' != 'maccatalyst-arm64'"
+               Text="The Mac sandbox boot diagnostic currently supports Apple Silicon only." />
+        <Error Condition="'$(Configuration)' != 'Debug'"
+               Text="The Mac helper packaging milestone is local Debug only; sandboxed-parent launch and release signing are not validated." />
+        <PropertyGroup>
+            <_MacSandboxHelperDestination>$([System.IO.Path]::GetFullPath('$(AppBundleDir)/Contents/Helpers/CodeBadgerSandboxHelper.app'))</_MacSandboxHelperDestination>
+        </PropertyGroup>
+        <Exec Command="/usr/bin/codesign --verify --strict &quot;$(MacSandboxHelperBundle)&quot;" />
+        <Exec Command="/usr/bin/ditto &quot;$(MacSandboxHelperBundle)&quot; &quot;$(_MacSandboxHelperDestination)&quot;" />
+        <ItemGroup>
+            <CodesignBundle Include="$(_MacSandboxHelperDestination)">
+                <CodesignEntitlements>$(MSBuildThisFileDirectory)Entitlements.plist</CodesignEntitlements>
+                <CodesignDisableTimestamp>true</CodesignDisableTimestamp>
+                <CodesignUseHardenedRuntime>false</CodesignUseHardenedRuntime>
+                <CodesignUseSecureTimestamp>false</CodesignUseSecureTimestamp>
+            </CodesignBundle>
+        </ItemGroup>
+    </Target>
+</Project>

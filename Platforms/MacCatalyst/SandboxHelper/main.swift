@@ -25,6 +25,9 @@ struct GuestManifest: Decodable {
 
 enum HelperError: Error { case invalidArguments, invalidGuest, bootTimedOut }
 
+@_silgen_name("codebadger_verify_isolation")
+func verifyProcessIsolation() -> Int32
+
 final class BootCheck: NSObject, VZVirtualMachineDelegate {
     private var vm: VZVirtualMachine!
     private let input = Pipe()
@@ -34,6 +37,8 @@ final class BootCheck: NSObject, VZVirtualMachineDelegate {
     private let marker = "CB_BOOT_" + UUID().uuidString.replacingOccurrences(of: "-", with: "")
 
     func start() throws {
+        guard verifyProcessIsolation() == 1 else { throw HelperError.invalidGuest }
+        emit("isolation-verified", ["hostFilesDenied": true, "networkDenied": true])
         guard VZVirtualMachine.isSupported,
               let resources = Bundle.main.resourceURL else { throw HelperError.invalidGuest }
         let guest = resources.appendingPathComponent("guest", isDirectory: true)

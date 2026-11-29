@@ -20,7 +20,7 @@
         <EnableDefaultCssItems>false</EnableDefaultCssItems>
         <Nullable>enable</Nullable>
         <!-- The standalone regression project has its own generated source and build outputs. -->
-        <DefaultItemExcludes>$(DefaultItemExcludes);tests/GitSubmoduleUrls/**</DefaultItemExcludes>
+        <DefaultItemExcludes>$(DefaultItemExcludes);tests/GitSubmoduleUrls/**;tests/MacSandboxHelper/**</DefaultItemExcludes>
 
         <!-- Enable XAML source generation for faster build times and improved performance.
              This generates C# code from XAML at compile time instead of runtime inflation.
@@ -109,4 +109,5 @@
             <MauiAsset Include="Resources\Raw\sandbox-sdk\*" LogicalName="sandbox-sdk/%(Filename)%(Extension)" />
         </ItemGroup>
     </Target>
+    <Import Project="Platforms/MacCatalyst/SandboxHelper/Packaging.targets" />
 </Project>

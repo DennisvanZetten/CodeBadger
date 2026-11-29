@@ -22,11 +22,13 @@ boot = subprocess.run([str(executable), "--boot-check"],
                       check=True, capture_output=True, text=True, timeout=45)
 events = [json.loads(line) for line in boot.stdout.splitlines()]
 assert [event["event"] for event in events] == [
-    "configuration-valid", "vm-started", "guest-booted", "vm-stopped",
+    "isolation-verified", "configuration-valid", "vm-started", "guest-booted", "vm-stopped",
 ], events
-assert events[0]["networkDevices"] == 0
-assert events[0]["sharedDirectories"] == 0
-assert events[0]["socketDevices"] == 1
+assert events[0]["hostFilesDenied"] is True
+assert events[0]["networkDenied"] is True
+assert events[1]["networkDevices"] == 0
+assert events[1]["sharedDirectories"] == 0
+assert events[1]["socketDevices"] == 1
 for arguments in ([], ["--start"], ["--boot-check", "/a/repository"]):
     refused = subprocess.run([str(executable), *arguments],
                              capture_output=True, text=True, timeout=10)

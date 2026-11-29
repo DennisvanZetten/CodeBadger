@@ -1,0 +1,152 @@
+using System.Diagnostics;
+using System.Text.Json;
+
+namespace CodeBadger.Services;
+
+/// <summary>Boot diagnostics only. Never starts OpenCode or grants repository access.</summary>
+public sealed class MacSandboxHelperService
+{
+    private readonly SemaphoreSlim _gate = new(1, 1);
+    public bool IsAvailable => OperatingSystem.IsMacCatalyst() && File.Exists(Executable);
+
+    private static string HelperBundle
+    {
+        get
+        {
+#if MACCATALYST
+            return Path.Combine(Foundation.NSBundle.MainBundle.BundlePath, "Contents", "Helpers", "CodeBadgerSandboxHelper.app");
+#else
+            throw new PlatformNotSupportedException();
+#endif
+        }
+    }
+    private static string Executable => Path.Combine(HelperBundle, "Contents", "MacOS", "CodeBadgerSandboxHelper");
+
+    public async Task CheckBootAsync(CancellationToken cancellationToken = default)
+    {
+        if (!IsAvailable) throw new InvalidOperationException("The native Mac sandbox helper is not packaged. Sandbox sessions remain disabled.");
+        await _gate.WaitAsync(cancellationToken);
+        try
+        {
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            timeout.CancelAfter(TimeSpan.FromSeconds(50));
+            // Verify the containing app too: checking only a replaceable nested
+            // ad-hoc signature does not authenticate a helper to this bundle.
+            await RunCheckedAsync("/usr/bin/codesign", ["--verify", "--strict", AppBundle], timeout.Token);
+            await RunCheckedAsync("/usr/bin/codesign", ["--verify", "--strict", HelperBundle], timeout.Token);
+            string signature = await RunCheckedAsync("/usr/bin/codesign", ["-d", "--entitlements", ":-", HelperBundle], timeout.Token);
+            ValidateEntitlements(signature);
+            string output = await RunCheckedAsync(Executable, ["--boot-check"], timeout.Token);
+            ValidateBootEvents(output);
+        }
+        finally { _gate.Release(); }
+    }
+
+    private static string AppBundle
+    {
+        get
+        {
+#if MACCATALYST
+            return Foundation.NSBundle.MainBundle.BundlePath;
+#else
+            throw new PlatformNotSupportedException();
+#endif
+        }
+    }
+
+    internal static void ValidateEntitlements(string xml)
+    {
+        using var reader = System.Xml.XmlReader.Create(new StringReader(xml), new System.Xml.XmlReaderSettings
+        { DtdProcessing = System.Xml.DtdProcessing.Ignore, XmlResolver = null, MaxCharactersInDocument = 16384 });
+        var document = System.Xml.Linq.XDocument.Load(reader);
+        var elements = document.Root?.Element("dict")?.Elements().ToArray();
+        if (elements is null || elements.Length != 4)
+            throw new InvalidDataException("The helper must have exactly its own App Sandbox and virtualization entitlements.");
+        var keys = new HashSet<string>(StringComparer.Ordinal);
+        for (int index = 0; index < elements.Length; index += 2)
+        {
+            if (elements[index].Name != "key" || elements[index + 1].Name != "true" ||
+                !keys.Add(elements[index].Value)) throw new InvalidDataException("Invalid helper entitlements.");
+        }
+        if (!keys.SetEquals(["com.apple.security.app-sandbox", "com.apple.security.virtualization"]))
+            throw new InvalidDataException("Unexpected helper privileges; boot was refused.");
+    }
+
+    internal static void ValidateBootEvents(string output)
+    {
+        string[] lines = output.Split('\n', StringSplitOptions.RemoveEmptyEntries);
+        string[] expected = ["isolation-verified", "configuration-valid", "vm-started", "guest-booted", "vm-stopped"];
+        if (lines.Length != expected.Length) throw new InvalidDataException("Incomplete helper boot check.");
+        for (int index = 0; index < lines.Length; index++)
+        {
+            using var document = JsonDocument.Parse(lines[index], new JsonDocumentOptions { MaxDepth = 4 });
+            var root = document.RootElement;
+            var names = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var property in root.EnumerateObject())
+                if (!names.Add(property.Name)) throw new InvalidDataException("Duplicate helper diagnostic fields.");
+            if (root.GetProperty("event").GetString() != expected[index])
+                throw new InvalidDataException("Unexpected helper boot state.");
+            if (index == 0 && (!names.SetEquals(["event", "hostFilesDenied", "networkDenied"]) ||
+                root.GetProperty("hostFilesDenied").ValueKind != JsonValueKind.True ||
+                root.GetProperty("networkDenied").ValueKind != JsonValueKind.True))
+                throw new InvalidDataException("Helper process isolation was not verified.");
+            if (index == 1 && (!names.SetEquals(["event", "networkDevices", "sharedDirectories", "socketDevices"]) ||
+                root.GetProperty("networkDevices").GetInt32() != 0 ||
+                root.GetProperty("sharedDirectories").GetInt32() != 0 ||
+                root.GetProperty("socketDevices").GetInt32() != 1))
+                throw new InvalidDataException("Unsafe helper VM configuration.");
+            if (index > 1 && !names.SetEquals(["event"])) throw new InvalidDataException("Unexpected helper diagnostic fields.");
+        }
+    }
+
+    private static async Task<string> RunCheckedAsync(string executable, string[] arguments, CancellationToken token)
+    {
+        using var process = new Process();
+        process.StartInfo = new ProcessStartInfo(executable)
+        {
+            UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true,
+            // Catalyst posix_spawn does not support an explicit working directory.
+            // The helper accepts no relative paths and uses only bundle resources.
+            CreateNoWindow = true
+        };
+        // Do not pass provider keys, developer-tool configuration or loader
+        // overrides inherited from the host to the helper.
+        process.StartInfo.Environment.Clear();
+        process.StartInfo.Environment["PATH"] = "/usr/bin:/bin";
+        foreach (string argument in arguments) process.StartInfo.ArgumentList.Add(argument);
+        process.Start();
+        using var io = CancellationTokenSource.CreateLinkedTokenSource(token);
+        Task<string> stdout = ReadBoundedAsync(process.StandardOutput, io.Token);
+        Task<string> stderr = ReadBoundedAsync(process.StandardError, io.Token);
+        // A malformed/oversized stream must cancel the wait immediately rather
+        // than leave the child blocked on a full pipe until timeout.
+        _ = Task.WhenAll(stdout, stderr).ContinueWith(_ => io.Cancel(), CancellationToken.None,
+            TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+        try
+        {
+            await process.WaitForExitAsync(io.Token);
+            await Task.WhenAll(stdout, stderr);
+            if (process.ExitCode != 0) throw new InvalidOperationException("The Mac sandbox helper check failed; sandbox sessions remain disabled.");
+            return await stdout;
+        }
+        finally
+        {
+            if (!process.HasExited) { process.Kill(entireProcessTree: true); await process.WaitForExitAsync(CancellationToken.None); }
+            io.Cancel();
+            try { await Task.WhenAll(stdout, stderr); } catch { /* Observe drain failures during shutdown. */ }
+        }
+    }
+
+    private static async Task<string> ReadBoundedAsync(StreamReader reader, CancellationToken token)
+    {
+        var result = new System.Text.StringBuilder();
+        char[] buffer = new char[1024];
+        int count;
+        while ((count = await reader.ReadAsync(buffer.AsMemory(), token)) != 0)
+        {
+            if (result.Length + count > 16384) throw new InvalidDataException("Helper diagnostic output exceeds its limit.");
+            result.Append(buffer, 0, count);
+        }
+        return result.ToString();
+    }
+}

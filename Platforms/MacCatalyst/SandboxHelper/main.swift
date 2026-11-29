@@ -21,6 +21,7 @@ struct GuestManifest: Decodable {
     let architecture: String
     let kernelSha256: String
     let initramfsSha256: String
+    let vsockCheck: Bool?
 }
 
 enum HelperError: Error { case invalidArguments, invalidGuest, bootTimedOut }
@@ -34,6 +35,8 @@ final class BootCheck: NSObject, VZVirtualMachineDelegate {
     private let output = Pipe()
     private var tail = Data()
     private var stopping = false
+    private var vsock: VsockCheck?
+    private let checkingVsock = CommandLine.arguments.last == "--vsock-check"
     private let marker = "CB_BOOT_" + UUID().uuidString.replacingOccurrences(of: "-", with: "")
 
     func start() throws {
@@ -50,6 +53,7 @@ final class BootCheck: NSObject, VZVirtualMachineDelegate {
         let architecture = "x86_64"
         #endif
         guard manifest.schema == 1, manifest.architecture == architecture else { throw HelperError.invalidGuest }
+        guard !checkingVsock || manifest.vsockCheck == true else { throw HelperError.invalidGuest }
         let kernel = guest.appendingPathComponent("Image")
         let initramfs = guest.appendingPathComponent("initramfs")
         // These are immutable resources covered by the helper bundle signature.
@@ -62,7 +66,7 @@ final class BootCheck: NSObject, VZVirtualMachineDelegate {
         config.platform = VZGenericPlatformConfiguration()
         let loader = VZLinuxBootLoader(kernelURL: kernel)
         loader.initialRamdiskURL = initramfs
-        loader.commandLine = "console=hvc0 rdinit=/bin/sh"
+        loader.commandLine = checkingVsock ? "console=hvc0 rdinit=/codebadger/init" : "console=hvc0 rdinit=/bin/sh"
         config.bootLoader = loader
         config.networkDevices = []
         config.directorySharingDevices = []
@@ -77,6 +81,17 @@ final class BootCheck: NSObject, VZVirtualMachineDelegate {
         emit("configuration-valid", ["networkDevices": 0, "sharedDirectories": 0, "socketDevices": 1])
         vm = VZVirtualMachine(configuration: config)
         vm.delegate = self
+        if checkingVsock {
+            guard let device = vm.socketDevices.first as? VZVirtioSocketDevice else { throw HelperError.invalidGuest }
+            vsock = VsockCheck(device: device) { result in
+                switch result {
+                case .success:
+                    emit("vsock-verified")
+                    self.stop()
+                case .failure(let error): self.fail(error)
+                }
+            }
+        }
         // Drain before start; otherwise a full serial pipe can stall the guest.
         output.fileHandleForReading.readabilityHandler = { [weak self] handle in
             let bytes = handle.availableData
@@ -91,7 +106,7 @@ final class BootCheck: NSObject, VZVirtualMachineDelegate {
         }
         for second in 1...25 {
             DispatchQueue.main.asyncAfter(deadline: .now() + Double(second)) {
-                if !self.stopping {
+                if !self.stopping && !self.checkingVsock {
                     self.input.fileHandleForWriting.write(Data("echo \(self.marker)\n".utf8))
                 }
             }
@@ -115,10 +130,15 @@ final class BootCheck: NSObject, VZVirtualMachineDelegate {
         tail.append(bytes)
         if tail.count > 32768 { tail.removeFirst(tail.count - 32768) }
         // Require a separate output line; seeing the echoed command is not proof.
-        if tail.range(of: Data("\n\(marker)\r\n".utf8)) != nil ||
-           tail.range(of: Data("\n\(marker)\n".utf8)) != nil {
-            stopping = true
+        if !checkingVsock && (tail.range(of: Data("\n\(marker)\r\n".utf8)) != nil ||
+           tail.range(of: Data("\n\(marker)\n".utf8)) != nil) {
             emit("guest-booted")
+            stop()
+        }
+    }
+
+    private func stop() {
+            stopping = true
             vm.stop { error in
                 if let error { self.fail(error) }
                 else { emit("vm-stopped"); exit(0) }
@@ -126,7 +146,6 @@ final class BootCheck: NSObject, VZVirtualMachineDelegate {
             DispatchQueue.main.asyncAfter(deadline: .now() + 10) {
                 self.fail(NSError(domain: "CodeBadger.StopTimeout", code: 1))
             }
-        }
     }
 
     private func fail(_ error: Error) {
@@ -139,8 +158,8 @@ final class BootCheck: NSObject, VZVirtualMachineDelegate {
     func virtualMachine(_ virtualMachine: VZVirtualMachine, didStopWithError error: Error) { fail(error) }
 }
 
-guard CommandLine.arguments == [CommandLine.arguments[0], "--boot-check"] else {
-    emit("failed", ["reason": "Only --boot-check is implemented; sandbox sessions are disabled."])
+guard CommandLine.arguments.count == 2, ["--boot-check", "--vsock-check"].contains(CommandLine.arguments[1]) else {
+    emit("failed", ["reason": "Only boot/vsock diagnostics are implemented; sandbox sessions are disabled."])
     exit(2)
 }
 let bootCheck = BootCheck()

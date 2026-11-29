@@ -23,6 +23,12 @@ public sealed class MacSandboxHelperService
     private static string Executable => Path.Combine(HelperBundle, "Contents", "MacOS", "CodeBadgerSandboxHelper");
 
     public async Task CheckBootAsync(CancellationToken cancellationToken = default)
+        => await CheckAsync(checkVsock: false, cancellationToken);
+
+    public async Task CheckVsockAsync(CancellationToken cancellationToken = default)
+        => await CheckAsync(checkVsock: true, cancellationToken);
+
+    private async Task CheckAsync(bool checkVsock, CancellationToken cancellationToken)
     {
         if (!IsAvailable) throw new InvalidOperationException("The native Mac sandbox helper is not packaged. Sandbox sessions remain disabled.");
         await _gate.WaitAsync(cancellationToken);
@@ -36,8 +42,8 @@ public sealed class MacSandboxHelperService
             await RunCheckedAsync("/usr/bin/codesign", ["--verify", "--strict", HelperBundle], timeout.Token);
             string signature = await RunCheckedAsync("/usr/bin/codesign", ["-d", "--entitlements", ":-", HelperBundle], timeout.Token);
             ValidateEntitlements(signature);
-            string output = await RunCheckedAsync(Executable, ["--boot-check"], timeout.Token);
-            ValidateBootEvents(output);
+            string output = await RunCheckedAsync(Executable, [checkVsock ? "--vsock-check" : "--boot-check"], timeout.Token);
+            ValidateBootEvents(output, checkVsock);
         }
         finally { _gate.Release(); }
     }
@@ -72,10 +78,10 @@ public sealed class MacSandboxHelperService
             throw new InvalidDataException("Unexpected helper privileges; boot was refused.");
     }
 
-    internal static void ValidateBootEvents(string output)
+    internal static void ValidateBootEvents(string output, bool checkVsock = false)
     {
         string[] lines = output.Split('\n', StringSplitOptions.RemoveEmptyEntries);
-        string[] expected = ["isolation-verified", "configuration-valid", "vm-started", "guest-booted", "vm-stopped"];
+        string[] expected = ["isolation-verified", "configuration-valid", "vm-started", checkVsock ? "vsock-verified" : "guest-booted", "vm-stopped"];
         if (lines.Length != expected.Length) throw new InvalidDataException("Incomplete helper boot check.");
         for (int index = 0; index < lines.Length; index++)
         {

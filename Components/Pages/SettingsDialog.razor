@@ -611,6 +611,9 @@
                             <MudButton Variant="Variant.Outlined" Disabled="@(_checkingMacVm || !MacSandboxHelper.IsAvailable)" OnClick="CheckMacVmBootAsync">
                                 @L.T("Test VM boot")
                             </MudButton>
+                            <MudButton Variant="Variant.Outlined" Disabled="@(_checkingMacVm || !MacSandboxHelper.IsAvailable)" OnClick="CheckMacVmVsockAsync">
+                                @L.T("Test VM connection")
+                            </MudButton>
                         </MudStack>
                         @if (_macVmBootStatus is not null)
                         {
@@ -657,17 +660,28 @@
     private string? _macVmBootStatus;
 
     private async Task CheckMacVmBootAsync()
+        => await CheckMacVmAsync(checkVsock: false);
+
+    private async Task CheckMacVmVsockAsync()
+        => await CheckMacVmAsync(checkVsock: true);
+
+    private async Task CheckMacVmAsync(bool checkVsock)
     {
         _checkingMacVm = true;
         _macVmBootStatus = null;
         try
         {
-            await MacSandboxHelper.CheckBootAsync();
-            _macVmBootStatus = L.T("VM boot check passed. Sandbox sessions remain disabled.");
+            if (checkVsock) await MacSandboxHelper.CheckVsockAsync();
+            else await MacSandboxHelper.CheckBootAsync();
+            _macVmBootStatus = L.T(checkVsock
+                ? "VM connection check passed. Sandbox sessions remain disabled."
+                : "VM boot check passed. Sandbox sessions remain disabled.");
         }
         catch
         {
-            _macVmBootStatus = L.T("VM boot check failed. Sandbox sessions remain disabled.");
+            _macVmBootStatus = L.T(checkVsock
+                ? "VM connection check failed. Sandbox sessions remain disabled."
+                : "VM boot check failed. Sandbox sessions remain disabled.");
         }
         finally { _checkingMacVm = false; }
     }

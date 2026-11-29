@@ -10,6 +10,7 @@ import struct
 import subprocess
 import tarfile
 import zlib
+from MacSandboxGuest import overlay
 
 
 def kernel_image(data):
@@ -49,7 +50,10 @@ def build(args):
     with tarfile.open(archive, "r:gz") as tar:
         # Read two exact regular entries; never extract archive-supplied paths/links.
         entries = {}
-        for name in ("boot/vmlinuz-virt", "boot/initramfs-virt"):
+        names = ["boot/vmlinuz-virt", "boot/initramfs-virt"]
+        if args.vsock_check:
+            names.append("boot/modloop-virt")
+        for name in names:
             matches = [m for m in tar.getmembers() if m.name.removeprefix("./") == name]
             if len(matches) != 1 or not matches[0].isfile() or not 0 < matches[0].size <= 128 * 1024 * 1024:
                 raise ValueError("Invalid or duplicate netboot entry: " + name)
@@ -57,10 +61,13 @@ def build(args):
                 entries[name] = stream.read()
     image = kernel_image(entries["boot/vmlinuz-virt"])
     ramdisk = entries["boot/initramfs-virt"]
+    if args.vsock_check:
+        ramdisk = overlay(ramdisk, entries["boot/modloop-virt"], Path(args.vsock_check).read_bytes())
     (guest / "Image").write_bytes(image)
     (guest / "initramfs").write_bytes(ramdisk)
     (guest / "manifest.json").write_text(json.dumps({
         "schema": 1, "architecture": "aarch64",
+        "vsockCheck": bool(args.vsock_check),
         "sourceArchiveSha256": actual,
         "kernelSha256": hashlib.sha256(image).hexdigest(),
         "initramfsSha256": hashlib.sha256(ramdisk).hexdigest(),
@@ -73,7 +80,7 @@ def build(args):
         subprocess.run(["xcrun", "clang", "-target", "arm64-apple-macos13.0", "-c",
                         str(source / "isolation.c"), "-o", str(isolation)], check=True)
         subprocess.run(["xcrun", "swiftc", "-O", "-target", "arm64-apple-macos13.0",
-                        str(source / "main.swift"), str(isolation), "-o", str(executable)], check=True)
+                        str(source / "main.swift"), str(source / "VsockCheck.swift"), str(isolation), "-o", str(executable)], check=True)
     finally:
         if isolation.exists():
             isolation.unlink()
@@ -89,4 +96,5 @@ if __name__ == "__main__":
     parser.add_argument("--sha256", required=True, help="Trusted upstream archive checksum, not a downloaded manifest")
     parser.add_argument("--output", required=True, help="New .app directory outside the repository")
     parser.add_argument("--sign", default="-", help="Signing identity; '-' is local ad-hoc development only")
+    parser.add_argument("--vsock-check", help="Locally compiled static ARM64 Linux diagnostic; requires dissect.squashfs")
     build(parser.parse_args())

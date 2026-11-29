@@ -21,6 +21,9 @@ const string events = """
 {"event":"vm-stopped"}
 """;
 MacSandboxHelperService.ValidateBootEvents(events);
+MacSandboxHelperService.ValidateBootEvents(events.Replace("guest-booted", "vsock-verified"), checkVsock: true);
+Refuse(() => MacSandboxHelperService.ValidateBootEvents(events, checkVsock: true));
+Refuse(() => MacSandboxHelperService.ValidateBootEvents(events.Replace("guest-booted", "vsock-verified")));
 Refuse(() => MacSandboxHelperService.ValidateBootEvents(events.Replace("\"networkDenied\":true", "\"networkDenied\":false")));
 Refuse(() => MacSandboxHelperService.ValidateBootEvents(events.Replace("\"networkDevices\":0", "\"networkDevices\":1")));
 Refuse(() => MacSandboxHelperService.ValidateBootEvents(events.Replace("\"sharedDirectories\":0", "\"sharedDirectories\":1")));

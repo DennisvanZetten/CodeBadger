@@ -3,6 +3,9 @@ from pathlib import Path
 import struct
 import unittest
 import gzip
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "installer"))
 
 spec = importlib.util.spec_from_file_location("helper_builder", Path(__file__).resolve().parents[1] / "installer/Build-MacSandboxHelper.py")
 builder = importlib.util.module_from_spec(spec)

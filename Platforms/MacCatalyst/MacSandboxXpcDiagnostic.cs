@@ -1,0 +1,27 @@
+#if MAC_SANDBOX_XPC_PROBE
+using System.Runtime.InteropServices;
+using Foundation;
+
+namespace CodeBadger;
+
+internal static class MacSandboxXpcDiagnostic
+{
+    [DllImport("__Internal")]
+    private static extern int codebadger_xpc_probe(string bundle, int mode, out int servicePid);
+
+    internal static void Run()
+    {
+        string bundle = Path.Combine(NSBundle.MainBundle.BundlePath, "Contents", "XPCServices", "CodeBadgerXpcProbe.xpc");
+        foreach (int mode in new[] { 0, 1, 4, 2, 5, 6, 3 })
+        {
+            int result = codebadger_xpc_probe(bundle, mode, out int pid);
+            Console.WriteLine($"MAC_SANDBOX_XPC_PROBE mode={mode} result={result} pid={pid}");
+            if (mode == 0 && result == 11)
+                throw new InvalidDataException("XPC bootstrap blocked: service has no stable authenticated parent identity; no weaker fallback allowed.");
+            if ((mode is 0 or 3 && result != 0) || (mode is 1 or 4 && result != 10) || (mode is 2 or 5 or 6 && result is not (11 or 12)))
+                throw new InvalidDataException("Synthetic XPC identity/protocol probe failed.");
+        }
+        Console.WriteLine("MAC_SANDBOX_XPC_CHECK_PASS_NOT_VM_OR_TERMINATION_PROOF");
+    }
+}
+#endif

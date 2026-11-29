@@ -1,5 +1,157 @@
 # Native macOS VM helper — boot milestone
 
+## Local certificate-based XPC follow-up — synthetic runtime validated
+
+With explicit user permission, a 14-day self-signed code-signing identity named
+`CodeBadger Local XPC Probe ebf02acfbd96` was imported into the login keychain.
+Certificate SHA-1: `6A9FA8FE906B764CCEB8A1CECE398769DB8BB09B`. Private-key access
+was limited on import to `/usr/bin/codesign`; loose key and PKCS#12 files were
+deleted. Certificate metadata is retained outside the repository in approved temp
+storage. User-level code-signing-only trust setup requires macOS confirmation;
+no TLS trust, system trust or blanket application access is requested.
+
+The follow-up probe now requires an explicit certificate identity and pins the
+exact leaf certificate plus expected bundle identifier on both XPC peers. The
+signed service configuration carries the parent certificate pin, not its CDHash,
+removing the parent/service signing circularity. Packaging seals that same pin
+in the parent and verifies both signatures against it. Compile checks and the
+real Release-Catalyst synthetic runtime now pass. The service verifies host-file
+and loopback isolation before accepting IPC. Tests cover echo and stop protocol,
+wrong service identifier/certificate, invalid sequence, extra fields and a
+65,537-byte payload. A separately re-signed wrong-parent test is still needed.
+Certificate pinning here
+is local test bootstrap, not a production update/signing policy.
+
+Builder arguments: `--sign <identity> --certificate-sha1 <lowercase-SHA1>`.
+Packaging additionally requires `-p:MacSandboxXpcProbeIdentity=<identity>`.
+Existing ad-hoc probe instructions below describe the historical blocked result,
+not the certificate-based follow-up. Do not distribute any probe bundle.
+
+Cleanup, when no longer needed: remove the user trust entry for this certificate,
+then delete **this exact named certificate and its associated private key** from
+the login keychain using Keychain Access. Do not remove other identities or
+change global keychain partition/access settings. Expiration is not deletion.
+
+macOS code-signing-only trust confirmation completed; the identity is valid.
+No global partition-list changes or password collection were needed. Metadata:
+`/private/var/folders/fd/4l5nrg3n0kz6nktvcxm_jxk80000gp/T/opencode/CodeBadgerLocalSigning-ca3db0fbdd09463eba0c4ecf30d8a98d/identity.json`.
+
+Exiting immediately in an XPC send-barrier races the parent's peer-code validation
+and can reject an otherwise valid queued reply. The probe keeps the service alive
+after protocol stop; it does not claim confirmed termination. Launchd lifetime
+and explicit VM/helper exit remain the next gate.
+
+```sh
+python3 -B installer/Build-MacSandboxXpcProbe.py /absolute/new/approved/probe \
+  --sign <local-test-identity> --certificate-sha1 <lowercase-certificate-SHA1>
+dotnet build CodeBadger.csproj -f net11.0-maccatalyst -c Release --no-restore \
+  -p:RuntimeIdentifier=maccatalyst-arm64 -p:MacSandboxReleaseLaunchDiagnostic=true \
+  -p:MacSandboxHelperBundle=/absolute/diagnostic-helper.app \
+  -p:MacSandboxXpcProbeBundle=/absolute/new/approved/probe \
+  -p:MacSandboxXpcProbeIdentity=<local-test-identity>
+python3 -B tests/MacSandboxXpcProbe.py \
+  bin/Release/net11.0-maccatalyst/maccatalyst-arm64/CodeBadger.app
+```
+
+## Historical ad-hoc C-XPC runtime probe — trust bootstrap blocked
+
+`installer/Build-MacSandboxXpcProbe.py` builds a synthetic native `.xpc` service
+and Catalyst static C bridge outside the repository. Opt-in packaging uses
+`MacSandboxXpcProbeBundle` alongside the Release-launch diagnostic. This is not a
+VM helper replacement or a distributable app. Service rights must remain exactly
+App Sandbox + virtualization. SDK automatic XPC signing stripped entitlements;
+the local diagnostic target explicitly reapplies that profile and reseals the
+ad-hoc parent. This final signing step is experimental, not production packaging.
+
+Exploration confirmed C-XPC request/reply works from Catalyst when the service was
+accidentally unsigned for sandbox purposes; this is **not** security evidence and
+that profile was immediately rejected. With the correct sandbox profile, reading
+the parent bundle/executable to derive its identity is refused. No host file
+exception was added. Embedding the exact ad-hoc parent CDHash in service metadata
+creates a signing cycle: modifying/signing the embedded service changes the
+parent CDHash when resealed. Bundle-ID-only authentication is not an alternative.
+
+The checked-in service therefore refuses all connections without provisioned
+parent trust. The bridge pins the service's exact verified code hash, bounds a
+synthetic payload to 64 KiB, refuses unexpected sequence/operations and has a
+10-second wait. No VM/repository/provider/key operation is implemented. Public
+`xpc_connection_get_pid` is unavailable for Catalyst; self-reported PID is only
+diagnostic text, never used to signal or confirm exit. An echo stop reply and XPC
+invalidation must not be treated as confirmed VM/process termination.
+
+Next real decision/gate: a stable signing identity for mutual requirements, or an
+independent authenticated capability bootstrap whose trust does not depend on
+parent/service CDHash circularity. A Developer ID is not required merely to run
+a local signing experiment, but no certificate was generated/installed here.
+Even with identity solved, XPC lifetime/termination semantics and VM ownership
+still require validation before durable revocation can report success.
+
+```sh
+python3 -B installer/Build-MacSandboxXpcProbe.py /absolute/new/approved/probe-directory
+dotnet build CodeBadger.csproj -f net11.0-maccatalyst -c Release --no-restore \
+  -p:RuntimeIdentifier=maccatalyst-arm64 -p:MacSandboxReleaseLaunchDiagnostic=true \
+  -p:MacSandboxHelperBundle=/absolute/diagnostic-helper.app \
+  -p:MacSandboxXpcProbeBundle=/absolute/new/approved/probe-directory
+python3 -B tests/MacSandboxXpcProbe.py \
+  bin/Release/net11.0-maccatalyst/maccatalyst-arm64/CodeBadger.app
+```
+
+The last command proves the known fail-closed **negative** outcome, not successful
+authenticated IPC. No signing-identity or permission fallback is performed.
+
+## Native LaunchServices independent boot — locally proven, IPC still blocked
+
+Direct `LSOpenCFURLRef` from the sandboxed Release Catalyst parent launches a
+separately sandboxed native helper successfully. External harness evidence from
+the helper's own container shows isolation checks, zero-network/zero-share VM
+configuration, guest boot and VM stop. Exact helper entitlements remain App
+Sandbox + virtualization; no inherit, app group, host-file or network entitlement
+was added. The parent keeps its existing Release entitlement set.
+
+The `/usr/bin/open` subprocess experiment was inconclusive from the sandboxed
+parent (empty output/early return; redirecting to `/dev/stdout` also caused a wait
+error). It is not used. The native API returns launch acceptance only. It does
+**not** supply a helper PID, confirmed exit, authenticated IPC or cancellation
+ownership. This milestone therefore does not unblock actual Release sessions.
+
+For a local independent-launch bundle, the builder accepts
+`--launchservices-fixture <fresh-lowercase-UUID-hex>`. That signed Info.plist marker
+alone enables no-argument fixed boot and writes up to 16 KiB of fixed boot evidence
+in the helper's container cache. No repository/provider traffic is logged. Ordinary
+bundles still refuse no-argument startup. Fixture bundles are never distributable;
+do not package one into Debug's normal startup/UI test flow.
+
+Build the opt-in Release parent as below, with that marked helper, then run:
+
+```sh
+python3 -B tests/MacSandboxLaunchServices.py \
+  bin/Release/net11.0-maccatalyst/maccatalyst-arm64/CodeBadger.app
+```
+
+The test requires fresh evidence after launch, not a stale previous record. It
+does not treat launch acceptance as sandbox readiness. Still required: an
+authenticated XPC/anonymous-endpoint capability handoff that Catalyst and native
+macOS both support, peer code-identity validation, bounded bidirectional IPC and
+host-owned termination confirmation on revoke/EOF/timeout. The evidence file is
+**not** such an IPC mechanism and must not evolve into a shared-directory fallback.
+
+Public API compile probes on the Catalyst target show an additional constraint:
+`NSXPCConnection.initWithServiceName:` is unavailable on Catalyst. The lower-level
+public C `xpc_connection_create` and `xpc_connection_set_peer_code_signing_requirement`
+are available. This suggests a small Catalyst-native C bridge to a bundled XPC
+service as the next experiment, not reflection/private API bypasses of NSXPC.
+Code-signing requirements must pin actual code identity (not just a bundle ID),
+and their failure must prevent traffic; ad-hoc development identity is not a
+distribution trust root. No runtime XPC service/IPC proof exists yet.
+
+```sh
+xcrun clang -target arm64-apple-ios17.0-macabi -fobjc-arc -fsyntax-only \
+  tests/MacSandboxXpcAvailability.m
+# Expected to fail: NSXPC service initializer is unavailable on Catalyst.
+xcrun clang -target arm64-apple-ios17.0-macabi -fobjc-arc -fsyntax-only \
+  -DCODEBADGER_PROBE_NSXPC tests/MacSandboxXpcAvailability.m
+```
+
 ## Sandboxed Release-parent launch probe — BLOCKED
 
 The opt-in `MacSandboxReleaseLaunchDiagnostic=true` build permits only Release

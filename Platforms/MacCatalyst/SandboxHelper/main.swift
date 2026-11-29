@@ -9,12 +9,29 @@ import Virtualization
 // Only boot and vsock diagnostics are implemented. Session execution stays disabled.
 
 let eventLock = NSLock()
+// Only an explicitly marked local probe bundle may boot with no arguments.
+// Production/ordinary diagnostic bundles continue to refuse no-argument starts.
+let launchServicesFixture = Bundle.main.object(forInfoDictionaryKey: "CodeBadgerLaunchServicesFixture") as? String
+let launchServicesBoot = (CommandLine.arguments.count == 2 && CommandLine.arguments[1] == "--launchservices-boot-check") ||
+    (CommandLine.arguments.count == 1 && launchServicesFixture != nil)
+var launchServicesEvents = Data()
 func emit(_ event: String, _ fields: [String: Any] = [:]) {
     eventLock.lock()
     defer { eventLock.unlock() }
     var payload = fields
     payload["event"] = event
     if let data = try? JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys]) {
+        if launchServicesBoot { NSLog("CODEBADGER_LS_BOOT %@", String(decoding: data, as: UTF8.self)) }
+        if launchServicesBoot, let fixture = launchServicesFixture, fixture.count == 32,
+           fixture.allSatisfy({ $0.isHexDigit }),
+           let cache = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first {
+            // Fixed boot events only, in the helper's own container. External
+            // harness evidence, NOT authenticated parent/guest session IPC.
+            launchServicesEvents.append(data + Data([10]))
+            if launchServicesEvents.count <= 16384 {
+                try? launchServicesEvents.write(to: cache.appendingPathComponent("codebadger-ls-" + fixture + ".jsonl"), options: [.atomic])
+            }
+        }
         FileHandle.standardOutput.write(data + Data([10]))
     }
 }
@@ -318,7 +335,7 @@ final class BootCheck: NSObject, VZVirtualMachineDelegate {
     func virtualMachine(_ virtualMachine: VZVirtualMachine, didStopWithError error: Error) { fail(error) }
 }
 
-guard CommandLine.arguments.count == 2, ["--boot-check", "--vsock-check", "--workspace-check", "--provider-check", "--runtime-check", "--sdk-check", "--sdk-provider-check", "--sdk-workspace-check", "--sdk-session-check", "--sdk-control-check", "--sdk-interactive-check", "--sdk-mux-check"].contains(CommandLine.arguments[1]) else {
+guard launchServicesBoot || (CommandLine.arguments.count == 2 && ["--boot-check", "--vsock-check", "--workspace-check", "--provider-check", "--runtime-check", "--sdk-check", "--sdk-provider-check", "--sdk-workspace-check", "--sdk-session-check", "--sdk-control-check", "--sdk-interactive-check", "--sdk-mux-check"].contains(CommandLine.arguments[1])) else {
     emit("failed", ["reason": "Only boot/vsock diagnostics are implemented; sandbox sessions are disabled."])
     exit(2)
 }

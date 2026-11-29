@@ -26,6 +26,34 @@ public sealed class MacSandboxHelperService
     public async Task CheckBootAsync(CancellationToken cancellationToken = default)
         => await CheckAsync(checkVsock: false, cancellationToken);
 
+#if MAC_SANDBOX_RELEASE_LAUNCH_DIAGNOSTIC
+    internal static async Task CheckLaunchServicesBootAsync()
+    {
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(65));
+        await RunCheckedAsync("/usr/bin/codesign", ["--verify", "--strict", AppBundle], deadline.Token);
+        await RunCheckedAsync("/usr/bin/codesign", ["--verify", "--strict", HelperBundle], deadline.Token);
+        ValidateEntitlements(await RunCheckedAsync("/usr/bin/codesign", ["-d", "--entitlements", ":-", HelperBundle], deadline.Token));
+        // Native LS call avoids an /usr/bin/open subprocess inheriting the
+        // parent's sandbox. Acceptance is not boot or termination confirmation.
+        // External harness reads fixed evidence in the helper's own container.
+        using (var bundle = Foundation.NSBundle.FromPath(HelperBundle))
+        {
+            string? fixture = bundle?.ObjectForInfoDictionary("CodeBadgerLaunchServicesFixture")?.ToString();
+            if (!Guid.TryParseExact(fixture, "N", out Guid id) || id == Guid.Empty || fixture != id.ToString("N"))
+                throw new InvalidDataException("Independent launch requires an explicitly marked local boot fixture.");
+        }
+        using var url = Foundation.NSUrl.FromFilename(HelperBundle);
+        int result = LSOpenCFURLRef(url.Handle, out IntPtr launched);
+        if (launched != IntPtr.Zero) CFRelease(launched);
+        if (result != 0) throw new InvalidOperationException("Native LaunchServices refused: " + result);
+        Console.WriteLine("LAUNCHSERVICES_REQUEST_ACCEPTED_NOT_BOOT_PROOF");
+    }
+    [DllImport("/System/Library/Frameworks/CoreServices.framework/CoreServices")]
+    private static extern int LSOpenCFURLRef(IntPtr url, out IntPtr launchedUrl);
+    [DllImport("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation")]
+    private static extern void CFRelease(IntPtr value);
+#endif
+
     public async Task CheckVsockAsync(CancellationToken cancellationToken = default)
         => await CheckAsync(checkVsock: true, cancellationToken);
 

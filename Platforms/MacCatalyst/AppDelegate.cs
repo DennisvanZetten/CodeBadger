@@ -18,8 +18,24 @@ public class AppDelegate : MauiUIApplicationDelegate
         {
             try
             {
-                await new Services.MacSandboxHelperService().CheckBootAsync();
-                Console.WriteLine("MAC_SANDBOX_RELEASE_LAUNCH_CHECK_PASS");
+#if MAC_SANDBOX_XPC_PROBE
+                if (NSProcessInfo.ProcessInfo.Arguments.Contains("--mac-sandbox-xpc-check"))
+                {
+                    MacSandboxXpcDiagnostic.Run();
+                    Environment.Exit(0);
+                    return;
+                }
+#endif
+                if (NSProcessInfo.ProcessInfo.Arguments.Contains("--mac-sandbox-launchservices-check"))
+                {
+                    await CodeBadger.Services.MacSandboxHelperService.CheckLaunchServicesBootAsync();
+                    Console.WriteLine("MAC_SANDBOX_LAUNCHSERVICES_RETURNED_NOT_SESSION_APPROVAL");
+                }
+                else
+                {
+                    await new Services.MacSandboxHelperService().CheckBootAsync();
+                    Console.WriteLine("MAC_SANDBOX_RELEASE_LAUNCH_CHECK_PASS");
+                }
                 Environment.Exit(0);
             }
             catch (Exception error)

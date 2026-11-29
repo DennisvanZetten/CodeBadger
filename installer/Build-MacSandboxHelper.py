@@ -175,6 +175,16 @@ wait "$proxy" || true""")
         "initramfsSha256": hashlib.sha256(ramdisk).hexdigest(),
     }, indent=2) + "\n")
     shutil.copyfile(source / "Info.plist", bundle / "Contents/Info.plist")
+    if getattr(args, "launchservices_fixture", None):
+        import plistlib
+        import uuid
+        fixture = uuid.UUID(hex=args.launchservices_fixture)
+        if fixture.hex != args.launchservices_fixture or fixture.int == 0:
+            raise ValueError("LaunchServices fixture requires a canonical nonempty UUID hex ID")
+        info_path = bundle / "Contents/Info.plist"
+        info = plistlib.loads(info_path.read_bytes())
+        info["CodeBadgerLaunchServicesFixture"] = fixture.hex
+        info_path.write_bytes(plistlib.dumps(info))
     isolation = bundle.parent / (bundle.stem + "-isolation.o")
     if isolation.exists():
         raise ValueError("Isolation build object already exists; choose another output name")
@@ -202,6 +212,7 @@ if __name__ == "__main__":
     parser.add_argument("--workspace-check", help="Static ARM64 workspace diagnostic; requires --vsock-check")
     parser.add_argument("--provider-check", help="Static ARM64 provider diagnostic; requires --vsock-check")
     parser.add_argument("--runtime-check", help="Static ARM64 runtime diagnostic; requires --vsock-check and verified archives")
+    parser.add_argument("--launchservices-fixture", help="Local boot-only independent-launch probe UUID hex; NEVER a distribution bundle")
     parser.add_argument("--sdk-runtime", help="Offline diagnostic Linux Node/SDK/runtime archive")
     parser.add_argument("--sdk-runtime-sha256", help="Trusted checksum of the offline SDK archive")
     parser.add_argument("--sdk-provider-proxy", help="Static guest provider proxy; requires --sdk-runtime and --vsock-check")

@@ -1,0 +1,67 @@
+#import <Foundation/Foundation.h>
+#import <xpc/xpc.h>
+#import "XpcIdentity.h"
+#include <string.h>
+
+// Called on a host worker, never main/UI thread. Each probe uses a fresh
+// connection, one request, bounded wait and exact service-code identity.
+__attribute__((visibility("default")))
+int codebadger_xpc_probe(const char *bundle, int mode, int *servicePid) {
+    @autoreleasepool {
+        if (bundle == NULL || servicePid == NULL || mode < 0 || mode > 6) return 1;
+        *servicePid = 0;
+        NSString *requirement = CBRequirement([NSString stringWithUTF8String:bundle]);
+        if (requirement == nil) return 2;
+        if (mode == 1) requirement = @"identifier \"com.local.codebadger.wrong-peer\"";
+        if (mode == 4) requirement = @"identifier \"com.local.codebadger.sandbox-xpc-probe\" and certificate leaf = H\"0000000000000000000000000000000000000000\"";
+        dispatch_queue_t queue = dispatch_queue_create("codebadger.xpc-probe", DISPATCH_QUEUE_SERIAL);
+        xpc_connection_t peer = xpc_connection_create("com.local.codebadger.sandbox-xpc-probe", queue);
+        if (peer == NULL) return 3;
+        if (xpc_connection_set_peer_code_signing_requirement(peer, requirement.UTF8String) != 0) { xpc_connection_cancel(peer); return 4; }
+        xpc_connection_set_event_handler(peer, ^(xpc_object_t event) { (void)event; });
+        xpc_connection_resume(peer);
+        xpc_object_t request = xpc_dictionary_create(NULL, NULL, 0);
+        const char *payload = "codebadger bounded fixture";
+        xpc_dictionary_set_data(request, "payload", payload, strlen(payload));
+        xpc_dictionary_set_uint64(request, "sequence", mode == 2 ? 9 : 1);
+        xpc_dictionary_set_string(request, "operation", mode == 3 ? "stop" : "echo");
+        if (mode == 5) xpc_dictionary_set_bool(request, "unexpected", true);
+        if (mode == 6) {
+            NSMutableData *oversized = [NSMutableData dataWithLength:65537];
+            xpc_dictionary_set_data(request, "payload", oversized.bytes, oversized.length);
+        }
+        dispatch_semaphore_t done = dispatch_semaphore_create(0);
+        __block int result = 5;
+        __block int pid = 0;
+        xpc_connection_send_message_with_reply(peer, request, queue, ^(xpc_object_t reply) {
+            if (reply == XPC_ERROR_PEER_CODE_SIGNING_REQUIREMENT) result = 10;
+            else if (xpc_get_type(reply) == XPC_TYPE_ERROR) result = 11;
+            else if (xpc_get_type(reply) == XPC_TYPE_DICTIONARY) {
+                __block size_t fields = 0;
+                xpc_dictionary_apply(reply, ^bool(const char *key, xpc_object_t value) { (void)key; (void)value; fields++; return true; });
+                size_t length = 0;
+                const void *bytes = xpc_dictionary_get_data(reply, "payload", &length);
+                // Public peer-PID accessor is unavailable on Catalyst. This
+                // self-reported PID is diagnostic text only, never authority
+                // to signal a process or claim confirmed termination.
+                uint64_t reported = xpc_dictionary_get_uint64(reply, "pid");
+                pid = reported > 0 && reported <= INT_MAX ? (int)reported : 0;
+                if (fields == 3 && bytes != NULL && length == strlen(payload) && memcmp(bytes, payload, length) == 0 &&
+                    xpc_get_type(xpc_dictionary_get_value(reply, "sequence")) == XPC_TYPE_UINT64 &&
+                    xpc_get_type(xpc_dictionary_get_value(reply, "pid")) == XPC_TYPE_UINT64 &&
+                    xpc_dictionary_get_uint64(reply, "sequence") == 1 && pid > 0 &&
+                    xpc_dictionary_get_uint64(reply, "pid") == (uint64_t)pid) result = 0;
+            }
+            dispatch_semaphore_signal(done);
+        });
+        if (dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 10 * NSEC_PER_SEC)) != 0) {
+            xpc_connection_cancel(peer);
+            return 12;
+        }
+        // Synchronize with the callback before reading its results.
+        dispatch_sync(queue, ^{});
+        *servicePid = pid;
+        xpc_connection_cancel(peer);
+        return result;
+    }
+}

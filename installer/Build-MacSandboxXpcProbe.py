@@ -1,0 +1,37 @@
+"""Build a local synthetic XPC service + Catalyst bridge, not a VM runtime."""
+import argparse
+from pathlib import Path
+import plistlib
+import subprocess
+
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("output", type=Path)
+parser.add_argument("--sign", required=True, help="Explicit local test signing certificate identity")
+parser.add_argument("--certificate-sha1", required=True, help="Exact lowercase test certificate SHA-1 pin")
+args = parser.parse_args()
+if len(args.certificate_sha1) != 40 or any(c not in "0123456789abcdef" for c in args.certificate_sha1):
+    raise ValueError("Canonical certificate pin required")
+root = args.output.resolve()
+repository = Path(__file__).resolve().parents[1]
+if root == repository or repository in root.parents:
+    raise ValueError("Choose a diagnostic output directory outside the repository")
+if root.exists():
+    raise ValueError("Choose a new approved output directory; nothing is overwritten")
+source = Path(__file__).resolve().parents[1] / "Platforms/MacCatalyst/SandboxHelper"
+service = root / "CodeBadgerXpcProbe.xpc"
+(service / "Contents/MacOS").mkdir(parents=True)
+info = {"CFBundleIdentifier": "com.local.codebadger.sandbox-xpc-probe", "CFBundleExecutable": "CodeBadgerXpcProbe",
+        "CFBundlePackageType": "XPC!", "CFBundleVersion": "1", "XPCService": {"ServiceType": "Application"},
+        "CodeBadgerXpcCertificateSha1": args.certificate_sha1}
+(service / "Contents/Info.plist").write_bytes(plistlib.dumps(info))
+isolation = root / "isolation.o"
+subprocess.run(["xcrun", "clang", "-target", "arm64-apple-macos13.0", "-c", str(source / "isolation.c"), "-o", str(isolation)], check=True)
+subprocess.run(["xcrun", "clang", "-target", "arm64-apple-macos13.0", "-fobjc-arc", "-fblocks", "-Wall", "-Wextra", "-Werror",
+                str(source / "XpcProbeService.m"), str(isolation), "-framework", "Foundation", "-framework", "Security",
+                "-o", str(service / "Contents/MacOS/CodeBadgerXpcProbe")], check=True)
+subprocess.run(["codesign", "--sign", args.sign, "--entitlements", str(source / "Entitlements.plist"), str(service)], check=True)
+obj = root / "XpcProbeBridge.o"
+subprocess.run(["xcrun", "clang", "-target", "arm64-apple-ios17.0-macabi", "-fobjc-arc", "-fblocks", "-Wall", "-Wextra", "-Werror",
+                "-c", str(source / "XpcProbeBridge.m"), "-o", str(obj)], check=True)
+subprocess.run(["xcrun", "ar", "rcs", str(root / "libCodeBadgerXpcProbe.a"), str(obj)], check=True)
+print(root)

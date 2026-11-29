@@ -1,4 +1,29 @@
 <Project>
+    <ItemGroup Condition="'$(TargetPlatformIdentifier)' == 'maccatalyst' and '$(MacSandboxXpcProbeBundle)' != ''">
+        <NativeReference Include="$(MacSandboxXpcProbeBundle)/libCodeBadgerXpcProbe.a">
+            <Kind>Static</Kind>
+            <ForceLoad>true</ForceLoad>
+            <Frameworks>Foundation Security</Frameworks>
+        </NativeReference>
+    </ItemGroup>
+    <Target Name="PackageMacSandboxXpcProbe" BeforeTargets="_CollectCodesigningData"
+            Condition="'$(TargetPlatformIdentifier)' == 'maccatalyst' and '$(MacSandboxXpcProbeBundle)' != ''">
+        <Error Condition="'$(MacSandboxReleaseLaunchDiagnostic)' != 'true' or '$(Configuration)' != 'Release' or '$(RuntimeIdentifier)' != 'maccatalyst-arm64'"
+               Text="Synthetic XPC probe packaging requires the explicit ARM64 Release launch diagnostic; not a distribution build." />
+        <Error Condition="'$(MacSandboxXpcProbeIdentity)' == '' or '$(MacSandboxXpcProbeIdentity)' == '-'"
+               Text="Mutual XPC identity probe requires an explicit local certificate identity; no ad-hoc fallback." />
+        <PropertyGroup>
+            <_MacXpcDestination>$([System.IO.Path]::GetFullPath('$(AppBundleDir)/Contents/XPCServices/CodeBadgerXpcProbe.xpc'))</_MacXpcDestination>
+        </PropertyGroup>
+        <Exec Command="/usr/bin/codesign --verify --strict &quot;$(MacSandboxXpcProbeBundle)/CodeBadgerXpcProbe.xpc&quot;" />
+        <Exec Command="/usr/bin/ditto &quot;$(MacSandboxXpcProbeBundle)/CodeBadgerXpcProbe.xpc&quot; &quot;$(_MacXpcDestination)&quot;" />
+        <!-- SDK discovers native XPC bundles itself. Final local-probe signing
+             below reapplies the exact service profile and reseals the parent. -->
+    </Target>
+    <Target Name="SealMacSandboxXpcProbe" AfterTargets="_CodesignAppBundle"
+            Condition="'$(MacSandboxXpcProbeBundle)' != '' and '$(MacSandboxReleaseLaunchDiagnostic)' == 'true'">
+        <Exec Command="python3 -B &quot;$(MSBuildThisFileDirectory)../../../installer/Seal-MacSandboxXpcCertificateProbe.py&quot; &quot;$(AppBundleDir)&quot; &quot;$(MSBuildThisFileDirectory)Entitlements.plist&quot; &quot;$(MacSandboxXpcProbeIdentity)&quot;" />
+    </Target>
     <PropertyGroup Condition="'$(TargetPlatformIdentifier)' == 'maccatalyst' and '$(MacSandboxReleaseLaunchDiagnostic)' == 'true'">
         <CodesignEntitlements>$(MSBuildThisFileDirectory)../Entitlements.plist</CodesignEntitlements>
     </PropertyGroup>
@@ -8,6 +33,7 @@
                Text="The experimental sandboxed-parent launch probe requires Release, maccatalyst-arm64 and an explicit diagnostic helper bundle. It is not a distribution build." />
         <PropertyGroup>
             <DefineConstants>$(DefineConstants);MAC_SANDBOX_RELEASE_LAUNCH_DIAGNOSTIC</DefineConstants>
+            <DefineConstants Condition="'$(MacSandboxXpcProbeBundle)' != ''">$(DefineConstants);MAC_SANDBOX_XPC_PROBE</DefineConstants>
         </PropertyGroup>
     </Target>
     <!-- Explicit opt-in to the diagnostic helper, not to sandbox sessions. -->

@@ -40,6 +40,29 @@ internal static class ProviderTests
         await Refuse(() => quota.HandleAsync(request));
         var oversized = new MacSandboxProviderProtocol("fixture-model", (_, _) => Task.FromResult(new string('x', 1024 * 1024 + 1)));
         await Refuse(() => oversized.HandleAsync(request));
+        const string prefix = "{\"event\":\"isolation-verified\",\"hostFilesDenied\":true,\"networkDenied\":true}\n{\"event\":\"configuration-valid\",\"networkDevices\":0,\"sharedDirectories\":0,\"socketDevices\":1}\n{\"event\":\"vm-started\"}\n";
+        string requestEvent = "{\"event\":\"provider-request\",\"bodyBase64\":\"" + Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(request)) + "\"}\n";
+        const string suffix = "{\"event\":\"provider-verified\"}\n{\"event\":\"vm-stopped\"}\n";
+        using (var input = new StreamReader(new MemoryStream(System.Text.Encoding.UTF8.GetBytes(prefix + requestEvent + suffix))))
+        using (var bytes = new MemoryStream())
+        using (var output = new StreamWriter(bytes, leaveOpen: true))
+        {
+            await MacSandboxHelperService.ReadProviderEventsAsync(input, output, protocol, CancellationToken.None);
+            byte[] frame = bytes.ToArray();
+            if (System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(frame) != frame.Length - 4)
+                throw new Exception("Provider response frame failed.");
+        }
+        foreach (string malformed in new[] { requestEvent + suffix, prefix + requestEvent + requestEvent + suffix,
+            prefix.Replace("\"networkDevices\":0", "\"networkDevices\":1") + requestEvent + suffix,
+            prefix + requestEvent, prefix + requestEvent + suffix + "{}\n" })
+        {
+            await Refuse(async () =>
+            {
+                using var input = new StreamReader(new MemoryStream(System.Text.Encoding.UTF8.GetBytes(malformed)));
+                using var output = new StreamWriter(new MemoryStream());
+                await MacSandboxHelperService.ReadProviderEventsAsync(input, output, protocol, CancellationToken.None);
+            });
+        }
         Console.WriteLine("PASS: Mac provider host model/authority binding, cancellation, quotas and response bounds.");
     }
 }

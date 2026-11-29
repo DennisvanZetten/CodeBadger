@@ -23,6 +23,8 @@ const string events = """
 MacSandboxHelperService.ValidateBootEvents(events);
 MacSandboxHelperService.ValidateBootEvents(events.Replace("guest-booted", "vsock-verified"), checkVsock: true);
 MacSandboxHelperService.ValidateBootEvents(events.Replace("guest-booted", "workspace-verified"), checkWorkspace: true);
+MacSandboxHelperService.ValidateBootEvents(events.Replace("guest-booted", "runtime-verified"), checkRuntime: true);
+Refuse(() => MacSandboxHelperService.ValidateBootEvents(events, checkRuntime: true));
 Refuse(() => MacSandboxHelperService.ValidateBootEvents(events, checkWorkspace: true));
 Refuse(() => MacSandboxHelperService.ValidateBootEvents(events, checkVsock: true));
 Refuse(() => MacSandboxHelperService.ValidateBootEvents(events.Replace("guest-booted", "vsock-verified")));

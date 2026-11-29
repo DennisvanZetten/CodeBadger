@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Text.Json;
+using System.Runtime.InteropServices;
 
 namespace CodeBadger.Services;
 
@@ -31,7 +32,25 @@ public sealed class MacSandboxHelperService
     public async Task CheckWorkspaceAsync(SandboxWorkspace.PreparedWorkspace workspace, CancellationToken cancellationToken = default)
         => await CheckAsync(checkVsock: false, cancellationToken, workspace);
 
-    private async Task CheckAsync(bool checkVsock, CancellationToken cancellationToken, SandboxWorkspace.PreparedWorkspace? workspace = null)
+    // Synthetic diagnostic only: no repository, network or provider key.
+    public async Task CheckProviderAsync(CancellationToken cancellationToken = default)
+    {
+        var protocol = new MacSandboxProviderProtocol("fixture-model", (_, token) =>
+        {
+            token.ThrowIfCancellationRequested();
+            return Task.FromResult("{\"choices\":[{\"message\":{\"content\":\"synthetic provider reply\"}}]}");
+        });
+        await CheckProviderAsync(protocol, cancellationToken);
+    }
+
+    internal Task CheckProviderAsync(MacSandboxProviderProtocol protocol, CancellationToken token)
+        => CheckAsync(false, token, provider: protocol);
+
+    public Task CheckRuntimeAsync(CancellationToken token = default)
+        => CheckAsync(false, token, checkRuntime: true);
+
+    private async Task CheckAsync(bool checkVsock, CancellationToken cancellationToken,
+        SandboxWorkspace.PreparedWorkspace? workspace = null, MacSandboxProviderProtocol? provider = null, bool checkRuntime = false)
     {
         if (!IsAvailable) throw new InvalidOperationException("The native Mac sandbox helper is not packaged. Sandbox sessions remain disabled.");
         await _gate.WaitAsync(cancellationToken);
@@ -46,9 +65,9 @@ public sealed class MacSandboxHelperService
             string signature = await RunCheckedAsync("/usr/bin/codesign", ["-d", "--entitlements", ":-", HelperBundle], timeout.Token);
             ValidateEntitlements(signature);
             string output = await RunCheckedAsync(Executable,
-                [workspace is not null ? "--workspace-check" : checkVsock ? "--vsock-check" : "--boot-check"], timeout.Token,
-                workspace is null ? null : (stream, token) => MacSandboxWorkspace.WriteTransferAsync(workspace, stream, token));
-            ValidateBootEvents(output, checkVsock, workspace is not null);
+                [checkRuntime ? "--runtime-check" : provider is not null ? "--provider-check" : workspace is not null ? "--workspace-check" : checkVsock ? "--vsock-check" : "--boot-check"], timeout.Token,
+                workspace is null ? null : (stream, token) => MacSandboxWorkspace.WriteTransferAsync(workspace, stream, token), provider);
+            ValidateBootEvents(output, checkVsock, workspace is not null, provider is not null, checkRuntime);
         }
         finally { _gate.Release(); }
     }
@@ -83,10 +102,10 @@ public sealed class MacSandboxHelperService
             throw new InvalidDataException("Unexpected helper privileges; boot was refused.");
     }
 
-    internal static void ValidateBootEvents(string output, bool checkVsock = false, bool checkWorkspace = false)
+    internal static void ValidateBootEvents(string output, bool checkVsock = false, bool checkWorkspace = false, bool checkProvider = false, bool checkRuntime = false)
     {
         string[] lines = output.Split('\n', StringSplitOptions.RemoveEmptyEntries);
-        string[] expected = ["isolation-verified", "configuration-valid", "vm-started", checkWorkspace ? "workspace-verified" : checkVsock ? "vsock-verified" : "guest-booted", "vm-stopped"];
+        string[] expected = ["isolation-verified", "configuration-valid", "vm-started", checkRuntime ? "runtime-verified" : checkProvider ? "provider-verified" : checkWorkspace ? "workspace-verified" : checkVsock ? "vsock-verified" : "guest-booted", "vm-stopped"];
         if (lines.Length != expected.Length) throw new InvalidDataException("Incomplete helper boot check.");
         for (int index = 0; index < lines.Length; index++)
         {
@@ -111,13 +130,13 @@ public sealed class MacSandboxHelperService
     }
 
     private static async Task<string> RunCheckedAsync(string executable, string[] arguments, CancellationToken token,
-        Func<Stream, CancellationToken, Task>? sendInput = null)
+        Func<Stream, CancellationToken, Task>? sendInput = null, MacSandboxProviderProtocol? provider = null)
     {
         using var process = new Process();
         process.StartInfo = new ProcessStartInfo(executable)
         {
             UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true,
-            RedirectStandardInput = sendInput is not null,
+            RedirectStandardInput = sendInput is not null || provider is not null,
             // Catalyst posix_spawn does not support an explicit working directory.
             // The helper accepts no relative paths and uses only bundle resources.
             CreateNoWindow = true
@@ -129,7 +148,8 @@ public sealed class MacSandboxHelperService
         foreach (string argument in arguments) process.StartInfo.ArgumentList.Add(argument);
         process.Start();
         using var io = CancellationTokenSource.CreateLinkedTokenSource(token);
-        Task<string> stdout = ReadBoundedAsync(process.StandardOutput, io.Token);
+        Task<string> stdout = provider is null ? ReadBoundedAsync(process.StandardOutput, io.Token)
+            : ReadProviderEventsAsync(process.StandardOutput, process.StandardInput, provider, io.Token);
         Task<string> stderr = ReadBoundedAsync(process.StandardError, io.Token);
         Task stdin = sendInput is null ? Task.CompletedTask : SendInputAsync();
         async Task SendInputAsync()
@@ -151,9 +171,85 @@ public sealed class MacSandboxHelperService
         }
         finally
         {
-            if (!process.HasExited) { process.Kill(entireProcessTree: true); await process.WaitForExitAsync(CancellationToken.None); }
+            if (!process.HasExited)
+            {
+                // The native helper handles SIGTERM on its VZ queue and stops
+                // the VM before exiting. Still confirm process termination;
+                // forced kill is a bounded fallback, never a successful check.
+                if (OperatingSystem.IsMacCatalyst() || OperatingSystem.IsMacOS()) kill(process.Id, 15);
+                try { await process.WaitForExitAsync(CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(5)); }
+                catch (TimeoutException)
+                {
+                    if (!process.HasExited) process.Kill(entireProcessTree: true);
+                    await process.WaitForExitAsync(CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(10));
+                }
+            }
             io.Cancel();
             try { await Task.WhenAll(stdout, stderr, stdin); } catch { /* Observe IO failures during shutdown. */ }
+        }
+    }
+
+    [DllImport("/usr/lib/libSystem.B.dylib", SetLastError = true)]
+    private static extern int kill(int pid, int signal);
+
+    internal static async Task<string> ReadProviderEventsAsync(StreamReader reader, StreamWriter writer,
+        MacSandboxProviderProtocol provider, CancellationToken token)
+    {
+        var events = new List<string>();
+        bool requested = false;
+        var line = new System.Text.StringBuilder();
+        char[] buffer = new char[4096];
+        int count;
+        while ((count = await reader.ReadAsync(buffer.AsMemory(), token)) != 0)
+        {
+            for (int index = 0; index < count; index++)
+            {
+                if (buffer[index] != '\n')
+                {
+                    if (line.Length >= 5592500) throw new InvalidDataException("Provider event exceeds its bound.");
+                    line.Append(buffer[index]);
+                    continue;
+                }
+                await HandleLineAsync(line.ToString());
+                line.Clear();
+            }
+        }
+        if (!requested || line.Length != 0) throw new InvalidDataException("Incomplete provider relay.");
+        string output = string.Join('\n', events);
+        ValidateBootEvents(output, checkProvider: true);
+        return output;
+
+        async Task HandleLineAsync(string text)
+        {
+            using var document = JsonDocument.Parse(text, new JsonDocumentOptions { MaxDepth = 4 });
+            var root = document.RootElement;
+            if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("event", out var eventName) || eventName.ValueKind != JsonValueKind.String)
+                throw new InvalidDataException("Relay event must have a string event name.");
+            if (eventName.GetString() != "provider-request")
+            {
+                if (text.Length > 4096 || events.Count >= 5) throw new InvalidDataException("Unexpected provider diagnostics.");
+                events.Add(text);
+                return;
+            }
+            if (requested || events.Count != 3) throw new InvalidDataException("Unexpected or duplicate guest provider request.");
+            // Authenticate the diagnostic state before any callback invocation.
+            ValidateBootEvents(string.Join('\n', events) + "\n{\"event\":\"provider-verified\"}\n{\"event\":\"vm-stopped\"}", checkProvider: true);
+            var names = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var property in root.EnumerateObject())
+                if (!names.Add(property.Name)) throw new InvalidDataException("Duplicate relay fields.");
+            if (!names.SetEquals(["event", "bodyBase64"]) || root.GetProperty("bodyBase64").ValueKind != JsonValueKind.String)
+                throw new InvalidDataException("Invalid guest provider relay event.");
+            byte[] bytes = Convert.FromBase64String(root.GetProperty("bodyBase64").GetString()!);
+            if (bytes.Length > MacSandboxProviderProtocol.MaximumRequestBytes) throw new InvalidDataException("Oversized relay request.");
+            string request = new System.Text.UTF8Encoding(false, true).GetString(bytes);
+            requested = true;
+            byte[] response = System.Text.Encoding.UTF8.GetBytes(await provider.HandleAsync(request, token));
+            byte[] header = new byte[4];
+            System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(header, (uint)response.Length);
+            await writer.BaseStream.WriteAsync(header, token);
+            await writer.BaseStream.WriteAsync(response, token);
+            await writer.BaseStream.FlushAsync(token);
+            writer.Close();
         }
     }
 

@@ -8,6 +8,9 @@ parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("bundle", type=Path)
 parser.add_argument("--vsock", action="store_true")
 parser.add_argument("--workspace", action="store_true")
+parser.add_argument("--provider", action="store_true")
+parser.add_argument("--cancellation", action="store_true")
+parser.add_argument("--runtime", action="store_true")
 args = parser.parse_args()
 bundle = args.bundle.resolve()
 subprocess.run(["codesign", "--verify", "--strict", str(bundle)], check=True)
@@ -17,6 +20,12 @@ argument = "--mac-sandbox-vsock-check" if args.vsock else "--mac-sandbox-boot-ch
 marker = "MAC_SANDBOX_VSOCK_CHECK_PASS" if args.vsock else "MAC_SANDBOX_BOOT_CHECK_PASS"
 if args.workspace:
     argument, marker = "--mac-sandbox-workspace-check", "MAC_SANDBOX_WORKSPACE_CHECK_PASS"
+if args.provider:
+    argument, marker = "--mac-sandbox-provider-check", "MAC_SANDBOX_PROVIDER_CHECK_PASS"
+if args.cancellation:
+    argument, marker = "--mac-sandbox-cancellation-check", "MAC_SANDBOX_CANCELLATION_CHECK_PASS"
+if args.runtime:
+    argument, marker = "--mac-sandbox-runtime-check", "MAC_SANDBOX_RUNTIME_CHECK_PASS"
 process = subprocess.run([str(bundle / "Contents/MacOS" / executable), argument],
                          capture_output=True, text=True, timeout=70)
 output = process.stdout + process.stderr

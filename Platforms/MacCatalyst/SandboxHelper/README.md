@@ -189,6 +189,30 @@ requires non-streaming bodies, propagates cancellation and bounds requests,
 replies and request count. This is **not wired to a live VM session** yet;
 protocol unit tests use a synthetic callback, not the network.
 
+`--provider-check` now tests the actual guest → vsock (port 4052) → helper →
+Catalyst callback → guest chain. The helper forwards one bounded base64-encoded
+request event and reads one bounded length-prefixed reply from stdin. Catalyst
+validates the isolation/configuration sequence and binds the request through
+`MacSandboxProviderProtocol` before responding. The diagnostic callback is
+synthetic; it does not access provider settings, credentials or the network.
+Malformed, oversized, truncated and trailing replies fail closed.
+
+```sh
+# Compile guest/provider-check.c as a static ARM64 Linux executable.
+# Add --provider-check /absolute/temp/provider-check to the helper builder.
+python3 -B tests/MacSandboxProviderRelay.py /absolute/path/helper.app
+# Package that helper in the Debug Catalyst build, then:
+python3 -B tests/MacSandboxCatalystBoot.py bin/Debug/net11.0-maccatalyst/maccatalyst-arm64/CodeBadger.app --provider
+python3 -B tests/MacSandboxCatalystBoot.py bin/Debug/net11.0-maccatalyst/maccatalyst-arm64/CodeBadger.app --cancellation
+```
+
+The helper handles SIGTERM on its Virtualization queue, stops the VM and exits
+unsuccessfully. Catalyst confirms helper exit, falling back to a forced kill
+only if graceful shutdown times out. Tests exercise termination while waiting
+for a host reply and verify `vm-stopped` before unsuccessful exit. This proves
+diagnostic cancellation, **not** repository permission revocation: there is no
+Mac repository session owner connected to `SandboxPermissionService` yet.
+
 A local exploratory Linux runtime probe ran OpenCode 2.4.2 ARM64 musl
 `--version` in a no-network VM. The CLI npm archive was verified against its
 published SHA-512. The musl CLI also needs Alpine libstdc++/libgcc and a normal
@@ -197,6 +221,27 @@ The exploratory probe also disabled JSC JIT, so it does not establish whether
 that setting is required. Runtime libraries, licensing/provenance verification,
 image packaging and real provider/agent execution remain unimplemented; no
 exploratory runtime was bundled into the production helper.
+
+The runtime probe is now reproducible as an **optional diagnostic bundle**.
+Compile `guest/runtime-check.c`, then supply `--runtime-check` and local archive
+paths/checksums for OpenCode, libgcc and libstdc++ to the builder. The builder
+reads only exact regular entries, refuses symlinks/duplicates and verifies the
+caller-supplied SHA-256 for each archive. The caller must establish checksum
+trust/provenance separately; computing a checksum of an untrusted download is
+not authenticity verification. No runtime download is automated.
+
+The native App Sandbox helper and the actual Debug Catalyst app both pass
+`--runtime-check`: the guest executes OpenCode, checks its exit status/version,
+and confirms that result through vsock before shutdown. The diagnostic runtime
+uses JIT disabled, devtmpfs and `/dev/shm`. It is not a ready-to-distribute
+runtime: license notices/source obligations, authenticated update metadata and
+a working provider-backed OpenCode agent loop remain security/release gates.
+
+```sh
+python3 -B tests/MacSandboxRuntime.py
+python3 -B tests/MacSandboxBoot.py /absolute/path/runtime-helper.app --runtime
+python3 -B tests/MacSandboxCatalystBoot.py bin/Debug/net11.0-maccatalyst/maccatalyst-arm64/CodeBadger.app --runtime
+```
 
 ## Review primitives
 
@@ -214,3 +259,56 @@ must stop guest writers before retrieving output. Unix advisory locks do not
 exclude malicious same-user host processes; a full host compromise is outside
 this threat model. Tests cover review path binding, backups, successful
 application, original conflicts, extra output and refusal to apply deletions.
+
+## Embedded SDK preparation
+
+`Resources/Raw/mac-sandbox/` now contains a separate Mac guest SDK runner and
+Unix-socket provider transport. Windows assets are untouched. The transport
+bounds both frames, requires clean EOF, forces non-streaming host completion,
+synthesizes the OpenAI SSE shape inside the guest, rejects direct destinations,
+and handles abort/closed/quota states. Its fixed socket is
+`/run/codebadger/provider.sock`; it does not listen on TCP.
+
+`guest/provider-proxy.c` compiles as a static ARM64 Linux Unix-to-vsock relay on
+port 4053, with one request at a time, frame/whole-request bounds, clean EOF and
+fail-closed quota handling. This relay is **not bundled or booted yet**. The
+existing one-request diagnostic on port 4052 is not the production session
+relay and does not accept connections on 4053.
+
+The SDK runner refuses non-Linux execution or a working directory other than
+`/workspace`, reads host model settings from a fixed guest path, disables
+project configuration discovery, uses embedded OpenCode without a listener and
+injects the Mac broker fetch. It deliberately refuses session execution until
+the guest lifecycle/control agent is connected. No API key is staged.
+
+```sh
+node tests/MacSandboxTransport.mjs
+# Optional smoke test with pinned @opencode/sdk 2.4.2 in isolated test modules:
+CODEBADGER_SDK_TEST_MODULES=/absolute/isolated/node_modules \
+CODEBADGER_TEST_TEMP=/absolute/approved/temp \
+  node tests/MacSandboxSdkProbe.mjs
+```
+
+The embedded SDK smoke test passes on the host with a synthetic callback and
+no HTTP listener. It does **not** prove Linux SDK dependencies/native modules,
+guest runtime packaging, agent tools, permission revocation or stop/review.
+Those are the next gates before a real repository session can be enabled.
+
+### Current Linux SDK blocker
+
+An exploratory Apple Silicon VM with Alpine Node 24.22.3 and locally restored
+`@opencode/sdk` 2.4.2 Linux ARM64/musl dependencies successfully starts the
+embedded SDK (`urls: []`) and creates a session. The first `sessions.generate`
+then terminates with **Segmentation fault**, before the synthetic fetch callback
+returns a result. The probe uses no real provider or credentials, no network
+devices and no host directory sharing. Host Node 24.11.0 executes the equivalent
+synthetic generation successfully. The native crash cause is not established.
+
+Exploratory dependencies/VM images are in the approved session temporary folder,
+not app assets. The Linux dependency restore used `--ignore-scripts`; missing
+native initialization or ABI/platform assumptions are possible and need actual
+diagnosis, not an unsafe workaround. The resolved dependency graph also warns
+that `@opentui/core` expects Node >=26.4.0, so Node-version compatibility must be
+checked. Do not treat CLI `--version` success as proof of SDK/agent readiness.
+Mac repository execution remains disabled until this native crash, lifecycle,
+approval revocation and complete stop/review flow are tested end to end.

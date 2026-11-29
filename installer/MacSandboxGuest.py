@@ -17,7 +17,7 @@ def cpio(entries):
     return bytes(result)
 
 
-def overlay(ramdisk, modloop, binary, workspace_binary=None):
+def overlay(ramdisk, modloop, binary, workspace_binary=None, provider_binary=None, runtime_binary=None, runtime_entries=()):
     from dissect.squashfs import SquashFS
     if len(binary) < 20 or len(binary) > 4 * 1024 * 1024 or binary[:4] != b"\x7fELF" or struct.unpack_from("<H", binary, 18)[0] != 183:
         raise ValueError("Expected a bounded ARM64 Linux vsock executable")
@@ -49,4 +49,13 @@ while :; do /bin/busybox sleep 60; done
             raise ValueError("Expected a bounded ARM64 workspace diagnostic")
         entries.extend([("codebadger/workspace-transfer", 0o100500, workspace_binary),
                         ("codebadger/workspace-init", 0o100500, init.replace(b"/codebadger/vsock-check", b"/codebadger/workspace-transfer"))])
+    if provider_binary is not None:
+        if len(provider_binary) < 20 or len(provider_binary) > 4 * 1024 * 1024 or provider_binary[:4] != b"\x7fELF" or struct.unpack_from("<H", provider_binary, 18)[0] != 183:
+            raise ValueError("Expected a bounded ARM64 provider diagnostic")
+        entries.extend([("codebadger/provider-check", 0o100500, provider_binary),
+                        ("codebadger/provider-init", 0o100500, init.replace(b"/codebadger/vsock-check", b"/codebadger/provider-check"))])
+    if runtime_binary is not None:
+        if len(runtime_binary) < 20 or len(runtime_binary) > 4 * 1024 * 1024 or runtime_binary[:4] != b"\x7fELF" or runtime_binary[18:20] != b"\xb7\x00":
+            raise ValueError("Invalid runtime diagnostic")
+        entries.extend([("codebadger/runtime-check", 0o100500, runtime_binary), *runtime_entries])
     return ramdisk + gzip.compress(cpio(entries), mtime=0)

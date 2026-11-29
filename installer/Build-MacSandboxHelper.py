@@ -11,6 +11,7 @@ import subprocess
 import tarfile
 import zlib
 from MacSandboxGuest import overlay
+from MacSandboxRuntime import runtime_entries
 
 
 def kernel_image(data):
@@ -63,13 +64,18 @@ def build(args):
     ramdisk = entries["boot/initramfs-virt"]
     if args.vsock_check:
         ramdisk = overlay(ramdisk, entries["boot/modloop-virt"], Path(args.vsock_check).read_bytes(),
-                          Path(args.workspace_check).read_bytes() if args.workspace_check else None)
+                          Path(args.workspace_check).read_bytes() if args.workspace_check else None,
+                          Path(args.provider_check).read_bytes() if args.provider_check else None,
+                          Path(args.runtime_check).read_bytes() if args.runtime_check else None,
+                          runtime_entries(args) if args.runtime_check else ())
     (guest / "Image").write_bytes(image)
     (guest / "initramfs").write_bytes(ramdisk)
     (guest / "manifest.json").write_text(json.dumps({
         "schema": 1, "architecture": "aarch64",
         "vsockCheck": bool(args.vsock_check),
         "workspaceCheck": bool(args.workspace_check),
+        "providerCheck": bool(args.provider_check),
+        "runtimeCheck": bool(args.runtime_check),
         "sourceArchiveSha256": actual,
         "kernelSha256": hashlib.sha256(image).hexdigest(),
         "initramfsSha256": hashlib.sha256(ramdisk).hexdigest(),
@@ -82,7 +88,7 @@ def build(args):
         subprocess.run(["xcrun", "clang", "-target", "arm64-apple-macos13.0", "-c",
                         str(source / "isolation.c"), "-o", str(isolation)], check=True)
         subprocess.run(["xcrun", "swiftc", "-O", "-target", "arm64-apple-macos13.0",
-                        str(source / "main.swift"), str(source / "VsockCheck.swift"), str(source / "WorkspaceTransfer.swift"), str(isolation), "-o", str(executable)], check=True)
+                        str(source / "main.swift"), str(source / "VsockCheck.swift"), str(source / "WorkspaceTransfer.swift"), str(source / "ProviderRelay.swift"), str(isolation), "-o", str(executable)], check=True)
     finally:
         if isolation.exists():
             isolation.unlink()
@@ -100,7 +106,14 @@ if __name__ == "__main__":
     parser.add_argument("--sign", default="-", help="Signing identity; '-' is local ad-hoc development only")
     parser.add_argument("--vsock-check", help="Locally compiled static ARM64 Linux diagnostic; requires dissect.squashfs")
     parser.add_argument("--workspace-check", help="Static ARM64 workspace diagnostic; requires --vsock-check")
+    parser.add_argument("--provider-check", help="Static ARM64 provider diagnostic; requires --vsock-check")
+    parser.add_argument("--runtime-check", help="Static ARM64 runtime diagnostic; requires --vsock-check and verified archives")
+    for name in ("opencode", "libgcc", "libstdcpp"):
+        parser.add_argument("--" + name + "-archive")
+        parser.add_argument("--" + name + "-sha256")
     args = parser.parse_args()
-    if args.workspace_check and not args.vsock_check:
-        parser.error("--workspace-check requires --vsock-check")
+    if (args.workspace_check or args.provider_check or args.runtime_check) and not args.vsock_check:
+        parser.error("workspace/provider diagnostics require --vsock-check")
+    if args.runtime_check and any(not getattr(args, name + suffix) for name in ("opencode", "libgcc", "libstdcpp") for suffix in ("_archive", "_sha256")):
+        parser.error("Runtime diagnostics require all archive paths and trusted SHA-256 values")
     build(args)

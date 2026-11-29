@@ -8,7 +8,10 @@ import Virtualization
 // repository paths, network devices or provider credentials are accepted here.
 // Only boot and vsock diagnostics are implemented. Session execution stays disabled.
 
+let eventLock = NSLock()
 func emit(_ event: String, _ fields: [String: Any] = [:]) {
+    eventLock.lock()
+    defer { eventLock.unlock() }
     var payload = fields
     payload["event"] = event
     if let data = try? JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys]) {
@@ -23,6 +26,8 @@ struct GuestManifest: Decodable {
     let initramfsSha256: String
     let vsockCheck: Bool?
     let workspaceCheck: Bool?
+    let providerCheck: Bool?
+    let runtimeCheck: Bool?
 }
 
 enum HelperError: Error { case invalidArguments, invalidGuest, bootTimedOut }
@@ -38,6 +43,10 @@ final class BootCheck: NSObject, VZVirtualMachineDelegate {
     private var stopping = false
     private var vsock: VsockCheck?
     private var workspace: WorkspaceTransfer?
+    private var provider: ProviderRelay?
+    private var termination: DispatchSourceSignal?
+    private let checkingProvider = CommandLine.arguments.last == "--provider-check"
+    private let checkingRuntime = CommandLine.arguments.last == "--runtime-check"
     private let checkingWorkspace = CommandLine.arguments.last == "--workspace-check"
     private let checkingVsock = CommandLine.arguments.last == "--vsock-check"
     private let marker = "CB_BOOT_" + UUID().uuidString.replacingOccurrences(of: "-", with: "")
@@ -58,20 +67,24 @@ final class BootCheck: NSObject, VZVirtualMachineDelegate {
         guard manifest.schema == 1, manifest.architecture == architecture else { throw HelperError.invalidGuest }
         guard !checkingVsock || manifest.vsockCheck == true else { throw HelperError.invalidGuest }
         guard !checkingWorkspace || manifest.workspaceCheck == true else { throw HelperError.invalidGuest }
+        guard !checkingProvider || manifest.providerCheck == true else { throw HelperError.invalidGuest }
+        guard !checkingRuntime || manifest.runtimeCheck == true else { throw HelperError.invalidGuest }
         let kernel = guest.appendingPathComponent("Image")
         let initramfs = guest.appendingPathComponent("initramfs")
         // These are immutable resources covered by the helper bundle signature.
         // A later downloadable image needs a separately authenticated manifest.
         try verify(kernel, manifest.kernelSha256, maximumBytes: 128 * 1024 * 1024)
-        try verify(initramfs, manifest.initramfsSha256, maximumBytes: 128 * 1024 * 1024)
+        try verify(initramfs, manifest.initramfsSha256, maximumBytes: checkingRuntime ? 256 * 1024 * 1024 : 128 * 1024 * 1024)
         let config = VZVirtualMachineConfiguration()
         config.cpuCount = 2
-        config.memorySize = 1024 * 1024 * 1024
+        config.memorySize = checkingRuntime ? 2 * 1024 * 1024 * 1024 : 1024 * 1024 * 1024
         config.platform = VZGenericPlatformConfiguration()
         let loader = VZLinuxBootLoader(kernelURL: kernel)
         loader.initialRamdiskURL = initramfs
         loader.commandLine = checkingVsock ? "console=hvc0 rdinit=/codebadger/init" : "console=hvc0 rdinit=/bin/sh"
         if checkingWorkspace { loader.commandLine = "console=hvc0 rdinit=/codebadger/workspace-init" }
+        if checkingProvider { loader.commandLine = "console=hvc0 rdinit=/codebadger/provider-init" }
+        if checkingRuntime { loader.commandLine = "console=hvc0 rdinit=/codebadger/runtime-init" }
         config.bootLoader = loader
         config.networkDevices = []
         config.directorySharingDevices = []
@@ -86,6 +99,20 @@ final class BootCheck: NSObject, VZVirtualMachineDelegate {
         emit("configuration-valid", ["networkDevices": 0, "sharedDirectories": 0, "socketDevices": 1])
         vm = VZVirtualMachine(configuration: config)
         vm.delegate = self
+        signal(SIGTERM, SIG_IGN)
+        let termination = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
+        termination.setEventHandler { self.stop(exitCode: 2) }
+        termination.resume()
+        self.termination = termination
+        if checkingProvider {
+            guard let device = vm.socketDevices.first as? VZVirtioSocketDevice else { throw HelperError.invalidGuest }
+            provider = ProviderRelay(device: device) { result in
+                switch result {
+                case .success: emit("provider-verified"); self.stop()
+                case .failure(let error): self.fail(error)
+                }
+            }
+        }
         if checkingWorkspace {
             guard let device = vm.socketDevices.first as? VZVirtioSocketDevice else { throw HelperError.invalidGuest }
             workspace = WorkspaceTransfer(device: device) { result in
@@ -95,12 +122,12 @@ final class BootCheck: NSObject, VZVirtualMachineDelegate {
                 }
             }
         }
-        if checkingVsock {
+        if checkingVsock || checkingRuntime {
             guard let device = vm.socketDevices.first as? VZVirtioSocketDevice else { throw HelperError.invalidGuest }
-            vsock = VsockCheck(device: device) { result in
+            vsock = VsockCheck(device: device, expected: checkingRuntime ? "codebadger-runtime-check-2.4.2" : "codebadger-vsock-check-v1") { result in
                 switch result {
                 case .success:
-                    emit("vsock-verified")
+                    emit(self.checkingRuntime ? "runtime-verified" : "vsock-verified")
                     self.stop()
                 case .failure(let error): self.fail(error)
                 }
@@ -120,7 +147,7 @@ final class BootCheck: NSObject, VZVirtualMachineDelegate {
         }
         for second in 1...25 {
             DispatchQueue.main.asyncAfter(deadline: .now() + Double(second)) {
-                if !self.stopping && !self.checkingVsock && !self.checkingWorkspace {
+                if !self.stopping && !self.checkingVsock && !self.checkingWorkspace && !self.checkingProvider && !self.checkingRuntime {
                     self.input.fileHandleForWriting.write(Data("echo \(self.marker)\n".utf8))
                 }
             }
@@ -144,35 +171,43 @@ final class BootCheck: NSObject, VZVirtualMachineDelegate {
         tail.append(bytes)
         if tail.count > 32768 { tail.removeFirst(tail.count - 32768) }
         // Require a separate output line; seeing the echoed command is not proof.
-        if !checkingVsock && !checkingWorkspace && (tail.range(of: Data("\n\(marker)\r\n".utf8)) != nil ||
+        if !checkingVsock && !checkingWorkspace && !checkingProvider && !checkingRuntime && (tail.range(of: Data("\n\(marker)\r\n".utf8)) != nil ||
            tail.range(of: Data("\n\(marker)\n".utf8)) != nil) {
             emit("guest-booted")
             stop()
         }
     }
 
-    private func stop() {
+    private func stop(exitCode: Int32 = 0) {
+        if stopping { return }
         stopping = true
         vm.stop { error in
-            if let error { self.fail(error) }
-            else { emit("vm-stopped"); exit(0) }
+            if let error {
+                let ns = error as NSError
+                emit("failed", ["domain": ns.domain, "code": ns.code])
+                exit(2)
+            }
+            else { emit("vm-stopped"); exit(exitCode) }
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 10) {
-            self.fail(NSError(domain: "CodeBadger.StopTimeout", code: 1))
+            emit("failed", ["domain": "CodeBadger.StopTimeout", "code": 1])
+            exit(2)
         }
     }
 
     private func fail(_ error: Error) {
+        if stopping { return }
         let ns = error as NSError
         // Do not forward guest-controlled console bytes or paths through logs.
         emit("failed", ["domain": ns.domain, "code": ns.code])
-        exit(2)
+        if vm != nil { stop(exitCode: 2) }
+        else { exit(2) }
     }
 
     func virtualMachine(_ virtualMachine: VZVirtualMachine, didStopWithError error: Error) { fail(error) }
 }
 
-guard CommandLine.arguments.count == 2, ["--boot-check", "--vsock-check", "--workspace-check"].contains(CommandLine.arguments[1]) else {
+guard CommandLine.arguments.count == 2, ["--boot-check", "--vsock-check", "--workspace-check", "--provider-check", "--runtime-check"].contains(CommandLine.arguments[1]) else {
     emit("failed", ["reason": "Only boot/vsock diagnostics are implemented; sandbox sessions are disabled."])
     exit(2)
 }

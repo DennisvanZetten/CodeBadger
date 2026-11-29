@@ -7,9 +7,11 @@ final class VsockCheck: NSObject, VZVirtioSocketListenerDelegate {
     private var connection: VZVirtioSocketConnection?
     private var accepted = false
     private let completion: (Result<Void, Error>) -> Void
+    private let expected: Data
 
-    init(device: VZVirtioSocketDevice, completion: @escaping (Result<Void, Error>) -> Void) {
+    init(device: VZVirtioSocketDevice, expected: String = "codebadger-vsock-check-v1", completion: @escaping (Result<Void, Error>) -> Void) {
         self.completion = completion
+        self.expected = Data(expected.utf8)
         super.init()
         listener.delegate = self
         device.setSocketListener(listener, forPort: 4050)
@@ -23,7 +25,7 @@ final class VsockCheck: NSObject, VZVirtioSocketListenerDelegate {
         // Blocking reads must never block the Virtualization queue. Only this
         // worker touches the descriptor; the VZ connection owns its lifetime.
         DispatchQueue.global().async {
-            let result = Result { try Self.exchange(connection.fileDescriptor) }
+            let result = Result { try Self.exchange(connection.fileDescriptor, expected: self.expected) }
             DispatchQueue.main.async {
                 connection.close()
                 self.connection = nil
@@ -33,7 +35,7 @@ final class VsockCheck: NSObject, VZVirtioSocketListenerDelegate {
         return true
     }
 
-    private static func exchange(_ fd: Int32) throws {
+    private static func exchange(_ fd: Int32, expected: Data) throws {
         var timeout = timeval(tv_sec: 5, tv_usec: 0)
         guard setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size)) == 0,
               setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size)) == 0 else {
@@ -41,7 +43,6 @@ final class VsockCheck: NSObject, VZVirtioSocketListenerDelegate {
         }
         var noSigPipe: Int32 = 1
         guard setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &noSigPipe, socklen_t(MemoryLayout<Int32>.size)) == 0 else { throw failure() }
-        let expected = Data("codebadger-vsock-check-v1".utf8)
         guard try readFrame(fd, maximum: 64) == expected else { throw failure() }
         var frame = Data([UInt8(expected.count), 0, 0, 0])
         frame.append(expected)

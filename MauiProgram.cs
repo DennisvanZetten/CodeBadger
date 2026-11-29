@@ -43,6 +43,7 @@ public static class MauiProgram
 		builder.Services.AddSingleton<WindowsTerminalSessionService>();
 		builder.Services.AddSingleton<WindowsSandboxSessionService>();
 		builder.Services.AddSingleton<MacSandboxHelperService>();
+		builder.Services.AddSingleton<MacSandboxSessionLifetime>();
 		builder.Services.AddSingleton<SandboxPermissionService>();
 		builder.Services.AddSingleton<SandboxNetworkBroker>();
 		builder.Services.AddSingleton<SandboxApprovalService>();

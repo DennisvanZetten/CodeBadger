@@ -12,14 +12,25 @@ public sealed class SandboxPermissionService
     private readonly SemaphoreSlim _gate = new(1, 1);
     private readonly WindowsTerminalSessionService _terminals;
     private readonly WindowsSandboxSessionService _sandboxes;
+    private readonly MacSandboxSessionLifetime? _macSessions;
     private readonly string _path = Path.Combine(FileSystem.AppDataDirectory, "sandbox-permissions.json");
     public event Action<Guid>? PermissionsChanged;
     public event Action<Guid>? PermissionsRevoking;
 
-    public SandboxPermissionService(WindowsTerminalSessionService terminals, WindowsSandboxSessionService sandboxes)
+    public SandboxPermissionService(WindowsTerminalSessionService terminals, WindowsSandboxSessionService sandboxes,
+        MacSandboxSessionLifetime? macSessions = null)
     {
         _terminals = terminals;
         _sandboxes = sandboxes;
+        _macSessions = macSessions;
+    }
+
+    // Isolated diagnostics use a private permission store, never user approvals.
+    internal SandboxPermissionService(WindowsTerminalSessionService terminals, WindowsSandboxSessionService sandboxes,
+        MacSandboxSessionLifetime macSessions, string diagnosticStore) : this(terminals, sandboxes, macSessions)
+    {
+        if (!Path.IsPathFullyQualified(diagnosticStore)) throw new ArgumentException("Absolute diagnostic store required.");
+        _path = diagnosticStore;
     }
 
     public async Task<IReadOnlyList<SandboxPermission>> GetAsync(Guid repositoryId, string repositoryPath)
@@ -72,6 +83,8 @@ public sealed class SandboxPermissionService
                 permission.Id == permissionId && permission.RepositoryPath == canonicalPath);
             if (permission is null || permission.RevokedAt is not null) return;
             PermissionsRevoking?.Invoke(repositoryId);
+            if (OperatingSystem.IsMacCatalyst())
+                await (_macSessions ?? throw new InvalidOperationException("Mac sandbox termination barrier is unavailable.")).StopAsync(repositoryId);
             await _sandboxes.StopAsync(repositoryId);
             // Stop before committing a revocation. No "revoked" success is
             // reported while a known terminal is intentionally left running.

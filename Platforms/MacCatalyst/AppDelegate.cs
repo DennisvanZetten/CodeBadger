@@ -1,4 +1,5 @@
 ﻿using Foundation;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace CodeBadger;
 
@@ -22,14 +23,71 @@ public class AppDelegate : MauiUIApplicationDelegate
         bool checkSdkProvider = NSProcessInfo.ProcessInfo.Arguments.Contains("--mac-sandbox-sdk-provider-check");
         bool checkSdkWorkspace = NSProcessInfo.ProcessInfo.Arguments.Contains("--mac-sandbox-sdk-workspace-check");
         bool checkSdkSession = NSProcessInfo.ProcessInfo.Arguments.Contains("--mac-sandbox-sdk-session-check");
-        if (checkSdkSession || checkSdkWorkspace || checkSdkProvider || checkSdk || checkRuntime || checkCancellation || checkProvider || checkWorkspace || checkVsock || NSProcessInfo.ProcessInfo.Arguments.Contains("--mac-sandbox-boot-check"))
+        bool checkRevocation = NSProcessInfo.ProcessInfo.Arguments.Contains("--mac-sandbox-revocation-check");
+        if (checkRevocation || checkSdkSession || checkSdkWorkspace || checkSdkProvider || checkSdk || checkRuntime || checkCancellation || checkProvider || checkWorkspace || checkVsock || NSProcessInfo.ProcessInfo.Arguments.Contains("--mac-sandbox-boot-check"))
         {
             _ = Task.Run(async () =>
             {
                 try
                 {
                     var helper = new Services.MacSandboxHelperService();
-                    if (checkSdkWorkspace || checkSdkSession)
+                    if (checkRevocation)
+                    {
+                        var services = IPlatformApplication.Current!.Services;
+                        var lifetime = services.GetRequiredService<CodeBadger.Services.MacSandboxSessionLifetime>();
+                        string root = Path.Combine(Path.GetFullPath(FileSystem.CacheDirectory), "sandbox-revoke-check-" + Guid.NewGuid().ToString("N"));
+                        Directory.CreateDirectory(root);
+                        var permissions = new CodeBadger.Services.SandboxPermissionService(
+                            services.GetRequiredService<CodeBadger.Services.WindowsTerminalSessionService>(),
+                            services.GetRequiredService<CodeBadger.Services.WindowsSandboxSessionService>(), lifetime, Path.Combine(root, "permissions.json"));
+                        Guid repository = Guid.NewGuid();
+                        await permissions.GrantAsync(repository, root, new Uri("https://example.com"));
+                        var granted = (await permissions.GetAsync(repository, root)).Single();
+                        var pending = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                        using var broker = new CodeBadger.Services.SandboxNetworkBroker(permissions,
+                            Microsoft.Extensions.Logging.Abstractions.NullLogger<CodeBadger.Services.SandboxNetworkBroker>.Instance);
+                        var protocol = new CodeBadger.Services.MacSandboxProviderProtocol("fixture-model", async (_, token) =>
+                        {
+                            try
+                            {
+                                // Different, unapproved origin: stays in approval,
+                                // never opens an HTTP connection or uses a key.
+                                return await broker.GetAsync(repository, root, new Uri("https://example.org"), async (_, approvalToken) =>
+                                {
+                                    pending.TrySetResult();
+                                    await Task.Delay(Timeout.InfiniteTimeSpan, approvalToken);
+                                    return false;
+                                }, token);
+                            }
+                            catch (CodeBadger.Services.SandboxBrokerException)
+                            {
+                                // Broker cancellation precedes the lifetime stop.
+                                // Wait for that stop token instead of racing it
+                                // with a callback error in this diagnostic.
+                                await Task.Delay(Timeout.InfiniteTimeSpan, token);
+                                throw new OperationCanceledException(token);
+                            }
+                        });
+                        var running = helper.CheckRepositoryProviderAsync(repository, protocol, lifetime, CancellationToken.None);
+                        try
+                        {
+                            var first = await Task.WhenAny(pending.Task, running).WaitAsync(TimeSpan.FromSeconds(30));
+                            if (ReferenceEquals(first, running)) await running;
+                            await pending.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                        }
+                        catch
+                        {
+                            await lifetime.StopAsync(repository);
+                            try { await running; } catch (OperationCanceledException) { }
+                            throw;
+                        }
+                        await permissions.RevokeAsync(repository, root, granted.Id);
+                        try { await running; throw new InvalidOperationException("Revoked helper succeeded."); }
+                        catch (OperationCanceledException) { }
+                        if (lifetime.IsRunning(repository) || (await permissions.GetAsync(repository, root)).Single().RevokedAt is null)
+                            throw new InvalidOperationException("Revocation was not committed after helper termination.");
+                    }
+                    else if (checkSdkWorkspace || checkSdkSession)
                     {
                         string root = Path.Combine(Path.GetFullPath(FileSystem.CacheDirectory), "sandbox-review-check-" + Guid.NewGuid().ToString("N"));
                         string source = Path.Combine(root, "source"), snapshots = Path.Combine(root, "snapshots");
@@ -83,7 +141,7 @@ public class AppDelegate : MauiUIApplicationDelegate
                     }
                     else if (checkVsock) await helper.CheckVsockAsync();
                     else await helper.CheckBootAsync();
-                    Console.WriteLine(checkSdkSession ? "MAC_SANDBOX_SDK_SESSION_CHECK_PASS" : checkSdkWorkspace ? "MAC_SANDBOX_SDK_WORKSPACE_CHECK_PASS" : checkSdkProvider ? "MAC_SANDBOX_SDK_PROVIDER_CHECK_PASS" : checkSdk ? "MAC_SANDBOX_SDK_CHECK_PASS" : checkRuntime ? "MAC_SANDBOX_RUNTIME_CHECK_PASS" : checkCancellation ? "MAC_SANDBOX_CANCELLATION_CHECK_PASS" : checkProvider ? "MAC_SANDBOX_PROVIDER_CHECK_PASS" : checkWorkspace ? "MAC_SANDBOX_WORKSPACE_CHECK_PASS" : checkVsock ? "MAC_SANDBOX_VSOCK_CHECK_PASS" : "MAC_SANDBOX_BOOT_CHECK_PASS");
+                    Console.WriteLine(checkRevocation ? "MAC_SANDBOX_REVOCATION_CHECK_PASS" : checkSdkSession ? "MAC_SANDBOX_SDK_SESSION_CHECK_PASS" : checkSdkWorkspace ? "MAC_SANDBOX_SDK_WORKSPACE_CHECK_PASS" : checkSdkProvider ? "MAC_SANDBOX_SDK_PROVIDER_CHECK_PASS" : checkSdk ? "MAC_SANDBOX_SDK_CHECK_PASS" : checkRuntime ? "MAC_SANDBOX_RUNTIME_CHECK_PASS" : checkCancellation ? "MAC_SANDBOX_CANCELLATION_CHECK_PASS" : checkProvider ? "MAC_SANDBOX_PROVIDER_CHECK_PASS" : checkWorkspace ? "MAC_SANDBOX_WORKSPACE_CHECK_PASS" : checkVsock ? "MAC_SANDBOX_VSOCK_CHECK_PASS" : "MAC_SANDBOX_BOOT_CHECK_PASS");
                     Environment.Exit(0);
                 }
                 catch (Exception error)

@@ -46,6 +46,10 @@ public sealed class MacSandboxHelperService
     internal Task CheckProviderAsync(MacSandboxProviderProtocol protocol, CancellationToken token)
         => CheckAsync(false, token, provider: protocol);
 
+    internal Task CheckRepositoryProviderAsync(Guid repositoryId, MacSandboxProviderProtocol protocol,
+        MacSandboxSessionLifetime lifetime, CancellationToken token)
+        => lifetime.RunAsync(repositoryId, canceled => CheckProviderAsync(protocol, canceled), token);
+
     public Task CheckRuntimeAsync(CancellationToken token = default)
         => CheckAsync(false, token, checkRuntime: true);
 

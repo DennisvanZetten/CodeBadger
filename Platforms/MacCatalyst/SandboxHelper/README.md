@@ -400,3 +400,35 @@ review. The actual Catalyst test verifies returned modification and unchanged
 original fixture. These tests prove callback/transport/lifecycle ordering, not
 the durable permission store's revocation flow or real HTTPS provider access.
 Mac repository sessions are still disabled and Windows code is unchanged.
+
+## Durable permission revocation diagnostic
+
+`MacSandboxSessionLifetime` is a host-owned repository stop barrier. It cancels
+the running operation and waits for that operation's helper cleanup, rather
+than treating cancellation itself as termination. Racing starts are blocked
+once revocation begins. Unconfirmed termination faults stay fail-closed; the
+current conservative barrier lasts for the app lifetime (there is no guest
+operation that can clear it).
+
+On Catalyst, `SandboxPermissionService.RevokeAsync` now waits for this barrier
+before the existing terminal stop and durable revocation commit. The Windows
+revocation path is unchanged. No production Mac repository session is enabled
+by this wiring; only the repository-bound helper diagnostic uses the barrier.
+
+The actual Catalyst revocation test uses an isolated permission store in cache,
+a synthetic repository ID, a real sandboxed helper and the real host broker.
+The broker request remains in an unapproved-origin callback: no HTTP connection
+is opened, no credentials are used, and no user approvals are modified.
+Revocation cancels the broker approval wait, stops the helper/VM and only then
+persists `RevokedAt`. Tests also check cleanup waiting, restart races and
+refusal to report success after an unconfirmed termination.
+
+```sh
+# Package a diagnostic helper built with --provider-check:
+python3 -B tests/MacSandboxCatalystBoot.py bin/Debug/net11.0-maccatalyst/maccatalyst-arm64/CodeBadger.app --revocation
+```
+
+Remaining gates include HTTPS provider requests, full multi-turn repository
+session ownership, revocation during those sessions, image distribution and
+runtime provenance/licensing. A genuine provider request requires an explicit
+test choice and must not silently use stored user credentials or spend tokens.

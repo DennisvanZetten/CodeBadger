@@ -171,6 +171,8 @@
                             <MudAlert Dense="true" Severity="Severity.Info">
                                 @L.T("Mac sandbox is read-only until the isolated VM runtime is available. VM setup will be managed in Settings → Sandbox.")
                             </MudAlert>
+                            <MudButton Size="Size.Small" Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.History"
+                                       OnClick="OpenMacRecoveryAsync">@L.T("Completed reviews")</MudButton>
                         </MudStack>
                     }
                     else
@@ -300,6 +302,14 @@
         L.T("Sandbox settings"), new DialogParameters<SandboxSettingsDialog>
         {
             { dialog => dialog.Repository, Repository }
+        }, new DialogOptions { FullWidth = true, MaxWidth = MaxWidth.Medium, CloseButton = true });
+
+    private async Task OpenMacRecoveryAsync() => await DialogService.ShowAsync<MacSandboxRecoveryDialog>(
+        L.T("Completed reviews"), new DialogParameters<MacSandboxRecoveryDialog>
+        {
+            { dialog => dialog.RepositoryName, Repository.Name },
+            { dialog => dialog.RepositoryId, Repository.Id },
+            { dialog => dialog.RepositoryPath, Repository.Path }
         }, new DialogOptions { FullWidth = true, MaxWidth = MaxWidth.Medium, CloseButton = true });
 
     private async Task OpenStoryTemplateAsync()

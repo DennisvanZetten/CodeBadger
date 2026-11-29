@@ -10,7 +10,7 @@
         <MudStack Spacing="2">
             <MudText Typo="Typo.subtitle1">@RepositoryName</MudText>
             <MudAlert Severity="Severity.Warning" Variant="Variant.Outlined">
-                @L.T("Selected modifications replace existing files after conflict checks and backup. Deletions and new files are not applied.")
+                @L.T(ReadOnly ? "Recovered review is read-only. No files are applied and no sandbox is started." : "Selected modifications replace existing files after conflict checks and backup. Deletions and new files are not applied.")
             </MudAlert>
             @if (Changes.Count == 0)
             {
@@ -22,7 +22,7 @@
                     <MudStack Spacing="1">
                         <MudCheckBox T="bool" Value="@_selected.Contains(change.RelativePath)"
                                      ValueChanged="@(selected => Select(change.RelativePath, selected))"
-                                     Disabled="@(change.Deleted || _applying || _applied.Contains(change.RelativePath))" Label="@change.RelativePath" />
+                                      Disabled="@(ReadOnly || change.Deleted || _applying || _applied.Contains(change.RelativePath))" Label="@change.RelativePath" />
                         @if (_applied.Contains(change.RelativePath))
                         {
                             <MudText Color="Color.Success">@L.T("Modification applied; original backed up.")</MudText>
@@ -54,9 +54,12 @@
     </DialogContent>
     <DialogActions>
         <MudButton Disabled="@_applying" OnClick="Close">@L.T("Close")</MudButton>
-        <MudButton Disabled="@(_applying || _selected.Count == 0)" Color="Color.Primary" Variant="Variant.Filled" OnClick="Apply">
-            @L.T("Apply selected modifications")
-        </MudButton>
+        @if (!ReadOnly)
+        {
+            <MudButton Disabled="@(_applying || _selected.Count == 0)" Color="Color.Primary" Variant="Variant.Filled" OnClick="Apply">
+                @L.T("Apply selected modifications")
+            </MudButton>
+        }
     </DialogActions>
 </MudDialog>
 
@@ -65,6 +68,7 @@
     [Parameter] public string RepositoryName { get; set; } = string.Empty;
     [Parameter, EditorRequired] public string RepositoryPath { get; set; } = string.Empty;
     [Parameter, EditorRequired] public IReadOnlyList<SandboxWorkspace.FileChange> Changes { get; set; } = [];
+    [Parameter] public bool ReadOnly { get; set; }
     private readonly HashSet<string> _selected = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> _applied = new(StringComparer.OrdinalIgnoreCase);
     private readonly List<string> _backups = [];
@@ -90,6 +94,7 @@
 
     private async Task Apply()
     {
+        if (ReadOnly) return;
         _applying = true;
         try
         {

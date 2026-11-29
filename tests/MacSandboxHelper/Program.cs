@@ -1,5 +1,11 @@
 using CodeBadger.Services;
 
+if (args.Length > 0 && args[0] == "--review-store-child")
+{
+    ReviewStoreTests.Child(args);
+    return;
+}
+
 static void Refuse(Action test)
 {
     try { test(); }

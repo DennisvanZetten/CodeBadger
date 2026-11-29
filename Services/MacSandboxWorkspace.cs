@@ -38,7 +38,61 @@ public static class MacSandboxWorkspace
         catch { file.Dispose(); throw; }
     }
 
-    internal static void WriteReviewRecord(string privateParent, string name, byte[] bytes)
+    internal static string PrepareReviewDirectory(string hostParent)
+    {
+        RequireMac();
+        using var parent = OpenDirectory(Absolute(hostParent));
+        var info = Info(parent);
+        if (info.User != geteuid() || (info.Mode & 0x12) != 0)
+            throw new UnauthorizedAccessException("Review parent is not host-owned.");
+        RefuseAcl(parent);
+        const string name = "mac-sandbox-reviews";
+        if (mkdirat(Fd(parent), name, 0x1c0) != 0 && Marshal.GetLastPInvokeError() != 17) throw NativeError();
+        using var directory = OpenAt(parent, name, ReadOnly | DirectoryFlag);
+        ValidatePrivateStorage(directory);
+        if (fsync(Fd(parent)) != 0) throw NativeError();
+        return Path.Combine(Absolute(hostParent), name);
+    }
+
+    internal static IReadOnlyList<Guid> ListReviewRecords(string privateParent)
+    {
+        RequireMac();
+        using var parent = OpenDirectory(Absolute(privateParent));
+        ValidatePrivateStorage(parent);
+        int descriptor = dup(Fd(parent));
+        if (descriptor < 0) throw NativeError();
+        IntPtr directory = fdopendir(descriptor);
+        if (directory == IntPtr.Zero) { close(descriptor); throw NativeError(); }
+        var ids = new List<Guid>();
+        try
+        {
+            int count = 0;
+            while (true)
+            {
+                Marshal.SetLastPInvokeError(0);
+                IntPtr entry = readdir(directory);
+                if (entry == IntPtr.Zero)
+                {
+                    if (Marshal.GetLastPInvokeError() != 0) throw NativeError();
+                    break;
+                }
+                if (++count > 1024) throw new InvalidDataException("Review directory exceeds discovery bounds.");
+                // Darwin dirent: d_namlen at 18, d_name at 21. Never use a
+                // pathname enumeration that can follow a substituted parent.
+                int length = (ushort)Marshal.ReadInt16(entry, 18);
+                if (length != 44) continue;
+                string? name = Marshal.PtrToStringUTF8(IntPtr.Add(entry, 21), length);
+                if (name is not null && name.StartsWith("review-", StringComparison.Ordinal) && name.EndsWith(".json", StringComparison.Ordinal) &&
+                    Guid.TryParseExact(name.Substring(7, 32), "N", out Guid id) && id != Guid.Empty &&
+                    name == "review-" + id.ToString("N") + ".json") ids.Add(id);
+                if (ids.Count > 256) throw new InvalidDataException("Too many completed reviews.");
+            }
+        }
+        finally { closedir(directory); }
+        return ids.Order().ToArray();
+    }
+
+    internal static void WriteReviewRecord(string privateParent, string name, byte[] bytes, Action<string>? checkpoint = null)
     {
         RequireMac();
         ValidateRecordName(name);
@@ -48,18 +102,25 @@ public static class MacSandboxWorkspace
         using var handle = OpenAt(parent, temporary, 2 | CreateFlag | Exclusive, 0x180);
         try
         {
+            checkpoint?.Invoke("created");
             RefuseAcl(handle);
             var info = Info(handle);
             if (info.User != geteuid() || (info.Mode & 0x3f) != 0 || info.Links != 1)
                 throw new UnauthorizedAccessException("Review record is not host-private.");
             using var stream = new FileStream(handle, FileAccess.ReadWrite);
             stream.Write(bytes);
+            checkpoint?.Invoke("written");
             stream.Flush(flushToDisk: true);
+            checkpoint?.Invoke("flushed");
             // linkat publishes without overwriting an existing review. Both
             // paths are in the same pinned private directory; original repo
             // paths are never used for publication.
             if (linkat(Fd(parent), temporary, Fd(parent), name, 0) != 0) throw NativeError();
-            if (unlinkat(Fd(parent), temporary, 0) != 0 || fsync(Fd(parent)) != 0) throw NativeError();
+            checkpoint?.Invoke("linked");
+            if (unlinkat(Fd(parent), temporary, 0) != 0) throw NativeError();
+            checkpoint?.Invoke("unlinked");
+            if (fsync(Fd(parent)) != 0) throw NativeError();
+            checkpoint?.Invoke("synced");
         }
         finally { unlinkat(Fd(parent), temporary, 0); }
     }
@@ -70,6 +131,11 @@ public static class MacSandboxWorkspace
         ValidateRecordName(name);
         using var parent = OpenDirectory(Absolute(privateParent));
         ValidatePrivateStorage(parent);
+        return ReadReviewRecord(parent, name, maximumBytes);
+    }
+
+    private static byte[] ReadReviewRecord(SafeFileHandle parent, string name, int maximumBytes)
+    {
         using var handle = OpenAt(parent, name, ReadOnly | NonBlock);
         var before = Info(handle);
         ValidateFile(before);
@@ -81,6 +147,19 @@ public static class MacSandboxWorkspace
         stream.ReadExactly(bytes);
         if (stream.ReadByte() != -1 || !Unchanged(before, Info(handle))) throw new IOException("Review record changed during read.");
         return bytes;
+    }
+
+    internal static void DeleteReviewRecord(string privateParent, string name, byte[] expected)
+    {
+        RequireMac();
+        ValidateRecordName(name);
+        using var parent = OpenDirectory(Absolute(privateParent));
+        ValidatePrivateStorage(parent);
+        byte[] current = ReadReviewRecord(parent, name, expected.Length);
+        if (!current.AsSpan().SequenceEqual(expected)) throw new IOException("Review changed before discard.");
+        // Only this host-generated name in the pinned store is unlinked. No
+        // recursive cleanup or guest/repository pathname is accepted.
+        if (unlinkat(Fd(parent), name, 0) != 0 || fsync(Fd(parent)) != 0) throw NativeError();
     }
 
     private static void ValidatePrivateStorage(SafeFileHandle parent)
@@ -520,6 +599,11 @@ public static class MacSandboxWorkspace
     [DllImport("/usr/lib/libSystem.B.dylib", SetLastError = true)] private static extern int unlinkat(int directory, string path, int flags);
     [DllImport("/usr/lib/libSystem.B.dylib", SetLastError = true)] private static extern int linkat(int fromDirectory, string from, int toDirectory, string to, int flags);
     [DllImport("/usr/lib/libSystem.B.dylib", SetLastError = true)] private static extern int fsync(int fd);
+    [DllImport("/usr/lib/libSystem.B.dylib", SetLastError = true)] private static extern int dup(int fd);
+    [DllImport("/usr/lib/libSystem.B.dylib")] private static extern int close(int fd);
+    [DllImport("/usr/lib/libSystem.B.dylib", SetLastError = true)] private static extern IntPtr fdopendir(int fd);
+    [DllImport("/usr/lib/libSystem.B.dylib", SetLastError = true)] private static extern IntPtr readdir(IntPtr directory);
+    [DllImport("/usr/lib/libSystem.B.dylib")] private static extern int closedir(IntPtr directory);
     [DllImport("/usr/lib/libSystem.B.dylib", EntryPoint = "fstat", SetLastError = true)] private static extern int fstat(int fd, out Stat info);
     [DllImport("/usr/lib/libSystem.B.dylib")] private static extern uint geteuid();
     [DllImport("/usr/lib/libSystem.B.dylib", SetLastError = true)] private static extern IntPtr acl_get_fd_np(int fd, int type);

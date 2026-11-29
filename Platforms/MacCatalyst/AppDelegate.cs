@@ -12,6 +12,24 @@ public class AppDelegate : MauiUIApplicationDelegate
     public override bool FinishedLaunching(UIKit.UIApplication application, NSDictionary? launchOptions)
     {
         bool launched = base.FinishedLaunching(application, launchOptions);
+        var arguments = NSProcessInfo.ProcessInfo.Arguments;
+        int restart = Array.IndexOf(arguments, "--mac-sandbox-restart-check");
+        if (restart >= 0)
+        {
+            _ = Task.Run(() =>
+            {
+                try
+                {
+                    if (arguments.Length != restart + 3 || arguments[restart + 1] is not ("prepare" or "discard" or "empty") ||
+                        !Guid.TryParseExact(arguments[restart + 2], "N", out Guid id) || id == Guid.Empty)
+                        throw new ArgumentException("Fixed restart stage and fixture ID required.");
+                    MacSandboxRecoveryDiagnostic.Run(arguments[restart + 1], id);
+                    Environment.Exit(0);
+                }
+                catch (Exception error) { Console.WriteLine("MAC_SANDBOX_RESTART_CHECK_FAILED " + error.Message); Environment.Exit(2); }
+            });
+            return launched;
+        }
         // Exercise the same service from the actual MAUI/Catalyst process in
         // development builds, without opening a repository or starting OpenCode.
         bool checkVsock = NSProcessInfo.ProcessInfo.Arguments.Contains("--mac-sandbox-vsock-check");
@@ -225,6 +243,8 @@ public class AppDelegate : MauiUIApplicationDelegate
                         var store = new CodeBadger.Services.MacSandboxReviewStore(reviews);
                         Guid reviewId = store.Save(reviewRepository, source, changes);
                         var recovered = new CodeBadger.Services.MacSandboxReviewStore(reviews).Load(reviewId, reviewRepository, source);
+                        if (store.Discover(reviewRepository, source).Reviews.Single().Id != reviewId)
+                            throw new InvalidDataException("Completed VM review discovery failed.");
                         if (recovered.Count != 1 || System.Text.Encoding.UTF8.GetString(recovered[0].GetContent()) != "selected reviewed edit\n" ||
                             File.ReadAllText(Path.Combine(source, "selected.txt")) != "selected original\n")
                             throw new InvalidDataException("Completed VM review recovery changed original or lost contents.");

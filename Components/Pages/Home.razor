@@ -93,6 +93,13 @@
                                        title="@L.T("Agent session is working", AgentTools.GetDisplayName(repository.AgentTool))"></span>
                             }
                             </span>
+                            @if (OperatingSystem.IsMacCatalyst() && _macCompletedReviews.TryGetValue(repository.Id, out var reviewPath) && reviewPath == repository.Path)
+                            {
+                                <MudTooltip Text="@L.T("Completed reviews")">
+                                    <MudIconButton Icon="@Icons.Material.Filled.History" Size="Size.Small" Color="Color.Warning"
+                                                   aria-label="@L.T("Completed reviews")" OnClick="@(() => OpenMacRecoveryAsync(repository))" />
+                                </MudTooltip>
+                            }
                             <MudIconButton Icon="@Icons.Material.Filled.OpenInNew" Size="Size.Small"
                                            Class="repository-undock-button" aria-label="@L.T("Undock tab")"
                                            title="@L.T("Undock tab")" OnClick="@(() => UndockRepository(repository))" />
@@ -160,6 +167,7 @@
     private bool _isRefreshingBranches;
     private bool _isDockDragActive;
     private readonly HashSet<Guid> _repositoriesLoading = [];
+    private readonly Dictionary<Guid, string> _macCompletedReviews = [];
     private int _activeTabIndex;
     private RepositoryEntry? _contextMenuRepository;
     private double _contextMenuX;
@@ -188,6 +196,7 @@
         DetachedWindows.DockDragChanged += HandleDockDragChanged;
         L.LanguageChanged += HandleLanguageChanged;
         SyncRepositories();
+        await DiscoverMacReviewsAsync();
         var hasLinkedSession = SelectLinkedSessionFromUri();
         await SlackNotifications.ConfigureAsync(_settings);
         if (_activeRepositories.Count > 0)
@@ -217,6 +226,36 @@
     {
         if (_activeRepositories.Count > 0 && SelectLinkedSessionFromUri())
             StateHasChanged();
+    }
+
+    private async Task DiscoverMacReviewsAsync()
+    {
+        if (!OperatingSystem.IsMacCatalyst()) return;
+        _macCompletedReviews.Clear();
+        try
+        {
+            string directory = await Task.Run(() => MacSandboxWorkspace.PrepareReviewDirectory(Path.GetFullPath(FileSystem.AppDataDirectory)));
+            var store = new MacSandboxReviewStore(directory);
+            foreach (var repository in _activeRepositories.Where(repository => AgentTools.Normalize(repository.AgentTool) == AgentTools.OpenCode))
+            {
+                var discovery = await Task.Run(() => store.Discover(repository.Id, repository.Path));
+                if (discovery.Reviews.Count > 0) _macCompletedReviews[repository.Id] = repository.Path;
+            }
+        }
+        catch { Snackbar.Add(L.T("Could not load completed reviews. Nothing was applied or discarded."), Severity.Warning); }
+    }
+
+    private async Task OpenMacRecoveryAsync(RepositoryEntry repository)
+    {
+        var dialog = await DialogService.ShowAsync<MacSandboxRecoveryDialog>(L.T("Completed reviews"),
+            new DialogParameters<MacSandboxRecoveryDialog>
+            {
+                { component => component.RepositoryName, RepositoryTitle(repository) },
+                { component => component.RepositoryId, repository.Id },
+                { component => component.RepositoryPath, repository.Path }
+            }, new DialogOptions { FullWidth = true, MaxWidth = MaxWidth.Medium, CloseButton = true });
+        await dialog.Result;
+        await DiscoverMacReviewsAsync();
     }
 
     private bool SelectLinkedSessionFromUri()

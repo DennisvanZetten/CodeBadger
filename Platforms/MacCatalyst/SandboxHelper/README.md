@@ -1,5 +1,47 @@
 # Native macOS VM helper — boot milestone
 
+## Completed-review recovery milestone
+
+Mac startup now discovers completed review records for configured active OpenCode
+repositories. A history button opens read-only recovery; repository settings also
+provide **Completed reviews**. The store lives in a private `mac-sandbox-reviews`
+directory under app data. Normal repository sessions still do not produce records:
+the general Mac session manager/start flow remains disabled. Diagnostic fixtures
+stay in their own stores; they are not imported into the user store.
+
+Discovery enumerates via `fdopendir`/`readdir` on a pinned no-follow descriptor,
+accepts canonical host-generated names only, bounds entries (1,024), records (256)
+and serialized bytes read per discovery (64 MiB), and fully revalidates records
+before offering repository-bound summaries. Invalid records are reported as
+unavailable, not displayed as recoverable changes or deleted. Pending files are
+never offered. Recovery reloads and validates again; it cannot apply changes or
+start a VM. Explicit confirmed discard revalidates binding/content and performs
+one descriptor-relative unlink plus directory fsync. There is no recursive cleanup
+or automatic pending-file repair. Same-user malicious host substitution remains
+outside the stated threat model; Unix filesystem operations are not an attestation.
+
+Standalone tests terminate separate processes at publication checkpoints: created,
+written, file-flushed, linked, unlinked and directory-synced. A second process runs
+discovery/reload. Before publication, pending files remain hidden. Between linkat
+and unlink, the two-hardlink record is refused and retained for investigation.
+After unlink, a complete validated single-link record may be recovered even if
+the save caller never observed success. Publication reports success only after
+directory fsync. These are **process-exit tests**, not power-loss/filesystem-crash
+tests: APFS/hardware durability and whether stronger `F_FULLFSYNC` is needed remain
+release validation work. Interrupted discard fsync failures are reported as
+unconfirmed; refresh resolves the currently visible store state.
+
+`tests/MacSandboxCatalystRestart.py` starts the actual Catalyst app three times:
+save a fixed private fixture, restart/discover/reload/discard, restart/confirm
+absence. Original contents remain unchanged; no helper, network, keys or provider
+costs are involved. This validates app-process restart and Darwin filesystem ABI,
+not automated click-through coverage of the recovery UI.
+
+```sh
+python3 -B tests/MacSandboxCatalystRestart.py \
+  bin/Debug/net11.0-maccatalyst/maccatalyst-arm64/CodeBadger.app
+```
+
 The Mac sandbox is **not enabled** by this helper. The existing fail-closed UI
 and OpenCode startup guard remain unchanged. Windows uses its existing code.
 

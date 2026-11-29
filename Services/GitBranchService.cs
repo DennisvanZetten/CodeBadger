@@ -1288,10 +1288,8 @@ public sealed class GitBranchService
             var remote = entry[(separator + 1)..].Trim();
             var https = ConvertKnownSshRemoteToHttps(remote);
             if (https is null) continue;
-            var quotedBase = "\"" + https.Replace("\\", "\\\\", StringComparison.Ordinal)
-                .Replace("\"", "\\\"", StringComparison.Ordinal) + "\"";
             commandArguments.Add("-c");
-            commandArguments.Add($"url.{quotedBase}.insteadOf={remote}");
+            commandArguments.Add($"url.{https}.insteadOf={remote}");
         }
         commandArguments.AddRange(arguments);
         return await RunGitAsync(path, commandArguments.ToArray());

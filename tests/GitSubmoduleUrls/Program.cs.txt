@@ -1,0 +1,65 @@
+using System.Diagnostics;
+using System.Reflection;
+using CodeBadger.Services;
+using Microsoft.Extensions.Logging.Abstractions;
+
+// GitBranchService imports this namespace; its model types are not needed here.
+namespace CodeBadger.Models { }
+
+namespace GitSubmoduleUrls
+{
+    internal static class Program
+    {
+        private static async Task Main()
+        {
+            var root = Path.Combine(Path.GetTempPath(), "CodeBadgerSubmoduleUrls-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(root);
+            try
+            {
+                await Git(root, "init", "--quiet");
+                var cases = new (string Remote, string Expected)[]
+                {
+                    ("git@ssh.dev.azure.com:v3/weareyou/StichtingOpen/MyStichtingOpenComponents", "https://dev.azure.com/weareyou/StichtingOpen/_git/MyStichtingOpenComponents"),
+                    ("ssh://git@ssh.dev.azure.com/v3/weareyou/StichtingOpen/MyStichtingOpenHelpers", "https://dev.azure.com/weareyou/StichtingOpen/_git/MyStichtingOpenHelpers"),
+                    ("git@github.com:example/repository.git", "https://github.com/example/repository.git"),
+                    ("https://example.invalid/repository.git", "https://example.invalid/repository.git")
+                };
+                var modules = Path.Combine(root, ".gitmodules");
+                await File.WriteAllTextAsync(modules, string.Join("\n", cases.Select((item, index) =>
+                    $"[submodule \"test{index}\"]\n\tpath = test{index}\n\turl = {item.Remote}\n")));
+                var originalModules = await File.ReadAllTextAsync(modules);
+                var configPath = Path.Combine(root, ".git", "config");
+                var originalConfig = await File.ReadAllTextAsync(configPath);
+                var service = new GitBranchService(new LocalizationService(), NullLogger<GitBranchService>.Instance);
+                var method = typeof(GitBranchService).GetMethod("RunGitWithHttpsSubmoduleUrlsAsync", BindingFlags.NonPublic | BindingFlags.Instance)
+                    ?? throw new InvalidOperationException("Submodule Git runner not found.");
+
+                foreach (var (remote, expected) in cases)
+                {
+                    // --get-url applies Git's actual insteadOf rules without contacting the remote.
+                    var task = (Task<GitOperationResult>)method.Invoke(service, [root, new[] { "ls-remote", "--get-url", remote }])!;
+                    var result = await task;
+                    if (!result.Success || result.Output.Trim() != expected)
+                        throw new InvalidOperationException($"Unexpected URL for {remote}: {result.Output} {result.Message}");
+                }
+
+                if (await File.ReadAllTextAsync(modules) != originalModules || await File.ReadAllTextAsync(configPath) != originalConfig)
+                    throw new InvalidOperationException("URL conversion modified repository configuration.");
+                Console.WriteLine("Git submodule URL conversion tests passed.");
+            }
+            finally
+            {
+                Directory.Delete(root, recursive: true);
+            }
+        }
+
+        private static async Task Git(string directory, params string[] arguments)
+        {
+            var start = new ProcessStartInfo("git") { WorkingDirectory = directory, UseShellExecute = false };
+            foreach (var argument in arguments) start.ArgumentList.Add(argument);
+            using var process = Process.Start(start) ?? throw new InvalidOperationException("Could not start Git.");
+            await process.WaitForExitAsync();
+            if (process.ExitCode != 0) throw new InvalidOperationException($"Git exited with code {process.ExitCode}.");
+        }
+    }
+}

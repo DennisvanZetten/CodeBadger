@@ -1,0 +1,38 @@
+using CodeBadger.Services;
+using System.Text;
+using System.Text.Json;
+
+internal static class ControlTests
+{
+    public static async Task RunAsync()
+    {
+        string prefix = "{\"event\":\"isolation-verified\",\"hostFilesDenied\":true,\"networkDenied\":true}\n{\"event\":\"configuration-valid\",\"networkDevices\":0,\"sharedDirectories\":0,\"socketDevices\":1}\n{\"event\":\"vm-started\"}\n";
+        string Event(object body) => JsonSerializer.Serialize(new { @event = "control-event", bodyBase64 = Convert.ToBase64String(JsonSerializer.SerializeToUtf8Bytes(body)) }) + "\n";
+        string controls = Event(new { @event = "ready" }) + Event(new { @event = "busy", id = 1 }) +
+            Event(new { @event = "text", id = 1, text = "guest synthetic reply" }) + Event(new { @event = "idle", id = 1 }) +
+            Event(new { @event = "busy", id = 2 }) + Event(new { @event = "text", id = 2, text = "guest synthetic reply" }) +
+            Event(new { @event = "idle", id = 2 }) + Event(new { @event = "interrupted", id = 3 }) + Event(new { @event = "sdk-closed" });
+        string suffix = "{\"event\":\"control-verified\"}\n{\"event\":\"vm-stopped\"}\n";
+        using (var input = new StreamReader(new MemoryStream(Encoding.UTF8.GetBytes(prefix + controls + suffix))))
+        using (var bytes = new MemoryStream())
+        using (var output = new StreamWriter(bytes, leaveOpen: true))
+        {
+            await MacSandboxControlDiagnostic.RunAsync(input, output, CancellationToken.None);
+            if (bytes.Length == 0) throw new Exception("No framed control commands written.");
+        }
+        foreach (string invalid in new[] { controls + suffix, prefix + controls, prefix + controls + suffix.Replace("vm-stopped", "vm-started"),
+            prefix + controls.Replace(Event(new { @event = "busy", id = 1 }), Event(new { @event = "busy", id = 99 })) + suffix })
+        {
+            bool refused = false;
+            try
+            {
+                using var input = new StreamReader(new MemoryStream(Encoding.UTF8.GetBytes(invalid)));
+                using var output = new StreamWriter(new MemoryStream());
+                await MacSandboxControlDiagnostic.RunAsync(input, output, CancellationToken.None);
+            }
+            catch (InvalidDataException) { refused = true; }
+            if (!refused) throw new Exception("Unsafe control state accepted.");
+        }
+        Console.WriteLine("PASS: host control state ordering, IDs, isolated VM prerequisite and confirmed stop required.");
+    }
+}

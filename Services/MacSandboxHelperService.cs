@@ -56,6 +56,9 @@ public sealed class MacSandboxHelperService
     public Task CheckSdkAsync(CancellationToken token = default)
         => CheckAsync(false, token, checkSdk: true);
 
+    public Task CheckControlAsync(CancellationToken token = default)
+        => CheckAsync(false, token, checkControl: true);
+
     public async Task<IReadOnlyList<SandboxWorkspace.FileChange>> CheckSdkWorkspaceAsync(
         SandboxWorkspace.PreparedWorkspace workspace, CancellationToken token = default, bool hostProvider = false)
     {
@@ -104,14 +107,14 @@ public sealed class MacSandboxHelperService
 
     private async Task CheckAsync(bool checkVsock, CancellationToken cancellationToken,
         SandboxWorkspace.PreparedWorkspace? workspace = null, MacSandboxProviderProtocol? provider = null, bool checkRuntime = false, bool checkSdk = false, bool checkSdkProvider = false,
-        bool checkSdkWorkspace = false, Action<IReadOnlyList<SandboxWorkspace.FileChange>>? capture = null, bool checkSdkSession = false)
+        bool checkSdkWorkspace = false, Action<IReadOnlyList<SandboxWorkspace.FileChange>>? capture = null, bool checkSdkSession = false, bool checkControl = false)
     {
         if (!IsAvailable) throw new InvalidOperationException("The native Mac sandbox helper is not packaged. Sandbox sessions remain disabled.");
         await _gate.WaitAsync(cancellationToken);
         try
         {
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            timeout.CancelAfter(TimeSpan.FromSeconds(checkSdk || checkSdkProvider || checkSdkWorkspace ? 80 : 50));
+            timeout.CancelAfter(TimeSpan.FromSeconds(checkSdk || checkSdkProvider || checkSdkWorkspace || checkControl ? 80 : 50));
             // Verify the containing app too: checking only a replaceable nested
             // ad-hoc signature does not authenticate a helper to this bundle.
             await RunCheckedAsync("/usr/bin/codesign", ["--verify", "--strict", AppBundle], timeout.Token);
@@ -119,8 +122,9 @@ public sealed class MacSandboxHelperService
             string signature = await RunCheckedAsync("/usr/bin/codesign", ["-d", "--entitlements", ":-", HelperBundle], timeout.Token);
             ValidateEntitlements(signature);
             string output = await RunCheckedAsync(Executable,
-                [checkSdkSession ? "--sdk-session-check" : checkSdkWorkspace ? "--sdk-workspace-check" : checkSdkProvider ? "--sdk-provider-check" : checkSdk ? "--sdk-check" : checkRuntime ? "--runtime-check" : provider is not null ? "--provider-check" : workspace is not null ? "--workspace-check" : checkVsock ? "--vsock-check" : "--boot-check"], timeout.Token,
-                workspace is null ? null : (stream, token) => MacSandboxWorkspace.WriteTransferAsync(workspace, stream, token), provider, checkSdkProvider, checkSdkSession);
+                [checkControl ? "--sdk-control-check" : checkSdkSession ? "--sdk-session-check" : checkSdkWorkspace ? "--sdk-workspace-check" : checkSdkProvider ? "--sdk-provider-check" : checkSdk ? "--sdk-check" : checkRuntime ? "--runtime-check" : provider is not null ? "--provider-check" : workspace is not null ? "--workspace-check" : checkVsock ? "--vsock-check" : "--boot-check"], timeout.Token,
+                workspace is null ? null : (stream, token) => MacSandboxWorkspace.WriteTransferAsync(workspace, stream, token), provider, checkSdkProvider, checkSdkSession, checkControl);
+            if (checkControl) return;
             if (checkSdkWorkspace)
             {
                 capture!(await DecodeWorkspaceReviewAsync(output, workspace!, timeout.Token));
@@ -216,13 +220,13 @@ public sealed class MacSandboxHelperService
     }
 
     private static async Task<string> RunCheckedAsync(string executable, string[] arguments, CancellationToken token,
-        Func<Stream, CancellationToken, Task>? sendInput = null, MacSandboxProviderProtocol? provider = null, bool checkSdkProvider = false, bool checkSdkSession = false)
+        Func<Stream, CancellationToken, Task>? sendInput = null, MacSandboxProviderProtocol? provider = null, bool checkSdkProvider = false, bool checkSdkSession = false, bool checkControl = false)
     {
         using var process = new Process();
         process.StartInfo = new ProcessStartInfo(executable)
         {
             UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true,
-            RedirectStandardInput = sendInput is not null || provider is not null,
+            RedirectStandardInput = sendInput is not null || provider is not null || checkControl,
             // Catalyst posix_spawn does not support an explicit working directory.
             // The helper accepts no relative paths and uses only bundle resources.
             CreateNoWindow = true
@@ -236,7 +240,8 @@ public sealed class MacSandboxHelperService
         using var io = CancellationTokenSource.CreateLinkedTokenSource(token);
         var snapshotSent = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         if (sendInput is null) snapshotSent.SetResult();
-        Task<string> stdout = provider is null ? ReadBoundedAsync(process.StandardOutput, io.Token)
+        Task<string> stdout = checkControl ? MacSandboxControlDiagnostic.RunAsync(process.StandardOutput, process.StandardInput, io.Token)
+            : provider is null ? ReadBoundedAsync(process.StandardOutput, io.Token)
             : ReadProviderEventsAsync(process.StandardOutput, process.StandardInput, provider, io.Token, checkSdkProvider, checkSdkSession, snapshotSent.Task);
         Task<string> stderr = ReadBoundedAsync(process.StandardError, io.Token);
         Task stdin = sendInput is null ? Task.CompletedTask : SendInputAsync();

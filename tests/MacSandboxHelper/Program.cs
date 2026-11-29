@@ -46,3 +46,4 @@ Console.WriteLine("PASS: helper privileges and complete boot/shutdown sequence v
 WorkspaceTests.Run();
 await ProviderTests.RunAsync();
 await LifetimeTests.RunAsync();
+await ControlTests.RunAsync();

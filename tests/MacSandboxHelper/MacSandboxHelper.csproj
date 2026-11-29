@@ -11,5 +11,6 @@
     <Compile Include="../../Services/SandboxWorkspace.cs" Link="SandboxWorkspace.cs" />
     <Compile Include="../../Services/MacSandboxProviderProtocol.cs" Link="MacSandboxProviderProtocol.cs" />
     <Compile Include="../../Services/MacSandboxSessionLifetime.cs" Link="MacSandboxSessionLifetime.cs" />
+    <Compile Include="../../Services/MacSandboxControlDiagnostic.cs" Link="MacSandboxControlDiagnostic.cs" />
   </ItemGroup>
 </Project>

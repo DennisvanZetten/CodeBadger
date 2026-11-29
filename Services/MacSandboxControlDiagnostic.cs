@@ -1,0 +1,111 @@
+using System.Text;
+using System.Text.Json;
+
+namespace CodeBadger.Services;
+
+/// <summary>Fixed two-turn diagnostic over the helper's isolated vsock control
+/// channel. No arbitrary prompts, model settings or user credentials.</summary>
+internal static class MacSandboxControlDiagnostic
+{
+    public static async Task<string> RunAsync(StreamReader reader, StreamWriter writer, CancellationToken token)
+    {
+        var diagnostics = new List<string>();
+        var line = new StringBuilder();
+        char[] buffer = new char[4096];
+        int count, phase = 0, replies = 0;
+        while ((count = await reader.ReadAsync(buffer.AsMemory(), token)) != 0)
+        {
+            for (int i = 0; i < count; i++)
+            {
+                if (buffer[i] != '\n')
+                {
+                    if (line.Length >= 90000) throw new InvalidDataException("Control diagnostic exceeds its bound.");
+                    line.Append(buffer[i]);
+                    continue;
+                }
+                using var document = JsonDocument.Parse(line.ToString(), new JsonDocumentOptions { MaxDepth = 4 });
+                string raw = line.ToString();
+                line.Clear();
+                var root = document.RootElement;
+                Fields(root);
+                if (!root.TryGetProperty("event", out var eventName) || eventName.ValueKind != JsonValueKind.String)
+                    throw new InvalidDataException("Control diagnostic event required.");
+                if (eventName.GetString() != "control-event")
+                {
+                    if (raw.Length > 4096 || diagnostics.Count >= 5) throw new InvalidDataException("Unexpected control diagnostic.");
+                    diagnostics.Add(raw);
+                    continue;
+                }
+                if (diagnostics.Count != 3 || !Fields(root).SetEquals(["event", "bodyBase64"]))
+                    throw new InvalidDataException("Control traffic outside a live isolated VM.");
+                MacSandboxHelperService.ValidateBootEvents(string.Join('\n', diagnostics) + "\n{\"event\":\"guest-booted\"}\n{\"event\":\"vm-stopped\"}");
+                if (root.GetProperty("bodyBase64").ValueKind != JsonValueKind.String) throw new InvalidDataException("Control payload required.");
+                byte[] payload = Convert.FromBase64String(root.GetProperty("bodyBase64").GetString()!);
+                if (payload.Length > 65536) throw new InvalidDataException("Oversized guest event.");
+                using var control = JsonDocument.Parse(new UTF8Encoding(false, true).GetString(payload));
+                var message = control.RootElement;
+                var fields = Fields(message);
+                string name = message.GetProperty("event").GetString()!;
+                int id = message.TryGetProperty("id", out var identifier) ? identifier.GetInt32() : 0;
+                switch (phase, name)
+                {
+                    case (0, "ready") when fields.SetEquals(["event"]):
+                        phase = 1;
+                        await SendAsync(new { id = 1, operation = "prompt", text = "First synthetic turn" });
+                        break;
+                    case (1, "busy") when id == 1 && fields.SetEquals(["event", "id"]): phase = 2; break;
+                    case (2, "text") when id == 1 && fields.SetEquals(["event", "id", "text"]):
+                        CheckText(message); replies++; phase = 3; break;
+                    case (3, "idle") when id == 1 && fields.SetEquals(["event", "id"]):
+                        phase = 4;
+                        await SendAsync(new { id = 2, operation = "prompt", text = "Second synthetic turn" });
+                        break;
+                    case (4, "busy") when id == 2 && fields.SetEquals(["event", "id"]): phase = 5; break;
+                    case (5, "text") when id == 2 && fields.SetEquals(["event", "id", "text"]):
+                        CheckText(message); replies++; phase = 6; break;
+                    case (6, "idle") when id == 2 && fields.SetEquals(["event", "id"]):
+                        phase = 7;
+                        await SendAsync(new { id = 3, operation = "interrupt" });
+                        break;
+                    case (7, "interrupted") when id == 3 && fields.SetEquals(["event", "id"]):
+                        phase = 8;
+                        await SendAsync(new { id = 4, operation = "stop" });
+                        writer.Close();
+                        break;
+                    case (8, "sdk-closed") when fields.SetEquals(["event"]): phase = 9; break;
+                    default: throw new InvalidDataException("Unexpected guest control state or reply.");
+                }
+            }
+        }
+        if (phase != 9 || replies != 2 || line.Length != 0 || diagnostics.Count != 5)
+            throw new InvalidDataException("Incomplete guest control diagnostic.");
+        using (var complete = JsonDocument.Parse(diagnostics[3]))
+            if (complete.RootElement.GetProperty("event").GetString() != "control-verified" || !Fields(complete.RootElement).SetEquals(["event"]))
+                throw new InvalidDataException("Control channel not confirmed closed.");
+        MacSandboxHelperService.ValidateBootEvents(string.Join('\n', diagnostics.Take(3)) + "\n{\"event\":\"guest-booted\"}\n" + diagnostics[4]);
+        return "control-verified";
+
+        async Task SendAsync(object command)
+        {
+            byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(command);
+            byte[] header = new byte[4];
+            System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(header, (uint)bytes.Length);
+            await writer.BaseStream.WriteAsync(header, token);
+            await writer.BaseStream.WriteAsync(bytes, token);
+            await writer.BaseStream.FlushAsync(token);
+        }
+    }
+    private static HashSet<string> Fields(JsonElement root)
+    {
+        if (root.ValueKind != JsonValueKind.Object) throw new InvalidDataException("Control object required.");
+        var names = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var property in root.EnumerateObject())
+            if (!names.Add(property.Name)) throw new InvalidDataException("Duplicate control fields.");
+        return names;
+    }
+    private static void CheckText(JsonElement root)
+    {
+        if (root.GetProperty("text").ValueKind != JsonValueKind.String || root.GetProperty("text").GetString() != "guest synthetic reply")
+            throw new InvalidDataException("Synthetic guest reply mismatch.");
+    }
+}

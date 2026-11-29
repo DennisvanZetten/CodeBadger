@@ -25,14 +25,16 @@ public class AppDelegate : MauiUIApplicationDelegate
         bool checkSdkSession = NSProcessInfo.ProcessInfo.Arguments.Contains("--mac-sandbox-sdk-session-check");
         bool checkRevocation = NSProcessInfo.ProcessInfo.Arguments.Contains("--mac-sandbox-revocation-check");
         bool checkHttps = NSProcessInfo.ProcessInfo.Arguments.Contains("--mac-sandbox-https-check");
-        if (checkHttps || checkRevocation || checkSdkSession || checkSdkWorkspace || checkSdkProvider || checkSdk || checkRuntime || checkCancellation || checkProvider || checkWorkspace || checkVsock || NSProcessInfo.ProcessInfo.Arguments.Contains("--mac-sandbox-boot-check"))
+        bool checkControl = NSProcessInfo.ProcessInfo.Arguments.Contains("--mac-sandbox-control-check");
+        if (checkControl || checkHttps || checkRevocation || checkSdkSession || checkSdkWorkspace || checkSdkProvider || checkSdk || checkRuntime || checkCancellation || checkProvider || checkWorkspace || checkVsock || NSProcessInfo.ProcessInfo.Arguments.Contains("--mac-sandbox-boot-check"))
         {
             _ = Task.Run(async () =>
             {
                 try
                 {
                     var helper = new Services.MacSandboxHelperService();
-                    if (checkHttps)
+                    if (checkControl) await helper.CheckControlAsync();
+                    else if (checkHttps)
                     {
                         var services = IPlatformApplication.Current!.Services;
                         var lifetime = services.GetRequiredService<CodeBadger.Services.MacSandboxSessionLifetime>();
@@ -208,7 +210,7 @@ public class AppDelegate : MauiUIApplicationDelegate
                     }
                     else if (checkVsock) await helper.CheckVsockAsync();
                     else await helper.CheckBootAsync();
-                    Console.WriteLine(checkHttps ? "MAC_SANDBOX_HTTPS_CHECK_PASS" : checkRevocation ? "MAC_SANDBOX_REVOCATION_CHECK_PASS" : checkSdkSession ? "MAC_SANDBOX_SDK_SESSION_CHECK_PASS" : checkSdkWorkspace ? "MAC_SANDBOX_SDK_WORKSPACE_CHECK_PASS" : checkSdkProvider ? "MAC_SANDBOX_SDK_PROVIDER_CHECK_PASS" : checkSdk ? "MAC_SANDBOX_SDK_CHECK_PASS" : checkRuntime ? "MAC_SANDBOX_RUNTIME_CHECK_PASS" : checkCancellation ? "MAC_SANDBOX_CANCELLATION_CHECK_PASS" : checkProvider ? "MAC_SANDBOX_PROVIDER_CHECK_PASS" : checkWorkspace ? "MAC_SANDBOX_WORKSPACE_CHECK_PASS" : checkVsock ? "MAC_SANDBOX_VSOCK_CHECK_PASS" : "MAC_SANDBOX_BOOT_CHECK_PASS");
+                    Console.WriteLine(checkControl ? "MAC_SANDBOX_CONTROL_CHECK_PASS" : checkHttps ? "MAC_SANDBOX_HTTPS_CHECK_PASS" : checkRevocation ? "MAC_SANDBOX_REVOCATION_CHECK_PASS" : checkSdkSession ? "MAC_SANDBOX_SDK_SESSION_CHECK_PASS" : checkSdkWorkspace ? "MAC_SANDBOX_SDK_WORKSPACE_CHECK_PASS" : checkSdkProvider ? "MAC_SANDBOX_SDK_PROVIDER_CHECK_PASS" : checkSdk ? "MAC_SANDBOX_SDK_CHECK_PASS" : checkRuntime ? "MAC_SANDBOX_RUNTIME_CHECK_PASS" : checkCancellation ? "MAC_SANDBOX_CANCELLATION_CHECK_PASS" : checkProvider ? "MAC_SANDBOX_PROVIDER_CHECK_PASS" : checkWorkspace ? "MAC_SANDBOX_WORKSPACE_CHECK_PASS" : checkVsock ? "MAC_SANDBOX_VSOCK_CHECK_PASS" : "MAC_SANDBOX_BOOT_CHECK_PASS");
                     Environment.Exit(0);
                 }
                 catch (Exception error)

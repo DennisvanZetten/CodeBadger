@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import { brokerFetch, createProviderTransport } from "./provider-transport.mjs";
-import { createSessionController } from "./session-control.mjs";
+import { createSessionController, runSessionControl } from "./session-control.mjs";
 
 // Fixed synthetic Linux runtime diagnostic, not a user session entry point.
 if (process.platform !== "linux") throw new Error("SDK runtime smoke test requires Linux.");
@@ -64,7 +64,10 @@ const host = await OpenCode.create({
 try {
   if ((await host.server.info()).urls.length !== 0) throw new Error("SDK opened an unexpected listener.");
   const session = await host.sessions.create({ location: { directory: workspace } });
-  if (editing) {
+  if (process.env.CODEBADGER_SDK_CONTROL_CHECK === "1") {
+    await runSessionControl({ host, sessionID: session.id, input: process.stdin, output: process.stdout,
+      close: () => host.close() });
+  } else if (editing) {
     await host.sessions.update({ sessionID: session.id, permissions: [
       { action: "shell", resource: "*", effect: "deny" }, { action: "edit", resource: "*", effect: "allow" },
     ] });
@@ -87,4 +90,4 @@ try {
     if (result.text !== "guest synthetic reply" || requests !== 1) throw new Error("Synthetic guest generation failed.");
   }
 } finally { external?.close(); await host.close(); }
-console.log("CB_SDK_GENERATION_OK");
+if (process.env.CODEBADGER_SDK_CONTROL_CHECK !== "1") console.log("CB_SDK_GENERATION_OK");

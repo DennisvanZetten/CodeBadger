@@ -489,3 +489,30 @@ CODEBADGER_TEST_TEMP=/absolute/approved/temp node tests/MacSandboxSdkProbe.mjs
 
 Pending: interactive controls across the host boundary, runtime installation,
 session UI, full-session revocation, and authenticated model-provider testing.
+
+## Interactive vsock control diagnostic
+
+`--sdk-control-check` now runs the real guest controller on vsock port 4055.
+The native guest `control-check.c` gives Node ordinary pipes and relays them to
+the fixed vsock connection (libuv cannot use AF_VSOCK directly as stdio). The
+native macOS `ControlRelay` passes bounded frames in both directions, and the
+host `MacSandboxControlDiagnostic` validates a fixed two-turn state sequence.
+No TCP listener, host directory share, arbitrary host executable or credentials
+are provided. Node/SDK stay inside Linux.
+
+The standalone VM test and actual Catalyst diagnostic both pass two host
+prompts/replies, interrupt, `sdk-closed`, control completion and VM-stop. An
+oversized command frame terminates the VM unsuccessfully. SDK-close is never
+treated as VM termination. This is still a synthetic diagnostic: interactive
+UI controls, provider traffic, selected-file import/review and revocation must
+be combined in one full session before user repositories can be enabled.
+
+Compile `guest/control-check.c` with the static ARM64 cross-compiler and add
+`--sdk-control-check` to the builder together with the offline SDK runtime and
+`--vsock-check` for kernel modules:
+
+```sh
+python3 -B tests/MacSandboxVsockControl.py /absolute/path/helper.app
+python3 -B tests/MacSandboxVsockControl.py /absolute/path/helper.app --malformed
+python3 -B tests/MacSandboxCatalystBoot.py bin/Debug/net11.0-maccatalyst/maccatalyst-arm64/CodeBadger.app --control
+```

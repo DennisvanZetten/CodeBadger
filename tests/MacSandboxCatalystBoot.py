@@ -17,6 +17,7 @@ parser.add_argument("--sdk-workspace", action="store_true")
 parser.add_argument("--sdk-session", action="store_true")
 parser.add_argument("--revocation", action="store_true")
 parser.add_argument("--https", action="store_true", help="Opt-in fixed key-free HTTPS GET to example.com using isolated approvals")
+parser.add_argument("--control", action="store_true")
 args = parser.parse_args()
 bundle = args.bundle.resolve()
 subprocess.run(["codesign", "--verify", "--strict", str(bundle)], check=True)
@@ -44,6 +45,8 @@ if args.revocation:
     argument, marker = "--mac-sandbox-revocation-check", "MAC_SANDBOX_REVOCATION_CHECK_PASS"
 if args.https:
     argument, marker = "--mac-sandbox-https-check", "MAC_SANDBOX_HTTPS_CHECK_PASS"
+if args.control:
+    argument, marker = "--mac-sandbox-control-check", "MAC_SANDBOX_CONTROL_CHECK_PASS"
 process = subprocess.run([str(bundle / "Contents/MacOS" / executable), argument],
                          capture_output=True, text=True, timeout=95)
 output = process.stdout + process.stderr

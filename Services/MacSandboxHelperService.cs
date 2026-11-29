@@ -127,13 +127,15 @@ public sealed class MacSandboxHelperService
             await RunCheckedAsync("/usr/bin/codesign", ["--verify", "--strict", HelperBundle], timeout.Token);
             string signature = await RunCheckedAsync("/usr/bin/codesign", ["-d", "--entitlements", ":-", HelperBundle], timeout.Token);
             ValidateEntitlements(signature);
+            IReadOnlyList<SandboxWorkspace.FileChange>? stagedChanges = null;
             string output = await RunCheckedAsync(Executable,
                 [checkInteractive && provider is not null ? "--sdk-mux-check" : checkInteractive ? "--sdk-interactive-check" : checkControl ? "--sdk-control-check" : checkSdkSession ? "--sdk-session-check" : checkSdkWorkspace ? "--sdk-workspace-check" : checkSdkProvider ? "--sdk-provider-check" : checkSdk ? "--sdk-check" : checkRuntime ? "--runtime-check" : provider is not null ? "--provider-check" : workspace is not null ? "--workspace-check" : checkVsock ? "--vsock-check" : "--boot-check"], timeout.Token,
-                workspace is null ? null : (stream, token) => MacSandboxWorkspace.WriteTransferAsync(workspace, stream, token), provider, checkSdkProvider, checkSdkSession, checkControl, checkInteractive);
+                workspace is null ? null : (stream, token) => MacSandboxWorkspace.WriteTransferAsync(workspace, stream, token), provider, checkSdkProvider, checkSdkSession, checkControl, checkInteractive,
+                checkInteractive ? workspace : null, changes => stagedChanges = changes);
             if (checkControl) return;
             if (checkSdkWorkspace)
             {
-                capture!(await DecodeWorkspaceReviewAsync(output, workspace!, timeout.Token));
+                capture!(stagedChanges ?? await DecodeWorkspaceReviewAsync(output, workspace!, timeout.Token));
             }
             else ValidateBootEvents(output, checkVsock, workspace is not null, provider is not null, checkRuntime, checkSdk, checkSdkProvider);
         }
@@ -226,7 +228,8 @@ public sealed class MacSandboxHelperService
     }
 
     private static async Task<string> RunCheckedAsync(string executable, string[] arguments, CancellationToken token,
-        Func<Stream, CancellationToken, Task>? sendInput = null, MacSandboxProviderProtocol? provider = null, bool checkSdkProvider = false, bool checkSdkSession = false, bool checkControl = false, bool checkInteractive = false)
+        Func<Stream, CancellationToken, Task>? sendInput = null, MacSandboxProviderProtocol? provider = null, bool checkSdkProvider = false, bool checkSdkSession = false, bool checkControl = false, bool checkInteractive = false,
+        SandboxWorkspace.PreparedWorkspace? reviewWorkspace = null, Action<IReadOnlyList<SandboxWorkspace.FileChange>>? stagedReview = null)
     {
         using var process = new Process();
         process.StartInfo = new ProcessStartInfo(executable)
@@ -246,7 +249,7 @@ public sealed class MacSandboxHelperService
         using var io = CancellationTokenSource.CreateLinkedTokenSource(token);
         var snapshotSent = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         if (sendInput is null) snapshotSent.SetResult();
-        Task<string> stdout = checkControl || checkInteractive ? MacSandboxControlDiagnostic.RunAsync(process.StandardOutput, process.StandardInput, io.Token, checkInteractive, snapshotSent.Task, checkInteractive ? provider : null)
+        Task<string> stdout = checkControl || checkInteractive ? MacSandboxControlDiagnostic.RunAsync(process.StandardOutput, process.StandardInput, io.Token, checkInteractive, snapshotSent.Task, checkInteractive ? provider : null, reviewWorkspace, stagedReview)
             : provider is null ? ReadBoundedAsync(process.StandardOutput, io.Token)
             : ReadProviderEventsAsync(process.StandardOutput, process.StandardInput, provider, io.Token, checkSdkProvider, checkSdkSession, snapshotSent.Task);
         Task<string> stderr = ReadBoundedAsync(process.StandardError, io.Token);

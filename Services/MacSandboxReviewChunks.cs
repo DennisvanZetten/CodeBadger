@@ -8,9 +8,17 @@ namespace CodeBadger.Services;
 internal sealed class MacSandboxReviewChunks : IDisposable
 {
     internal const int MaximumBytes = 16 * 1024 * 1024;
-    private readonly MemoryStream _bytes = new();
+    private readonly Stream _bytes;
+    private readonly IncrementalHash _hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
     private int _sequence;
     public bool Complete { get; private set; }
+
+    internal MacSandboxReviewChunks(Stream? storage = null)
+    {
+        _bytes = storage ?? new MemoryStream();
+        if (!_bytes.CanRead || !_bytes.CanWrite || !_bytes.CanSeek || _bytes.Length != 0)
+            throw new ArgumentException("Empty read/write seekable review storage required.");
+    }
 
     public void Accept(JsonElement root)
     {
@@ -31,13 +39,14 @@ internal sealed class MacSandboxReviewChunks : IDisposable
             if (bytes.Length == 0 || bytes.Length > 65536 || _bytes.Length + bytes.Length > MaximumBytes)
                 throw new InvalidDataException("Review stream exceeds diagnostic bound.");
             _bytes.Write(bytes);
+            _hash.AppendData(bytes);
             _sequence++;
         }
         else if (name == "review-complete")
         {
             if (!fields.SetEquals(["event", "chunks", "length", "sha256"]) || _sequence == 0 ||
                 root.GetProperty("chunks").GetInt32() != _sequence || root.GetProperty("length").GetInt64() != _bytes.Length ||
-                !Convert.ToHexString(SHA256.HashData(_bytes.GetBuffer().AsSpan(0, (int)_bytes.Length)))
+                !Convert.ToHexString(_hash.GetHashAndReset())
                     .Equals(root.GetProperty("sha256").GetString(), StringComparison.OrdinalIgnoreCase))
                 throw new InvalidDataException("Review completion length/hash mismatch.");
             Complete = true;
@@ -48,7 +57,17 @@ internal sealed class MacSandboxReviewChunks : IDisposable
     public string DiagnosticEvent()
     {
         if (!Complete) throw new InvalidDataException("Review stream incomplete.");
-        return JsonSerializer.Serialize(new { @event = "workspace-review", bodyBase64 = Convert.ToBase64String(_bytes.GetBuffer(), 0, (int)_bytes.Length) });
+        _bytes.Position = 0;
+        byte[] bytes = new byte[checked((int)_bytes.Length)];
+        _bytes.ReadExactly(bytes);
+        return JsonSerializer.Serialize(new { @event = "workspace-review", bodyBase64 = Convert.ToBase64String(bytes) });
     }
-    public void Dispose() => _bytes.Dispose();
+    internal async Task<IReadOnlyList<SandboxWorkspace.FileChange>> DecodeAsync(SandboxWorkspace.PreparedWorkspace workspace, CancellationToken token)
+    {
+        if (!Complete) throw new InvalidDataException("Review stream incomplete.");
+        _bytes.Flush();
+        _bytes.Position = 0;
+        return await MacSandboxWorkspace.ReadReviewAsync(workspace, _bytes, token);
+    }
+    public void Dispose() { _hash.Dispose(); _bytes.Dispose(); }
 }

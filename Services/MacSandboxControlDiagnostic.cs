@@ -8,10 +8,12 @@ namespace CodeBadger.Services;
 internal static class MacSandboxControlDiagnostic
 {
     public static async Task<string> RunAsync(StreamReader reader, StreamWriter writer, CancellationToken token,
-        bool interactive = false, Task? snapshotSent = null, MacSandboxProviderProtocol? provider = null)
+        bool interactive = false, Task? snapshotSent = null, MacSandboxProviderProtocol? provider = null,
+        SandboxWorkspace.PreparedWorkspace? reviewWorkspace = null, Action<IReadOnlyList<SandboxWorkspace.FileChange>>? stagedReview = null)
     {
         var diagnostics = new List<string>();
-        using var reviewChunks = new MacSandboxReviewChunks();
+        using var reviewChunks = new MacSandboxReviewChunks(reviewWorkspace is null ? null :
+            MacSandboxWorkspace.CreateReviewStagingStream(Path.GetDirectoryName(reviewWorkspace.Directory)!));
         var line = new StringBuilder();
         char[] buffer = new char[4096];
         int count, phase = 0, replies = 0, providerRequests = 0;
@@ -101,7 +103,19 @@ internal static class MacSandboxControlDiagnostic
                 }
             }
         }
-        if (reviewChunks.Complete) diagnostics.Add(reviewChunks.DiagnosticEvent());
+        if (reviewChunks.Complete)
+        {
+            if (phase != 9 || replies != 2 || line.Length != 0 || diagnostics.Count != 4)
+                throw new InvalidDataException("Review completed outside stopped control state.");
+            if (reviewWorkspace is not null && stagedReview is not null)
+            {
+                stagedReview(await reviewChunks.DecodeAsync(reviewWorkspace, token));
+                // Marker is internal only. The process owner publishes captured
+                // changes only after successful helper exit; no base64 rebuild.
+                diagnostics.Add("{\"event\":\"workspace-review\",\"bodyBase64\":\"\"}");
+            }
+            else diagnostics.Add(reviewChunks.DiagnosticEvent());
+        }
         if (phase != 9 || replies != 2 || line.Length != 0 || diagnostics.Count != 5)
             throw new InvalidDataException("Incomplete guest control diagnostic.");
         if (provider is not null && providerRequests < 3) throw new InvalidDataException("Multiplexed provider diagnostic incomplete.");

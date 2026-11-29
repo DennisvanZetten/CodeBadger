@@ -656,3 +656,25 @@ exercise chunk bounds/order, final hashes and incomplete streams.
 ```sh
 python3 -B tests/MacSandboxMux.py /absolute/path/helper.app --multiple-files --large-review
 ```
+
+## Anonymous host review staging
+
+The interactive Catalyst path now receives review chunks into a host-private
+0600 file opened relative to a checked no-follow staging parent. Its pathname
+is unlinked immediately: the open descriptor remains readable/writable, but
+there is no named guest-content file to survive cancellation or host process
+exit. Explicit/inherited ACLs and writable-by-others parents are refused.
+The stream hash is computed incrementally; the host decodes files directly
+from staging instead of rebuilding a giant base64 review event.
+
+Captured changes remain private to the helper operation until successful
+helper exit. Bad chunk sequence, incomplete streams and failed/canceled helper
+operations do not publish review. Tests verify anonymous-file visibility,
+content integrity, disposal cleanup and unsafe parent refusal. Actual Catalyst
+mux and revocation-after-edit checks continue to pass.
+
+This removes the host's whole-stream buffering during chunk reception, but
+individual changed file contents and the helper's 16 MiB diagnostic capture
+are still bounded in-memory. The diagnostic cap is intentionally unchanged.
+This is not durable recoverable review storage: crash recovery UI and production
+helper-side streaming remain work before enabling real repository sessions.

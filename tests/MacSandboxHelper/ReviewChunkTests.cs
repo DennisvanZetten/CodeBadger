@@ -35,6 +35,34 @@ internal static class ReviewChunkTests
             try { stream.DiagnosticEvent(); throw new Exception("Partial review accepted."); }
             catch (InvalidDataException) { }
         }
+        if (OperatingSystem.IsMacOS())
+        {
+            string parent = Environment.GetEnvironmentVariable("CODEBADGER_TEST_TEMP")!;
+            string storage = Path.Combine(parent, "review-staging-test-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(storage);
+            File.SetUnixFileMode(storage, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+            using (var file = MacSandboxWorkspace.CreateReviewStagingStream(storage))
+            {
+                if (Directory.EnumerateFileSystemEntries(storage).Any()) throw new Exception("Named staging file left visible.");
+                file.Write(data);
+                file.Position = 0;
+                byte[] copy = new byte[data.Length];
+                file.ReadExactly(copy);
+                if (!copy.SequenceEqual(data)) throw new Exception("Anonymous staging changed contents.");
+            }
+            using (var stream = new MacSandboxReviewChunks(MacSandboxWorkspace.CreateReviewStagingStream(storage)))
+            {
+                stream.Accept(Chunk(0, [1]));
+                try { stream.DiagnosticEvent(); throw new Exception("Partial disk review accepted."); }
+                catch (InvalidDataException) { }
+            }
+            if (Directory.EnumerateFileSystemEntries(storage).Any()) throw new Exception("Staging output survived disposal.");
+            File.SetUnixFileMode(storage, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute | UnixFileMode.OtherWrite);
+            bool refused = false;
+            try { using var file = MacSandboxWorkspace.CreateReviewStagingStream(storage); }
+            catch (UnauthorizedAccessException) { refused = true; }
+            if (!refused) throw new Exception("Writable-by-others staging accepted.");
+        }
         Console.WriteLine("PASS: review chunk sequence, size, completion/hash and partial-stream refusal.");
     }
 }

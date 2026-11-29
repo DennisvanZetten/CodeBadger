@@ -16,6 +16,28 @@ public static class MacSandboxWorkspace
     private const int NonBlock = 4, ReadOnly = 0, WriteOnly = 1, CreateFlag = 0x200, Exclusive = 0x800;
     private const ushort TypeMask = 0xf000, Regular = 0x8000;
 
+    /// <summary>Create an anonymous host-private staging file. Unix unlink
+    /// removes its pathname immediately; the descriptor survives until close.
+    /// Process exit therefore cannot leave review contents in a named file.</summary>
+    internal static FileStream CreateReviewStagingStream(string privateParent)
+    {
+        RequireMac();
+        using var parent = OpenDirectory(Absolute(privateParent));
+        var info = Info(parent);
+        if (info.User != geteuid() || (info.Mode & 0x12) != 0)
+            throw new UnauthorizedAccessException("Review staging parent must be host-owned and not writable by others.");
+        RefuseAcl(parent);
+        string name = "mac-review-" + Guid.NewGuid().ToString("N");
+        var file = OpenAt(parent, name, 2 | CreateFlag | Exclusive, 0x180); // O_RDWR, 0600
+        try
+        {
+            RefuseAcl(file);
+            if (unlinkat(Fd(parent), name, 0) != 0) throw NativeError();
+            return new FileStream(file, FileAccess.ReadWrite);
+        }
+        catch { file.Dispose(); throw; }
+    }
+
     /// <summary>Decodes stopped-guest output in host manifest order. The guest
     /// supplies no paths. Missing files are review-only deletions, never applied.</summary>
     public static async Task<IReadOnlyList<SandboxWorkspace.FileChange>> ReadReviewAsync(
@@ -437,6 +459,7 @@ public static class MacSandboxWorkspace
     [DllImport("/usr/lib/libSystem.B.dylib", SetLastError = true)] private static extern int mkdirat(int directory, string path, uint mode);
     [DllImport("/usr/lib/libSystem.B.dylib", SetLastError = true)] private static extern int fchmod(int fd, uint mode);
     [DllImport("/usr/lib/libSystem.B.dylib", SetLastError = true)] private static extern int flock(int fd, int operation);
+    [DllImport("/usr/lib/libSystem.B.dylib", SetLastError = true)] private static extern int unlinkat(int directory, string path, int flags);
     [DllImport("/usr/lib/libSystem.B.dylib", EntryPoint = "fstat", SetLastError = true)] private static extern int fstat(int fd, out Stat info);
     [DllImport("/usr/lib/libSystem.B.dylib")] private static extern uint geteuid();
     [DllImport("/usr/lib/libSystem.B.dylib", SetLastError = true)] private static extern IntPtr acl_get_fd_np(int fd, int type);

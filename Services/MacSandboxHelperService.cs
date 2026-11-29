@@ -68,7 +68,6 @@ public sealed class MacSandboxHelperService
             throw new InvalidDataException("Combined diagnostic fixture hash mismatch.");
         IReadOnlyList<SandboxWorkspace.FileChange>? review = null;
         var fixture = hostProvider ? CreateEditingFixtureProvider() : null;
-        if (interactive && hostProvider) throw new InvalidOperationException("Combined interactive host-provider diagnostic is not connected yet.");
         await CheckAsync(false, token, workspace: workspace, provider: fixture, checkSdkWorkspace: true, capture: changes => review = changes, checkSdkSession: hostProvider, checkInteractive: interactive);
         return review ?? throw new InvalidDataException("Combined diagnostic returned no review.");
     }
@@ -123,7 +122,7 @@ public sealed class MacSandboxHelperService
             string signature = await RunCheckedAsync("/usr/bin/codesign", ["-d", "--entitlements", ":-", HelperBundle], timeout.Token);
             ValidateEntitlements(signature);
             string output = await RunCheckedAsync(Executable,
-                [checkInteractive ? "--sdk-interactive-check" : checkControl ? "--sdk-control-check" : checkSdkSession ? "--sdk-session-check" : checkSdkWorkspace ? "--sdk-workspace-check" : checkSdkProvider ? "--sdk-provider-check" : checkSdk ? "--sdk-check" : checkRuntime ? "--runtime-check" : provider is not null ? "--provider-check" : workspace is not null ? "--workspace-check" : checkVsock ? "--vsock-check" : "--boot-check"], timeout.Token,
+                [checkInteractive && provider is not null ? "--sdk-mux-check" : checkInteractive ? "--sdk-interactive-check" : checkControl ? "--sdk-control-check" : checkSdkSession ? "--sdk-session-check" : checkSdkWorkspace ? "--sdk-workspace-check" : checkSdkProvider ? "--sdk-provider-check" : checkSdk ? "--sdk-check" : checkRuntime ? "--runtime-check" : provider is not null ? "--provider-check" : workspace is not null ? "--workspace-check" : checkVsock ? "--vsock-check" : "--boot-check"], timeout.Token,
                 workspace is null ? null : (stream, token) => MacSandboxWorkspace.WriteTransferAsync(workspace, stream, token), provider, checkSdkProvider, checkSdkSession, checkControl, checkInteractive);
             if (checkControl) return;
             if (checkSdkWorkspace)
@@ -241,7 +240,7 @@ public sealed class MacSandboxHelperService
         using var io = CancellationTokenSource.CreateLinkedTokenSource(token);
         var snapshotSent = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         if (sendInput is null) snapshotSent.SetResult();
-        Task<string> stdout = checkControl || checkInteractive ? MacSandboxControlDiagnostic.RunAsync(process.StandardOutput, process.StandardInput, io.Token, checkInteractive, snapshotSent.Task)
+        Task<string> stdout = checkControl || checkInteractive ? MacSandboxControlDiagnostic.RunAsync(process.StandardOutput, process.StandardInput, io.Token, checkInteractive, snapshotSent.Task, checkInteractive ? provider : null)
             : provider is null ? ReadBoundedAsync(process.StandardOutput, io.Token)
             : ReadProviderEventsAsync(process.StandardOutput, process.StandardInput, provider, io.Token, checkSdkProvider, checkSdkSession, snapshotSent.Task);
         Task<string> stderr = ReadBoundedAsync(process.StandardError, io.Token);

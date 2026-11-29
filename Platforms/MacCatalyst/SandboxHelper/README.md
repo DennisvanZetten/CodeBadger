@@ -542,3 +542,36 @@ python3 -B tests/MacSandboxVsockControl.py /absolute/path/helper.app --interacti
 python3 -B tests/MacSandboxVsockControl.py /absolute/path/helper.app --interactive --cancel
 python3 -B tests/MacSandboxCatalystBoot.py bin/Debug/net11.0-maccatalyst/maccatalyst-arm64/CodeBadger.app --interactive
 ```
+
+## Multiplexed interactive host-provider diagnostic
+
+`--sdk-mux-check` combines interactive host commands, selected-file snapshot,
+multiple host provider callbacks, actual SDK edit and stopped-VM review. After
+the snapshot import phase, `HostInputMux` is the only helper stdin reader.
+Frames have a 9-byte header: lane byte, little-endian UInt32 request ID and
+little-endian UInt32 payload length. Control lane 1 requires request ID zero
+and <=64 KiB payload; provider lane 2 requires the currently pending host
+request ID and <=1 MiB reply. One provider request is pending at a time, with
+100-request quota and at most eight queued control frames. Invalid lanes,
+unsolicited/mismatched replies and truncated input fail closed.
+
+The actual Catalyst diagnostic passes two prompts, four synthetic provider
+requests, selected-file edit, SDK-close and VM-stop before host review. No real
+provider credentials or repository data are used. Negative VM tests confirm
+invalid lanes, wrong IDs, unsolicited responses, truncation and cancellation
+stop without review. These are still fixed diagnostic entry points, not the
+end-user sandbox runtime/UI; release provenance, general file manifests and
+full-session durable revocation remain required before enablement.
+
+Build with SDK runtime, control/review executables, provider proxy and
+workspace/vsock executables, then:
+
+```sh
+python3 -B tests/MacSandboxMux.py /absolute/path/helper.app
+python3 -B tests/MacSandboxMux.py /absolute/path/helper.app --wrong-id
+python3 -B tests/MacSandboxMux.py /absolute/path/helper.app --invalid-lane
+python3 -B tests/MacSandboxMux.py /absolute/path/helper.app --unsolicited
+python3 -B tests/MacSandboxMux.py /absolute/path/helper.app --truncated
+python3 -B tests/MacSandboxMux.py /absolute/path/helper.app --cancel
+python3 -B tests/MacSandboxCatalystBoot.py bin/Debug/net11.0-maccatalyst/maccatalyst-arm64/CodeBadger.app --mux
+```

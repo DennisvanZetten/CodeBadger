@@ -11,11 +11,13 @@ final class ProviderRelay: NSObject, VZVirtioSocketListenerDelegate {
     private let completion: (Result<Void, Error>) -> Void
     private let proxyMode: Bool
     private let multiple: Bool
+    private let mux: HostInputMux?
 
-    init(device: VZVirtioSocketDevice, proxyMode: Bool = false, multiple: Bool = false, completion: @escaping (Result<Void, Error>) -> Void) {
+    init(device: VZVirtioSocketDevice, proxyMode: Bool = false, multiple: Bool = false, mux: HostInputMux? = nil, completion: @escaping (Result<Void, Error>) -> Void) {
         self.completion = completion
         self.proxyMode = proxyMode
         self.multiple = multiple
+        self.mux = mux
         super.init()
         listener.delegate = self
         device.setSocketListener(listener, forPort: proxyMode ? 4053 : 4052)
@@ -27,7 +29,7 @@ final class ProviderRelay: NSObject, VZVirtioSocketListenerDelegate {
         accepted = true
         requests += 1
         DispatchQueue.global().async {
-            let result = Result { try Self.exchange(connection.fileDescriptor, proxyMode: self.proxyMode, multiple: self.multiple) }
+            let result = Result { try Self.exchange(connection.fileDescriptor, proxyMode: self.proxyMode, multiple: self.multiple, mux: self.mux) }
             DispatchQueue.main.async {
                 if self.multiple { self.accepted = false }
                 connection.close()
@@ -37,7 +39,7 @@ final class ProviderRelay: NSObject, VZVirtioSocketListenerDelegate {
         return true
     }
 
-    private static func exchange(_ fd: Int32, proxyMode: Bool, multiple: Bool) throws {
+    private static func exchange(_ fd: Int32, proxyMode: Bool, multiple: Bool, mux: HostInputMux?) throws {
         var timeout = timeval(tv_sec: 10, tv_usec: 0)
         var noSigPipe: Int32 = 1
         guard setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size)) == 0,
@@ -47,8 +49,12 @@ final class ProviderRelay: NSObject, VZVirtioSocketListenerDelegate {
         guard String(data: request, encoding: .utf8) != nil else { throw failure() }
         // Data is explicitly marked untrusted; Catalyst validates operation,
         // model and authority fields before invoking its bound broker callback.
-        emit("provider-request", ["bodyBase64": request.base64EncodedString()])
-        let reply = try readFrame(STDIN_FILENO, maximum: 1024 * 1024)
+        let reply: Data
+        if let mux { reply = try mux.provider(request) }
+        else {
+            emit("provider-request", ["bodyBase64": request.base64EncodedString()])
+            reply = try readFrame(STDIN_FILENO, maximum: 1024 * 1024)
+        }
         guard String(data: reply, encoding: .utf8) != nil else { throw failure() }
         try writeFrame(fd, reply)
         if !proxyMode {

@@ -8,19 +8,19 @@ namespace CodeBadger.Services;
 internal static class MacSandboxControlDiagnostic
 {
     public static async Task<string> RunAsync(StreamReader reader, StreamWriter writer, CancellationToken token,
-        bool interactive = false, Task? snapshotSent = null)
+        bool interactive = false, Task? snapshotSent = null, MacSandboxProviderProtocol? provider = null)
     {
         var diagnostics = new List<string>();
         var line = new StringBuilder();
         char[] buffer = new char[4096];
-        int count, phase = 0, replies = 0;
+        int count, phase = 0, replies = 0, providerRequests = 0;
         while ((count = await reader.ReadAsync(buffer.AsMemory(), token)) != 0)
         {
             for (int i = 0; i < count; i++)
             {
                 if (buffer[i] != '\n')
                 {
-                    if (line.Length >= (interactive ? 1404096 : 90000)) throw new InvalidDataException("Control diagnostic exceeds its bound.");
+                    if (line.Length >= (provider is not null ? 5592500 : interactive ? 1404096 : 90000)) throw new InvalidDataException("Control diagnostic exceeds its bound.");
                     line.Append(buffer[i]);
                     continue;
                 }
@@ -31,6 +31,20 @@ internal static class MacSandboxControlDiagnostic
                 Fields(root);
                 if (!root.TryGetProperty("event", out var eventName) || eventName.ValueKind != JsonValueKind.String)
                     throw new InvalidDataException("Control diagnostic event required.");
+                if (provider is not null && eventName.GetString() == "provider-request")
+                {
+                    if (diagnostics.Count != 3 || phase < 1 || phase >= 8 ||
+                        !Fields(root).SetEquals(["event", "bodyBase64", "requestId"]) || ++providerRequests > 100 ||
+                        root.GetProperty("requestId").GetInt32() != providerRequests)
+                        throw new InvalidDataException("Invalid or replayed multiplexed provider request.");
+                    if (snapshotSent is not null) await snapshotSent.WaitAsync(token);
+                    MacSandboxHelperService.ValidateBootEvents(string.Join('\n', diagnostics) + "\n{\"event\":\"guest-booted\"}\n{\"event\":\"vm-stopped\"}");
+                    byte[] request = Convert.FromBase64String(root.GetProperty("bodyBase64").GetString()!);
+                    if (request.Length > MacSandboxProviderProtocol.MaximumRequestBytes) throw new InvalidDataException("Oversized provider request.");
+                    string reply = await provider.HandleAsync(new UTF8Encoding(false, true).GetString(request), token);
+                    await SendFrameAsync(2, (uint)providerRequests, Encoding.UTF8.GetBytes(reply));
+                    continue;
+                }
                 if (eventName.GetString() != "control-event")
                 {
                     if (raw.Length > (interactive ? 1404096 : 4096) || diagnostics.Count >= 5) throw new InvalidDataException("Unexpected control diagnostic.");
@@ -81,6 +95,7 @@ internal static class MacSandboxControlDiagnostic
         }
         if (phase != 9 || replies != 2 || line.Length != 0 || diagnostics.Count != 5)
             throw new InvalidDataException("Incomplete guest control diagnostic.");
+        if (provider is not null && providerRequests < 3) throw new InvalidDataException("Multiplexed provider diagnostic incomplete.");
         if (interactive)
         {
             MacSandboxHelperService.ValidateBootEvents(string.Join('\n', diagnostics.Take(3)) + "\n{\"event\":\"workspace-verified\"}\n" + diagnostics[3], checkWorkspace: true);
@@ -98,8 +113,16 @@ internal static class MacSandboxControlDiagnostic
         async Task SendAsync(object command)
         {
             byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(command);
-            byte[] header = new byte[4];
-            System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(header, (uint)bytes.Length);
+            await SendFrameAsync(1, 0, bytes);
+        }
+        async Task SendFrameAsync(byte lane, uint id, byte[] bytes)
+        {
+            byte[] header = new byte[provider is null ? 4 : 9];
+            if (provider is not null) {
+                header[0] = lane;
+                System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(header.AsSpan(1), id);
+            }
+            System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(header.AsSpan(provider is null ? 0 : 5), (uint)bytes.Length);
             await writer.BaseStream.WriteAsync(header, token);
             await writer.BaseStream.WriteAsync(bytes, token);
             await writer.BaseStream.FlushAsync(token);

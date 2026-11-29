@@ -34,6 +34,7 @@ struct GuestManifest: Decodable {
     let sdkSessionCheck: Bool?
     let sdkControlCheck: Bool?
     let sdkInteractiveCheck: Bool?
+    let sdkMuxCheck: Bool?
 }
 
 enum HelperError: Error { case invalidArguments, invalidGuest, bootTimedOut }
@@ -54,7 +55,9 @@ final class BootCheck: NSObject, VZVirtualMachineDelegate {
     private var review: ReviewCheck?
     private var control: ControlRelay?
     private let checkingControl = CommandLine.arguments.last == "--sdk-control-check"
-    private let checkingInteractive = CommandLine.arguments.last == "--sdk-interactive-check"
+    private let checkingInteractive = ["--sdk-interactive-check", "--sdk-mux-check"].contains(CommandLine.arguments.last ?? "")
+    private let checkingMux = CommandLine.arguments.last == "--sdk-mux-check"
+    private var mux: HostInputMux?
     private var controlClosed = false
     private var reviewData: Data?
     private var workspaceImported = false
@@ -94,6 +97,7 @@ final class BootCheck: NSObject, VZVirtualMachineDelegate {
         guard !checkingSdkSession || manifest.sdkSessionCheck == true else { throw HelperError.invalidGuest }
         guard !checkingControl || manifest.sdkControlCheck == true else { throw HelperError.invalidGuest }
         guard !checkingInteractive || manifest.sdkInteractiveCheck == true else { throw HelperError.invalidGuest }
+        guard !checkingMux || manifest.sdkMuxCheck == true else { throw HelperError.invalidGuest }
         let kernel = guest.appendingPathComponent("Image")
         let initramfs = guest.appendingPathComponent("initramfs")
         // These are immutable resources covered by the helper bundle signature.
@@ -116,6 +120,7 @@ final class BootCheck: NSObject, VZVirtualMachineDelegate {
         if checkingSdkSession { loader.commandLine = "console=hvc0 rdinit=/codebadger/sdk-session-init" }
         if checkingControl { loader.commandLine = "console=hvc0 rdinit=/codebadger/sdk-control-init" }
         if checkingInteractive { loader.commandLine = "console=hvc0 rdinit=/codebadger/sdk-interactive-init" }
+        if checkingMux { loader.commandLine = "console=hvc0 rdinit=/codebadger/sdk-mux-init" }
         config.bootLoader = loader
         config.networkDevices = []
         config.directorySharingDevices = []
@@ -135,9 +140,10 @@ final class BootCheck: NSObject, VZVirtualMachineDelegate {
         termination.setEventHandler { self.stop(exitCode: 2) }
         termination.resume()
         self.termination = termination
+        if checkingMux { mux = HostInputMux() }
         if checkingControl || checkingInteractive {
             guard let device = vm.socketDevices.first as? VZVirtioSocketDevice else { throw HelperError.invalidGuest }
-            control = ControlRelay(device: device) { result in
+            control = ControlRelay(device: device, mux: mux) { result in
                 switch result {
                 case .success:
                     if self.checkingInteractive { self.controlClosed = true; self.finishWorkspaceReview() }
@@ -146,12 +152,13 @@ final class BootCheck: NSObject, VZVirtualMachineDelegate {
                 }
             }
         }
-        if checkingProvider || checkingSdkProvider || checkingSdkSession {
+        if checkingProvider || checkingSdkProvider || checkingSdkSession || checkingMux {
             guard let device = vm.socketDevices.first as? VZVirtioSocketDevice else { throw HelperError.invalidGuest }
-            provider = ProviderRelay(device: device, proxyMode: checkingSdkProvider || checkingSdkSession, multiple: checkingSdkSession) { result in
+            provider = ProviderRelay(device: device, proxyMode: checkingSdkProvider || checkingSdkSession || checkingMux, multiple: checkingSdkSession || checkingMux, mux: mux) { result in
                 switch result {
                 case .success:
-                    if self.checkingSdkSession {
+                    if self.checkingMux { self.providerRelayed = true; self.finishWorkspaceReview() }
+                    else if self.checkingSdkSession {
                         self.providerRelayed = true
                         self.finishWorkspaceReview()
                     } else if self.checkingSdkProvider {
@@ -167,6 +174,7 @@ final class BootCheck: NSObject, VZVirtualMachineDelegate {
             workspace = WorkspaceTransfer(device: device, retainInput: checkingSdkSession || checkingInteractive) { result in
                 switch result {
                 case .success:
+                    if self.checkingMux { self.mux?.start() }
                     if self.checkingSdkWorkspace || self.checkingSdkSession || self.checkingInteractive { self.workspaceImported = true; self.finishWorkspaceReview() }
                     else { emit("workspace-verified"); self.stop() }
                 case .failure(let error): self.fail(error)
@@ -262,7 +270,7 @@ final class BootCheck: NSObject, VZVirtualMachineDelegate {
 
     private func finishWorkspaceReview() {
         if checkingInteractive {
-            if !stopping && workspaceImported && controlClosed && reviewData != nil { stop() }
+            if !stopping && workspaceImported && controlClosed && reviewData != nil && (!checkingMux || providerRelayed) { stop() }
             return
         }
         if !stopping && workspaceImported && sdkGenerated && reviewData != nil && (!checkingSdkSession || providerRelayed) { stop() }
@@ -305,7 +313,7 @@ final class BootCheck: NSObject, VZVirtualMachineDelegate {
     func virtualMachine(_ virtualMachine: VZVirtualMachine, didStopWithError error: Error) { fail(error) }
 }
 
-guard CommandLine.arguments.count == 2, ["--boot-check", "--vsock-check", "--workspace-check", "--provider-check", "--runtime-check", "--sdk-check", "--sdk-provider-check", "--sdk-workspace-check", "--sdk-session-check", "--sdk-control-check", "--sdk-interactive-check"].contains(CommandLine.arguments[1]) else {
+guard CommandLine.arguments.count == 2, ["--boot-check", "--vsock-check", "--workspace-check", "--provider-check", "--runtime-check", "--sdk-check", "--sdk-provider-check", "--sdk-workspace-check", "--sdk-session-check", "--sdk-control-check", "--sdk-interactive-check", "--sdk-mux-check"].contains(CommandLine.arguments[1]) else {
     emit("failed", ["reason": "Only boot/vsock diagnostics are implemented; sandbox sessions are disabled."])
     exit(2)
 }

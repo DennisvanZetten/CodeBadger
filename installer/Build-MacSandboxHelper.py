@@ -151,6 +151,9 @@ wait "$proxy" || true""")
                 combined = combined.replace(b"export CODEBADGER_SDK_PROVIDER_CHECK=1", b"export CODEBADGER_SDK_PROVIDER_CHECK=1\nexport CODEBADGER_SDK_WORKSPACE_CHECK=1")
                 combined = combined.replace(b'wait "$proxy" || true', b'wait "$proxy" || true\n/codebadger/review-check')
                 sdk.append(("codebadger/sdk-session-init", 0o100500, combined))
+                if args.sdk_control_check:
+                    multiplexed = combined.replace(b"/codebadger/node /codebadger/sdk-smoke.mjs", b"/codebadger/control-check")
+                    sdk.append(("codebadger/sdk-mux-init", 0o100500, multiplexed))
         ramdisk += gzip.compress(cpio(sdk), mtime=0)
     (guest / "Image").write_bytes(image)
     (guest / "initramfs").write_bytes(ramdisk)
@@ -166,6 +169,7 @@ wait "$proxy" || true""")
         "sdkSessionCheck": bool(args.sdk_review_check and args.sdk_provider_proxy),
         "sdkControlCheck": bool(args.sdk_control_check),
         "sdkInteractiveCheck": bool(args.sdk_control_check and args.sdk_review_check),
+        "sdkMuxCheck": bool(args.sdk_control_check and args.sdk_review_check and args.sdk_provider_proxy),
         "sourceArchiveSha256": actual,
         "kernelSha256": hashlib.sha256(image).hexdigest(),
         "initramfsSha256": hashlib.sha256(ramdisk).hexdigest(),
@@ -178,7 +182,7 @@ wait "$proxy" || true""")
         subprocess.run(["xcrun", "clang", "-target", "arm64-apple-macos13.0", "-c",
                         str(source / "isolation.c"), "-o", str(isolation)], check=True)
         subprocess.run(["xcrun", "swiftc", "-O", "-target", "arm64-apple-macos13.0",
-                        str(source / "main.swift"), str(source / "VsockCheck.swift"), str(source / "WorkspaceTransfer.swift"), str(source / "ProviderRelay.swift"), str(source / "ReviewCheck.swift"), str(source / "ControlRelay.swift"), str(isolation), "-o", str(executable)], check=True)
+                        str(source / "main.swift"), str(source / "VsockCheck.swift"), str(source / "WorkspaceTransfer.swift"), str(source / "ProviderRelay.swift"), str(source / "ReviewCheck.swift"), str(source / "ControlRelay.swift"), str(source / "HostInputMux.swift"), str(isolation), "-o", str(executable)], check=True)
     finally:
         if isolation.exists():
             isolation.unlink()

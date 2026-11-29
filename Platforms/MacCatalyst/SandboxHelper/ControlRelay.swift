@@ -14,8 +14,10 @@ final class ControlRelay: NSObject, VZVirtioSocketListenerDelegate {
     private let listener = VZVirtioSocketListener()
     private var accepted = false
     private let completion: (Result<Void, Error>) -> Void
-    init(device: VZVirtioSocketDevice, completion: @escaping (Result<Void, Error>) -> Void) {
+    private let mux: HostInputMux?
+    init(device: VZVirtioSocketDevice, mux: HostInputMux? = nil, completion: @escaping (Result<Void, Error>) -> Void) {
         self.completion = completion
+        self.mux = mux
         super.init()
         listener.delegate = self
         device.setSocketListener(listener, forPort: 4055)
@@ -35,10 +37,18 @@ final class ControlRelay: NSObject, VZVirtioSocketListenerDelegate {
                 do {
                     if outbound {
                         for _ in 0..<1000 {
-                            let header = try Self.read(STDIN_FILENO, 4)
+                            let payload: Data
+                            let header: Data
+                            if let mux = self.mux {
+                                payload = try mux.control()
+                                let n = UInt32(payload.count)
+                                header = Data([UInt8(n & 255), UInt8((n >> 8) & 255), UInt8((n >> 16) & 255), UInt8(n >> 24)])
+                            } else {
+                            header = try Self.read(STDIN_FILENO, 4)
                             let count = Self.length(header)
                             guard count > 0, count <= 65536 else { throw Self.error() }
-                            let payload = try Self.read(STDIN_FILENO, Int(count))
+                            payload = try Self.read(STDIN_FILENO, Int(count))
+                            }
                             try Self.write(fd, header + payload)
                             let object = try JSONSerialization.jsonObject(with: payload) as? [String: Any]
                             if object?["operation"] as? String == "stop" { break }
@@ -67,6 +77,7 @@ final class ControlRelay: NSObject, VZVirtioSocketListenerDelegate {
         group.notify(queue: .main) {
             connection.close()
             let error = failure.get()
+            if error == nil { do { try self.mux?.finish() } catch { self.completion(.failure(error)); return } }
             self.completion(error.map { .failure($0) } ?? .success(()))
         }
         return true

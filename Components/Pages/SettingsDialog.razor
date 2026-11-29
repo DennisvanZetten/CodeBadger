@@ -154,10 +154,11 @@
 
                     <MudPaper Outlined="true" Elevation="0" Class="pa-3">
                         <MudStack Spacing="2">
+                            <MudText Typo="Typo.subtitle1">GitHub</MudText>
                             <MudStack Row="true" AlignItems="AlignItems.Center" Justify="Justify.SpaceBetween">
-                                <MudText Typo="Typo.subtitle1">GitHub</MudText>
-                                <MudChip T="string" Size="Size.Small" Color="@(_githubAccounts.Count > 0 ? Color.Success : Color.Default)" Variant="Variant.Outlined">
-                                    @L.T(_githubAccounts.Count > 0 ? "Connected" : "Not connected")
+                                <MudText Typo="Typo.body2">Git Credential Manager</MudText>
+                                <MudChip T="string" Size="Size.Small" Color="@(_githubCredentialStatusKnown ? (_githubAccounts.Count > 0 ? Color.Success : Color.Default) : Color.Warning)" Variant="Variant.Outlined">
+                                    @L.T(!_githubCredentialStatusKnown ? "Not verified" : _githubAccounts.Count > 0 ? "Connected" : "Not connected")
                                 </MudChip>
                             </MudStack>
                             @if (_githubAccounts.Count > 0)
@@ -177,13 +178,21 @@
                             {
                                 <MudText Typo="Typo.body2" Color="Color.Secondary">@_githubConnectionStatus</MudText>
                             }
+                            <MudStack Row="true" AlignItems="AlignItems.Center" Justify="Justify.SpaceBetween">
+                                <MudText Typo="Typo.body2">GitHub CLI</MudText>
+                                <MudChip T="string" Size="Size.Small" Color="@(_githubCliConnected ? Color.Success : Color.Warning)" Variant="Variant.Outlined">
+                                    @L.T(_githubCliConnected ? "Connected" : "Not verified")
+                                </MudChip>
+                            </MudStack>
+                            <MudText Typo="Typo.body2" Color="Color.Secondary">@_githubCliStatus</MudText>
+                            <MudText Typo="Typo.caption" Color="Color.Secondary">@L.T("GitHub CLI and Git Credential Manager use separate sign-ins. GitHub CLI is used to browse and create repositories; Git Credential Manager can manage Git HTTPS credentials.")</MudText>
                             <MudStack Row="true" Spacing="2" Class="flex-wrap">
                                 <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.OpenInBrowser"
                                            Disabled="@(!_credentialManagerAvailable || _isManagingGitCredentials)" OnClick="ConnectGitHubAsync">
                                     @L.T("Connect GitHub")
                                 </MudButton>
                                 <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Refresh"
-                                           Disabled="@(!_credentialManagerAvailable || _isManagingGitCredentials)" OnClick="RefreshGitCredentialStatusAsync">
+                                           Disabled="@_isManagingGitCredentials" OnClick="RefreshGitCredentialStatusAsync">
                                     @L.T("Refresh")
                                 </MudButton>
                             </MudStack>
@@ -697,6 +706,9 @@
     private bool _isManagingGitCredentials;
     private string _credentialManagerStatus = string.Empty;
     private string _githubConnectionStatus = string.Empty;
+    private bool _githubCredentialStatusKnown;
+    private bool _githubCliConnected;
+    private string _githubCliStatus = string.Empty;
     private string? _gitCredentialError;
     private IReadOnlyList<string> _githubAccounts = [];
     private IReadOnlyList<string> _azureAccounts = [];
@@ -725,19 +737,57 @@
             var connection = await GitHosts.CheckGitCredentialManagerAsync();
             _credentialManagerAvailable = connection.IsAvailable;
             _credentialManagerStatus = connection.Status;
-            _githubAccounts = _credentialManagerAvailable ? await GitHosts.ListGitHubCredentialAccountsAsync() : [];
-            _azureAccounts = _credentialManagerAvailable ? await GitHosts.ListAzureCredentialAccountsAsync() : [];
-            _githubConnectionStatus = _githubAccounts.Count > 0
-                ? L.T("GitHub credentials are available for Git operations.")
-                : L.T("No GitHub account is connected through Git Credential Manager.");
+            _githubAccounts = [];
+            _azureAccounts = [];
+            _githubCredentialStatusKnown = false;
+            _githubConnectionStatus = connection.Status;
+            if (_credentialManagerAvailable)
+            {
+                try
+                {
+                    _githubAccounts = await GitHosts.ListGitHubCredentialAccountsAsync();
+                    _githubCredentialStatusKnown = true;
+                    _githubConnectionStatus = _githubAccounts.Count > 0
+                        ? L.T("GitHub credentials are available for Git operations.")
+                        : L.T("No GitHub account is connected through Git Credential Manager.");
+                }
+                catch (Exception exception)
+                {
+                    GitLogger.LogError(exception, "Could not list GitHub credential accounts.");
+                    _githubConnectionStatus = exception.Message;
+                }
+
+                try { _azureAccounts = await GitHosts.ListAzureCredentialAccountsAsync(); }
+                catch (Exception exception)
+                {
+                    GitLogger.LogError(exception, "Could not list Azure DevOps credential accounts.");
+                    _gitCredentialError = exception.Message;
+                }
+            }
         }
         catch (Exception exception)
         {
-            GitLogger.LogError(exception, "Could not refresh Git Credential Manager status or stored host accounts.");
+            GitLogger.LogError(exception, "Could not refresh Git Credential Manager status.");
+            _credentialManagerAvailable = false;
+            _githubCredentialStatusKnown = false;
+            _githubAccounts = [];
+            _azureAccounts = [];
             _gitCredentialError = exception.Message;
             _credentialManagerStatus = exception.Message;
             _githubConnectionStatus = exception.Message;
-            Snackbar.Add(exception.Message, Severity.Error);
+        }
+
+        try
+        {
+            var githubCli = await GitHosts.CheckGitHubAsync();
+            _githubCliConnected = githubCli.IsAvailable;
+            _githubCliStatus = githubCli.Status;
+        }
+        catch (Exception exception)
+        {
+            GitLogger.LogError(exception, "Could not check GitHub CLI authentication.");
+            _githubCliConnected = false;
+            _githubCliStatus = exception.Message;
         }
         finally
         {

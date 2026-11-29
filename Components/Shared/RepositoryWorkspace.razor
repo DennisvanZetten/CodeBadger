@@ -462,6 +462,10 @@
                                                         <MudStack Spacing="2" Class="repository-codebadger-interaction-fields">
                                                             @foreach (var field in interaction.Fields)
                                                             {
+                                                                @if (!string.IsNullOrWhiteSpace(field.Description))
+                                                                {
+                                                                    <MudText Typo="Typo.caption">@field.Description</MudText>
+                                                                }
                                                                 @if (field.Type == "multiselect")
                                                                 {
                                                                     <MudText Typo="Typo.body2">@(string.IsNullOrWhiteSpace(field.Title) ? field.Key : field.Title)</MudText>
@@ -517,10 +521,6 @@
                                                                 {
                                                                     <MudButton Size="Size.Small" Variant="Variant.Text" StartIcon="@Icons.Material.Filled.RestartAlt"
                                                                                OnClick="() => ResetInteractionAnswer(session, interaction, field)">@L.T("Reset answer")</MudButton>
-                                                                }
-                                                                @if (!string.IsNullOrWhiteSpace(field.Description))
-                                                                {
-                                                                    <MudText Typo="Typo.caption">@field.Description</MudText>
                                                                 }
                                                             }
                                                             <MudButton Size="Size.Small" Color="Color.Primary" Variant="Variant.Filled"

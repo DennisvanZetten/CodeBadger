@@ -290,7 +290,16 @@ final class BootCheck: NSObject, VZVirtualMachineDelegate {
                 // Only publish review after VM termination. The host still
                 // validates manifest order, bounds and contents before review.
                 if exitCode == 0, self.checkingSdkWorkspace || self.checkingSdkSession || self.checkingInteractive, let data = self.reviewData {
-                    emit("workspace-review", ["bodyBase64": data.base64EncodedString()])
+                    if self.checkingInteractive {
+                        var sequence = 0
+                        for offset in stride(from: 0, to: data.count, by: 65536) {
+                            let chunk = data.subdata(in: offset..<min(offset + 65536, data.count))
+                            emit("review-chunk", ["sequence": sequence, "bodyBase64": chunk.base64EncodedString()])
+                            sequence += 1
+                        }
+                        let hash = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+                        emit("review-complete", ["chunks": sequence, "length": data.count, "sha256": hash])
+                    } else { emit("workspace-review", ["bodyBase64": data.base64EncodedString()]) }
                 }
                 exit(exitCode)
             }

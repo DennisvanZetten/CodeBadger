@@ -2,7 +2,7 @@ import Darwin
 import Foundation
 import Virtualization
 
-// Fixed one-file diagnostic; bounded untrusted guest data is never applied here.
+// Bounded manifest-order diagnostic; untrusted guest data is never applied here.
 final class ReviewCheck: NSObject, VZVirtioSocketListenerDelegate {
     private let listener = VZVirtioSocketListener()
     private var accepted = false
@@ -29,15 +29,28 @@ final class ReviewCheck: NSObject, VZVirtioSocketListenerDelegate {
         guard setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size)) == 0,
               setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size)) == 0,
               setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &noSigPipe, socklen_t(MemoryLayout<Int32>.size)) == 0 else { throw failure() }
-        let header = try read(fd, 4)
-        let count = header.enumerated().reduce(UInt32(0)) { $0 | UInt32($1.element) << (8 * $1.offset) }
-        guard count <= 1048576 else { throw failure() }
-        let content = try read(fd, Int(count))
+        let manifestHeader = try read(fd, 4)
+        let files = number(manifestHeader)
+        guard files > 0, files <= 10000 else { throw failure() }
+        var result = Data()
+        var total: UInt64 = 0
+        for _ in 0..<files {
+            let header = try read(fd, 4)
+            let count = number(header)
+            result.append(header)
+            if count == UInt32.max { continue }
+            total += UInt64(count)
+            guard total + UInt64(files) * 4 <= 16 * 1024 * 1024 else { throw failure() }
+            result.append(try read(fd, Int(count)))
+        }
         var byte: UInt8 = 0
-        guard Darwin.read(fd, &byte, 1) == 0 else { throw failure() }
+        guard try read(fd, 8) == Data("CBRVDONE".utf8) else { throw failure() }
         byte = 75
         guard Darwin.write(fd, &byte, 1) == 1 else { throw failure() }
-        return header + content
+        return result
+    }
+    private static func number(_ bytes: Data) -> UInt32 {
+        bytes.enumerated().reduce(UInt32(0)) { $0 | UInt32($1.element) << (8 * $1.offset) }
     }
     private static func read(_ fd: Int32, _ count: Int) throws -> Data {
         var data = Data(count: count)
@@ -52,5 +65,5 @@ final class ReviewCheck: NSObject, VZVirtioSocketListenerDelegate {
         }
         return data
     }
-    private static func failure() -> NSError { NSError(domain: "CodeBadger.ReviewCheck", code: 1) }
+    private static func failure(line: Int = #line) -> NSError { NSError(domain: "CodeBadger.ReviewCheck", code: line) }
 }

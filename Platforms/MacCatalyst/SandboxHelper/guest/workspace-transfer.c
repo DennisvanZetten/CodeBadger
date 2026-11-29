@@ -72,6 +72,10 @@ static int receive_workspace(int socket, int root) {
         number(socket, &file_limit) || number(socket, &total_limit) || !count || count > 10000 ||
         !file_limit || file_limit > 512u * 1024 * 1024 || !total_limit || total_limit > 2048u * 1024 * 1024) return -1;
     uint64_t total = 0;
+    // Host-selected manifest outside the agent workspace. Never rediscover
+    // output paths from the guest tree; capture uses this exact selection order.
+    int manifest = open("/codebadger/workspace.manifest", O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0400);
+    if (manifest < 0 || send_number(manifest, count) || send_number(manifest, file_limit) || send_number(manifest, total_limit)) return -1;
     char buffer[65536];
     for (uint32_t index = 0; index < count; index++) {
         uint32_t path_length, length;
@@ -79,6 +83,7 @@ static int receive_workspace(int socket, int root) {
         if (number(socket, &path_length) || !path_length || path_length > 1024 ||
             exact(socket, path, path_length, 0) || memchr(path, 0, path_length) || number(socket, &length)) return -1;
         path[path_length] = 0;
+        if (send_number(manifest, path_length) || exact(manifest, path, path_length, 1)) return -1;
         total += length;
         if (length > file_limit || total > total_limit) return -1;
         int fd = create_file(root, path);
@@ -101,6 +106,7 @@ static int receive_workspace(int socket, int root) {
         close(fd);
     }
     char end[8];
+    if (fsync(manifest) || close(manifest)) return -1;
     if (exact(socket, end, 8, 0) || memcmp(end, "CBWSDONE", 8) || exact(socket, end, 8, 1)) return -1;
     char trailing;
     ssize_t received;

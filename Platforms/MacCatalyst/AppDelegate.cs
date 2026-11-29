@@ -209,7 +209,10 @@ public class AppDelegate : MauiUIApplicationDelegate
                         File.SetUnixFileMode(snapshots, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
                         File.WriteAllText(Path.Combine(source, "selected.txt"), "selected original\n");
                         File.WriteAllText(Path.Combine(source, "unselected.txt"), "not transferred");
-                        var snapshot = CodeBadger.Services.MacSandboxWorkspace.Create(source, snapshots, ["selected.txt"], new(1, 1));
+                        Directory.CreateDirectory(Path.Combine(source, "src"));
+                        File.WriteAllBytes(Path.Combine(source, "src", "unchanged.bin"), Enumerable.Range(0, 256).Select(n => (byte)n).ToArray());
+                        File.WriteAllBytes(Path.Combine(source, "src", "empty.txt"), []);
+                        var snapshot = CodeBadger.Services.MacSandboxWorkspace.Create(source, snapshots, ["selected.txt", "src/unchanged.bin", "src/empty.txt"], new(1, 1));
                         var changes = await helper.CheckSdkWorkspaceAsync(snapshot, hostProvider: checkSdkSession, interactive: checkInteractive);
                         if (changes.Count != 1 || changes[0].RelativePath != "selected.txt" ||
                             System.Text.Encoding.UTF8.GetString(changes[0].GetContent()) != "selected reviewed edit\n" ||

@@ -47,3 +47,4 @@ WorkspaceTests.Run();
 await ProviderTests.RunAsync();
 await LifetimeTests.RunAsync();
 await ControlTests.RunAsync();
+ReviewChunkTests.Run();

@@ -4,6 +4,7 @@ import base64
 import json
 import struct
 import subprocess
+import hashlib
 from pathlib import Path
 
 parser = argparse.ArgumentParser(description=__doc__)
@@ -13,13 +14,25 @@ parser.add_argument("--cancel", action="store_true")
 parser.add_argument("--invalid-lane", action="store_true")
 parser.add_argument("--unsolicited", action="store_true")
 parser.add_argument("--truncated", action="store_true")
+parser.add_argument("--multiple-files", action="store_true")
+parser.add_argument("--large-review", action="store_true")
 args = parser.parse_args()
 p = subprocess.Popen([str(args.bundle.resolve() / "Contents/MacOS/CodeBadgerSandboxHelper"), "--sdk-mux-check"],
                      stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
 path, original = b"selected.txt", b"selected original\n"
-p.stdin.write(b"CBWS0001" + struct.pack("<III", 1, 1048576, 1048576) + struct.pack("<I", len(path)) + path + struct.pack("<I", len(original)) + original + b"CBWSDONE")
+files = [(path, original)]
+if args.multiple_files:
+    files.extend([(b"src/unchanged.bin", bytes(range(256)) * 8), (b"src/empty.txt", b"")])
+if args.large_review:
+    files.append((b"src/large.bin", bytes(range(256)) * 8192))
+snapshot = b"CBWS0001" + struct.pack("<III", len(files), 4194304, 8388608)
+for name, content in files:
+    snapshot += struct.pack("<I", len(name)) + name + struct.pack("<I", len(content)) + content
+p.stdin.write(snapshot + b"CBWSDONE")
 p.stdin.flush()
 events, turns, requests, issued = [], 0, 0, False
+review_stream = bytearray()
+review_chunks = 0
 
 
 def send(lane, identifier, body):
@@ -33,6 +46,18 @@ def send(lane, identifier, body):
 try:
     for line in p.stdout:
         event = json.loads(line)
+        if event["event"] == "review-chunk":
+            assert events[-1]["event"] == "vm-stopped"
+            assert event["sequence"] == review_chunks
+            chunk = base64.b64decode(event["bodyBase64"], validate=True)
+            assert 0 < len(chunk) <= 65536
+            review_stream.extend(chunk)
+            review_chunks += 1
+            continue
+        if event["event"] == "review-complete":
+            assert event["chunks"] == review_chunks and event["length"] == len(review_stream)
+            assert event["sha256"] == hashlib.sha256(review_stream).hexdigest()
+            event = {"event": "workspace-review", "bodyBase64": base64.b64encode(review_stream).decode()}
         if event["event"] == "provider-request":
             requests += 1
             assert event["requestId"] == requests and requests <= 100
@@ -75,8 +100,16 @@ try:
     else:
         assert code == 0 and issued and turns == 2 and requests >= 3, (code, events, p.stderr.read())
         assert [e["event"] for e in events][-3:] == ["sdk-closed", "vm-stopped", "workspace-review"], events
-        assert base64.b64decode(events[-1]["bodyBase64"])[4:] == b"selected reviewed edit\n"
-        print("PASS: tagged control/provider lanes, two prompts, host-selected edit and review after VM stop; requests=" + str(requests))
+        review = base64.b64decode(events[-1]["bodyBase64"], validate=True)
+        offset = 0
+        for index, (_, original_content) in enumerate(files):
+            length = struct.unpack_from("<I", review, offset)[0]
+            offset += 4
+            expected = b"selected reviewed edit\n" if index == 0 else original_content
+            assert review[offset:offset + length] == expected
+            offset += length
+        assert offset == len(review)
+        print("PASS: tagged control/provider lanes, two prompts, host-selected edit and manifest-order review after VM stop; files=" + str(len(files)) + "; requests=" + str(requests))
 finally:
     if p.poll() is None:
         p.kill()

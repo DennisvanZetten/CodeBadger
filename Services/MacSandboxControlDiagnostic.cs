@@ -11,6 +11,7 @@ internal static class MacSandboxControlDiagnostic
         bool interactive = false, Task? snapshotSent = null, MacSandboxProviderProtocol? provider = null)
     {
         var diagnostics = new List<string>();
+        using var reviewChunks = new MacSandboxReviewChunks();
         var line = new StringBuilder();
         char[] buffer = new char[4096];
         int count, phase = 0, replies = 0, providerRequests = 0;
@@ -31,6 +32,13 @@ internal static class MacSandboxControlDiagnostic
                 Fields(root);
                 if (!root.TryGetProperty("event", out var eventName) || eventName.ValueKind != JsonValueKind.String)
                     throw new InvalidDataException("Control diagnostic event required.");
+                if (interactive && eventName.GetString() is "review-chunk" or "review-complete")
+                {
+                    if (phase != 9 || diagnostics.Count != 4) throw new InvalidDataException("Review chunk before confirmed VM stop.");
+                    MacSandboxHelperService.ValidateBootEvents(string.Join('\n', diagnostics.Take(3)) + "\n{\"event\":\"workspace-verified\"}\n" + diagnostics[3], checkWorkspace: true);
+                    reviewChunks.Accept(root);
+                    continue;
+                }
                 if (provider is not null && eventName.GetString() == "provider-request")
                 {
                     if (diagnostics.Count != 3 || phase < 1 || phase >= 8 ||
@@ -93,6 +101,7 @@ internal static class MacSandboxControlDiagnostic
                 }
             }
         }
+        if (reviewChunks.Complete) diagnostics.Add(reviewChunks.DiagnosticEvent());
         if (phase != 9 || replies != 2 || line.Length != 0 || diagnostics.Count != 5)
             throw new InvalidDataException("Incomplete guest control diagnostic.");
         if (provider is not null && providerRequests < 3) throw new InvalidDataException("Multiplexed provider diagnostic incomplete.");

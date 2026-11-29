@@ -4,6 +4,7 @@ import base64
 import json
 import struct
 import subprocess
+import hashlib
 from pathlib import Path
 
 parser = argparse.ArgumentParser(description=__doc__)
@@ -15,6 +16,8 @@ args = parser.parse_args()
 process = subprocess.Popen([str(args.bundle.resolve() / "Contents/MacOS/CodeBadgerSandboxHelper"), "--sdk-interactive-check" if args.interactive else "--sdk-control-check"],
                            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
 events, turns = [], 0
+review_stream = bytearray()
+review_chunks = 0
 if args.interactive:
     path, content = b"selected.txt", b"selected original\n"
     snapshot = b"CBWS0001" + struct.pack("<III", 1, 1048576, 1048576) + struct.pack("<I", len(path)) + path + struct.pack("<I", len(content)) + content + b"CBWSDONE"
@@ -37,6 +40,17 @@ try:
         if not line:
             break
         event = json.loads(line)
+        if event["event"] == "review-chunk":
+            assert events[-1]["event"] == "vm-stopped" and event["sequence"] == review_chunks
+            chunk = base64.b64decode(event["bodyBase64"], validate=True)
+            assert 0 < len(chunk) <= 65536
+            review_stream.extend(chunk)
+            review_chunks += 1
+            continue
+        if event["event"] == "review-complete":
+            assert event["chunks"] == review_chunks and event["length"] == len(review_stream)
+            assert event["sha256"] == hashlib.sha256(review_stream).hexdigest()
+            event = {"event": "workspace-review", "bodyBase64": base64.b64encode(review_stream).decode()}
         if event["event"] != "control-event":
             events.append(event)
             continue

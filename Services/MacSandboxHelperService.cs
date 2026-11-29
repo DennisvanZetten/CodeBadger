@@ -68,8 +68,8 @@ public sealed class MacSandboxHelperService
     public async Task<IReadOnlyList<SandboxWorkspace.FileChange>> CheckSdkWorkspaceAsync(
         SandboxWorkspace.PreparedWorkspace workspace, CancellationToken token = default, bool hostProvider = false, bool interactive = false)
     {
-        if (workspace.Files.Count != 1 || workspace.Files[0].RelativePath != "selected.txt" || workspace.Files[0].Length != 18)
-            throw new InvalidDataException("Combined diagnostic accepts only the synthetic selected.txt fixture.");
+        if (workspace.Files.Count < 1 || workspace.Files.Count > 10000 || workspace.Files[0].RelativePath != "selected.txt" || workspace.Files[0].Length != 18)
+            throw new InvalidDataException("Combined diagnostic requires the synthetic selected.txt fixture first.");
         if (!workspace.Files[0].Sha256.Equals(Convert.ToHexString(System.Security.Cryptography.SHA256.HashData("selected original\n"u8.ToArray())), StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException("Combined diagnostic fixture hash mismatch.");
         IReadOnlyList<SandboxWorkspace.FileChange>? review = null;
@@ -160,7 +160,7 @@ public sealed class MacSandboxHelperService
         string encoded = root.GetProperty("bodyBase64").GetString()!;
         // The current fixed one-file diagnostic is intentionally much smaller
         // than a production review stream. Never allocate arbitrary guest data.
-        if (encoded.Length > 1400000) throw new InvalidDataException("Review event exceeds its bound.");
+        if (encoded.Length > ((long)MacSandboxReviewChunks.MaximumBytes + 2) / 3 * 4) throw new InvalidDataException("Review event exceeds its bound.");
         byte[] bytes;
         try { bytes = Convert.FromBase64String(encoded); }
         catch (FormatException error) { throw new InvalidDataException("Review payload is not valid base64.", error); }

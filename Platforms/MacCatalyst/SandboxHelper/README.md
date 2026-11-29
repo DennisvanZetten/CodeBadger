@@ -603,3 +603,56 @@ The fixed one-file runtime remains diagnostic-only. General manifests, safe
 runtime distribution/licensing, end-user session UI and real authenticated
 model-provider access are not enabled by these tests. Windows remains on its
 existing session and permission paths.
+
+## Manifest-order guest review
+
+Guest import now records all selected paths, in host order, in a manifest
+outside `/workspace`. Review opens only those paths using descriptor-relative
+no-follow traversal; it does not discover new files in the guest tree. It
+rejects nonregular files, symlinks/hardlinks, invalid manifests and oversized
+output. Missing selected paths are represented as review-only deletions, which
+the host does not automatically apply. Returned bytes contain lengths/content
+in manifest order, not guest-selected target paths.
+
+The real interactive mux diagnostic now passes three selected files: modified
+text, unchanged nested binary and empty nested text. Catalyst's host decoder
+returns only the modification and verifies the original fixture is unchanged.
+The synthetic edit target is still `selected.txt`; general interactive user
+prompts/model configuration and selection UI are not enabled yet.
+
+The diagnostic review transfer retains a **1 MiB total output cap** in addition
+to configured file/selection limits. Exceeding a cap refuses the operation and
+never grants direct access. A production review transfer needs bounded chunked
+host staging rather than one base64 diagnostic event. The manifest is not
+attestation against a compromised guest; the trusted host's original manifest
+and hashes remain authoritative.
+
+```sh
+python3 -B tests/MacSandboxMux.py /absolute/path/helper.app --multiple-files
+python3 -B tests/MacSandboxCatalystBoot.py bin/Debug/net11.0-maccatalyst/maccatalyst-arm64/CodeBadger.app --mux
+```
+
+## Chunked interactive review diagnostic
+
+Interactive/mux review now emits sequential `review-chunk` events (<=64 KiB
+decoded each) after VM-stop, followed by `review-complete` with chunk count,
+total byte length and SHA-256. The host rejects missing/reordered/duplicated
+chunks, invalid sizes/base64, mismatched completion/hash and partial output.
+It still decodes returned data only against the original host manifest, never
+guest-provided application paths. Cancellation publishes no review chunks.
+
+The additional diagnostic stream cap is now **16 MiB**, not 1 MiB. This is
+not the final full-size review architecture: the helper and diagnostic host
+still assemble a bounded in-memory payload before exposing file changes.
+Large production review needs host-private staging/streaming and recovery.
+No size failure permits direct repository access. Noninteractive legacy
+diagnostic entry points retain their small-output expectations.
+
+The real VM test passes four selected files with >2 MiB binary review content,
+alongside two interactive prompts, four synthetic provider requests and edit
+on selected text. Actual Catalyst mux decoding passes as well. Unit tests
+exercise chunk bounds/order, final hashes and incomplete streams.
+
+```sh
+python3 -B tests/MacSandboxMux.py /absolute/path/helper.app --multiple-files --large-review
+```

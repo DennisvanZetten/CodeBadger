@@ -8,6 +8,7 @@ extern int codebadger_worker_supervision(int fault, int snapshotFd, int reviewFd
 
 static NSString *requirement;
 static NSLock *workerGate;
+extern NSData *codebadger_supervisor_endpoint(void);
 static void acceptPeer(xpc_connection_t peer) {
             NSLog(@"CB_XPC_ACCEPT");
             if (xpc_connection_set_peer_code_signing_requirement(peer, requirement.UTF8String) != 0) { xpc_connection_cancel(peer); return; }
@@ -40,9 +41,10 @@ static void acceptPeer(xpc_connection_t peer) {
                 BOOL workspace = review || (operation != NULL && strcmp(operation, "worker-workspace") == 0);
                 BOOL watchSelf = operation != NULL && strcmp(operation, "watch-supervisor") == 0;
                 BOOL exitSelf = operation != NULL && strcmp(operation, "exit-supervisor") == 0;
+                BOOL endpointRequest = operation != NULL && strcmp(operation, "supervisor-endpoint") == 0;
                 if (fields != (controlling ? 7 : providing ? 6 : review ? 5 : workspace ? 4 : 3) || xpc_get_type(xpc_dictionary_get_value(message, "sequence")) != XPC_TYPE_UINT64 ||
                     sequence != next || next > 8 || payload == NULL || length > 65536 ||
-                    operation == NULL || (!watchSelf && !exitSelf && !stop && !supervise && !worker && !workerDisconnect && !lifecycle && !crash && !vm && !vmEof && !workspace && strcmp(operation, "echo") != 0)) { xpc_connection_cancel(peer); return; }
+                    operation == NULL || (!endpointRequest && !watchSelf && !exitSelf && !stop && !supervise && !worker && !workerDisconnect && !lifecycle && !crash && !vm && !vmEof && !workspace && strcmp(operation, "echo") != 0)) { xpc_connection_cancel(peer); return; }
                 next++;
                 if (exitSelf) {
                     if (selfWatch < 0 || ![workerGate tryLock]) { xpc_connection_cancel(peer); return; }
@@ -54,6 +56,17 @@ static void acceptPeer(xpc_connection_t peer) {
                 xpc_dictionary_set_data(reply, "payload", payload, length);
                 xpc_dictionary_set_uint64(reply, "sequence", sequence);
                 xpc_dictionary_set_uint64(reply, "pid", (uint64_t)getpid());
+                if (endpointRequest) {
+                    NSData *endpoint = codebadger_supervisor_endpoint();
+                    if (endpoint.length == 0 || endpoint.length > 16384) {
+                        xpc_dictionary_set_uint64(reply, "endpointFailure", 75);
+                        xpc_connection_send_message(peer, reply);
+                        return;
+                    }
+                    xpc_dictionary_set_data(reply, "endpoint", endpoint.bytes, endpoint.length);
+                    xpc_connection_send_message(peer, reply);
+                    return;
+                }
                 if (watchSelf) {
                     if (selfWatch >= 0) { xpc_connection_cancel(peer); return; }
                     selfWatch = kqueue();

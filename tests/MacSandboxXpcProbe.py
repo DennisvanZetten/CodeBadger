@@ -27,6 +27,8 @@ parser.add_argument("--session", action="store_true", help="Host-owned session c
 parser.add_argument("--session-cancel", action="store_true", help="Host-owned session active request cancellation; no review")
 parser.add_argument("--session-revoke", action="store_true", help="Owned general session: broker revocation after SDK edit and durable reload")
 parser.add_argument("--expect-supervisor-watch-blocked", action="store_true", help="Known-negative XPC kqueue capability handoff; not termination success")
+parser.add_argument("--expect-endpoint-blocked", action="store_true", help="Known-negative secure endpoint archival over plain C-XPC")
+parser.add_argument("--ui-service", action="store_true", help="Synthetic UI service start/chat/interrupt/stop with non-fixture-selected filename")
 args = parser.parse_args()
 bundle = args.bundle.resolve()
 service = bundle / "Contents/XPCServices/CodeBadgerXpcProbe.xpc"
@@ -73,9 +75,21 @@ if args.session: argument = "--mac-sandbox-xpc-session-check"
 if args.session_cancel: argument = "--mac-sandbox-xpc-session-cancel-check"
 if args.session_revoke: argument = "--mac-sandbox-xpc-session-revoke-check"
 if args.expect_supervisor_watch_blocked: argument = "--mac-sandbox-supervisor-watch-check"
+if args.expect_endpoint_blocked: argument = "--mac-sandbox-supervisor-endpoint-check"
+if args.ui_service: argument = "--mac-sandbox-ui-service-check"
 result = subprocess.run([str(bundle / "Contents/MacOS" / executable), argument],
                         capture_output=True, text=True, timeout=115 if args.review or args.provider else 95)
 output = result.stdout + result.stderr
+if args.ui_service:
+    if result.returncode != 0 or "MAC_SANDBOX_UI_SERVICE_PASS" not in output:
+        raise RuntimeError("Synthetic UI service failed:\n" + output[-5000:])
+    print("PASS: UI service selected-copy startup/chat/interrupt/stop, empty read-only review and unchanged source; no credentials/approval/revocation")
+    raise SystemExit(0)
+if args.expect_endpoint_blocked:
+    if result.returncode != 2 or "MAC_SUPERVISOR_ENDPOINT result=75 " not in output or "Supervisor endpoint identity probe failed: 75" not in output:
+        raise RuntimeError("Expected supervisor endpoint archive refusal missing:\n" + output[-5000:])
+    print("PASS: secure endpoint archive handoff refused; no private API/PID fallback or supervisor exit success")
+    raise SystemExit(0)
 if args.expect_supervisor_watch_blocked:
     if result.returncode != 2 or "MAC_SUPERVISOR_WATCH result=62 " not in output or "Supervisor kernel watch capability transfer failed: 62" not in output:
         raise RuntimeError("Expected supervisor watch transfer refusal missing:\n" + output[-5000:])

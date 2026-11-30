@@ -12,6 +12,20 @@ internal static class MacSandboxXpcDiagnostic
 
     internal static void Run()
     {
+        if (NSProcessInfo.ProcessInfo.Arguments.Contains("--mac-sandbox-ui-service-check"))
+        {
+            RunUiServiceAsync().GetAwaiter().GetResult();
+            return;
+        }
+        if (NSProcessInfo.ProcessInfo.Arguments.Contains("--mac-sandbox-supervisor-endpoint-check"))
+        {
+            string supervisorBundle = Path.Combine(NSBundle.MainBundle.BundlePath, "Contents", "XPCServices", "CodeBadgerXpcProbe.xpc");
+            int result = codebadger_xpc_probe(supervisorBundle, 20, -1, -1, -1, -1, out int pid);
+            Console.WriteLine($"MAC_SUPERVISOR_ENDPOINT result={result} pid={pid}");
+            if (result != 0) throw new InvalidDataException("Supervisor endpoint identity probe failed: " + result);
+            Console.WriteLine("MAC_SUPERVISOR_ENDPOINT_PASS_NOT_EXIT");
+            return;
+        }
         if (NSProcessInfo.ProcessInfo.Arguments.Contains("--mac-sandbox-supervisor-watch-check"))
         {
             string supervisorBundle = Path.Combine(NSBundle.MainBundle.BundlePath, "Contents", "XPCServices", "CodeBadgerXpcProbe.xpc");
@@ -247,6 +261,31 @@ internal static class MacSandboxXpcDiagnostic
                 throw new InvalidDataException("Synthetic XPC identity/protocol probe failed.");
         }
         Console.WriteLine(generalControl ? "MAC_SANDBOX_XPC_GENERAL_CONTROL_PASS" : invalidControl ? "MAC_SANDBOX_XPC_CONTROL_INVALID_PASS" : controlling ? "MAC_SANDBOX_XPC_CONTROL_PASS" : editedRevocation ? "MAC_SANDBOX_XPC_EDITED_REVOCATION_PASS" : revocation ? "MAC_SANDBOX_XPC_REVOCATION_PASS" : cancelProvider ? "MAC_SANDBOX_WORKER_PROVIDER_CANCEL_PASS" : providing ? "MAC_SANDBOX_WORKER_PROVIDER_PASS" : review ? "MAC_SANDBOX_WORKER_REVIEW_PASS" : workspace ? "MAC_SANDBOX_WORKER_WORKSPACE_PASS" : vmEof ? "MAC_SANDBOX_WORKER_VM_EOF_EXIT_PASS" : vm ? "MAC_SANDBOX_WORKER_VM_STOP_EXIT_PASS" : lifecycle ? "MAC_SANDBOX_WORKER_LIFECYCLE_PASS" : workerDisconnect ? "MAC_SANDBOX_WORKER_DISCONNECT_NOT_EXIT" : worker ? "MAC_SANDBOX_WORKER_KERNEL_EXIT_OBSERVED" : supervisor ? "MAC_SANDBOX_SUPERVISOR_EXIT_OBSERVED" : "MAC_SANDBOX_XPC_CHECK_PASS_NOT_VM_OR_TERMINATION_PROOF");
+    }
+
+    private static async Task RunUiServiceAsync()
+    {
+        string root = Path.Combine(Path.GetFullPath(FileSystem.CacheDirectory), "ui-service-fixture-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        File.SetUnixFileMode(root, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        File.WriteAllText(Path.Combine(root, "selection.txt"), "original UI test fixture\n");
+        File.WriteAllText(Path.Combine(root, "unselected.txt"), "not transferred");
+        var service = IPlatformApplication.Current!.Services.GetRequiredService<Services.MacSandboxTestSessionService>();
+        Guid id = Guid.NewGuid();
+        try
+        {
+            await service.StartAsync(id, root, ["selection.txt"], new(1, 1));
+            if (!service.IsRunning(id)) throw new InvalidDataException("UI session not registered.");
+            string reply = await service.PromptAsync(id, "UI test prompt αβ");
+            if (!reply.StartsWith("Synthetic reply:", StringComparison.Ordinal)) throw new InvalidDataException("UI synthetic reply missing.");
+            await service.InterruptAsync(id);
+            var review = await service.StopAndReviewAsync(id);
+            if (review.Count != 0 || service.IsRunning(id) || service.IsFenced ||
+                File.ReadAllText(Path.Combine(root, "selection.txt")) != "original UI test fixture\n")
+                throw new InvalidDataException("UI no-edit stop/review failed.");
+            Console.WriteLine("MAC_SANDBOX_UI_SERVICE_PASS");
+        }
+        finally { if (service.IsRunning(id)) await service.AbortAsync(id); }
     }
 
     private static async Task RunSessionAsync()

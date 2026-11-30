@@ -173,6 +173,8 @@
                             </MudAlert>
                             <MudButton Size="Size.Small" Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.History"
                                        OnClick="OpenMacRecoveryAsync">@L.T("Completed reviews")</MudButton>
+                            <MudButton Size="Size.Small" Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Science"
+                                       OnClick="OpenMacTestAsync">@L.T("Mac sandbox UI test")</MudButton>
                         </MudStack>
                     }
                     else
@@ -322,6 +324,17 @@
         if (result is { Canceled: false, Data: string template })
             Repository.TaskStoryTemplate = template;
     }
+
+    private async Task OpenMacTestAsync() => await DialogService.ShowAsync<MacSandboxTestDialog>(
+        L.T("Mac sandbox UI test"), new DialogParameters<MacSandboxTestDialog>
+        {
+            { dialog => dialog.RepositoryName, Repository.Name },
+            { dialog => dialog.RepositoryId, Repository.Id },
+            { dialog => dialog.RepositoryPath, Repository.Path },
+            { dialog => dialog.SelectedFiles, Repository.OpenCodeSandboxFiles },
+            { dialog => dialog.MaxFileMb, Settings.SandboxMaxFileMb },
+            { dialog => dialog.MaxTotalMb, Settings.SandboxMaxTotalMb }
+        }, new DialogOptions { FullWidth = true, MaxWidth = MaxWidth.Large, CloseButton = false, CloseOnEscapeKey = false, BackdropClick = false });
 
     private void Save() => MudDialog.Close(DialogResult.Ok(Repository));
     private void Cancel() => MudDialog.Cancel();

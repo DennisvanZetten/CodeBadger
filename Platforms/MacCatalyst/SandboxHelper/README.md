@@ -1,5 +1,72 @@
 # Native macOS VM helper — boot milestone
 
+## Explicit synthetic test UI — available in signed diagnostic builds
+
+Repository settings → Sandbox → **Mac sandbox UI test** now opens selection,
+per-file/total limits, prompt/reply conversation, interrupt, stop-and-review and
+abort. It uses the host-owned general XPC session via a dedicated singleton test
+service. The provider returns clearly synthetic replies only: no keys/config
+providers are loaded, no HTTP/model requests occur, no tool edits are requested,
+and no approvals or permission revocation are performed. Selected copies still
+pass through the real isolated VM/SDK. Empty review is expected with this provider.
+Review uses the existing Windows review component in **read-only** mode, with
+no apply button. Discard affects only in-memory test review. Selection/limits are
+not saved to repository settings. Only one test session can run at a time;
+unconfirmed cleanup fences the test service. Closing/disposal aborts active tests.
+
+The normal Mac repository sandbox toggle and startup guard are unchanged. Builds
+without the signed general XPC bundle show a disabled start with an explanation;
+Debug builds do not acquire the new Release exception. To keep an opt-in Release
+diagnostic app open for UI use rather than auto-running a CLI diagnostic, launch:
+
+```sh
+bin/Release/net11.0-maccatalyst/maccatalyst-arm64/CodeBadger.app/Contents/MacOS/CodeBadger \
+  --mac-sandbox-test-ui
+```
+
+Use existing opt-in Release signing/build arguments with a **general runner**
+XPC bundle. The local certificate must still be valid/trusted. This is a short-
+deadline diagnostic build (current worker/IPC bounds), not long-running chat or
+a distributable app. Repository access remains constrained by Catalyst security
+scope: denied paths refuse startup, never direct fallback. Review/stop explicitly
+warns that supervisor termination and revocation are not confirmed. No success
+of durable revocation is claimed by this interface.
+
+Debug and opt-in Release builds compile. `--ui-service` exercises the exact UI
+service with a private `selection.txt` fixture: startup, synthetic chat, interrupt,
+stop, empty review, unchanged original and no fence; it passes from real Release
+Catalyst. Actual manual UI click-through and real repository security-scope
+selection have not been validated here.
+
+```sh
+python3 -B tests/MacSandboxXpcProbe.py \
+  bin/Release/net11.0-maccatalyst/maccatalyst-arm64/CodeBadger.app --ui-service
+```
+
+## NSXPC anonymous endpoint bootstrap — plain archive handoff blocked
+
+Public Catalyst APIs compile for `NSXPCConnection.initWithListenerEndpoint` and
+`processIdentifier`, unlike the service-name constructor. A fixed native
+supervisor listener is now tested as an identity bootstrap. It requires the host
+certificate/identifier. However, secure `NSKeyedArchiver` archival of its endpoint
+does not produce transferable bytes for a plain C-XPC data message (result 75).
+The probe catches archival failure and refuses instead of crashing or using
+insecure decoding/private API. No supervisor exit is requested. An NSXPC endpoint
+typically requires an existing supported NSXPC transport, which this Catalyst
+service bootstrap does not yet establish.
+
+```sh
+python3 -B tests/MacSandboxXpcProbe.py \
+  bin/Release/net11.0-maccatalyst/maccatalyst-arm64/CodeBadger.app \
+  --expect-endpoint-blocked
+```
+
+This is a negative architectural test; it does not solve the remaining supervisor
+helperexit contract. The kernelwatch/normal session paths are untouched and
+normal Mac startup stays fail-closed. No weaker reported-PID or disconnect proof
+is substituted. Production needs a supported OS-bound process identity handoff
+or a redesigned host/worker lifecycle, not more helper layers without a barrier.
+
 ## Supervisor self-watch capability handoff — blocked locally
 
 An experimental fixed `watch-supervisor` request registers native kqueue

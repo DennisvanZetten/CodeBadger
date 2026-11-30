@@ -12,6 +12,9 @@ public class AppDelegate : MauiUIApplicationDelegate
     public override bool FinishedLaunching(UIKit.UIApplication application, NSDictionary? launchOptions)
     {
         bool launched = base.FinishedLaunching(application, launchOptions);
+        // Explicit test UI launch stays in the app; never falls through to the
+        // auto-exiting CLI diagnostics or changes normal repository startup.
+        if (NSProcessInfo.ProcessInfo.Arguments.Contains("--mac-sandbox-test-ui")) return launched;
         // Opt-in experimental Release build: fixed boot only, never repositories,
         // provider settings or keys. This does not enable normal sandbox starts.
         _ = Task.Run(async () =>
@@ -20,6 +23,7 @@ public class AppDelegate : MauiUIApplicationDelegate
             {
 #if MAC_SANDBOX_XPC_PROBE
                 if (NSProcessInfo.ProcessInfo.Arguments.Contains("--mac-sandbox-xpc-check") ||
+                    NSProcessInfo.ProcessInfo.Arguments.Contains("--mac-sandbox-ui-service-check") ||
                     NSProcessInfo.ProcessInfo.Arguments.Contains("--mac-sandbox-supervisor-check") ||
                     NSProcessInfo.ProcessInfo.Arguments.Contains("--mac-sandbox-worker-check") ||
                     NSProcessInfo.ProcessInfo.Arguments.Contains("--mac-sandbox-worker-disconnect-check") ||
@@ -40,6 +44,7 @@ public class AppDelegate : MauiUIApplicationDelegate
                     NSProcessInfo.ProcessInfo.Arguments.Contains("--mac-sandbox-xpc-session-cancel-check") ||
                     NSProcessInfo.ProcessInfo.Arguments.Contains("--mac-sandbox-xpc-session-revoke-check") ||
                     NSProcessInfo.ProcessInfo.Arguments.Contains("--mac-sandbox-supervisor-watch-check") ||
+                    NSProcessInfo.ProcessInfo.Arguments.Contains("--mac-sandbox-supervisor-endpoint-check") ||
                     NSProcessInfo.ProcessInfo.Arguments.Contains("--mac-sandbox-xpc-exit-check"))
                 {
                     MacSandboxXpcDiagnostic.Run();

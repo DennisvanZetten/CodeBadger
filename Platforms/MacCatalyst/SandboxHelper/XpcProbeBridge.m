@@ -4,13 +4,14 @@
 #include <string.h>
 #include <sys/event.h>
 #include <unistd.h>
+extern int codebadger_endpoint_identity(NSData *data, int reportedPid);
 
 // Called on a host worker, never main/UI thread. Each probe uses a fresh
 // connection, one request, bounded wait and exact service-code identity.
 __attribute__((visibility("default")))
 int codebadger_xpc_probe(const char *bundle, int mode, int snapshotFd, int reviewFd, int providerFd, int controlFd, int *servicePid) {
     @autoreleasepool {
-        if (bundle == NULL || servicePid == NULL || mode < 0 || mode > 19) return 1;
+        if (bundle == NULL || servicePid == NULL || mode < 0 || mode > 20) return 1;
         *servicePid = 0;
         NSString *requirement = CBRequirement([NSString stringWithUTF8String:bundle]);
         if (requirement == nil) return 2;
@@ -26,7 +27,7 @@ int codebadger_xpc_probe(const char *bundle, int mode, int snapshotFd, int revie
         const char *payload = "codebadger bounded fixture";
         xpc_dictionary_set_data(request, "payload", payload, strlen(payload));
         xpc_dictionary_set_uint64(request, "sequence", mode == 2 ? 9 : 1);
-        xpc_dictionary_set_string(request, "operation", mode == 19 ? "watch-supervisor" : mode == 18 ? "worker-control" : mode == 17 ? "worker-provider" : mode == 16 ? "worker-review" : mode == 15 ? "worker-workspace" : mode == 14 ? "worker-vm-eof" : mode == 13 ? "worker-vm" : mode == 12 ? "supervisor-crash" : mode == 11 ? "worker-lifecycle" : mode == 10 ? "worker-disconnect" : mode == 9 ? "worker" : mode == 8 ? "supervise" : mode == 3 ? "stop" : "echo");
+        xpc_dictionary_set_string(request, "operation", mode == 20 ? "supervisor-endpoint" : mode == 19 ? "watch-supervisor" : mode == 18 ? "worker-control" : mode == 17 ? "worker-provider" : mode == 16 ? "worker-review" : mode == 15 ? "worker-workspace" : mode == 14 ? "worker-vm-eof" : mode == 13 ? "worker-vm" : mode == 12 ? "supervisor-crash" : mode == 11 ? "worker-lifecycle" : mode == 10 ? "worker-disconnect" : mode == 9 ? "worker" : mode == 8 ? "supervise" : mode == 3 ? "stop" : "echo");
         if (mode >= 15 && mode <= 18) {
             if (snapshotFd < 0) { xpc_connection_cancel(peer); return 1; }
             xpc_dictionary_set_fd(request, "snapshot", snapshotFd);
@@ -52,6 +53,7 @@ int codebadger_xpc_probe(const char *bundle, int mode, int snapshotFd, int revie
         __block int result = 5;
         __block int pid = 0;
         __block int supervisorWatch = -1;
+        __block NSData *endpointBytes = nil;
         xpc_connection_send_message_with_reply(peer, request, queue, ^(xpc_object_t reply) {
             if (reply == XPC_ERROR_PEER_CODE_SIGNING_REQUIREMENT) result = 10;
             else if (xpc_get_type(reply) == XPC_TYPE_ERROR) result = 11;
@@ -71,7 +73,13 @@ int codebadger_xpc_probe(const char *bundle, int mode, int snapshotFd, int revie
                     xpc_dictionary_get_uint64(reply, "sequence") == 1 && pid > 0 &&
                     xpc_dictionary_get_uint64(reply, "pid") == (uint64_t)pid) {
                     result = 0;
-                    if (mode == 19) {
+                    if (mode == 20) {
+                        size_t size = 0;
+                        const void *data = xpc_dictionary_get_data(reply, "endpoint", &size);
+                        if (xpc_dictionary_get_uint64(reply, "endpointFailure") == 75) result = 75;
+                        else if (data == NULL || size == 0 || size > 16384) result = 70;
+                        else endpointBytes = [NSData dataWithBytes:data length:size];
+                    } else if (mode == 19) {
                         if (xpc_dictionary_get_uint64(reply, "watchResult") != 0) result = 60;
                         else {
                             supervisorWatch = xpc_dictionary_dup_fd(reply, "watch");
@@ -93,6 +101,7 @@ int codebadger_xpc_probe(const char *bundle, int mode, int snapshotFd, int revie
         // Synchronize with the callback before reading its results.
         dispatch_sync(queue, ^{});
         *servicePid = pid;
+        if (mode == 20 && result == 0) result = codebadger_endpoint_identity(endpointBytes, pid);
         if (mode == 19 && result == 0) {
             xpc_object_t stop = xpc_dictionary_create(NULL, NULL, 0);
             xpc_dictionary_set_data(stop, "payload", payload, strlen(payload));

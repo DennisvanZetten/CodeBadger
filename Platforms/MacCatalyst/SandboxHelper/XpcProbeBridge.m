@@ -10,7 +10,7 @@
 __attribute__((visibility("default")))
 int codebadger_xpc_probe(const char *bundle, int mode, int snapshotFd, int reviewFd, int providerFd, int controlFd, int *servicePid) {
     @autoreleasepool {
-        if (bundle == NULL || servicePid == NULL || mode < 0 || mode > 18) return 1;
+        if (bundle == NULL || servicePid == NULL || mode < 0 || mode > 19) return 1;
         *servicePid = 0;
         NSString *requirement = CBRequirement([NSString stringWithUTF8String:bundle]);
         if (requirement == nil) return 2;
@@ -26,8 +26,8 @@ int codebadger_xpc_probe(const char *bundle, int mode, int snapshotFd, int revie
         const char *payload = "codebadger bounded fixture";
         xpc_dictionary_set_data(request, "payload", payload, strlen(payload));
         xpc_dictionary_set_uint64(request, "sequence", mode == 2 ? 9 : 1);
-        xpc_dictionary_set_string(request, "operation", mode == 18 ? "worker-control" : mode == 17 ? "worker-provider" : mode == 16 ? "worker-review" : mode == 15 ? "worker-workspace" : mode == 14 ? "worker-vm-eof" : mode == 13 ? "worker-vm" : mode == 12 ? "supervisor-crash" : mode == 11 ? "worker-lifecycle" : mode == 10 ? "worker-disconnect" : mode == 9 ? "worker" : mode == 8 ? "supervise" : mode == 3 ? "stop" : "echo");
-        if (mode >= 15) {
+        xpc_dictionary_set_string(request, "operation", mode == 19 ? "watch-supervisor" : mode == 18 ? "worker-control" : mode == 17 ? "worker-provider" : mode == 16 ? "worker-review" : mode == 15 ? "worker-workspace" : mode == 14 ? "worker-vm-eof" : mode == 13 ? "worker-vm" : mode == 12 ? "supervisor-crash" : mode == 11 ? "worker-lifecycle" : mode == 10 ? "worker-disconnect" : mode == 9 ? "worker" : mode == 8 ? "supervise" : mode == 3 ? "stop" : "echo");
+        if (mode >= 15 && mode <= 18) {
             if (snapshotFd < 0) { xpc_connection_cancel(peer); return 1; }
             xpc_dictionary_set_fd(request, "snapshot", snapshotFd);
             if (mode >= 16) {
@@ -51,6 +51,7 @@ int codebadger_xpc_probe(const char *bundle, int mode, int snapshotFd, int revie
         dispatch_semaphore_t done = dispatch_semaphore_create(0);
         __block int result = 5;
         __block int pid = 0;
+        __block int supervisorWatch = -1;
         xpc_connection_send_message_with_reply(peer, request, queue, ^(xpc_object_t reply) {
             if (reply == XPC_ERROR_PEER_CODE_SIGNING_REQUIREMENT) result = 10;
             else if (xpc_get_type(reply) == XPC_TYPE_ERROR) result = 11;
@@ -64,13 +65,19 @@ int codebadger_xpc_probe(const char *bundle, int mode, int snapshotFd, int revie
                 // to signal a process or claim confirmed termination.
                 uint64_t reported = xpc_dictionary_get_uint64(reply, "pid");
                 pid = reported > 0 && reported <= INT_MAX ? (int)reported : 0;
-                if (fields == (mode >= 8 ? 4 : 3) && bytes != NULL && length == strlen(payload) && memcmp(bytes, payload, length) == 0 &&
+                if ((fields == (mode == 19 ? 5 : mode >= 8 ? 4 : 3) || (mode == 19 && fields == 4)) && bytes != NULL && length == strlen(payload) && memcmp(bytes, payload, length) == 0 &&
                     xpc_get_type(xpc_dictionary_get_value(reply, "sequence")) == XPC_TYPE_UINT64 &&
                     xpc_get_type(xpc_dictionary_get_value(reply, "pid")) == XPC_TYPE_UINT64 &&
                     xpc_dictionary_get_uint64(reply, "sequence") == 1 && pid > 0 &&
                     xpc_dictionary_get_uint64(reply, "pid") == (uint64_t)pid) {
                     result = 0;
-                    if (mode >= 8) {
+                    if (mode == 19) {
+                        if (xpc_dictionary_get_uint64(reply, "watchResult") != 0) result = 60;
+                        else {
+                            supervisorWatch = xpc_dictionary_dup_fd(reply, "watch");
+                            result = supervisorWatch >= 0 ? 0 : 62;
+                        }
+                    } else if (mode >= 8) {
                         xpc_object_t supervision = xpc_dictionary_get_value(reply, "supervision");
                         result = supervision != NULL && xpc_get_type(supervision) == XPC_TYPE_UINT64
                             ? (int)xpc_dictionary_get_uint64(reply, "supervision") : 5;
@@ -86,6 +93,19 @@ int codebadger_xpc_probe(const char *bundle, int mode, int snapshotFd, int revie
         // Synchronize with the callback before reading its results.
         dispatch_sync(queue, ^{});
         *servicePid = pid;
+        if (mode == 19 && result == 0) {
+            xpc_object_t stop = xpc_dictionary_create(NULL, NULL, 0);
+            xpc_dictionary_set_data(stop, "payload", payload, strlen(payload));
+            xpc_dictionary_set_uint64(stop, "sequence", 2);
+            xpc_dictionary_set_string(stop, "operation", "exit-supervisor");
+            xpc_connection_send_message(peer, stop);
+            struct timespec timeout = {5, 0};
+            struct kevent event;
+            int count = kevent(supervisorWatch, NULL, 0, &event, 1, &timeout);
+            result = count == 1 && event.ident == (uintptr_t)pid && event.filter == EVFILT_PROC &&
+                (event.fflags & NOTE_EXIT) != 0 && (event.flags & EV_ERROR) == 0 ? 0 : 63;
+        }
+        if (supervisorWatch >= 0) close(supervisorWatch);
         if (mode == 7 && result == 0) {
             // Observe only; never signal a self-reported PID. This registration
             // probes API support, NOT binding to the authenticated XPC peer.

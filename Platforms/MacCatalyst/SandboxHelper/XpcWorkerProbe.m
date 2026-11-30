@@ -4,6 +4,8 @@
 #include <stdatomic.h>
 #include <sys/stat.h>
 #include <sys/socket.h>
+#include <fcntl.h>
+extern int codebadger_worker_limits(void);
 extern void codebadger_worker_provider_start(int fd, int output, int provider, void (*callback)(int, void *), void *context);
 extern void codebadger_worker_control_start(int fd, int output, int provider, int control, void (*callback)(int, void *), void *context);
 extern void codebadger_worker_workspace_start(int fd, void (*callback)(int, void *), void *context);
@@ -80,7 +82,8 @@ static void acceptWorkerPeer(xpc_connection_t peer) {
                 snapshotFd = xpc_dictionary_dup_fd(message, "snapshot");
                 struct stat info;
                 if (snapshotFd < 0 || fstat(snapshotFd, &info) != 0 || !S_ISREG(info.st_mode) || info.st_nlink != 0 ||
-                    info.st_size <= 0 || info.st_size > 16 * 1024 * 1024 || lseek(snapshotFd, 0, SEEK_SET) != 0) {
+                    info.st_size <= 0 || info.st_size > 16 * 1024 * 1024 ||
+                    (fcntl(snapshotFd, F_GETFL) & O_ACCMODE) != O_RDONLY || lseek(snapshotFd, 0, SEEK_SET) != 0) {
                     if (snapshotFd >= 0) close(snapshotFd);
                     snapshotFd = -1; xpc_connection_cancel(peer); return;
                 }
@@ -126,6 +129,7 @@ static void acceptWorkerPeer(xpc_connection_t peer) {
 int main(void) {
     @autoreleasepool {
         if (codebadger_verify_isolation() != 1) return 2;
+        if (codebadger_worker_limits() != 1) return 2;
         ownership = [NSLock new];
         NSString *pin = [[NSBundle mainBundle] objectForInfoDictionaryKey:@"CodeBadgerXpcCertificateSha1"];
         if (pin.length != 40 || [pin rangeOfCharacterFromSet:[[NSCharacterSet characterSetWithCharactersInString:@"0123456789abcdef"] invertedSet]].location != NSNotFound) return 2;

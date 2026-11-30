@@ -39,6 +39,43 @@ public static class MacSandboxWorkspace
         catch { file.Dispose(); throw; }
     }
 
+    /// <summary>Serialize a host snapshot then pass only a read-only anonymous
+    /// descriptor. No writable capability or snapshot pathname crosses XPC.</summary>
+    internal static async Task<FileStream> CreateReadOnlyTransferAsync(string privateParent,
+        SandboxWorkspace.PreparedWorkspace workspace, CancellationToken token = default)
+    {
+        RequireMac();
+        using var parent = OpenDirectory(Absolute(privateParent));
+        ValidatePermissionParent(parent);
+        string name = "mac-transfer-" + Guid.NewGuid().ToString("N");
+        try
+        {
+            Stat written;
+            using (var handle = OpenAt(parent, name, WriteOnly | CreateFlag | Exclusive, 0x180))
+            {
+                RefuseAcl(handle);
+                using var output = new FileStream(handle, FileAccess.Write);
+                await WriteTransferAsync(workspace, output, token);
+                output.Flush(flushToDisk: true);
+                written = Info(handle);
+                if (written.Size > 16 * 1024 * 1024) throw new InvalidDataException("XPC snapshot transport exceeds its bound; startup refused.");
+            }
+            var reader = OpenAt(parent, name, ReadOnly | NonBlock);
+            try
+            {
+                ValidateFile(Info(reader));
+                RefuseAcl(reader);
+                if (!Unchanged(written, Info(reader))) throw new IOException("Transfer record changed before read-only handoff.");
+                if (unlinkat(Fd(parent), name, 0) != 0) throw NativeError();
+                if (Info(reader).Links != 0 || (fcntl(Fd(reader), 3, 0) & 3) != ReadOnly)
+                    throw new UnauthorizedAccessException("Anonymous read-only transfer capability required.");
+                return new FileStream(reader, FileAccess.Read);
+            }
+            catch { reader.Dispose(); throw; }
+        }
+        finally { unlinkat(Fd(parent), name, 0); }
+    }
+
     internal static string PrepareReviewDirectory(string hostParent)
     {
         RequireMac();

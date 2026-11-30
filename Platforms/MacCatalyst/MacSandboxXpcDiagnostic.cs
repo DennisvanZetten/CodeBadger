@@ -12,8 +12,18 @@ internal static class MacSandboxXpcDiagnostic
 
     internal static void Run()
     {
+        if (NSProcessInfo.ProcessInfo.Arguments.Contains("--mac-sandbox-supervisor-watch-check"))
+        {
+            string supervisorBundle = Path.Combine(NSBundle.MainBundle.BundlePath, "Contents", "XPCServices", "CodeBadgerXpcProbe.xpc");
+            int result = codebadger_xpc_probe(supervisorBundle, 19, -1, -1, -1, -1, out int pid);
+            Console.WriteLine($"MAC_SUPERVISOR_WATCH result={result} pid={pid}");
+            if (result != 0) throw new InvalidDataException("Supervisor kernel watch capability transfer failed: " + result);
+            Console.WriteLine("MAC_SUPERVISOR_WATCH_PASS");
+            return;
+        }
         if (NSProcessInfo.ProcessInfo.Arguments.Contains("--mac-sandbox-xpc-session-check") ||
-            NSProcessInfo.ProcessInfo.Arguments.Contains("--mac-sandbox-xpc-session-cancel-check"))
+            NSProcessInfo.ProcessInfo.Arguments.Contains("--mac-sandbox-xpc-session-cancel-check") ||
+            NSProcessInfo.ProcessInfo.Arguments.Contains("--mac-sandbox-xpc-session-revoke-check"))
         {
             RunSessionAsync().GetAwaiter().GetResult();
             return;
@@ -56,10 +66,7 @@ internal static class MacSandboxXpcDiagnostic
             File.WriteAllText(Path.Combine(source, "unselected.txt"), "not transferred");
             var snapshot = Services.MacSandboxWorkspace.Create(source, copies, ["selected.txt"], new(1, 1));
             prepared = snapshot;
-            transfer = Services.MacSandboxWorkspace.CreateReviewStagingStream(parent);
-            Services.MacSandboxWorkspace.WriteTransferAsync(snapshot, transfer).GetAwaiter().GetResult();
-            transfer.Flush(flushToDisk: true);
-            transfer.Position = 0;
+            transfer = Services.MacSandboxWorkspace.CreateReadOnlyTransferAsync(parent, snapshot).GetAwaiter().GetResult();
             if (review) reviewStream = Services.MacSandboxWorkspace.CreateReviewStagingStream(parent);
         }
         using var ownedTransfer = transfer;
@@ -244,7 +251,8 @@ internal static class MacSandboxXpcDiagnostic
 
     private static async Task RunSessionAsync()
     {
-        bool cancel = NSProcessInfo.ProcessInfo.Arguments.Contains("--mac-sandbox-xpc-session-cancel-check");
+        bool revoke = NSProcessInfo.ProcessInfo.Arguments.Contains("--mac-sandbox-xpc-session-revoke-check");
+        bool cancel = revoke || NSProcessInfo.ProcessInfo.Arguments.Contains("--mac-sandbox-xpc-session-cancel-check");
         string cache = Path.GetFullPath(FileSystem.CacheDirectory);
         string source = Path.Combine(cache, "xpc-owned-session-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(source);
@@ -263,20 +271,71 @@ internal static class MacSandboxXpcDiagnostic
             return parsed.RootElement.GetProperty("response").GetRawText();
         });
         var pending = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        if (cancel) provider = new Services.MacSandboxProviderProtocol(model, async (_, token) =>
+        Guid repository = Guid.NewGuid();
+        Services.SandboxPermissionService? permissions = null;
+        Guid permissionId = Guid.Empty;
+        if (revoke)
         {
+            var services = IPlatformApplication.Current!.Services;
+            permissions = new(services.GetRequiredService<Services.WindowsTerminalSessionService>(),
+                services.GetRequiredService<Services.WindowsSandboxSessionService>(), lifetime, Path.Combine(source, "permissions.json"));
+            await permissions.GrantAsync(repository, source, new Uri("https://example.com"));
+            permissionId = (await permissions.GetAsync(repository, source)).Single().Id;
+        }
+        using var broker = permissions is null ? null : new Services.SandboxNetworkBroker(permissions,
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<Services.SandboxNetworkBroker>.Instance);
+        bool edited = false, approvalCanceled = false;
+        int providerRequests = 0;
+        if (cancel) provider = new Services.MacSandboxProviderProtocol(model, async (body, token) =>
+        {
+            providerRequests++;
+            if (revoke)
+            {
+                using var document = System.Text.Json.JsonDocument.Parse(body);
+                edited = document.RootElement.GetProperty("messages").EnumerateArray().Any(message =>
+                    message.TryGetProperty("role", out var role) && role.GetString() == "tool" &&
+                    message.TryGetProperty("content", out var content) && content.ValueKind == System.Text.Json.JsonValueKind.String &&
+                    content.GetString() == "Edited selected.txt (1 replacement)");
+                if (!edited)
+                {
+                    var request = System.Text.Json.Nodes.JsonNode.Parse(body)!;
+                    request["model"] = "fixture-model";
+                    string reply = await fixture.HandleAsync("{\"operation\":\"complete\",\"body\":" + request.ToJsonString() + "}", token);
+                    using var parsed = System.Text.Json.JsonDocument.Parse(reply);
+                    return parsed.RootElement.GetProperty("response").GetRawText();
+                }
+                try
+                {
+                    return await broker!.GetAsync(repository, source, new Uri("https://example.org"), async (_, approvalToken) =>
+                    {
+                        pending.TrySetResult();
+                        try { await Task.Delay(Timeout.InfiniteTimeSpan, approvalToken); }
+                        catch (OperationCanceledException) { approvalCanceled = true; throw; }
+                        return false;
+                    }, token);
+                }
+                catch (Services.SandboxBrokerException)
+                {
+                    await Task.Delay(Timeout.InfiniteTimeSpan, token);
+                    throw new OperationCanceledException(token);
+                }
+            }
             pending.TrySetResult();
             await Task.Delay(Timeout.InfiniteTimeSpan, token);
             throw new OperationCanceledException(token);
         });
-        Guid repository = Guid.NewGuid();
         await using var session = await MacSandboxXpcSession.StartAsync(repository, source, ["selected.txt"], new(1, 1), model, provider, lifetime);
         if (!lifetime.IsRunning(repository)) throw new InvalidDataException("Owned session missing lifetime registration.");
         if (cancel)
         {
             Task<string> turn = session.PromptAsync("Hold a host request until canceled.");
-            await pending.Task.WaitAsync(TimeSpan.FromSeconds(15));
-            await lifetime.StopAsync(repository);
+            try
+            {
+                await pending.Task.WaitAsync(TimeSpan.FromSeconds(30));
+                if (revoke) await permissions!.RevokeAsync(repository, source, permissionId);
+                else await lifetime.StopAsync(repository);
+            }
+            catch { session.Abort(); throw; }
             try { await turn; throw new InvalidDataException("Canceled turn succeeded."); }
             catch (Exception error) when (error is IOException or OperationCanceledException or ObjectDisposedException) { }
             try { await session.Completion; throw new InvalidDataException("Canceled session succeeded."); }
@@ -286,7 +345,23 @@ internal static class MacSandboxXpcDiagnostic
                 throw new InvalidDataException("Owned cancellation termination/source validation failed.");
             try { await session.StopAndReviewAsync(); throw new InvalidDataException("Aborted session returned review."); }
             catch (InvalidOperationException) { }
-            Console.WriteLine("MAC_SANDBOX_XPC_SESSION_CANCEL_PASS");
+            if (revoke)
+            {
+                var services = IPlatformApplication.Current!.Services;
+                var reloaded = new Services.SandboxPermissionService(services.GetRequiredService<Services.WindowsTerminalSessionService>(),
+                    services.GetRequiredService<Services.WindowsSandboxSessionService>(), lifetime, Path.Combine(source, "permissions.json"));
+                if (!edited || !approvalCanceled || providerRequests < 2 ||
+                    (await reloaded.GetAsync(repository, source)).Single().RevokedAt is null ||
+                    await reloaded.IsAllowedAsync(repository, source, new Uri("https://example.com")))
+                    throw new InvalidDataException("Owned-session post-edit broker revocation was not persisted after cancellation/exit.");
+                try
+                {
+                    await lifetime.RunAsync(repository, _ => throw new InvalidDataException("Revoked restart reached operation."));
+                    throw new InvalidDataException("Revoked restart accepted.");
+                }
+                catch (InvalidOperationException error) when (error.Message == "Mac sandbox is active or being revoked.") { }
+            }
+            Console.WriteLine(revoke ? "MAC_SANDBOX_XPC_SESSION_REVOKE_PASS" : "MAC_SANDBOX_XPC_SESSION_CANCEL_PASS");
             return;
         }
         foreach (string prompt in new[] { "Edit the selected copy.", "Summarize this copied file: αβ." })

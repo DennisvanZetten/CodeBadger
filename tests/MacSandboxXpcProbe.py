@@ -25,6 +25,8 @@ parser.add_argument("--control-invalid", action="store_true", help="Invalid prom
 parser.add_argument("--general-control", action="store_true", help="General host controller: three arbitrary prompts, interrupt/stop and review")
 parser.add_argument("--session", action="store_true", help="Host-owned session component: snapshot, prompts, lifetime, termination and review")
 parser.add_argument("--session-cancel", action="store_true", help="Host-owned session active request cancellation; no review")
+parser.add_argument("--session-revoke", action="store_true", help="Owned general session: broker revocation after SDK edit and durable reload")
+parser.add_argument("--expect-supervisor-watch-blocked", action="store_true", help="Known-negative XPC kqueue capability handoff; not termination success")
 args = parser.parse_args()
 bundle = args.bundle.resolve()
 service = bundle / "Contents/XPCServices/CodeBadgerXpcProbe.xpc"
@@ -69,9 +71,21 @@ if args.control_invalid: argument = "--mac-sandbox-xpc-control-invalid-check"
 if args.general_control: argument = "--mac-sandbox-xpc-general-control-check"
 if args.session: argument = "--mac-sandbox-xpc-session-check"
 if args.session_cancel: argument = "--mac-sandbox-xpc-session-cancel-check"
+if args.session_revoke: argument = "--mac-sandbox-xpc-session-revoke-check"
+if args.expect_supervisor_watch_blocked: argument = "--mac-sandbox-supervisor-watch-check"
 result = subprocess.run([str(bundle / "Contents/MacOS" / executable), argument],
                         capture_output=True, text=True, timeout=115 if args.review or args.provider else 95)
 output = result.stdout + result.stderr
+if args.expect_supervisor_watch_blocked:
+    if result.returncode != 2 or "MAC_SUPERVISOR_WATCH result=62 " not in output or "Supervisor kernel watch capability transfer failed: 62" not in output:
+        raise RuntimeError("Expected supervisor watch transfer refusal missing:\n" + output[-5000:])
+    print("PASS: supervisor kqueue capability is not delivered through XPC; termination not claimed, production remains blocked")
+    raise SystemExit(0)
+if args.session_revoke:
+    if result.returncode != 0 or "MAC_SANDBOX_XPC_SESSION_REVOKE_PASS" not in output:
+        raise RuntimeError("Owned-session post-edit revocation failed:\n" + output[-5000:])
+    print("PASS: general owned session SDK edit -> actual broker approval cancellation -> kernel workerexit -> permission flush/publication/reload; review/restart refused, source unchanged")
+    raise SystemExit(0)
 if args.session_cancel:
     if result.returncode != 0 or "MAC_SANDBOX_XPC_SESSION_CANCEL_PASS" not in output:
         raise RuntimeError("Host-owned XPC cancellation failed:\n" + output[-5000:])

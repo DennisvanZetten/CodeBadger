@@ -1,5 +1,82 @@
 # Native macOS VM helper — boot milestone
 
+## Supervisor self-watch capability handoff — blocked locally
+
+An experimental fixed `watch-supervisor` request registers native kqueue
+`EVFILT_PROC/NOTE_EXIT` on the supervisor's own process and attempts to pass that
+descriptor over certificate-authenticated XPC. On this machine the watch is
+created but `xpc_dictionary_dup_fd` on the host yields no usable descriptor
+(result 62). Supervisor exit is not requested; no permissions are committed and
+the existing session start guard stays disabled. A kqueue is not established as
+a transferable lifetime capability by this experiment. No private peer-PID API,
+process enumeration or reported-PID signal fallback is used.
+
+```sh
+python3 -B tests/MacSandboxXpcProbe.py \
+  bin/Release/net11.0-maccatalyst/maccatalyst-arm64/CodeBadger.app \
+  --expect-supervisor-watch-blocked
+```
+
+The test PASS is a known-negative refusal only. The still-running supervisor
+remains the unresolved hard helper-exit condition. Even a transferable watch
+would require OS-bound peer identity, event-registration and early-exit/replay
+validation before production use; an authenticated helper's claim about an
+arbitrary watch/PID must not replace that binding.
+
+## General owned-session post-edit broker revocation — validated
+
+`--session-revoke` now exercises the reusable `MacSandboxXpcSession`, general
+guest runner, host model bootstrap and read-only anonymous snapshot descriptor.
+Its first prompt receives synthetic host edit-tool output; the next completion
+request must contain the exact successful tool result. The real host broker then
+holds a different origin in private approval. Revoking the fixture approval
+cancels that pending approval and the session lifetime, closes provider/control
+capabilities, and waits for native kernel workerexit before permission publication.
+The Mac permission writer full-flushes/renames/directory-fsyncs and reload shows
+revocation. Review access and same-lifetime restart are refused; source unchanged.
+
+```sh
+python3 -B tests/MacSandboxXpcProbe.py \
+  bin/Release/net11.0-maccatalyst/maccatalyst-arm64/CodeBadger.app --session-revoke
+```
+
+This advances the actual reusable session path, not just fixed protocol flags.
+No HTTP connection, credentials or model charges are used. However the native
+supervisor is still alive: the full hard helper-termination contract is **not**
+met for production. Per-file worker growth limits are not aggregate disk quota,
+physical power-loss tests are absent, and general user repository security scope,
+selection/UI plus authenticated runtime distribution remain gates. Normal Mac
+startup stays disabled until those are resolved; do not label this sandbox ready.
+
+## Read-only snapshot capability and worker file-growth limit — validated
+
+Host snapshot serialization now reopens the new private record read-only via the
+pinned parent, validates its identity/metadata, unlinks its pathname and hands
+only that read-only descriptor through XPC. No writable snapshot descriptor is
+passed. The worker explicitly requires `F_GETFL & O_ACCMODE == O_RDONLY`, anonymous
+regular-file storage and the 16 MiB transfer bound. Host tests verify native write
+returns EBADF and there is no remaining transfer pathname. This improves snapshot
+integrity but does not protect against malicious same-user host processes.
+
+At worker startup, `XpcWorkerLimits.c` applies hard/soft `RLIMIT_FSIZE=16 MiB` and
+disables core dumps, before handling any session. Native separate-process tests
+verify a file exactly at that bound cannot grow another byte (EFBIG), without
+changing host process limits. The actual Release owned-session test passes with
+these restrictions, including SDK edit and review after confirmed workerexit.
+
+This is a **per-file bound**, not aggregate worker-container disk quota. A
+malicious worker creating many files or using other storage allocations is not
+contained by RLIMIT_FSIZE alone. Untrusted worker access to the writable review
+descriptor is bounded per file but still requires aggregate storage/IPC quota
+analysis before production use. Production UI remains disabled; supervisor
+lifetime/authority and runtime distribution are still unsolved gates.
+
+```sh
+CODEBADGER_TEST_TEMP=/absolute/approved/temp python3 -B tests/MacSandboxWorkerLimits.py
+python3 -B tests/MacSandboxXpcProbe.py \
+  bin/Release/net11.0-maccatalyst/maccatalyst-arm64/CodeBadger.app --session
+```
+
 ## Host-owned XPC session component — Release startup/stop/cancel validated
 
 `Platforms/MacCatalyst/MacSandboxXpcSession.cs` now owns one opt-in session's

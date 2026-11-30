@@ -102,11 +102,15 @@ while :; do /bin/busybox sleep 60; done
     manifest["generalRunner"] = True
     manifest_file.write_text(json.dumps(manifest, indent=2))
 worker_object = root / "worker.o"
+limits_object = root / "worker-limits.o"
+subprocess.run(["xcrun", "clang", "-target", "arm64-apple-macos13.0", "-Wall", "-Wextra", "-Werror", "-c",
+                str(source / "XpcWorkerLimits.c"), "-o", str(limits_object)], check=True)
 subprocess.run(["xcrun", "clang", "-target", "arm64-apple-macos13.0", "-fobjc-arc", "-fblocks", "-Wall", "-Wextra", "-Werror",
                 "-c", str(source / "XpcWorkerProbe.m"), "-o", str(worker_object)], check=True)
 subprocess.run(["xcrun", "swiftc", "-O", "-D", "CODEBADGER_XPC_WORKER", "-parse-as-library", "-target", "arm64-apple-macos13.0",
                 str(source / "XpcWorkerVm.swift"), str(source / "VsockCheck.swift"), str(source / "WorkspaceTransfer.swift"),
                 str(source / "ReviewCheck.swift"), str(source / "ReviewSpool.swift"), str(worker_object), str(isolation),
+                str(limits_object),
                 str(source / "XpcProviderRelay.swift"),
                 str(source / "XpcControlRelay.swift"),
                 "-o", str(worker / "Contents/MacOS/CodeBadgerXpcWorker")], check=True)

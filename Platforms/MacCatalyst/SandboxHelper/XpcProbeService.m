@@ -1,6 +1,7 @@
 #import <Foundation/Foundation.h>
 #import <xpc/xpc.h>
 #include <unistd.h>
+#include <sys/event.h>
 extern int codebadger_verify_isolation(void);
 extern void codebadger_supervisor_probe(void (^completion)(int));
 extern int codebadger_worker_supervision(int fault, int snapshotFd, int reviewFd, int providerFd, int controlFd);
@@ -12,7 +13,12 @@ static void acceptPeer(xpc_connection_t peer) {
             if (xpc_connection_set_peer_code_signing_requirement(peer, requirement.UTF8String) != 0) { xpc_connection_cancel(peer); return; }
             __block uint64_t next = 1;
             __block BOOL stopped = NO;
+            __block int selfWatch = -1;
             xpc_connection_set_event_handler(peer, ^(xpc_object_t message) {
+                if (xpc_get_type(message) == XPC_TYPE_ERROR) {
+                    if (selfWatch >= 0) { close(selfWatch); selfWatch = -1; }
+                    return;
+                }
                 if (xpc_get_type(message) != XPC_TYPE_DICTIONARY || stopped) { xpc_connection_cancel(peer); return; }
                 size_t length = 0;
                 const void *payload = xpc_dictionary_get_data(message, "payload", &length);
@@ -32,15 +38,33 @@ static void acceptPeer(xpc_connection_t peer) {
                 BOOL providing = controlling || (operation != NULL && strcmp(operation, "worker-provider") == 0);
                 BOOL review = providing || (operation != NULL && strcmp(operation, "worker-review") == 0);
                 BOOL workspace = review || (operation != NULL && strcmp(operation, "worker-workspace") == 0);
+                BOOL watchSelf = operation != NULL && strcmp(operation, "watch-supervisor") == 0;
+                BOOL exitSelf = operation != NULL && strcmp(operation, "exit-supervisor") == 0;
                 if (fields != (controlling ? 7 : providing ? 6 : review ? 5 : workspace ? 4 : 3) || xpc_get_type(xpc_dictionary_get_value(message, "sequence")) != XPC_TYPE_UINT64 ||
                     sequence != next || next > 8 || payload == NULL || length > 65536 ||
-                    operation == NULL || (!stop && !supervise && !worker && !workerDisconnect && !lifecycle && !crash && !vm && !vmEof && !workspace && strcmp(operation, "echo") != 0)) { xpc_connection_cancel(peer); return; }
+                    operation == NULL || (!watchSelf && !exitSelf && !stop && !supervise && !worker && !workerDisconnect && !lifecycle && !crash && !vm && !vmEof && !workspace && strcmp(operation, "echo") != 0)) { xpc_connection_cancel(peer); return; }
                 next++;
+                if (exitSelf) {
+                    if (selfWatch < 0 || ![workerGate tryLock]) { xpc_connection_cancel(peer); return; }
+                    // Dedicated probe only; no worker session may be active.
+                    exit(0);
+                }
                 xpc_object_t reply = xpc_dictionary_create_reply(message);
                 if (reply == NULL) { xpc_connection_cancel(peer); return; }
                 xpc_dictionary_set_data(reply, "payload", payload, length);
                 xpc_dictionary_set_uint64(reply, "sequence", sequence);
                 xpc_dictionary_set_uint64(reply, "pid", (uint64_t)getpid());
+                if (watchSelf) {
+                    if (selfWatch >= 0) { xpc_connection_cancel(peer); return; }
+                    selfWatch = kqueue();
+                    struct kevent event;
+                    EV_SET(&event, (uintptr_t)getpid(), EVFILT_PROC, EV_ADD | EV_ENABLE | EV_ONESHOT, NOTE_EXIT, 0, NULL);
+                    int result = selfWatch < 0 ? 60 : kevent(selfWatch, &event, 1, NULL, 0, NULL) != 0 ? 61 : 0;
+                    xpc_dictionary_set_uint64(reply, "watchResult", (uint64_t)result);
+                    if (result == 0) xpc_dictionary_set_fd(reply, "watch", selfWatch);
+                    xpc_connection_send_message(peer, reply);
+                    return;
+                }
                 if (worker || workerDisconnect || lifecycle || crash || vm || vmEof || workspace) {
                     stopped = YES;
                     dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{

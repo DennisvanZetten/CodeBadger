@@ -76,12 +76,8 @@ internal sealed class MacSandboxXpcSession : IAsyncDisposable
         MacSandboxXpcSession? session = null;
         try
         {
-            transfer = MacSandboxWorkspace.CreateReviewStagingStream(cache);
+            transfer = await MacSandboxWorkspace.CreateReadOnlyTransferAsync(cache, snapshot, token);
             review = MacSandboxWorkspace.CreateReviewStagingStream(cache);
-            await MacSandboxWorkspace.WriteTransferAsync(snapshot, transfer, token);
-            if (transfer.Length > 16 * 1024 * 1024) throw new InvalidDataException("XPC snapshot transport exceeds current bound; startup refused.");
-            transfer.Flush(flushToDisk: true);
-            transfer.Position = 0;
             provider = new MacSandboxProviderChannel(protocol);
             (controlHost, controlWorker) = MacSandboxProviderChannel.CreatePair();
             var stream = new NetworkStream(controlHost, ownsSocket: false);

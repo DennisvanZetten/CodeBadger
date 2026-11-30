@@ -4,6 +4,8 @@ using System.Diagnostics;
 
 internal static class ReviewStoreTests
 {
+    [System.Runtime.InteropServices.DllImport("/usr/lib/libSystem.B.dylib", SetLastError = true)]
+    private static extern nint write(int descriptor, byte[] bytes, nuint count);
     public static void Run()
     {
         if (!OperatingSystem.IsMacOS()) return;
@@ -13,6 +15,20 @@ internal static class ReviewStoreTests
         File.SetUnixFileMode(root, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
         Guid repository = Guid.NewGuid();
         string originalHash = Convert.ToHexString(SHA256.HashData("original"u8.ToArray()));
+        string source = Path.Combine(root, "source"), copies = Path.Combine(root, "copies");
+        Directory.CreateDirectory(source);
+        Directory.CreateDirectory(copies);
+        File.SetUnixFileMode(copies, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        File.WriteAllText(Path.Combine(source, "selected.txt"), "only selected");
+        var snapshot = MacSandboxWorkspace.Create(source, copies, ["selected.txt"], new(1, 1));
+        using (var transfer = MacSandboxWorkspace.CreateReadOnlyTransferAsync(root, snapshot).GetAwaiter().GetResult())
+        {
+            if (transfer.CanWrite || transfer.ReadByte() != 'C') throw new Exception("Read-only snapshot capability invalid.");
+            if (write(checked((int)transfer.SafeFileHandle.DangerousGetHandle()), [1], 1) != -1 ||
+                System.Runtime.InteropServices.Marshal.GetLastPInvokeError() != 9)
+                throw new Exception("Kernel allowed writing the read-only snapshot descriptor.");
+            if (Directory.GetFiles(root, "mac-transfer-*").Length != 0) throw new Exception("Transfer still has a pathname.");
+        }
         var changes = new[] { new SandboxWorkspace.FileChange("src/file.txt", originalHash, "reviewed"u8.ToArray(), new(1, 1)) };
         var store = new MacSandboxReviewStore(root);
         Guid id = store.Save(repository, "/synthetic/repository", changes);

@@ -42,9 +42,7 @@
                         }
                         @if (OperatingSystem.IsMacCatalyst() && AgentTools.Normalize(Repository.AgentTool) == AgentTools.OpenCode && Repository.OpenCodeSandboxEnabled)
                         {
-                            <MudAlert Severity="Severity.Warning" Variant="Variant.Outlined">
-                                @L.T("The isolated Mac VM sandbox is not available yet. This repository requested sandbox execution, so OpenCode was not started outside the sandbox.")
-                            </MudAlert>
+                            <MacSandboxRepositorySession @key="TerminalKey" Repository="Repository" />
                         }
                         else if (!OperatingSystem.IsMacCatalyst() && AgentTools.Normalize(Repository.AgentTool) == AgentTools.OpenCode && Repository.OpenCodeSandboxEnabled)
                         {
@@ -713,9 +711,7 @@
             }
             @if (OperatingSystem.IsMacCatalyst() && AgentTools.Normalize(Repository.AgentTool) == AgentTools.OpenCode && Repository.OpenCodeSandboxEnabled)
             {
-                <MudAlert Severity="Severity.Warning" Variant="Variant.Outlined">
-                    @L.T("The isolated Mac VM sandbox is not available yet. This repository requested sandbox execution, so OpenCode was not started outside the sandbox.")
-                </MudAlert>
+                <MacSandboxRepositorySession @key="TerminalKey" Repository="Repository" />
             }
             else if (!OperatingSystem.IsMacCatalyst() && AgentTools.Normalize(Repository.AgentTool) == AgentTools.OpenCode && Repository.OpenCodeSandboxEnabled)
             {
@@ -782,7 +778,7 @@
     [Parameter] public EventCallback OnGitStatusRefresh { get; set; }
 
     private string TerminalKey =>
-        $"{Repository.Id}:{Repository.Path}:{AgentTools.Normalize(Repository.AgentTool)}:{(!OperatingSystem.IsMacCatalyst() && Repository.OpenCodeSandboxEnabled)}:{Repository.OpenCodeSandboxModel}:{Repository.OpenCodeSandboxFiles}:{OpenCodeSessionId}";
+        $"{Repository.Id}:{Repository.Path}:{AgentTools.Normalize(Repository.AgentTool)}:{Repository.OpenCodeSandboxEnabled}:{Repository.OpenCodeSandboxModel}:{Repository.OpenCodeSandboxFiles}:{OpenCodeSessionId}";
 
     private IReadOnlyDictionary<string, string> OpenCodeSessions
     {
@@ -2180,6 +2176,13 @@
     public async Task SubmitTerminalInputAsync(string sessionId, string? inputText = null,
         List<CodeBadgerMessageInputPart>? inputParts = null)
     {
+        // Separate orchestration composer must not bypass the requested Mac
+        // sandbox. Use the sandbox session pane for all OpenCode prompts.
+        if (OperatingSystem.IsMacCatalyst() && Repository.OpenCodeSandboxEnabled && AgentTools.Normalize(Repository.AgentTool) == AgentTools.OpenCode)
+        {
+            Snackbar.Add(L.T("Use the Mac sandbox session pane; OpenCode was not started outside the sandbox."), Severity.Warning);
+            return;
+        }
         if (!Guid.TryParse(sessionId, out var id) || _terminalSessions.FirstOrDefault(candidate => candidate.Id == id) is not { } session)
             return;
         if (inputText is not null)
@@ -2599,7 +2602,7 @@
     {
         try
         {
-            if (AgentTools.Normalize(Repository.AgentTool) != AgentTools.OpenCode || (!OperatingSystem.IsMacCatalyst() && Repository.OpenCodeSandboxEnabled))
+            if (AgentTools.Normalize(Repository.AgentTool) != AgentTools.OpenCode || Repository.OpenCodeSandboxEnabled)
             {
                 AddTerminalCommandResponse(session,
                     L.T("The /commit command requires a configured, non-sandboxed OpenCode repository."));
@@ -2608,7 +2611,7 @@
 
             var settings = await SettingsService.LoadAsync();
             var repository = settings.Repositories.FirstOrDefault(candidate =>
-                AgentTools.Normalize(candidate.AgentTool) == AgentTools.OpenCode && (OperatingSystem.IsMacCatalyst() || !candidate.OpenCodeSandboxEnabled) &&
+                AgentTools.Normalize(candidate.AgentTool) == AgentTools.OpenCode && !candidate.OpenCodeSandboxEnabled &&
                 string.Equals(OpenCodeActivityService.NormalizePath(candidate.Path),
                     OpenCodeActivityService.NormalizePath(Repository.Path), StringComparison.OrdinalIgnoreCase));
             if (repository is null)

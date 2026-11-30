@@ -1,5 +1,42 @@
 # Native macOS VM helper — boot milestone
 
+## Explicit local provider/repository UI binding
+
+`MacSandboxSessionService` binds the normal repository sandbox pane to the
+host-owned general XPC session, shared Mac lifetime, existing provider resolver,
+network broker and approvals. Local startup is manual and asks consent before
+resolving a configured key; prompts then require normal origin approvals. No
+endpoint/key is copied to the VM. Settings choose supported configured models
+and explicit relative files (no Windows directory-expansion/direct-access path).
+Stop saves validated completed review; applying existing modifications uses Mac
+no-follow/hash/backup logic. Abort/intrekking gives no review. Windows UI/service
+behavior is unchanged. The separate orchestration composer is refused on a
+Mac sandboxed repository so it cannot silently run outside the requested sandbox.
+
+Only the explicit local build flag `MacSandboxLocalSessions=true`, together with
+`MacSandboxTestUi=true` and a signed general XPC bundle, allows the Mac toggle.
+Normal builds still disable it and present a fail-closed pane if the setting was
+already enabled. No automatic startup or CLI/repository fallback is added.
+
+```sh
+dotnet build CodeBadger.csproj -f net11.0-maccatalyst -c Debug --no-restore \
+  -p:RuntimeIdentifier=maccatalyst-arm64 -p:MacSandboxTestUi=true \
+  -p:MacSandboxLocalSessions=true \
+  -p:MacSandboxXpcProbeBundle=/absolute/general-xpc-owned-supervisor-exit-bundle \
+  -p:MacSandboxXpcProbeIdentity=<local-certificate-identity>
+```
+
+Actual Debug native local-binding fixture passes through the same service's
+prompt/stop/review methods using a key-free full completion response, source
+unchanged. Actual configured provider credentials/model costs have **not** been
+tested by the agent. Manual real-provider UI, approval/revocation races and apply
+must be validated by the user. This is a limited personal-use local experiment,
+not security/release approval: one session, short ~60s worker deadline, 16 MiB
+transport/review bounds, per-file growth limit only (not aggregate container
+quota), temporary local signing certificate and external runtime provenance
+limitations remain. Do not silently ship this flag to other machines or export
+the local private signing key. Developer ID/notarization/App Store are not used.
+
 ## Supervisor kernel socket identity/exit — owned-session integration validated
 
 The supervisor creates a fresh anonymous Unix socketpair and transfers one fd

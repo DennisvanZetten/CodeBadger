@@ -81,7 +81,7 @@ public class AppDelegate : MauiUIApplicationDelegate
         bool launched = base.FinishedLaunching(application, launchOptions);
         var arguments = NSProcessInfo.ProcessInfo.Arguments;
 #if MAC_SANDBOX_XPC_PROBE
-        if (arguments.Contains("--mac-sandbox-ui-service-check"))
+        if (arguments.Contains("--mac-sandbox-ui-service-check") || arguments.Contains("--mac-sandbox-local-binding-check"))
         {
             _ = Task.Run(() =>
             {

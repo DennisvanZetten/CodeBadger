@@ -11,7 +11,12 @@
                     <MudSelectItem T="string" Value="@model.Reference">@model.Name (@model.Reference)</MudSelectItem>
                 }
             </MudSelect>
-            @if (_loadingTree)
+            @if (OperatingSystem.IsMacCatalyst())
+            {
+                <MudTextField T="string" @bind-Value="_macFiles" Label="@L.T("Selected relative files (one per line)")" Lines="8" Variant="Variant.Outlined" />
+                <MudAlert Severity="Severity.Warning">@L.T("Explicit regular files only. Sensitive paths, links and either size limit refuse startup; no direct repository fallback.")</MudAlert>
+            }
+            else if (_loadingTree)
             {
                 <MudProgressLinear Indeterminate="true" />
             }
@@ -25,7 +30,10 @@
                     <SandboxFileTree Entries="@_tree" Selected="@_selectedFiles" SelectionChanged="SelectionChanged" />
                 </MudPaper>
             }
-            <MudAlert Severity="Severity.Warning">@L.T("Selections within the general sandbox size limits are copied for review. Larger selections use temporary access to real selected files: changes are immediate, and creating, deleting and renaming files is blocked. Review selected content for secrets; detection is not guaranteed.")</MudAlert>
+            @if (!OperatingSystem.IsMacCatalyst())
+            {
+                <MudAlert Severity="Severity.Warning">@L.T("Selections within the general sandbox size limits are copied for review. Larger selections use temporary access to real selected files: changes are immediate, and creating, deleting and renaming files is blocked. Review selected content for secrets; detection is not guaranteed.")</MudAlert>
+            }
             @if (_error is not null) { <MudAlert Severity="Severity.Error">@_error</MudAlert> }
         </MudStack>
     </DialogContent>
@@ -39,6 +47,7 @@
     [CascadingParameter] private IMudDialogInstance MudDialog { get; set; } = null!;
     [Parameter, EditorRequired] public RepositoryEntry Repository { get; set; } = null!;
     private string _model = string.Empty;
+    private string _macFiles = string.Empty;
     private readonly HashSet<string> _selectedFiles = new(StringComparer.OrdinalIgnoreCase);
     private IReadOnlyList<SandboxWorkspace.BrowserEntry> _tree = [];
     private IReadOnlyList<SandboxOpenCodeProviderService.ModelChoice> _models = [];
@@ -49,12 +58,14 @@
     protected override async Task OnInitializedAsync()
     {
         _model = Repository.OpenCodeSandboxModel;
+        _macFiles = Repository.OpenCodeSandboxFiles;
         foreach (string path in Repository.OpenCodeSandboxFiles.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
             _selectedFiles.Add(path);
         try
         {
             var models = Providers.GetModelsAsync(Repository.Path);
-            var tree = Task.Run(() => SandboxWorkspace.GetBrowserTree(Repository.Path));
+            var tree = OperatingSystem.IsMacCatalyst() ? Task.FromResult<IReadOnlyList<SandboxWorkspace.BrowserEntry>>([])
+                : Task.Run(() => SandboxWorkspace.GetBrowserTree(Repository.Path));
             await Task.WhenAll(models, tree);
             _models = await models;
             _tree = await tree;
@@ -90,7 +101,8 @@
     private void Save()
     {
         Repository.OpenCodeSandboxModel = _model;
-        Repository.OpenCodeSandboxFiles = string.Join(Environment.NewLine, _selectedFiles.OrderBy(path => path, StringComparer.OrdinalIgnoreCase));
+        Repository.OpenCodeSandboxFiles = OperatingSystem.IsMacCatalyst() ? _macFiles
+            : string.Join(Environment.NewLine, _selectedFiles.OrderBy(path => path, StringComparer.OrdinalIgnoreCase));
         MudDialog.Close(DialogResult.Ok(true));
     }
     private void Cancel() => MudDialog.Cancel();

@@ -12,6 +12,17 @@ internal static class MacSandboxXpcDiagnostic
 
     internal static void Run()
     {
+        if (NSProcessInfo.ProcessInfo.Arguments.Contains("--mac-sandbox-local-binding-check"))
+        {
+            string source = Path.Combine(Path.GetFullPath(FileSystem.CacheDirectory), "local-binding-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(source);
+            File.WriteAllText(Path.Combine(source, "selection.txt"), "local binding original");
+            var service = IPlatformApplication.Current!.Services.GetRequiredService<Services.MacSandboxSessionService>();
+            service.CheckLocalBindingAsync(source).GetAwaiter().GetResult();
+            if (File.ReadAllText(Path.Combine(source, "selection.txt")) != "local binding original") throw new InvalidDataException("Local binding changed source.");
+            Console.WriteLine("MAC_SANDBOX_LOCAL_BINDING_PASS");
+            return;
+        }
         if (NSProcessInfo.ProcessInfo.Arguments.Contains("--mac-sandbox-supervisor-socket-check"))
         {
             string supervisorBundle = Path.Combine(NSBundle.MainBundle.BundlePath, "Contents", "XPCServices", "CodeBadgerXpcProbe.xpc");

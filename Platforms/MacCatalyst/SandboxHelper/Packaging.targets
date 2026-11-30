@@ -34,6 +34,12 @@
             <DefineConstants>$(DefineConstants);MAC_SANDBOX_XPC_PROBE</DefineConstants>
         </PropertyGroup>
     </Target>
+    <Target Name="ConfigureLocalMacSandboxSessions" BeforeTargets="CoreCompile"
+            Condition="'$(TargetPlatformIdentifier)' == 'maccatalyst' and '$(MacSandboxLocalSessions)' == 'true'">
+        <Error Condition="'$(MacSandboxTestUi)' != 'true'"
+               Text="Local real-provider sessions require the explicitly signed general XPC UI build. No ordinary-build fallback." />
+        <PropertyGroup><DefineConstants>$(DefineConstants);MAC_SANDBOX_LOCAL_SESSIONS</DefineConstants></PropertyGroup>
+    </Target>
     <PropertyGroup Condition="'$(TargetPlatformIdentifier)' == 'maccatalyst' and '$(MacSandboxReleaseLaunchDiagnostic)' == 'true'">
         <CodesignEntitlements>$(MSBuildThisFileDirectory)../Entitlements.plist</CodesignEntitlements>
     </PropertyGroup>

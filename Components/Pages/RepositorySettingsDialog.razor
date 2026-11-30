@@ -4,6 +4,7 @@
 @inject AgentConfigService AgentConfigService
 @inject IDialogService DialogService
 @inject ISnackbar Snackbar
+@inject MacSandboxSessionService MacSandboxSessions
 
 <MudDialog Class="repository-settings-dialog">
     <TitleContent>
@@ -167,14 +168,19 @@
                     {
                         <MudStack Spacing="2">
                             <MudSwitch T="bool" @bind-Value="Repository.OpenCodeSandboxEnabled" Color="Color.Warning"
-                                       Label="@L.T("Enabled")" Disabled="true" />
+                                       Label="@L.T("Enabled")" Disabled="@(!MacSandboxSessions.IsAvailable)" />
                             <MudAlert Dense="true" Severity="Severity.Info">
-                                @L.T("Mac sandbox is read-only until the isolated VM runtime is available. VM setup will be managed in Settings → Sandbox.")
+                                @L.T(MacSandboxSessions.IsAvailable ? "Local Mac sandbox available. Only selected copies; provider access requires explicit startup consent and host network approval." : "Mac sandbox is read-only until the isolated VM runtime is available. VM setup will be managed in Settings → Sandbox.")
                             </MudAlert>
                             <MudButton Size="Size.Small" Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.History"
                                        OnClick="OpenMacRecoveryAsync">@L.T("Completed reviews")</MudButton>
                             <MudButton Size="Size.Small" Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Science"
                                        OnClick="OpenMacTestAsync">@L.T("Mac sandbox UI test")</MudButton>
+                            @if (MacSandboxSessions.IsAvailable)
+                            {
+                                <MudButton OnClick="OpenSandboxSettingsAsync">@L.T("Settings")</MudButton>
+                                <MudButton OnClick="OpenSandboxPermissionsAsync">@L.T("Permissions")</MudButton>
+                            }
                         </MudStack>
                     }
                     else

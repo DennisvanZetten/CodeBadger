@@ -1,0 +1,82 @@
+@implements IAsyncDisposable
+@inject MacSandboxSessionService Sessions
+@inject LauncherSettingsService Settings
+@inject IDialogService Dialogs
+@inject LocalizationService L
+
+<MudStack Spacing="2" Class="pa-2">
+    <MudAlert Severity="Severity.Warning">@L.T("Local Mac sandbox: selected copies only. Model requests can use your configured API key and incur costs. No direct repository fallback.")</MudAlert>
+    @if (!Sessions.IsAvailable) { <MudAlert Severity="Severity.Warning">@L.T("This build does not enable local Mac sandbox sessions. OpenCode was not started outside the sandbox.")</MudAlert> }
+    @if (_error is not null) { <MudAlert Severity="Severity.Error">@_error</MudAlert> }
+    @if (_busy) { <MudProgressLinear Indeterminate="true" /> }
+    @if (!_running)
+    {
+        <MudButton OnClick="StartAsync" Disabled="@(_busy || !Sessions.IsAvailable)" Variant="Variant.Filled">@L.T("Start sandbox")</MudButton>
+    }
+    <MudPaper Outlined="true" Class="pa-3" Style="max-height:50vh;overflow:auto">
+        @foreach (var message in _messages) { <MudText Style="white-space:pre-wrap;overflow-wrap:anywhere">@message</MudText> }
+    </MudPaper>
+    <MudTextField T="string" @bind-Value="_prompt" Label="@L.T("Message")" Lines="3" MaxLength="32000" Disabled="@(!_running || _busy || _sending)" />
+    <MudStack Row="true" Class="flex-wrap">
+        <MudButton OnClick="SendAsync" Disabled="@(!_running || _busy || _sending || string.IsNullOrWhiteSpace(_prompt))">@L.T("Send")</MudButton>
+        <MudButton OnClick="InterruptAsync" Disabled="@(!_running || _busy)">@L.T("Interrupt")</MudButton>
+        <MudButton OnClick="StopAsync" Disabled="@(!_running || _busy)" Color="Color.Warning">@L.T("Stop sandbox and review")</MudButton>
+        <MudButton OnClick="AbortAsync" Disabled="@(!_running || _busy)" Color="Color.Error">@L.T("Abort without review")</MudButton>
+    </MudStack>
+    <MudText Typo="Typo.caption">@L.T("Local build limits: one session, 16 MiB transfer/review and a short runtime deadline. Completed reviews are saved; applying changes remains explicit.")</MudText>
+</MudStack>
+
+@code {
+    [Parameter, EditorRequired] public RepositoryEntry Repository { get; set; } = new();
+    private bool _running, _busy, _sending, _disposed;
+    private string _prompt = string.Empty;
+    private string? _error;
+    private readonly List<string> _messages = [];
+    protected override void OnInitialized() { _running = Sessions.IsRunning(Repository.Id, Repository.Path); Sessions.StateChanged += Changed; }
+    private void Changed() { if (!_disposed) _ = InvokeAsync(() => { _running = Sessions.IsRunning(Repository.Id, Repository.Path); StateHasChanged(); }); }
+    private async Task StartAsync()
+    {
+        if (await Dialogs.ShowMessageBoxAsync(L.T("Start local Mac sandbox"),
+            L.T("Allow this session to read the configured provider key and send selected file context/prompts to the approved model? Requests can incur costs."),
+            yesText: L.T("Start"), cancelText: L.T("Cancel")) != true) return;
+        _busy = true; _error = null;
+        try { var settings = await Settings.LoadAsync(); await Sessions.StartAsync(Repository, new(settings.SandboxMaxFileMb, settings.SandboxMaxTotalMb)); _running = true; }
+        catch (Exception error) { _error = error.Message; }
+        finally { _busy = false; }
+    }
+    private async Task SendAsync()
+    {
+        if (string.IsNullOrWhiteSpace(_prompt) || _prompt.Contains('\0') || System.Text.Encoding.UTF8.GetByteCount(_prompt) > 32000)
+        { _error = L.T("Prompt requires 1–32,000 UTF-8 bytes without NUL."); return; }
+        if (_messages.Count >= 200) { _error = L.T("Conversation limit reached. Stop the sandbox."); return; }
+        string prompt = _prompt; _prompt = string.Empty; _sending = true;
+        _messages.Add(L.T("You") + ": " + prompt);
+        try { _messages.Add("OpenCode: " + await Sessions.PromptAsync(Repository.Id, Repository.Path, prompt)); }
+        catch (OperationCanceledException) { _error = L.T("Turn interrupted or session canceled."); }
+        catch (Exception error) { _error = error.Message; }
+        finally { _sending = false; }
+    }
+    private async Task InterruptAsync() { _busy = true; try { await Sessions.InterruptAsync(Repository.Id, Repository.Path); } catch (Exception error) { _error = error.Message; } finally { _busy = false; } }
+    private async Task StopAsync()
+    {
+        _busy = true;
+        try
+        {
+            var changes = await Sessions.StopAndReviewAsync(Repository.Id, Repository.Path);
+            _running = false;
+            var dialog = await Dialogs.ShowAsync<SandboxChangesDialog>(L.T("Review sandbox changes"), new DialogParameters<SandboxChangesDialog> {
+                { component => component.RepositoryName, Repository.Name }, { component => component.RepositoryPath, Repository.Path },
+                { component => component.Changes, changes }
+            }, new DialogOptions { FullWidth = true, MaxWidth = MaxWidth.Large, CloseButton = true });
+            await dialog.Result;
+        }
+        catch (Exception error) { _error = error.Message; }
+        finally { _busy = false; }
+    }
+    private async Task AbortAsync() { _busy = true; try { await Sessions.AbortAsync(Repository.Id, Repository.Path); _running = false; } catch (Exception error) { _error = error.Message; } finally { _busy = false; } }
+    public async ValueTask DisposeAsync()
+    {
+        _disposed = true; Sessions.StateChanged -= Changed;
+        try { await Sessions.AbortAsync(Repository.Id, Repository.Path); } catch { /* Service/lifetime stays fenced; no success claimed. */ }
+    }
+}

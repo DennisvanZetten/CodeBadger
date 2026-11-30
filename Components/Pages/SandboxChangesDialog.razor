@@ -102,7 +102,9 @@
             Directory.CreateDirectory(backupParent);
             foreach (var change in Changes.Where(change => _selected.Contains(change.RelativePath)).ToList())
             {
-                string backup = await Task.Run(() => SandboxWorkspace.ApplyModification(RepositoryPath, change, backupParent));
+                string backup = await Task.Run(() => OperatingSystem.IsMacCatalyst()
+                    ? MacSandboxWorkspace.ApplyModification(RepositoryPath, change, MacSandboxWorkspace.PrepareReviewDirectory(Path.GetFullPath(FileSystem.AppDataDirectory)))
+                    : SandboxWorkspace.ApplyModification(RepositoryPath, change, backupParent));
                 _backups.Add(backup);
                 _selected.Remove(change.RelativePath);
                 _applied.Add(change.RelativePath);

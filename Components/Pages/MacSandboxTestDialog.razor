@@ -2,6 +2,7 @@
 @inject MacSandboxTestSessionService Sessions
 @inject LocalizationService L
 @inject IDialogService Dialogs
+@inject Microsoft.Extensions.Logging.ILogger<MacSandboxTestDialog> Logger
 
 <MudDialog>
     <DialogContent>
@@ -79,7 +80,12 @@
             _running = true;
             _status = L.T("Synthetic SDK ready. Replies are simulated; no edits are requested by this test provider.");
         }
-        catch (Exception error) { _error = L.T("Test failed: {0}", error.Message); }
+        catch (Exception error)
+        {
+            Logger.LogError(error, "Mac sandbox UI test failed during start for repository {RepositoryName} ({RepositoryId})",
+                RepositoryName, RepositoryId);
+            _error = L.T("Test failed: {0}", error.Message);
+        }
         finally { _busy = false; }
     }
     private async Task SendAsync()
@@ -91,14 +97,24 @@
         _messages.Add(L.T("You") + ": " + prompt);
         try { _messages.Add("SDK: " + await Sessions.PromptAsync(RepositoryId, prompt)); }
         catch (OperationCanceledException) { _status = L.T("Turn interrupted or test canceled."); }
-        catch (Exception error) { _error = L.T("Test failed: {0}", error.Message); }
+        catch (Exception error)
+        {
+            Logger.LogError(error, "Mac sandbox UI test failed during prompt for repository {RepositoryName} ({RepositoryId})",
+                RepositoryName, RepositoryId);
+            _error = L.T("Test failed: {0}", error.Message);
+        }
         finally { _sending = false; }
     }
     private async Task InterruptAsync()
     {
         _busy = true;
         try { await Sessions.InterruptAsync(RepositoryId); _status = L.T("Turn interrupted. No permission was revoked."); }
-        catch (Exception error) { _error = L.T("Test failed: {0}", error.Message); }
+        catch (Exception error)
+        {
+            Logger.LogError(error, "Mac sandbox UI test failed during interrupt for repository {RepositoryName} ({RepositoryId})",
+                RepositoryName, RepositoryId);
+            _error = L.T("Test failed: {0}", error.Message);
+        }
         finally { _busy = false; }
     }
     private async Task StopAsync()
@@ -110,14 +126,24 @@
             _reviewAvailable = true; _running = false;
             _status = L.T("Test VM/worker stopped. Supervisor termination and permission revocation are not confirmed. Review is read-only.");
         }
-        catch (Exception error) { _error = L.T("Test stop could not be confirmed: {0}", error.Message); }
+        catch (Exception error)
+        {
+            Logger.LogError(error, "Mac sandbox UI test stop/review failed for repository {RepositoryName} ({RepositoryId})",
+                RepositoryName, RepositoryId);
+            _error = L.T("Test stop could not be confirmed: {0}", error.Message);
+        }
         finally { _running = Sessions.IsRunning(RepositoryId); _busy = false; }
     }
     private async Task AbortAsync()
     {
         _busy = true;
         try { await Sessions.AbortAsync(RepositoryId); _running = false; _status = L.T("Test aborted without review. No permission revocation was performed."); }
-        catch (Exception error) { _error = L.T("Test stop could not be confirmed: {0}", error.Message); }
+        catch (Exception error)
+        {
+            Logger.LogError(error, "Mac sandbox UI test abort failed for repository {RepositoryName} ({RepositoryId})",
+                RepositoryName, RepositoryId);
+            _error = L.T("Test stop could not be confirmed: {0}", error.Message);
+        }
         finally { _running = Sessions.IsRunning(RepositoryId); _busy = false; }
     }
     private async Task ReviewAsync()

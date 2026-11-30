@@ -15,11 +15,34 @@ internal sealed class MacSandboxControlChannel : IDisposable
     public bool InvalidCommandRefused { get; private set; }
     public int WorkerDescriptor => checked((int)_worker.Handle);
     public Task Completion { get; }
+    public Services.MacSandboxControlSession? Session { get; }
     public MacSandboxControlChannel(bool invalidId = false)
     {
         _invalidId = invalidId;
         (_host, _worker) = MacSandboxProviderChannel.CreatePair();
         Completion = RunAsync();
+    }
+    public MacSandboxControlChannel(string[] prompts)
+    {
+        (_host, _worker) = MacSandboxProviderChannel.CreatePair();
+        Session = new Services.MacSandboxControlSession(new NetworkStream(_host, ownsSocket: false));
+        Completion = RunGeneralAsync(prompts);
+    }
+    private async Task RunGeneralAsync(string[] prompts)
+    {
+        try
+        {
+            await Session!.Ready.WaitAsync(_stop.Token);
+            foreach (string prompt in prompts)
+            {
+                string response = await Session.PromptAsync(prompt, _stop.Token);
+                if (response != "guest synthetic reply") throw new InvalidDataException("General controller fixture reply mismatch.");
+            }
+            await Session.InterruptAsync(_stop.Token);
+            await Session.StopAsync(_stop.Token);
+            await Session.Completion;
+        }
+        catch { _host.Shutdown(SocketShutdown.Both); throw; }
     }
     private async Task RunAsync()
     {
@@ -83,6 +106,10 @@ internal sealed class MacSandboxControlChannel : IDisposable
             if (root.GetProperty("text").GetString() != "guest synthetic reply") throw new InvalidDataException("Synthetic control reply mismatch.");
         }
     }
-    public void Dispose() { _stop.Cancel(); _host.Dispose(); _worker.Dispose(); }
+    public void Dispose()
+    {
+        _stop.Cancel(); _host.Dispose(); _worker.Dispose();
+        Session?.DisposeAsync().AsTask().GetAwaiter().GetResult();
+    }
 }
 #endif

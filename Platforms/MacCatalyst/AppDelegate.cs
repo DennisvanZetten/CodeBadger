@@ -35,6 +35,7 @@ public class AppDelegate : MauiUIApplicationDelegate
                     NSProcessInfo.ProcessInfo.Arguments.Contains("--mac-sandbox-xpc-edited-revocation-check") ||
                     NSProcessInfo.ProcessInfo.Arguments.Contains("--mac-sandbox-xpc-control-check") ||
                     NSProcessInfo.ProcessInfo.Arguments.Contains("--mac-sandbox-xpc-control-invalid-check") ||
+                    NSProcessInfo.ProcessInfo.Arguments.Contains("--mac-sandbox-xpc-general-control-check") ||
                     NSProcessInfo.ProcessInfo.Arguments.Contains("--mac-sandbox-xpc-exit-check"))
                 {
                     MacSandboxXpcDiagnostic.Run();

@@ -25,7 +25,8 @@ internal static class MacSandboxXpcDiagnostic
         bool revocation = editedRevocation || NSProcessInfo.ProcessInfo.Arguments.Contains("--mac-sandbox-xpc-revocation-check");
         bool cancelProvider = revocation || NSProcessInfo.ProcessInfo.Arguments.Contains("--mac-sandbox-worker-provider-cancel-check");
         bool invalidControl = NSProcessInfo.ProcessInfo.Arguments.Contains("--mac-sandbox-xpc-control-invalid-check");
-        bool controlling = invalidControl || NSProcessInfo.ProcessInfo.Arguments.Contains("--mac-sandbox-xpc-control-check");
+        bool generalControl = NSProcessInfo.ProcessInfo.Arguments.Contains("--mac-sandbox-xpc-general-control-check");
+        bool controlling = generalControl || invalidControl || NSProcessInfo.ProcessInfo.Arguments.Contains("--mac-sandbox-xpc-control-check");
         bool providing = controlling || cancelProvider || NSProcessInfo.ProcessInfo.Arguments.Contains("--mac-sandbox-worker-provider-check");
         bool review = providing || NSProcessInfo.ProcessInfo.Arguments.Contains("--mac-sandbox-worker-review-check");
         bool workspace = review || NSProcessInfo.ProcessInfo.Arguments.Contains("--mac-sandbox-worker-workspace-check");
@@ -122,7 +123,11 @@ internal static class MacSandboxXpcDiagnostic
             throw new OperationCanceledException(token);
         }) : Services.MacSandboxHelperService.CreateEditingFixtureProvider();
         using var providerChannel = providing ? new MacSandboxProviderChannel(protocol) : null;
-        using var controlChannel = controlling ? new MacSandboxControlChannel(invalidControl) : null;
+        using var controlChannel = generalControl ? new MacSandboxControlChannel([
+            "Review the selected copy and make the requested fixture edit.",
+            "Summarize the updated selection without changing other files.",
+            "Return a final confirmation for this host-selected prompt: αβ."])
+            : controlling ? new MacSandboxControlChannel(invalidControl) : null;
         foreach (int mode in controlling ? new[] { 18 } : providing ? new[] { 17 } : review ? new[] { 16 } : workspace ? new[] { 15 } : vmEof ? new[] { 14 } : vm ? new[] { 13 } : crash ? new[] { 12 } : lifecycle ? new[] { 11 } : workerDisconnect ? new[] { 10 } : worker ? new[] { 9 } : supervisor ? new[] { 8 } : exitProbe ? new[] { 7 } : new[] { 0, 1, 4, 2, 5, 6, 3 })
         {
             int result = -1, pid = 0;
@@ -210,7 +215,7 @@ internal static class MacSandboxXpcDiagnostic
             if ((mode is 0 or 3 && result != 0) || (mode is 1 or 4 && result != 10) || (mode is 2 or 5 or 6 && result is not (11 or 12)))
                 throw new InvalidDataException("Synthetic XPC identity/protocol probe failed.");
         }
-        Console.WriteLine(invalidControl ? "MAC_SANDBOX_XPC_CONTROL_INVALID_PASS" : controlling ? "MAC_SANDBOX_XPC_CONTROL_PASS" : editedRevocation ? "MAC_SANDBOX_XPC_EDITED_REVOCATION_PASS" : revocation ? "MAC_SANDBOX_XPC_REVOCATION_PASS" : cancelProvider ? "MAC_SANDBOX_WORKER_PROVIDER_CANCEL_PASS" : providing ? "MAC_SANDBOX_WORKER_PROVIDER_PASS" : review ? "MAC_SANDBOX_WORKER_REVIEW_PASS" : workspace ? "MAC_SANDBOX_WORKER_WORKSPACE_PASS" : vmEof ? "MAC_SANDBOX_WORKER_VM_EOF_EXIT_PASS" : vm ? "MAC_SANDBOX_WORKER_VM_STOP_EXIT_PASS" : lifecycle ? "MAC_SANDBOX_WORKER_LIFECYCLE_PASS" : workerDisconnect ? "MAC_SANDBOX_WORKER_DISCONNECT_NOT_EXIT" : worker ? "MAC_SANDBOX_WORKER_KERNEL_EXIT_OBSERVED" : supervisor ? "MAC_SANDBOX_SUPERVISOR_EXIT_OBSERVED" : "MAC_SANDBOX_XPC_CHECK_PASS_NOT_VM_OR_TERMINATION_PROOF");
+        Console.WriteLine(generalControl ? "MAC_SANDBOX_XPC_GENERAL_CONTROL_PASS" : invalidControl ? "MAC_SANDBOX_XPC_CONTROL_INVALID_PASS" : controlling ? "MAC_SANDBOX_XPC_CONTROL_PASS" : editedRevocation ? "MAC_SANDBOX_XPC_EDITED_REVOCATION_PASS" : revocation ? "MAC_SANDBOX_XPC_REVOCATION_PASS" : cancelProvider ? "MAC_SANDBOX_WORKER_PROVIDER_CANCEL_PASS" : providing ? "MAC_SANDBOX_WORKER_PROVIDER_PASS" : review ? "MAC_SANDBOX_WORKER_REVIEW_PASS" : workspace ? "MAC_SANDBOX_WORKER_WORKSPACE_PASS" : vmEof ? "MAC_SANDBOX_WORKER_VM_EOF_EXIT_PASS" : vm ? "MAC_SANDBOX_WORKER_VM_STOP_EXIT_PASS" : lifecycle ? "MAC_SANDBOX_WORKER_LIFECYCLE_PASS" : workerDisconnect ? "MAC_SANDBOX_WORKER_DISCONNECT_NOT_EXIT" : worker ? "MAC_SANDBOX_WORKER_KERNEL_EXIT_OBSERVED" : supervisor ? "MAC_SANDBOX_SUPERVISOR_EXIT_OBSERVED" : "MAC_SANDBOX_XPC_CHECK_PASS_NOT_VM_OR_TERMINATION_PROOF");
     }
 }
 #endif

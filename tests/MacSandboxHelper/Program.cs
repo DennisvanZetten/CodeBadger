@@ -62,3 +62,4 @@ await ControlTests.RunAsync();
 ReviewChunkTests.Run();
 ReviewStoreTests.Run();
 PermissionRecordTests.Run();
+await ControlSessionTests.RunAsync().WaitAsync(TimeSpan.FromSeconds(15));

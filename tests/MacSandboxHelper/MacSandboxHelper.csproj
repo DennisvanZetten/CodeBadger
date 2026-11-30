@@ -14,5 +14,6 @@
     <Compile Include="../../Services/MacSandboxControlDiagnostic.cs" Link="MacSandboxControlDiagnostic.cs" />
     <Compile Include="../../Services/MacSandboxReviewChunks.cs" Link="MacSandboxReviewChunks.cs" />
     <Compile Include="../../Services/MacSandboxReviewStore.cs" Link="MacSandboxReviewStore.cs" />
+    <Compile Include="../../Services/MacSandboxControlSession.cs" Link="MacSandboxControlSession.cs" />
   </ItemGroup>
 </Project>

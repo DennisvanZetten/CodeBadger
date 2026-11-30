@@ -22,6 +22,7 @@ parser.add_argument("--revocation", action="store_true", help="Actual broker app
 parser.add_argument("--edited-revocation", action="store_true", help="Revoke during continuation after successful SDK edit")
 parser.add_argument("--control", action="store_true", help="Two host prompts, interrupt, stop, SDK join/review/worker exit")
 parser.add_argument("--control-invalid", action="store_true", help="Invalid prompt ID refused without review")
+parser.add_argument("--general-control", action="store_true", help="General host controller: three arbitrary prompts, interrupt/stop and review")
 args = parser.parse_args()
 bundle = args.bundle.resolve()
 service = bundle / "Contents/XPCServices/CodeBadgerXpcProbe.xpc"
@@ -63,9 +64,15 @@ if args.revocation: argument = "--mac-sandbox-xpc-revocation-check"
 if args.edited_revocation: argument = "--mac-sandbox-xpc-edited-revocation-check"
 if args.control: argument = "--mac-sandbox-xpc-control-check"
 if args.control_invalid: argument = "--mac-sandbox-xpc-control-invalid-check"
+if args.general_control: argument = "--mac-sandbox-xpc-general-control-check"
 result = subprocess.run([str(bundle / "Contents/MacOS" / executable), argument],
                         capture_output=True, text=True, timeout=115 if args.review or args.provider else 95)
 output = result.stdout + result.stderr
+if args.general_control:
+    if result.returncode != 0 or "mode=18 result=0 " not in output or "MAC_SANDBOX_XPC_GENERAL_CONTROL_PASS" not in output:
+        raise RuntimeError("General XPC host controller failed:\n" + output[-5000:])
+    print("PASS: general host controller sends three host prompts incl Unicode; correlated replies, interrupt/stop, SDK edit, VM/workerexit and validated persisted review")
+    raise SystemExit(0)
 if args.control_invalid:
     if result.returncode != 0 or "mode=18 result=52 " not in output or "MAC_SANDBOX_XPC_CONTROL_INVALID_PASS" not in output:
         raise RuntimeError("Invalid XPC control was not safely refused:\n" + output[-5000:])

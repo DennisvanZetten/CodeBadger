@@ -1,5 +1,35 @@
 # Native macOS VM helper — boot milestone
 
+## General host control session — integrated Release test validated
+
+`Services/MacSandboxControlSession.cs` adds a reusable duplex host controller:
+arbitrary bounded UTF-8 prompts/replies, one active turn, correlated increasing
+command IDs, interrupt, stop, failed-channel fencing and <=64 KiB frames. It
+refuses overlap/replay/unexpected fields/events, >32,000-byte text and prompt
+quota overflow. Caller cancellation fails/closes transport rather than abandoning
+a running turn; a deliberate guest interrupt only cancels that turn and returns
+the session to ready. Dispose completes all pending callers with failure, never
+claims SDK/VM termination. `sdk-closed` is a guest-writer milestone only.
+
+Standalone tests cover arbitrary Unicode prompts/text, busy overlap, interrupt,
+stop, wrong IDs, unsolicited text/close, extra fields, actual caller cancellation
+and disposal-before-ready. A bounded test timeout prevents silent test hangs.
+The actual Release XPC `--general-control` run sends three host prompts including
+Unicode through this controller, receives replies, interrupts/stops, and then
+validates/persists review only after VZ stop and kernel workerexit.
+
+```sh
+python3 -B tests/MacSandboxXpcProbe.py \
+  bin/Release/net11.0-maccatalyst/maccatalyst-arm64/CodeBadger.app --general-control
+```
+
+The socketpair/native launch owner still remains diagnostic and the guest bundle
+still starts the fixed sdk-smoke runner/model fixture. This host controller alone
+is not general repository-session enablement. Next integration is host-configured
+guest runner/model plus real manifest/selection lifecycle and UI; supervisor
+termination, failure-generation fencing and runtime distribution remain gates.
+Normal Mac startup stays fail-closed and no real keys/model costs were used.
+
 ## Interactive Release control/provider/review — integrated diagnostics validated
 
 The worker now supports a separate anonymous control socketpair in addition to

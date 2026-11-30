@@ -1,5 +1,43 @@
 # Native macOS VM helper — boot milestone
 
+## General guest runner and host model bootstrap — integrated Release validated
+
+The optional XPC builder `--general-control` packages a separately compiled
+ARM64 guest parent (`-DCODEBADGER_GENERAL_RUNNER`) and immutable general-session
+init. It starts `sdk-runner.mjs` instead of `sdk-smoke.mjs`, imports the selected
+copy, runs the provider proxy, joins the SDK control parent, stops the proxy and
+captures manifest-order review. The host sends one <=16 KiB model-only bootstrap
+frame before prompts. `session-config.mjs` validates strict UTF-8, canonical
+single-field JSON, model length and control characters; duplicate keys, authority
+fields and credentials are refused. No configuration path from host/guest is
+accepted. Guest endpoints remain fixed to the broker-only transport.
+
+The actual sandboxed Release-Catalyst `--general-control` run now uses this runner
+and model `host-selected-model`, not the smoke fixture model, with three arbitrary
+host prompts, interrupt/stop, actual SDK edit, VZ stop, kernel workerexit and host
+review save/reload. Provider replies remain a key-free synthetic host adapter.
+The standard bundles and Windows runner are unchanged. The general bundle is
+explicitly marked and is not suitable for legacy control tests without bootstrap.
+
+```sh
+zig cc -target aarch64-linux-musl -static -Os -Wall -Wextra -Werror \
+  -DCODEBADGER_GENERAL_RUNNER \
+  Platforms/MacCatalyst/SandboxHelper/guest/control-check.c \
+  -o /absolute/approved/general-control
+# Add --general-control /absolute/approved/general-control to the XPC builder.
+python3 -B tests/MacSandboxXpcProbe.py \
+  bin/Release/net11.0-maccatalyst/maccatalyst-arm64/CodeBadger.app --general-control
+node tests/MacSandboxSessionConfig.mjs
+```
+
+The separate negative JavaScript config tests are added but were not run on the
+host in this unit: Node is not on PATH. Positive general bootstrap ran inside the
+Linux VM; standalone C# host control tests pass. Normal user-session startup/UI,
+general repository selection, supervisor authority/exit contract, runtime
+provenance/license/update packaging and full negative integration remain gates.
+No real credentials/model requests/token costs were used. Mac startup stays
+fail-closed until those gates pass.
+
 ## General host control session — integrated Release test validated
 
 `Services/MacSandboxControlSession.cs` adds a reusable duplex host controller:

@@ -64,6 +64,10 @@ private final class WorkerVm: NSObject, VZVirtualMachineDelegate {
             if reviewOutput >= 0 { loader.commandLine = "console=hvc0 rdinit=/codebadger/sdk-workspace-init" }
             if providerFd >= 0 { loader.commandLine = "console=hvc0 rdinit=/codebadger/sdk-session-init" }
             if interactive { loader.commandLine = "console=hvc0 rdinit=/codebadger/sdk-mux-init" }
+            if interactive && manifest["generalRunner"] as? Bool == true {
+                // Immutable init path; no guest/host command string accepted.
+                loader.commandLine = "console=hvc0 rdinit=/codebadger/general-session-init"
+            }
             configuration.bootLoader = loader
             configuration.networkDevices = []
             configuration.directorySharingDevices = []

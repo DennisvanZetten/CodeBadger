@@ -26,6 +26,9 @@ internal static class MacSandboxXpcDiagnostic
         bool cancelProvider = revocation || NSProcessInfo.ProcessInfo.Arguments.Contains("--mac-sandbox-worker-provider-cancel-check");
         bool invalidControl = NSProcessInfo.ProcessInfo.Arguments.Contains("--mac-sandbox-xpc-control-invalid-check");
         bool generalControl = NSProcessInfo.ProcessInfo.Arguments.Contains("--mac-sandbox-xpc-general-control-check");
+        bool generalRunner = generalControl && NSBundle.FromPath(Path.Combine(bundle, "Contents", "XPCServices", "CodeBadgerXpcWorker.xpc"))?
+            .ObjectForInfoDictionary("CodeBadgerGeneralRunner") is NSNumber { BoolValue: true };
+        string guestModel = generalRunner ? "host-selected-model" : "fixture-model";
         bool controlling = generalControl || invalidControl || NSProcessInfo.ProcessInfo.Arguments.Contains("--mac-sandbox-xpc-control-check");
         bool providing = controlling || cancelProvider || NSProcessInfo.ProcessInfo.Arguments.Contains("--mac-sandbox-worker-provider-check");
         bool review = providing || NSProcessInfo.ProcessInfo.Arguments.Contains("--mac-sandbox-worker-review-check");
@@ -122,11 +125,26 @@ internal static class MacSandboxXpcDiagnostic
             await Task.Delay(Timeout.InfiniteTimeSpan, token);
             throw new OperationCanceledException(token);
         }) : Services.MacSandboxHelperService.CreateEditingFixtureProvider();
+        if (generalRunner)
+        {
+            var fixture = Services.MacSandboxHelperService.CreateEditingFixtureProvider();
+            protocol = new Services.MacSandboxProviderProtocol(guestModel, async (body, token) =>
+            {
+                // Key-free fixture adapter only; production protocol continues
+                // to bind remote model/endpoint entirely on the host.
+                var request = System.Text.Json.Nodes.JsonNode.Parse(body)!;
+                request["model"] = "fixture-model";
+                string response = await fixture.HandleAsync("{\"operation\":\"complete\",\"body\":" + request.ToJsonString() + "}", token);
+                using var parsed = System.Text.Json.JsonDocument.Parse(response);
+                return parsed.RootElement.GetProperty("response").GetRawText();
+            });
+        }
         using var providerChannel = providing ? new MacSandboxProviderChannel(protocol) : null;
         using var controlChannel = generalControl ? new MacSandboxControlChannel([
             "Review the selected copy and make the requested fixture edit.",
             "Summarize the updated selection without changing other files.",
-            "Return a final confirmation for this host-selected prompt: αβ."])
+            "Return a final confirmation for this host-selected prompt: αβ."],
+            generalRunner ? guestModel : null)
             : controlling ? new MacSandboxControlChannel(invalidControl) : null;
         foreach (int mode in controlling ? new[] { 18 } : providing ? new[] { 17 } : review ? new[] { 16 } : workspace ? new[] { 15 } : vmEof ? new[] { 14 } : vm ? new[] { 13 } : crash ? new[] { 12 } : lifecycle ? new[] { 11 } : workerDisconnect ? new[] { 10 } : worker ? new[] { 9 } : supervisor ? new[] { 8 } : exitProbe ? new[] { 7 } : new[] { 0, 1, 4, 2, 5, 6, 3 })
         {

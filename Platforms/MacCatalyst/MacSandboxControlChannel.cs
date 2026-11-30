@@ -22,10 +22,22 @@ internal sealed class MacSandboxControlChannel : IDisposable
         (_host, _worker) = MacSandboxProviderChannel.CreatePair();
         Completion = RunAsync();
     }
-    public MacSandboxControlChannel(string[] prompts)
+    public MacSandboxControlChannel(string[] prompts, string? model = null)
     {
         (_host, _worker) = MacSandboxProviderChannel.CreatePair();
-        Session = new Services.MacSandboxControlSession(new NetworkStream(_host, ownsSocket: false));
+        var stream = new NetworkStream(_host, ownsSocket: false);
+        if (model is not null)
+        {
+            if (string.IsNullOrWhiteSpace(model) || model.Length > 256 || model.Any(char.IsControl))
+                throw new ArgumentException("Host-selected guest model required.");
+            byte[] config = JsonSerializer.SerializeToUtf8Bytes(new { model }, new JsonSerializerOptions {
+                Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping });
+            byte[] header = new byte[4];
+            BinaryPrimitives.WriteUInt32LittleEndian(header, (uint)config.Length);
+            stream.Write(header);
+            stream.Write(config);
+        }
+        Session = new Services.MacSandboxControlSession(stream);
         Completion = RunGeneralAsync(prompts);
     }
     private async Task RunGeneralAsync(string[] prompts)

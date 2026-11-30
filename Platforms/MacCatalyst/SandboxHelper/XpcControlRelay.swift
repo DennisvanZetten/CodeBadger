@@ -31,6 +31,21 @@ final class XpcControlRelay: NSObject, VZVirtioSocketListenerDelegate {
                     var noSigPipe: Int32 = 1
                     guard setsockopt(target, SOL_SOCKET, SO_NOSIGPIPE, &noSigPipe, socklen_t(MemoryLayout<Int32>.size)) == 0 else { throw Failure.invalid }
                     var complete = false
+                    if outbound {
+                        // Bootstrap frame is separate from prompt/interrupt/stop.
+                        // Legacy bundles start directly with a command; only a
+                        // marked general runner consumes configuration first.
+                        if Bundle.main.object(forInfoDictionaryKey: "CodeBadgerGeneralRunner") as? Bool == true {
+                            let header = try Self.read(source, 4)
+                            let size = header.enumerated().reduce(UInt32(0)) { $0 | UInt32($1.element) << (8 * $1.offset) }
+                            guard size > 0, size <= 16384 else { throw Failure.invalid }
+                            let bytes = try Self.read(source, Int(size))
+                            guard let settings = try JSONSerialization.jsonObject(with: bytes) as? [String: Any],
+                                  settings.count == 1, let model = settings["model"] as? String,
+                                  !model.isEmpty, model.count <= 256, !model.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }) else { throw Failure.invalid }
+                            try Self.write(target, header + bytes)
+                        }
+                    }
                     for _ in 0..<1000 {
                         let header = try Self.read(source, 4)
                         let size = header.enumerated().reduce(UInt32(0)) { $0 | UInt32($1.element) << (8 * $1.offset) }

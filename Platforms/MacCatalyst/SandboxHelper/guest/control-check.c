@@ -25,8 +25,13 @@ int main(void) {
         close(fd); close(input[1]); close(output[0]);
         if (dup2(input[0], STDIN_FILENO) < 0 || dup2(output[1], STDOUT_FILENO) < 0) _exit(2);
         close(input[0]); close(output[1]);
+        #ifdef CODEBADGER_GENERAL_RUNNER
+        if (chdir("/workspace")) _exit(2);
+        execl("/codebadger/node", "node", "/codebadger/sdk-runner.mjs", (char *)0);
+        #else
         if (setenv("CODEBADGER_SDK_CONTROL_CHECK", "1", 1)) _exit(2);
         execl("/codebadger/node", "node", "/codebadger/sdk-smoke.mjs", (char *)0);
+        #endif
         _exit(2);
     }
     close(input[0]); close(output[1]);

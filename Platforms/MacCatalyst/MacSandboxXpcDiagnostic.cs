@@ -255,10 +255,11 @@ internal static class MacSandboxXpcDiagnostic
                 throw new InvalidDataException("XPC selected-only copy transfer/termination failed: " + result);
             if (mode is 16 or 17 or 18)
             {
-                if (result != 0 || reviewStream!.Length > Services.MacSandboxReviewChunks.MaximumBytes)
+                if (result != 0 || reviewStream!.Length > prepared!.Limits.TotalBytes + (long)prepared.Files.Count * 4 + 20)
                     throw new InvalidDataException("XPC SDK edit/review/termination failed: " + result);
                 reviewStream.Position = 0;
-                var changes = Services.MacSandboxWorkspace.ReadReviewAsync(prepared!, reviewStream).GetAwaiter().GetResult();
+                var changes = Services.MacSandboxWorkspace.ReadReviewAsync(prepared!, reviewStream, reviewStagingParent:
+                    Path.GetDirectoryName(prepared!.Directory)!).GetAwaiter().GetResult();
                 if (changes.Count != 1 || changes[0].RelativePath != "selected.txt" ||
                     System.Text.Encoding.UTF8.GetString(changes[0].GetContent()) != "selected reviewed edit\n" ||
                     File.ReadAllText(original!) != "selected original\n")

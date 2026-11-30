@@ -19,13 +19,13 @@ int main(int argc, char **argv) {
     if (argc != 2 || !codebadger_worker_limits()) return 2;
     int fd = open(argv[1], O_CREAT | O_EXCL | O_RDWR, 0600);
     if (fd < 0 || unlink(argv[1])) return 3;
-    if (ftruncate(fd, 16 * 1024 * 1024) || lseek(fd, 16 * 1024 * 1024, SEEK_SET) < 0) return 4;
+    if (ftruncate(fd, 3LL * 1024 * 1024 * 1024) || lseek(fd, 3LL * 1024 * 1024 * 1024, SEEK_SET) < 0) return 4;
     if (write(fd, "x", 1) != -1 || errno != EFBIG) return 5;
     struct stat info;
-    if (fstat(fd, &info) || info.st_size != 16 * 1024 * 1024) return 6;
+    if (fstat(fd, &info) || info.st_size != 3LL * 1024 * 1024 * 1024) return 6;
     return close(fd) ? 7 : 0;
 }
 """)
     subprocess.run(["xcrun", "clang", "-Wall", "-Wextra", "-Werror", str(test), str(source), "-o", str(root / "probe")], check=True)
     subprocess.run([str(root / "probe"), str(root / "own-fixture")], check=True)
-print("PASS: separate native worker process cannot grow anonymous file past 16MiB; kernel EFBIG, no parent rlimit change")
+print("PASS: separate native worker process cannot grow anonymous file past 3 GiB hard cap; configured guest protocol quotas remain lower")

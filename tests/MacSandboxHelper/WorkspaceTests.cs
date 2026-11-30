@@ -38,16 +38,27 @@ internal static class WorkspaceTests
             byte[] bytes = transfer.ToArray();
             if (!bytes.AsSpan(0, 8).SequenceEqual("CBWS0001"u8) || !bytes.AsSpan(bytes.Length - 8).SequenceEqual("CBWSDONE"u8))
                 throw new Exception("Snapshot stream framing failed.");
+            if (bytes.Length > MacSandboxWorkspace.MaximumTransferBytes(workspace)) throw new Exception("Transfer framing exceeds quota.");
         }
         File.WriteAllText(Path.Combine(workspace.Directory, "src", "one.txt"), "modified snapshot");
         Refuse(() => MacSandboxWorkspace.WriteTransferAsync(workspace, new MemoryStream()).GetAwaiter().GetResult());
         byte[] edited = "approved edit"u8.ToArray();
+        byte[] BuildReview(byte[] body)
+        {
+            using var stream = new MemoryStream();
+            byte[] item = new byte[4];
+            stream.Write("CBRV0002"u8);
+            foreach (uint value in new uint[] { 1, 1 * 1024 * 1024, 1 * 1024 * 1024, (uint)body.Length })
+            {
+                System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(item, value);
+                stream.Write(item);
+            }
+            stream.Write(body);
+            return stream.ToArray();
+        }
         using (var review = new MemoryStream())
         {
-            byte[] length = new byte[4];
-            System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(length, (uint)edited.Length);
-            review.Write(length);
-            review.Write(edited);
+            review.Write(BuildReview(edited));
             review.Position = 0;
             var changes = MacSandboxWorkspace.ReadReviewAsync(workspace, review).GetAwaiter().GetResult();
             if (changes.Count != 1 || changes[0].RelativePath != "src/one.txt" || !changes[0].GetContent().SequenceEqual(edited))
@@ -60,17 +71,28 @@ internal static class WorkspaceTests
             review.Position = 0;
             Refuse(() => MacSandboxWorkspace.ReadReviewAsync(workspace, review).GetAwaiter().GetResult());
         }
-        using (var deletion = new MemoryStream(new byte[] { 255, 255, 255, 255 }))
+        using (var growth = new MemoryStream(BuildReview(edited)))
         {
+            growth.WriteByte(1);
+            Refuse(() => MacSandboxWorkspace.ReadReviewAsync(workspace, growth).GetAwaiter().GetResult());
+        }
+        using (var deletion = new MemoryStream())
+        {
+            byte[] header = new byte[4];
+            deletion.Write("CBRV0002"u8);
+            foreach (uint value in new uint[] { 1, 1 * 1024 * 1024, 1 * 1024 * 1024, uint.MaxValue })
+            {
+                System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(header, value);
+                deletion.Write(header);
+            }
+            deletion.Position = 0;
             var changes = MacSandboxWorkspace.ReadReviewAsync(workspace, deletion).GetAwaiter().GetResult();
             if (!changes.Single().Deleted) throw new Exception("Deletion review failed.");
             try { MacSandboxWorkspace.ApplyModification(repository, changes[0], snapshots); throw new Exception("Deletion applied unexpectedly."); }
             catch (NotSupportedException) { }
         }
         string prefix = "{\"event\":\"isolation-verified\",\"hostFilesDenied\":true,\"networkDenied\":true}\n{\"event\":\"configuration-valid\",\"networkDevices\":0,\"sharedDirectories\":0,\"socketDevices\":1}\n{\"event\":\"vm-started\"}\n";
-        byte[] payload = new byte[4 + edited.Length];
-        System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(payload, (uint)edited.Length);
-        edited.CopyTo(payload, 4);
+        byte[] payload = BuildReview(edited);
         string eventLine = "{\"event\":\"workspace-review\",\"bodyBase64\":\"" + Convert.ToBase64String(payload) + "\"}";
         string output = prefix + "{\"event\":\"vm-stopped\"}\n" + eventLine;
         var decoded = MacSandboxHelperService.DecodeWorkspaceReviewAsync(output, workspace).GetAwaiter().GetResult();
@@ -90,8 +112,9 @@ internal static class WorkspaceTests
         var browserTree = MacSandboxWorkspace.GetBrowserTree(repository);
         var sourceDirectory = browserTree.Single(entry => entry.RelativePath == "src");
         if (!sourceDirectory.IsDirectory || sourceDirectory.Children.Single().RelativePath != "src/one.txt" ||
+            sourceDirectory.Children.Single().Length != "approved edit"u8.Length ||
             browserTree.Any(entry => entry.Name is ".env" or "link.txt" or "alias"))
-            throw new Exception("Mac sandbox browser tree did not expose only safe regular files.");
+            throw new Exception("Mac sandbox browser tree did not expose only safe regular files and sizes.");
         using (var link = System.Diagnostics.Process.Start("/bin/ln", new[] { Path.Combine(repository, "src", "one.txt"), Path.Combine(repository, "hardlink.txt") })!)
         {
             link.WaitForExit();

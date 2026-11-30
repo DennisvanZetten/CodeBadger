@@ -1,11 +1,10 @@
 #include <sys/resource.h>
 #include <signal.h>
 
-// Kernel-enforced per-file growth bound, including inherited review descriptors.
-// This is not an aggregate filesystem quota; worker container totals still need
-// a separate production policy. No entitlement or host pathname required.
+// Kernel-enforced hard cap for worker-owned files. Covers the 2 GiB aggregate
+// review plus bounded JSON/manifest overhead; guest protocol quota is stricter.
 int codebadger_worker_limits(void) {
-    struct rlimit file = {16u * 1024 * 1024, 16u * 1024 * 1024};
+    struct rlimit file = {3ull * 1024 * 1024 * 1024, 3ull * 1024 * 1024 * 1024};
     struct rlimit core = {0, 0};
     if (setrlimit(RLIMIT_FSIZE, &file) || setrlimit(RLIMIT_CORE, &core)) return 0;
     if (signal(SIGXFSZ, SIG_IGN) == SIG_ERR) return 0;

@@ -61,9 +61,9 @@ prompt/stop/review methods using a key-free full completion response, source
 unchanged. Actual configured provider credentials/model costs have **not** been
 tested by the agent. Manual real-provider UI, approval/revocation races and apply
 must be validated by the user. This is a limited personal-use local experiment,
-not security/release approval: one session, short ~60s worker deadline, 16 MiB
-transport/review bounds, per-file growth limit only (not aggregate container
-quota), temporary local signing certificate and external runtime provenance
+not security/release approval: one session, short ~60s worker deadline, configured
+workspace quotas up to 512 MiB per file/2048 MiB total plus bounded framing,
+3 GiB kernel file ceiling (not an aggregate VM filesystem quota), temporary local signing certificate and external runtime provenance
 limitations remain. Do not silently ship this flag to other machines or export
 the local private signing key. Developer ID/notarization/App Store are not used.
 
@@ -258,11 +258,11 @@ Host snapshot serialization now reopens the new private record read-only via the
 pinned parent, validates its identity/metadata, unlinks its pathname and hands
 only that read-only descriptor through XPC. No writable snapshot descriptor is
 passed. The worker explicitly requires `F_GETFL & O_ACCMODE == O_RDONLY`, anonymous
-regular-file storage and the 16 MiB transfer bound. Host tests verify native write
+regular-file storage and configured transfer bounds. Host tests verify native write
 returns EBADF and there is no remaining transfer pathname. This improves snapshot
 integrity but does not protect against malicious same-user host processes.
 
-At worker startup, `XpcWorkerLimits.c` applies hard/soft `RLIMIT_FSIZE=16 MiB` and
+At worker startup, `XpcWorkerLimits.c` applies hard/soft `RLIMIT_FSIZE=3 GiB` and
 disables core dumps, before handling any session. Native separate-process tests
 verify a file exactly at that bound cannot grow another byte (EFBIG), without
 changing host process limits. The actual Release owned-session test passes with
@@ -1679,7 +1679,8 @@ chunks, invalid sizes/base64, mismatched completion/hash and partial output.
 It still decodes returned data only against the original host manifest, never
 guest-provided application paths. Cancellation publishes no review chunks.
 
-The additional diagnostic stream cap is now **16 MiB**, not 1 MiB. This is
+The additional diagnostic stream cap is now derived from configured workspace
+quotas rather than the former fixed diagnostic ceiling. This is
 not the final full-size review architecture: the helper and diagnostic host
 still assemble a bounded in-memory payload before exposing file changes.
 Large production review needs host-private staging/streaming and recovery.
@@ -1712,7 +1713,7 @@ content integrity, disposal cleanup and unsafe parent refusal. Actual Catalyst
 mux and revocation-after-edit checks continue to pass.
 
 This removes the host's whole-stream buffering during chunk reception, but
-individual changed file contents and the helper's 16 MiB diagnostic capture
+individual changed file contents and the helper's quota-bounded diagnostic capture
 are still bounded in-memory. The diagnostic cap is intentionally unchanged.
 This is not durable recoverable review storage: crash recovery UI and production
 helper-side streaming remain work before enabling real repository sessions.
@@ -1729,14 +1730,14 @@ large single-event output rather than silently allocating it.
 
 The >2 MiB multi-file interactive VM test, actual Catalyst mux test and
 revocation-after-edit tests pass. A native spool regression checks contents,
-chunk order/hash, no named files, cleanup and 16 MiB bound refusal:
+chunk order/hash, no named files, cleanup and quota-bound refusal:
 
 ```sh
 CODEBADGER_TEST_TEMP=/absolute/approved/temp python3 -B tests/MacSandboxReviewSpool.py
 ```
 
 Both helper and Catalyst now use anonymous staging for the review stream. The
-16 MiB diagnostic cap remains until larger limits and storage exhaustion are
+configured diagnostic cap remains bounded by workspace limits and storage exhaustion is
 tested. Changed file content is still decoded into bounded host `FileChange`
 objects. Durable review recovery and an installable verified runtime remain
 separate requirements; user repository execution remains disabled.

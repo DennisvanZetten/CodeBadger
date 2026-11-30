@@ -33,8 +33,11 @@ internal static class ControlTests
             catch (InvalidDataException) { refused = true; }
             if (!refused) throw new Exception("Unsafe control state accepted.");
         }
-        string review = "{\"event\":\"workspace-review\",\"bodyBase64\":\"AAAAAA==\"}\n";
-        using (var input = new StreamReader(new MemoryStream(Encoding.UTF8.GetBytes(prefix + controls + "{\"event\":\"vm-stopped\"}\n" + review))))
+        var reviewChunk = JsonSerializer.Serialize(new { @event = "review-chunk", sequence = 0,
+            bodyBase64 = Convert.ToBase64String("CBRV0002"u8.ToArray()) }) + "\n";
+        string review = JsonSerializer.Serialize(new { @event = "review-complete", chunks = 1, length = 8,
+            sha256 = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData("CBRV0002"u8.ToArray())) }) + "\n";
+        using (var input = new StreamReader(new MemoryStream(Encoding.UTF8.GetBytes(prefix + controls + "{\"event\":\"vm-stopped\"}\n" + reviewChunk + review))))
         using (var bytes = new MemoryStream())
         using (var output = new StreamWriter(bytes, leaveOpen: true))
         {
@@ -44,7 +47,7 @@ internal static class ControlTests
         bool reversed = false;
         try
         {
-            using var input = new StreamReader(new MemoryStream(Encoding.UTF8.GetBytes(prefix + controls + review + "{\"event\":\"vm-stopped\"}\n")));
+            using var input = new StreamReader(new MemoryStream(Encoding.UTF8.GetBytes(prefix + controls + reviewChunk + "{\"event\":\"vm-stopped\"}\n")));
             using var output = new StreamWriter(new MemoryStream());
             await MacSandboxControlDiagnostic.RunAsync(input, output, CancellationToken.None, interactive: true);
         }

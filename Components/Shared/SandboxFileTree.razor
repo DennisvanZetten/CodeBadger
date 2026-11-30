@@ -21,6 +21,10 @@
                 <MudCheckBox T="bool" Value="@IsSelected(entry)"
                              ValueChanged="@(selected => Toggle(entry, selected))"
                              Label="@entry.Name" />
+                @if (entry.Length is long fileLength)
+                {
+                    <MudText Typo="Typo.caption" Class="sandbox-file-size">@FormatFileSize(fileLength)</MudText>
+                }
             }
         </div>
     }
@@ -42,4 +46,11 @@
 
     private Task Toggle(SandboxWorkspace.BrowserEntry entry, bool selected) =>
         SelectionChanged.InvokeAsync((entry.RelativePath, selected));
+
+    private static string FormatFileSize(long bytes) => bytes switch
+    {
+        < 1024 => $"{bytes} B",
+        < 1024 * 1024 => $"{bytes / 1024d:0.#} KB",
+        _ => $"{bytes / (1024d * 1024):0.##} MB"
+    };
 }

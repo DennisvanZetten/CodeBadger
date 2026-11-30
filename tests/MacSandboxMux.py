@@ -101,7 +101,10 @@ try:
         assert code == 0 and issued and turns == 2 and requests >= 3, (code, events, p.stderr.read())
         assert [e["event"] for e in events][-3:] == ["sdk-closed", "vm-stopped", "workspace-review"], events
         review = base64.b64decode(events[-1]["bodyBase64"], validate=True)
-        offset = 0
+        assert review[:8] == b"CBRV0002"
+        count, file_limit, total_limit = struct.unpack_from("<III", review, 8)
+        assert count == len(files) and file_limit == 4194304 and total_limit == 8388608
+        offset = 20
         for index, (_, original_content) in enumerate(files):
             length = struct.unpack_from("<I", review, offset)[0]
             offset += 4

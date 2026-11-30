@@ -26,8 +26,11 @@ for attempt in range(3):
     assert [event["event"] for event in events] == [
         "isolation-verified", "configuration-valid", "vm-started", "vm-stopped", "workspace-review"], events
     review = base64.b64decode(events[-1]["bodyBase64"], validate=True)
-    assert struct.unpack_from("<I", review)[0] == len(review) - 4
-    assert review[4:] == b"selected reviewed edit\n", review
+    assert review[:8] == b"CBRV0002"
+    count, file_limit, total_limit, size = struct.unpack_from("<IIII", review, 8)
+    assert (count, file_limit, total_limit) == (1, 1048576, 1048576)
+    assert size == len(review) - 24
+    assert review[24:] == b"selected reviewed edit\n", review
 
 # An incorrect selection/fixture must never return a review or success. This
 # exercises the fail-closed combined lifecycle rather than only its parser.

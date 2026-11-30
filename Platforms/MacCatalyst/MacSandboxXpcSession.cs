@@ -124,9 +124,11 @@ internal sealed class MacSandboxXpcSession : IAsyncDisposable
         {
             if (!_stoppedNormally) throw new InvalidDataException("Unexpected SDK shutdown; review refused.");
         }
-        if (_review.Length > MacSandboxReviewChunks.MaximumBytes) throw new InvalidDataException("Review output exceeds host bound.");
+        long maximumReviewBytes = checked(_snapshot.Limits.TotalBytes + (long)_snapshot.Files.Count * 4 + 20);
+        if (_review.Length > maximumReviewBytes) throw new InvalidDataException("Review output exceeds the configured workspace quota.");
         _review.Position = 0;
-        var changes = await MacSandboxWorkspace.ReadReviewAsync(_snapshot, _review, token);
+        var changes = await MacSandboxWorkspace.ReadReviewAsync(_snapshot, _review, token,
+            Path.GetDirectoryName(_snapshot.Directory)!);
         lock (_sync)
         {
             if (_aborted || token.IsCancellationRequested) throw new OperationCanceledException(token);

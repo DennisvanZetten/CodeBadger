@@ -188,9 +188,7 @@ public sealed class MacSandboxHelperService
             root.GetProperty("event").GetString() != "workspace-review" || root.GetProperty("bodyBase64").ValueKind != JsonValueKind.String)
             throw new InvalidDataException("Unexpected workspace review event.");
         string encoded = root.GetProperty("bodyBase64").GetString()!;
-        // The current fixed one-file diagnostic is intentionally much smaller
-        // than a production review stream. Never allocate arbitrary guest data.
-        if (encoded.Length > ((long)MacSandboxReviewChunks.MaximumBytes + 2) / 3 * 4) throw new InvalidDataException("Review event exceeds its bound.");
+        if (encoded.Length > 1400000) throw new InvalidDataException("Review event exceeds its single-frame protocol quota; chunk framing required.");
         byte[] bytes;
         try { bytes = Convert.FromBase64String(encoded); }
         catch (FormatException error) { throw new InvalidDataException("Review payload is not valid base64.", error); }

@@ -32,19 +32,46 @@ final class ReviewCheck: NSObject, VZVirtioSocketListenerDelegate {
         let manifestHeader = try read(fd, 4)
         let files = number(manifestHeader)
         guard files > 0, files <= 10000 else { throw failure() }
-        let result = try ReviewSpool()
+        let fileLimit = number(try read(fd, 4))
+        let totalLimit = number(try read(fd, 4))
+        guard fileLimit > 0, fileLimit <= 512 * 1024 * 1024,
+              totalLimit > 0, totalLimit <= 2048 * 1024 * 1024 else { throw failure() }
+        let maximumReviewBytes = Int64(totalLimit) + Int64(files) * 4 + 20
+        let result = try ReviewSpool(maximumBytes: maximumReviewBytes, maximumFileBytes: Int64(fileLimit))
+        var sentBytes: UInt64 = 0
+        var sentFile = 0
+        var hasCurrentFile = false
+        func send(_ data: Data, fileContent: Bool = false) throws {
+            let size = UInt64(data.count)
+            guard sentBytes + size <= UInt64(totalLimit) + UInt64(files) * 4 + 20 else { throw failure() }
+            if fileContent && hasCurrentFile {
+                guard sentFile + data.count <= Int(fileLimit) else { throw failure() }
+                sentFile += data.count
+            }
+            try result.append(data, countsTowardCurrentFile: false)
+            sentBytes += size
+        }
+        try send(Data("CBRV0002".utf8))
+        try send(manifestHeader)
+        try send(withLittleEndian(fileLimit))
+        try send(withLittleEndian(totalLimit))
         var total: UInt64 = 0
         for _ in 0..<files {
+            sentFile = 0
+            hasCurrentFile = false
             let header = try read(fd, 4)
             let count = number(header)
-            try result.append(header)
+            try send(header)
             if count == UInt32.max { continue }
+            guard count <= fileLimit else { throw failure() }
             total += UInt64(count)
-            guard total + UInt64(files) * 4 <= 16 * 1024 * 1024 else { throw failure() }
+            guard total <= UInt64(totalLimit) else { throw failure() }
+            hasCurrentFile = true
+            result.beginFile()
             var remaining = Int(count)
             while remaining > 0 {
                 let chunk = try read(fd, min(remaining, 65536))
-                try result.append(chunk)
+                try send(chunk, fileContent: true)
                 remaining -= chunk.count
             }
         }
@@ -56,6 +83,9 @@ final class ReviewCheck: NSObject, VZVirtioSocketListenerDelegate {
     }
     private static func number(_ bytes: Data) -> UInt32 {
         bytes.enumerated().reduce(UInt32(0)) { $0 | UInt32($1.element) << (8 * $1.offset) }
+    }
+    private static func withLittleEndian(_ value: UInt32) -> Data {
+        Data((0..<4).map { UInt8(truncatingIfNeeded: value >> (8 * $0)) })
     }
     private static func read(_ fd: Int32, _ count: Int) throws -> Data {
         var data = Data(count: count)

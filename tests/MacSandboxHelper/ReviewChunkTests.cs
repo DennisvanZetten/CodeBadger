@@ -20,6 +20,22 @@ internal static class ReviewChunkTests
             stream.Accept(End(3, data.Length, hash));
             if (!stream.Complete || !stream.DiagnosticEvent().Contains("workspace-review")) throw new Exception("Review chunks not completed.");
         }
+        using (var stream = new MacSandboxReviewChunks(maximumBytes: 131073))
+        {
+            stream.Accept(Chunk(0, data[..65536]));
+            stream.Accept(Chunk(1, data[65536..131072]));
+            stream.Accept(Chunk(2, data[131072..]));
+            stream.Accept(End(3, data.Length, hash));
+            if (!stream.Complete) throw new Exception("Configured review boundary rejected.");
+        }
+        using (var stream = new MacSandboxReviewChunks(maximumBytes: 131072))
+        {
+            stream.Accept(Chunk(0, data[..65536]));
+            stream.Accept(Chunk(1, data[65536..131072]));
+            bool refused = false;
+            try { stream.Accept(Chunk(2, data[131072..])); } catch (InvalidDataException) { refused = true; }
+            if (!refused) throw new Exception("Review immediately above configured bound accepted.");
+        }
         foreach (var invalid in new[] { Chunk(1, [1]), Chunk(0, []), Chunk(0, new byte[65537]), End(0, 0, hash) })
         {
             using var stream = new MacSandboxReviewChunks();

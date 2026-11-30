@@ -81,15 +81,10 @@
 
     private string Preview(SandboxWorkspace.FileChange change)
     {
-        byte[] bytes = change.GetContent();
-        if (bytes.Contains((byte)0)) return L.T("Binary content cannot be previewed.");
-        try
-        {
-            string text = new UTF8Encoding(false, true).GetString(bytes);
-            const int limit = 32768;
-            return text.Length > limit ? text[..limit] + "\n" + L.T("Preview shortened.") : text;
-        }
-        catch (DecoderFallbackException) { return L.T("Binary content cannot be previewed."); }
+        const int limit = 32768;
+        return change.TryGetTextPreview(limit, out string text)
+            ? text + (change.ContentLength > limit ? "\n" + L.T("Preview shortened.") : string.Empty)
+            : L.T("Binary content cannot be previewed.");
     }
 
     private async Task Apply()

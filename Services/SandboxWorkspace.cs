@@ -23,6 +23,11 @@ namespace CodeBadger.Services
         {
             public long FileBytes => (long)Math.Clamp(FileMb, 1, 512) * 1024 * 1024;
             public long TotalBytes => (long)Math.Clamp(TotalMb, 1, 2048) * 1024 * 1024;
+            public void Validate()
+            {
+                if (FileMb is < 1 or > 512 || TotalMb is < 1 or > 2048)
+                    throw new ArgumentOutOfRangeException(nameof(Limits), "Workspace limits must be 1–512 MiB per file and 1–2048 MiB total.");
+            }
         }
         public sealed record PreparedWorkspace(string Directory, IReadOnlyList<PreparedFile> Files, Limits Limits);
         public enum AccessMode { Copy, Direct }
@@ -60,7 +65,8 @@ namespace CodeBadger.Services
             }
             finally { foreach (var handle in locks) handle.Dispose(); }
         }
-        public sealed record BrowserEntry(string Name, string RelativePath, bool IsDirectory, bool IsSensitive, IReadOnlyList<BrowserEntry> Children);
+        public sealed record BrowserEntry(string Name, string RelativePath, bool IsDirectory, bool IsSensitive,
+            IReadOnlyList<BrowserEntry> Children, long? Length = null);
 
         /// <summary>Lists a bounded tree without following links or exposing sensitive paths as selectable entries.</summary>
         public static IReadOnlyList<BrowserEntry> GetBrowserTree(string repositoryPath)
@@ -95,15 +101,64 @@ namespace CodeBadger.Services
             return result;
         }
 
-        public sealed class FileChange
+        public sealed class FileChange : IDisposable
         {
-            private readonly byte[] _content;
+            private readonly byte[]? _content;
+            private readonly Stream? _stagedContent;
+            private readonly object _contentLock = new();
+            private readonly long _stagedOffset;
+            private bool _ownsStagedContent;
             public string RelativePath { get; }
             public string OriginalSha256 { get; }
             public string? UpdatedSha256 { get; }
             public Limits Limits { get; }
             public bool Deleted => UpdatedSha256 is null;
-            public byte[] GetContent() => (byte[])_content.Clone();
+            public long ContentLength { get; }
+            public byte[] GetContent()
+            {
+                if (Deleted) return [];
+                if (_content is not null) return (byte[])_content.Clone();
+                if (ContentLength > int.MaxValue - 64 * 1024 * 1024) throw new InvalidDataException("Content is too large for an in-memory copy.");
+                byte[] bytes = new byte[checked((int)ContentLength)];
+                lock (_contentLock)
+                {
+                    _stagedContent!.Position = 0;
+                    _stagedContent.ReadExactly(bytes);
+                }
+                return bytes;
+            }
+            internal Stream OpenContentRead() => Deleted
+                ? new MemoryStream(Array.Empty<byte>(), writable: false)
+                : _content is not null
+                    ? new MemoryStream(_content, writable: false)
+                    : new StagedContentReadStream(_stagedContent!, _stagedOffset, ContentLength, _contentLock);
+            internal bool TryGetTextPreview(int maximumCharacters, out string text)
+            {
+                text = string.Empty;
+                if (Deleted || maximumCharacters <= 0) return false;
+                int maximumBytes = checked(maximumCharacters * 4 + 4);
+                byte[] prefix;
+                if (_content is not null) prefix = _content.AsSpan(0, Math.Min(_content.Length, maximumBytes)).ToArray();
+                else
+                {
+                    int count = checked((int)Math.Min(ContentLength, maximumBytes));
+                    prefix = new byte[count];
+                    lock (_contentLock)
+                    {
+                        _stagedContent!.Position = 0;
+                        _stagedContent.ReadExactly(prefix);
+                    }
+                }
+                if (prefix.Contains((byte)0)) return false;
+                try
+                {
+                    text = new System.Text.UTF8Encoding(false, true).GetString(prefix);
+                    if (ContentLength > prefix.Length) text = text[..Math.Min(text.Length, maximumCharacters)] + "\n…";
+                    else if (text.Length > maximumCharacters) text = text[..maximumCharacters] + "\n…";
+                    return true;
+                }
+                catch (System.Text.DecoderFallbackException) { return false; }
+            }
 
             internal FileChange(string relativePath, string originalSha256, byte[]? content, Limits limits)
             {
@@ -111,8 +166,78 @@ namespace CodeBadger.Services
                 OriginalSha256 = originalSha256;
                 Limits = limits;
                 _content = content ?? Array.Empty<byte>();
+                ContentLength = content?.LongLength ?? 0;
                 UpdatedSha256 = content is null ? null : Convert.ToHexString(SHA256.HashData(content));
             }
+
+            internal FileChange(string relativePath, string originalSha256, Stream stagedContent, long stagedOffset, long contentLength,
+                string updatedSha256, Limits limits)
+            {
+                if (!stagedContent.CanRead || !stagedContent.CanSeek || stagedOffset < 0 || contentLength < 0 ||
+                    stagedOffset > stagedContent.Length || contentLength > stagedContent.Length - stagedOffset)
+                    throw new ArgumentException("Staged review content must be a complete seekable stream.");
+                RelativePath = relativePath;
+                OriginalSha256 = originalSha256;
+                Limits = limits;
+                _stagedContent = stagedContent;
+                _stagedOffset = stagedOffset;
+                _ownsStagedContent = true;
+                ContentLength = contentLength;
+                UpdatedSha256 = updatedSha256;
+            }
+            public void Dispose()
+            {
+                if (_ownsStagedContent)
+                {
+                    _ownsStagedContent = false;
+                    _stagedContent?.Dispose();
+                }
+                GC.SuppressFinalize(this);
+            }
+            ~FileChange() => Dispose();
+        }
+
+        private sealed class StagedContentReadStream(Stream source, long offset, long length, object sync) : Stream
+        {
+            private long _position;
+            public override bool CanRead => true;
+            public override bool CanSeek => true;
+            public override bool CanWrite => false;
+            public override long Length => length;
+            public override long Position { get => _position; set => Seek(value, SeekOrigin.Begin); }
+            public override int Read(byte[] buffer, int bufferOffset, int count)
+            {
+                lock (sync)
+                {
+                    source.Position = offset + _position;
+                    int read = source.Read(buffer, bufferOffset, (int)Math.Min(count, length - _position));
+                    _position += read;
+                    return read;
+                }
+            }
+            public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                byte[] temporary = new byte[checked((int)Math.Min(buffer.Length, length - _position))];
+                int read = Read(temporary, 0, temporary.Length);
+                temporary.AsMemory(0, read).CopyTo(buffer);
+                return ValueTask.FromResult(read);
+            }
+            public override long Seek(long seekOffset, SeekOrigin origin)
+            {
+                long target = origin switch
+                {
+                    SeekOrigin.Begin => seekOffset,
+                    SeekOrigin.Current => _position + seekOffset,
+                    SeekOrigin.End => length + seekOffset,
+                    _ => throw new ArgumentOutOfRangeException(nameof(origin))
+                };
+                if (target < 0 || target > length) throw new IOException("Seek outside staged content.");
+                return _position = target;
+            }
+            public override void Flush() { }
+            public override void SetLength(long value) => throw new NotSupportedException();
+            public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
         }
 
         /// <summary>
@@ -132,8 +257,7 @@ namespace CodeBadger.Services
             string backupRoot = Path.TrimEndingDirectorySeparator(Path.GetFullPath(backupParent));
             if (Within(root, backupRoot) || Within(backupRoot, root))
                 throw new ArgumentException("Repository and backup trees must not overlap.");
-            byte[] content = change.GetContent();
-            if (content.LongLength > change.Limits.FileBytes) throw new InvalidDataException("Modification exceeds size limit.");
+            if (change.ContentLength > change.Limits.FileBytes) throw new InvalidDataException("Modification exceeds size limit.");
             string relative = ValidateSelection(change.RelativePath);
             var locks = new List<SafeFileHandle>();
             try
@@ -164,8 +288,9 @@ namespace CodeBadger.Services
                 try
                 {
                     targetStream.Position = 0;
-                    targetStream.Write(content);
-                    targetStream.SetLength(content.Length);
+                    using var content = change.OpenContentRead();
+                    content.CopyTo(targetStream);
+                    targetStream.SetLength(change.ContentLength);
                     targetStream.Flush(flushToDisk: true);
                 }
                 catch (Exception writeError)

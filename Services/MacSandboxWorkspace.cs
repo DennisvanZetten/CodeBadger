@@ -59,7 +59,9 @@ public static class MacSandboxWorkspace
                 await WriteTransferAsync(workspace, output, token);
                 output.Flush(flushToDisk: true);
                 written = Info(handle);
-                if (written.Size > 16 * 1024 * 1024) throw new InvalidDataException("XPC snapshot transport exceeds its bound; startup refused.");
+                long maximumTransportBytes = MaximumTransferBytes(workspace);
+                if (written.Size > maximumTransportBytes)
+                    throw new InvalidDataException("XPC snapshot transport exceeds the configured workspace quota; startup refused.");
             }
             var reader = OpenAt(parent, name, ReadOnly | NonBlock);
             try
@@ -172,7 +174,7 @@ public static class MacSandboxWorkspace
                 }
                 else if (type == Regular && info.Links == 1)
                 {
-                    entries.Add(new(name, childRelative, false, false, []));
+                    entries.Add(new(name, childRelative, false, false, [], info.Size));
                 }
                 // Symlinks, hardlinks and special files are intentionally hidden.
             }
@@ -228,7 +230,7 @@ public static class MacSandboxWorkspace
         return ids.Order().ToArray();
     }
 
-    internal static void WriteReviewRecord(string privateParent, string name, byte[] bytes, Action<string>? checkpoint = null)
+    internal static void WriteReviewRecord(string privateParent, string name, Stream bytes, long maximumBytes, Action<string>? checkpoint = null)
     {
         RequireMac();
         ValidateRecordName(name);
@@ -244,7 +246,15 @@ public static class MacSandboxWorkspace
             if (info.User != geteuid() || (info.Mode & 0x3f) != 0 || info.Links != 1)
                 throw new UnauthorizedAccessException("Review record is not host-private.");
             using var stream = new FileStream(handle, FileAccess.ReadWrite);
-            stream.Write(bytes);
+            byte[] buffer = new byte[65536];
+            long copied = 0;
+            int read;
+            while ((read = bytes.Read(buffer, 0, buffer.Length)) > 0)
+            {
+                copied = checked(copied + read);
+                if (copied > maximumBytes) throw new InvalidDataException("Review record exceeds its quota.");
+                stream.Write(buffer, 0, read);
+            }
             checkpoint?.Invoke("written");
             stream.Flush(flushToDisk: true);
             checkpoint?.Invoke("flushed");
@@ -261,13 +271,52 @@ public static class MacSandboxWorkspace
         finally { unlinkat(Fd(parent), temporary, 0); }
     }
 
-    internal static byte[] ReadReviewRecord(string privateParent, string name, int maximumBytes)
+        internal static byte[] ReadReviewRecord(string privateParent, string name, int maximumBytes)
     {
         RequireMac();
         ValidateRecordName(name);
         using var parent = OpenDirectory(Absolute(privateParent));
         ValidatePrivateStorage(parent);
         return ReadReviewRecord(parent, name, maximumBytes);
+    }
+
+    internal static T ReadReviewRecord<T>(string privateParent, string name, long maximumBytes, Func<Stream, T> read)
+    {
+        RequireMac();
+        ValidateRecordName(name);
+        using var parent = OpenDirectory(Absolute(privateParent));
+        ValidatePrivateStorage(parent);
+        using var handle = OpenAt(parent, name, ReadOnly | NonBlock);
+        var before = Info(handle);
+        ValidateFile(before);
+        RefuseAcl(handle);
+        if (before.User != geteuid() || (before.Mode & 0x3f) != 0 || before.Size > maximumBytes || before.Size > int.MaxValue - 64 * 1024 * 1024)
+            throw new UnauthorizedAccessException("Review record storage or size is invalid.");
+        using var stream = new FileStream(handle, FileAccess.Read);
+        T result = read(stream);
+        if (!Unchanged(before, Info(handle))) throw new IOException("Review record changed during read.");
+        return result;
+    }
+
+    internal static void DeleteReviewRecord(string privateParent, string name, long expectedSize, string expectedSha256)
+    {
+        RequireMac();
+        ValidateRecordName(name);
+        using var parent = OpenDirectory(Absolute(privateParent));
+        ValidatePrivateStorage(parent);
+        using (var handle = OpenAt(parent, name, ReadOnly | NonBlock))
+        {
+            var before = Info(handle);
+            ValidateFile(before);
+            RefuseAcl(handle);
+            if (before.User != geteuid() || (before.Mode & 0x3f) != 0 || before.Size != expectedSize)
+                throw new IOException("Review changed before discard.");
+            using var stream = new FileStream(handle, FileAccess.Read);
+            string hash = Convert.ToHexString(SHA256.HashData(stream));
+            if (!hash.Equals(expectedSha256, StringComparison.OrdinalIgnoreCase) || !Unchanged(before, Info(handle)))
+                throw new IOException("Review changed before discard.");
+        }
+        if (unlinkat(Fd(parent), name, 0) != 0 || fsync(Fd(parent)) != 0) throw NativeError();
     }
 
     private static byte[] ReadReviewRecord(SafeFileHandle parent, string name, int maximumBytes)
@@ -372,30 +421,60 @@ public static class MacSandboxWorkspace
     /// <summary>Decodes stopped-guest output in host manifest order. The guest
     /// supplies no paths. Missing files are review-only deletions, never applied.</summary>
     public static async Task<IReadOnlyList<SandboxWorkspace.FileChange>> ReadReviewAsync(
-        SandboxWorkspace.PreparedWorkspace workspace, Stream input, CancellationToken token = default)
+        SandboxWorkspace.PreparedWorkspace workspace, Stream input, CancellationToken token = default, string? reviewStagingParent = null)
     {
         RequireMac();
+        workspace.Limits.Validate();
         if (workspace.Files.Count == 0 || workspace.Files.Count > 10000 ||
             workspace.Files.Select(f => ValidateSelection(f.RelativePath)).Distinct(StringComparer.OrdinalIgnoreCase).Count() != workspace.Files.Count)
             throw new InvalidDataException("Invalid Mac review manifest.");
         var changes = new List<SandboxWorkspace.FileChange>();
         byte[] header = new byte[4];
+        if (!input.CanSeek || input.Position != 0 || input.Length < 20)
+            throw new InvalidDataException("Review protocol header is missing or truncated.");
+        uint fileLimit = checked((uint)workspace.Limits.FileBytes);
+        uint totalLimit = checked((uint)workspace.Limits.TotalBytes);
+        byte[] prefix = new byte[20];
+        await input.ReadExactlyAsync(prefix, token);
+        uint count = System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(prefix.AsSpan(8));
+        uint receivedFileLimit = System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(prefix.AsSpan(12));
+        uint receivedTotalLimit = System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(prefix.AsSpan(16));
+        if (!prefix.AsSpan(0, 8).SequenceEqual("CBRV0002"u8) || count != workspace.Files.Count || receivedFileLimit != fileLimit || receivedTotalLimit != totalLimit)
+            throw new InvalidDataException("Review frame does not match the configured workspace manifest.");
         long total = 0;
         foreach (var original in workspace.Files)
         {
             await input.ReadExactlyAsync(header, token);
-            uint length = System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(header);
+            uint length;
+            length = System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(header);
             if (length == uint.MaxValue)
             {
                 changes.Add(new(original.RelativePath, original.Sha256, null, workspace.Limits));
                 continue;
             }
-            if (length > workspace.Limits.FileBytes || checked(total += length) > workspace.Limits.TotalBytes)
+            if (length > fileLimit || checked(total += length) > totalLimit)
                 throw new InvalidDataException("Guest review exceeds the configured Mac copy limits.");
-            byte[] content = new byte[checked((int)length)];
-            await input.ReadExactlyAsync(content, token);
-            var change = new SandboxWorkspace.FileChange(original.RelativePath, original.Sha256, content, workspace.Limits);
-            if (!string.Equals(change.UpdatedSha256, original.Sha256, StringComparison.OrdinalIgnoreCase)) changes.Add(change);
+            string stagingParent = reviewStagingParent ?? Path.GetDirectoryName(workspace.Directory)!;
+            Stream staged = CreateReviewStagingStream(stagingParent);
+            using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+            byte[] buffer = new byte[65536];
+            long remaining = length;
+            while (remaining > 0)
+            {
+                int chunkLength = (int)Math.Min(remaining, buffer.Length);
+                await input.ReadExactlyAsync(buffer.AsMemory(0, chunkLength), token);
+                await staged.WriteAsync(buffer.AsMemory(0, chunkLength), token);
+                hash.AppendData(buffer, 0, chunkLength);
+                remaining -= chunkLength;
+            }
+            string updatedHash = Convert.ToHexString(hash.GetHashAndReset());
+            if (!updatedHash.Equals(original.Sha256, StringComparison.OrdinalIgnoreCase))
+            {
+                if (staged is FileStream file) file.Flush(flushToDisk: true);
+                else await staged.FlushAsync(token);
+                changes.Add(new(original.RelativePath, original.Sha256, staged, 0, length, updatedHash, workspace.Limits));
+            }
+            else staged.Dispose();
         }
         byte[] trailing = new byte[1];
         if (await input.ReadAsync(trailing, token) != 0) throw new InvalidDataException("Unexpected guest review entries or trailing bytes.");
@@ -412,8 +491,7 @@ public static class MacSandboxWorkspace
         string root = Absolute(repositoryPath), backupRoot = Absolute(backupParent);
         if (Within(root, backupRoot) || Within(backupRoot, root)) throw new ArgumentException("Backup and repository trees must not overlap.");
         string relative = ValidateSelection(change.RelativePath);
-        byte[] updated = change.GetContent();
-        if (updated.LongLength > change.Limits.FileBytes) throw new InvalidDataException("Approved modification exceeds its limit.");
+        if (change.ContentLength > change.Limits.FileBytes) throw new InvalidDataException("Approved modification exceeds its limit.");
         using var repository = OpenDirectory(root);
         using var backups = OpenDirectory(backupRoot);
         var backupInfo = Info(backups);
@@ -428,19 +506,27 @@ public static class MacSandboxWorkspace
         ValidateFile(before);
         if (before.Size > change.Limits.FileBytes) throw new InvalidDataException("Original file exceeds review limits.");
         using var stream = new FileStream(target, FileAccess.ReadWrite);
-        byte[] original = new byte[checked((int)before.Size)];
-        stream.ReadExactly(original);
-        if (stream.ReadByte() != -1 || !Unchanged(before, Info(target)) ||
-            !Convert.ToHexString(SHA256.HashData(original)).Equals(change.OriginalSha256, StringComparison.OrdinalIgnoreCase))
-            throw new IOException("Original changed since snapshot creation; modification was not applied.");
+        using var originalHash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        byte[] buffer = new byte[65536];
+        long originalRemaining = before.Size;
         string name = "mac-sandbox-original-" + Guid.NewGuid().ToString("N") + ".bak";
         using (var backup = OpenAt(backups, name, WriteOnly | CreateFlag | Exclusive, 0x180))
         {
             RefuseAcl(backup);
             using var backupStream = new FileStream(backup, FileAccess.Write);
-            backupStream.Write(original);
+            while (originalRemaining > 0)
+            {
+                int count = (int)Math.Min(buffer.Length, originalRemaining);
+                stream.ReadExactly(buffer.AsSpan(0, count));
+                originalHash.AppendData(buffer, 0, count);
+                backupStream.Write(buffer, 0, count);
+                originalRemaining -= count;
+            }
             backupStream.Flush(flushToDisk: true);
         }
+        if (stream.ReadByte() != -1 || !Unchanged(before, Info(target)) ||
+            !Convert.ToHexString(originalHash.GetHashAndReset()).Equals(change.OriginalSha256, StringComparison.OrdinalIgnoreCase))
+            throw new IOException("Original changed since snapshot creation; modification was not applied.");
         string backupPath = Path.Combine(backupRoot, name);
         // Reopen via pinned parent: refuse a renamed/replaced directory entry
         // rather than silently writing an unlinked or newly substituted file.
@@ -453,8 +539,9 @@ public static class MacSandboxWorkspace
         try
         {
             stream.Position = 0;
-            stream.Write(updated);
-            stream.SetLength(updated.Length);
+            using var updated = change.OpenContentRead();
+            updated.CopyTo(stream);
+            stream.SetLength(change.ContentLength);
             stream.Flush(flushToDisk: true);
         }
         catch (Exception writeError)
@@ -462,8 +549,10 @@ public static class MacSandboxWorkspace
             try
             {
                 stream.Position = 0;
-                stream.Write(original);
-                stream.SetLength(original.Length);
+                using var restore = OpenAt(backups, name, ReadOnly | NonBlock);
+                using var restoreStream = new FileStream(restore, FileAccess.Read);
+                restoreStream.CopyTo(stream);
+                stream.SetLength(before.Size);
                 stream.Flush(flushToDisk: true);
             }
             catch (Exception restoreError)
@@ -482,6 +571,7 @@ public static class MacSandboxWorkspace
         CancellationToken token = default)
     {
         RequireMac();
+        workspace.Limits.Validate();
         if (workspace.Files.Count == 0 || workspace.Files.Count > 10000)
             throw new InvalidDataException("Invalid Mac snapshot manifest.");
         using var root = OpenDirectory(Absolute(workspace.Directory));
@@ -536,6 +626,13 @@ public static class MacSandboxWorkspace
         await output.FlushAsync(token);
     }
 
+    internal static long MaximumTransferBytes(SandboxWorkspace.PreparedWorkspace workspace)
+    {
+        // Header (20), end marker (8), and at most 4 + 1024 + 4 framing bytes
+        // per selected file. Payload remains limited by TotalBytes.
+        return checked(workspace.Limits.TotalBytes + 28L + (long)workspace.Files.Count * 1032);
+    }
+
     private static async Task NumberAsync(Stream stream, uint value, CancellationToken token)
     {
         byte[] bytes = new byte[4];
@@ -548,6 +645,7 @@ public static class MacSandboxWorkspace
     {
         RequireMac();
         limits ??= new();
+        limits.Validate();
         string root = Absolute(repositoryPath), parent = Absolute(privateParent);
         if (Within(parent, root) || Within(root, parent))
             throw new ArgumentException("Repository and snapshot trees must not overlap.");

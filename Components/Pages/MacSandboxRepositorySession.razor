@@ -23,7 +23,7 @@
         <MudButton OnClick="StopAsync" Disabled="@(!_running || _busy)" Color="Color.Warning">@L.T("Stop sandbox and review")</MudButton>
         <MudButton OnClick="AbortAsync" Disabled="@(!_running || _busy)" Color="Color.Error">@L.T("Abort without review")</MudButton>
     </MudStack>
-    <MudText Typo="Typo.caption">@L.T("Local build limits: one session, 16 MiB transfer/review and a short runtime deadline. Completed reviews are saved; applying changes remains explicit.")</MudText>
+    <MudText Typo="Typo.caption">@L.T("Local build limits: one session, configured per-file/total workspace quotas and a short runtime deadline. Completed reviews are saved; applying changes remains explicit.")</MudText>
 </MudStack>
 
 @code {

@@ -82,10 +82,24 @@ static void acceptWorkerPeer(xpc_connection_t peer) {
                 snapshotFd = xpc_dictionary_dup_fd(message, "snapshot");
                 struct stat info;
                 if (snapshotFd < 0 || fstat(snapshotFd, &info) != 0 || !S_ISREG(info.st_mode) || info.st_nlink != 0 ||
-                    info.st_size <= 0 || info.st_size > 16 * 1024 * 1024 ||
+                    info.st_size <= 0 ||
                     (fcntl(snapshotFd, F_GETFL) & O_ACCMODE) != O_RDONLY || lseek(snapshotFd, 0, SEEK_SET) != 0) {
                     if (snapshotFd >= 0) close(snapshotFd);
                     snapshotFd = -1; xpc_connection_cancel(peer); return;
+                }
+                uint8_t header[20];
+                uint32_t count = 0, fileLimit = 0, totalLimit = 0;
+                if (pread(snapshotFd, header, sizeof(header), 0) != sizeof(header) ||
+                    memcmp(header, "CBWS0001", 8) != 0) { close(snapshotFd); snapshotFd = -1; xpc_connection_cancel(peer); return; }
+                for (int i = 0; i < 4; i++) {
+                    count |= (uint32_t)header[8 + i] << (8 * i);
+                    fileLimit |= (uint32_t)header[12 + i] << (8 * i);
+                    totalLimit |= (uint32_t)header[16 + i] << (8 * i);
+                }
+                int64_t maximum = (int64_t)totalLimit + 28 + (int64_t)count * 1032;
+                if (!count || count > 10000 || !fileLimit || fileLimit > 512u * 1024 * 1024 ||
+                    !totalLimit || totalLimit > 2048u * 1024 * 1024 || info.st_size > maximum) {
+                    close(snapshotFd); snapshotFd = -1; xpc_connection_cancel(peer); return;
                 }
                 if (reviewing) {
                     reviewFd = xpc_dictionary_dup_fd(message, "review");

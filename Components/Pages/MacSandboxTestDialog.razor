@@ -17,7 +17,7 @@
                 <MudNumericField T="int" @bind-Value="_fileMb" Label="@L.T("Maximum per file (MB)")" Min="1" Max="512" Disabled="@(_running || _busy)" />
                 <MudNumericField T="int" @bind-Value="_totalMb" Label="@L.T("Maximum total selection (MB)")" Min="1" Max="2048" Disabled="@(_running || _busy)" />
             </MudStack>
-            <MudText Typo="Typo.caption">@L.T("Current test transport also refuses snapshots over 16 MiB. Test settings are not saved to the repository.")</MudText>
+            <MudText Typo="Typo.caption">@L.T("The selected files are bounded by the per-file and total limits above. Test settings are not saved to the repository.")</MudText>
             <MudText Typo="Typo.caption">@L.T("This diagnostic build has a short session deadline. Stop promptly after testing; a timeout refuses review.")</MudText>
             @if (!Sessions.IsAvailable)
             {

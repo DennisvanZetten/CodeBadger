@@ -27,7 +27,8 @@
             }
             @if (OperatingSystem.IsMacCatalyst())
             {
-                <MudText Typo="Typo.caption">@L.T("Selected files: {0}", _selectedFiles.Count)</MudText>
+                <MudText Typo="Typo.caption">@L.T("Selected files: {0} — total {1}", _selectedFiles.Count, FormatFileSize(SelectedBytes))</MudText>
+                <MudText Typo="Typo.caption">@L.T("File sizes are shown beside each file; selected total: {0}. Configured per-file and total sandbox limits are enforced when starting.", FormatFileSize(SelectedBytes))</MudText>
                 <MudAlert Severity="Severity.Warning">@L.T("Only explicitly selected regular files are copied into the isolated Mac sandbox. Sensitive paths, links and files exceeding either size limit are refused. No direct repository fallback.")</MudAlert>
             }
             else
@@ -53,6 +54,9 @@
     private bool _loading = true;
     private bool _loadingTree = true;
     private string? _error;
+    private long SelectedBytes => _tree.SelectMany(AllEntries)
+        .Where(entry => !entry.IsDirectory && _selectedFiles.Contains(entry.RelativePath))
+        .Sum(entry => entry.Length ?? 0);
 
     protected override async Task OnInitializedAsync()
     {
@@ -99,6 +103,21 @@
     private static IEnumerable<string> Flatten(SandboxWorkspace.BrowserEntry entry) => entry.IsDirectory
         ? entry.Children.SelectMany(Flatten)
         : new[] { entry.RelativePath };
+
+    private static IEnumerable<SandboxWorkspace.BrowserEntry> AllEntries(SandboxWorkspace.BrowserEntry entry)
+    {
+        yield return entry;
+        foreach (var child in entry.Children.SelectMany(AllEntries))
+            yield return child;
+    }
+
+    private static string FormatFileSize(long bytes) => bytes switch
+    {
+        < 1024 => $"{bytes} B",
+        < 1024 * 1024 => $"{bytes / 1024d:0.#} KB",
+        _ => $"{bytes / (1024d * 1024):0.##} MB"
+    };
+
     private void Save()
     {
         Repository.OpenCodeSandboxModel = _model;

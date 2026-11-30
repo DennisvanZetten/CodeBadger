@@ -234,7 +234,8 @@
         _macCompletedReviews.Clear();
         try
         {
-            string directory = await Task.Run(() => MacSandboxWorkspace.PrepareReviewDirectory(Path.GetFullPath(FileSystem.AppDataDirectory)));
+            string? directory = await Task.Run(() => MacSandboxWorkspace.FindExistingReviewDirectory(Path.GetFullPath(FileSystem.AppDataDirectory)));
+            if (directory is null) return;
             var store = new MacSandboxReviewStore(directory);
             foreach (var repository in _activeRepositories.Where(repository => AgentTools.Normalize(repository.AgentTool) == AgentTools.OpenCode))
             {

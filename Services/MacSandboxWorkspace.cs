@@ -92,6 +92,27 @@ public static class MacSandboxWorkspace
         return Path.Combine(Absolute(hostParent), name);
     }
 
+    /// <summary>Read-only startup discovery. Do not create storage or change
+    /// permissions merely because the home page was opened.</summary>
+    internal static string? FindExistingReviewDirectory(string hostParent)
+    {
+        RequireMac();
+        string root = Absolute(hostParent);
+        using var parent = OpenDirectory(root);
+        SafeFileHandle directory;
+        try { directory = OpenAt(parent, "mac-sandbox-reviews", ReadOnly | DirectoryFlag); }
+        catch (IOException error) when (error.InnerException is Win32Exception { NativeErrorCode: 2 }) { return null; }
+        using (directory)
+        {
+            var info = Info(parent);
+            if (info.User != geteuid() || (info.Mode & 0x12) != 0)
+                throw new UnauthorizedAccessException("Review parent is not host-owned.");
+            RefuseAcl(parent);
+            ValidatePrivateStorage(directory);
+        }
+        return Path.Combine(root, "mac-sandbox-reviews");
+    }
+
     internal static IReadOnlyList<Guid> ListReviewRecords(string privateParent)
     {
         RequireMac();

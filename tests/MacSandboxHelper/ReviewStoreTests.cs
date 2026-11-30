@@ -64,7 +64,10 @@ internal static class ReviewStoreTests
         Refuse(() => store.Load(id, repository, "/synthetic/repository"));
         if (store.Discover(repository, "/synthetic/repository") is not { Reviews.Count: 0, UnavailableCount: 1 })
             throw new Exception("Linked record discovered.");
+        if (MacSandboxWorkspace.FindExistingReviewDirectory(root) is not null || Directory.Exists(Path.Combine(root, "mac-sandbox-reviews")))
+            throw new Exception("Startup discovery created a review store.");
         string prepared = MacSandboxWorkspace.PrepareReviewDirectory(root);
+        if (MacSandboxWorkspace.FindExistingReviewDirectory(root) != prepared) throw new Exception("Existing review store not discovered.");
         if (prepared != MacSandboxWorkspace.PrepareReviewDirectory(root) ||
             new MacSandboxReviewStore(prepared).Discover(repository, "/synthetic/repository").Reviews.Count != 0)
             throw new Exception("Private store creation/reopening failed.");
@@ -72,6 +75,7 @@ internal static class ReviewStoreTests
         Directory.CreateDirectory(unsafeParent);
         File.CreateSymbolicLink(Path.Combine(unsafeParent, "mac-sandbox-reviews"), prepared);
         Refuse(() => MacSandboxWorkspace.PrepareReviewDirectory(unsafeParent));
+        Refuse(() => MacSandboxWorkspace.FindExistingReviewDirectory(unsafeParent));
         string bounded = Path.Combine(root, "bounded");
         Directory.CreateDirectory(bounded);
         File.SetUnixFileMode(bounded, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);

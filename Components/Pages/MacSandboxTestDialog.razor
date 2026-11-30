@@ -69,6 +69,12 @@
         {
             if (_reviewAvailable) throw new InvalidOperationException(L.T("Discard the previous test review before starting again."));
             string[] files = _files.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            if (files.Length == 0 || files.Length > 10000 ||
+                files.Distinct(StringComparer.OrdinalIgnoreCase).Count() != files.Length)
+            {
+                _error = L.T("Select 1–10,000 distinct regular files.");
+                return;
+            }
             await Sessions.StartAsync(RepositoryId, RepositoryPath, files, new(_fileMb, _totalMb));
             _running = true;
             _status = L.T("Synthetic SDK ready. Replies are simulated; no edits are requested by this test provider.");

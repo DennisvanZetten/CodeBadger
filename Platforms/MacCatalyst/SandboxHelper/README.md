@@ -1,5 +1,23 @@
 # Native macOS VM helper — boot milestone
 
+## Machine-local Debug build configuration
+
+`CodeBadger.csproj` optionally imports `CodeBadger.MacSandbox.local.props` before
+project evaluation. That file is git-ignored and contains only explicit local
+bundle paths, build opt-ins and certificate thumbprint (not a key). On the test
+machine it enables the selected general owned-supervisor-exit bundle for Debug
+Catalyst builds, so normal IDE/build commands no longer silently omit the XPC
+backend. Other platforms/configurations/machines remain unchanged. Missing bundles
+or certificate fail the opt-in build instead of falling back. Disable explicitly
+with `-p:MacSandboxTestUi=false -p:MacSandboxLocalSessions=false` (also clear the
+bundle property), or remove this specific local configuration intentionally.
+
+The current paths are in approved temporary storage and the certificate expires:
+this fixes repeatable local builds, not durable installer/distribution readiness.
+Normal Debug build and local-binding test pass without commandline sandbox flags.
+No real credentials/model request was used. Existing running apps must be stopped
+and restarted with the newly built Debug bundle to see the changed availability.
+
 ## Explicit local provider/repository UI binding
 
 `MacSandboxSessionService` binds the normal repository sandbox pane to the

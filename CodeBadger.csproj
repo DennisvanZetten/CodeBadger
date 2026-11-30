@@ -1,5 +1,8 @@
 ﻿<Project Sdk="Microsoft.NET.Sdk.Razor">
 
+    <!-- Explicit machine-local opt-in; never committed or applied on other hosts. -->
+    <Import Project="CodeBadger.MacSandbox.local.props" Condition="Exists('CodeBadger.MacSandbox.local.props')" />
+
     <PropertyGroup>
         <TargetFrameworks>net10.0-android</TargetFrameworks>
         <TargetFrameworks Condition="!$([MSBuild]::IsOSPlatform('linux'))">$(TargetFrameworks);net10.0-ios;net11.0-maccatalyst</TargetFrameworks>

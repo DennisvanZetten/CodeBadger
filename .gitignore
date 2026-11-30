@@ -9,6 +9,7 @@
 .vs/
 .idea/
 *.user
+CodeBadger.MacSandbox.local.props
 *.suo
 *.userosscache
 *.sln.docstates

@@ -22,8 +22,7 @@ public sealed class MacSandboxSessionService(SandboxOpenCodeProviderService prov
             if (!OperatingSystem.IsMacCatalyst()) return false;
             string path = Path.Combine(Foundation.NSBundle.MainBundle.BundlePath, "Contents", "XPCServices", "CodeBadgerXpcProbe.xpc",
                 "Contents", "XPCServices", "CodeBadgerXpcWorker.xpc");
-            using var bundle = Foundation.NSBundle.FromPath(path);
-            return !_fenced && bundle?.ObjectForInfoDictionary("CodeBadgerGeneralRunner") is Foundation.NSNumber { BoolValue: true };
+            return !_fenced && MacSandboxTestSessionService.HasGeneralRunner(path);
 #else
             return false;
 #endif

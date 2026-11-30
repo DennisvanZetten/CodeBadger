@@ -1,4 +1,10 @@
 <Project>
+    <!-- IDE/incremental compilation must see the same feature symbols as CLI
+         builds. Do not introduce them only as a CoreCompile target side effect. -->
+    <PropertyGroup Condition="'$(TargetFramework)' == 'net11.0-maccatalyst'">
+        <DefineConstants Condition="'$(MacSandboxTestUi)' == 'true' or ('$(MacSandboxReleaseLaunchDiagnostic)' == 'true' and '$(MacSandboxXpcProbeBundle)' != '')">$(DefineConstants);MAC_SANDBOX_XPC_PROBE</DefineConstants>
+        <DefineConstants Condition="'$(MacSandboxLocalSessions)' == 'true'">$(DefineConstants);MAC_SANDBOX_LOCAL_SESSIONS</DefineConstants>
+    </PropertyGroup>
     <ItemGroup Condition="'$(TargetPlatformIdentifier)' == 'maccatalyst' and '$(MacSandboxXpcProbeBundle)' != ''">
         <NativeReference Include="$(MacSandboxXpcProbeBundle)/libCodeBadgerXpcProbe.a">
             <Kind>Static</Kind>

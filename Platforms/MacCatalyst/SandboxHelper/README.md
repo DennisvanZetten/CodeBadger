@@ -1,5 +1,17 @@
 # Native macOS VM helper — boot milestone
 
+## IDE backend availability diagnostics
+
+Sandbox feature compile symbols are now set during project evaluation so IDE
+and incremental/Razor builds see them, not only as CoreCompile target side effects.
+`dotnet msbuild ... -getProperty:DefineConstants` shows XPC/local-session symbols
+for the machine-local Debug opt-in. Backend availability reads the exact worker
+Info.plist instead of NSBundle's identity cache (local probe bundles share IDs).
+Settings → Sandbox displays compile status, worker presence/general-runner flag
+and actual app bundle path to distinguish stale processes or omitted backends.
+Normal Debug build and local-binding test pass after this change. A running app
+still needs to restart; rebuilding cannot replace already loaded code.
+
 ## Machine-local Debug build configuration
 
 `CodeBadger.csproj` optionally imports `CodeBadger.MacSandbox.local.props` before

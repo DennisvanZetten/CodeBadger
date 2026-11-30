@@ -61,8 +61,7 @@ internal sealed class MacSandboxXpcSession : IAsyncDisposable
         if (repository == Guid.Empty || string.IsNullOrWhiteSpace(model) || model.Length > 256 || model.Any(char.IsControl))
             throw new ArgumentException("Host repository/model binding required.");
         string bundle = Path.Combine(NSBundle.MainBundle.BundlePath, "Contents", "XPCServices", "CodeBadgerXpcProbe.xpc");
-        using var worker = NSBundle.FromPath(Path.Combine(bundle, "Contents", "XPCServices", "CodeBadgerXpcWorker.xpc"));
-        if (worker?.ObjectForInfoDictionary("CodeBadgerGeneralRunner") is not NSNumber { BoolValue: true })
+        if (!MacSandboxTestSessionService.HasGeneralRunner(Path.Combine(bundle, "Contents", "XPCServices", "CodeBadgerXpcWorker.xpc")))
             throw new InvalidOperationException("A verified general-runner bundle is required; no smoke fallback.");
         string cache = Path.GetFullPath(FileSystem.CacheDirectory);
         string copies = MacSandboxWorkspace.PrepareReviewDirectory(cache);

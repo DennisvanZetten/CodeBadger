@@ -11,6 +11,20 @@ public sealed class MacSandboxTestSessionService
 #endif
     private Guid? _repository;
     private bool _fenced;
+    public string BackendStatus
+    {
+        get
+        {
+#if MAC_SANDBOX_XPC_PROBE
+            if (!OperatingSystem.IsMacCatalyst()) return "XPC backend compiled, but platform is not Mac Catalyst.";
+            string path = Path.Combine(Foundation.NSBundle.MainBundle.BundlePath, "Contents", "XPCServices",
+                "CodeBadgerXpcProbe.xpc", "Contents", "XPCServices", "CodeBadgerXpcWorker.xpc");
+            return $"XPC backend compiled; worker exists: {Directory.Exists(path)}; general runner: {HasGeneralRunner(path)}; app: {Foundation.NSBundle.MainBundle.BundlePath}";
+#else
+            return "XPC backend not compiled. Build this Mac with MacSandboxTestUi=true and the configured XPC bundle.";
+#endif
+        }
+    }
     public bool IsAvailable
     {
         get
@@ -19,13 +33,22 @@ public sealed class MacSandboxTestSessionService
             if (!OperatingSystem.IsMacCatalyst()) return false;
             string path = Path.Combine(Foundation.NSBundle.MainBundle.BundlePath, "Contents", "XPCServices",
                 "CodeBadgerXpcProbe.xpc", "Contents", "XPCServices", "CodeBadgerXpcWorker.xpc");
-            using var bundle = Foundation.NSBundle.FromPath(path);
-            return bundle?.ObjectForInfoDictionary("CodeBadgerGeneralRunner") is Foundation.NSNumber { BoolValue: true };
+            return HasGeneralRunner(path);
 #else
             return false;
 #endif
         }
     }
+#if MAC_SANDBOX_XPC_PROBE
+    internal static bool HasGeneralRunner(string path)
+    {
+        // NSBundle caches by bundle identity. Several locally built probe
+        // bundles share that identity, so inspect this exact bundle plist.
+        using var dictionary = Foundation.NSDictionary.FromFile(Path.Combine(path, "Contents", "Info.plist"));
+        using var key = new Foundation.NSString("CodeBadgerGeneralRunner");
+        return dictionary?[key] is Foundation.NSNumber { BoolValue: true };
+    }
+#endif
     public bool IsRunning(Guid repository) => _repository == repository;
     public bool IsFenced => _fenced;
     public async Task StartAsync(Guid repository, string path, IReadOnlyList<string> files, SandboxWorkspace.Limits limits,

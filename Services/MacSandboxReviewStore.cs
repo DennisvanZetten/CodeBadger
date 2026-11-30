@@ -73,17 +73,9 @@ public sealed class MacSandboxReviewStore(string privateDirectory)
     {
         if (!OperatingSystem.IsMacCatalyst() && !OperatingSystem.IsMacOS()) throw new PlatformNotSupportedException();
         ValidateRepository(repositoryId, repositoryPath);
-        return MacSandboxWorkspace.ReadReviewRecord(privateDirectory, Name(id), MaximumRecordBytes, stream =>
-        {
-            if (!stream.CanSeek) throw new InvalidDataException("Review record stream must be seekable.");
-            Span<byte> magic = stackalloc byte[8];
-            stream.ReadExactly(magic);
-            stream.Position = 0;
-            if (magic.SequenceEqual(RecordMagic)) return DecodeStreaming(stream, repositoryId, repositoryPath, privateDirectory);
-            if (stream.Length > MaximumLegacyRecordBytes) throw new InvalidDataException("Legacy JSON review exceeds its compatibility bound.");
-            var legacy = Decode(stream, repositoryId, repositoryPath);
-            return legacy.Changes.Select(item => new SandboxWorkspace.FileChange(item.Path, item.OriginalHash, item.Content, legacy.Limits)).ToArray();
-        });
+        LoadedReview loaded = MacSandboxWorkspace.ReadReviewRecord(privateDirectory, Name(id), MaximumRecordBytes,
+            stream => ReadReviewRecord(stream, repositoryId, repositoryPath, privateDirectory));
+        return loaded.Changes;
     }
 
     public Discovery Discover(Guid repositoryId, string repositoryPath)
@@ -218,9 +210,22 @@ public sealed class MacSandboxReviewStore(string privateDirectory)
         return record;
     }
 
-    private static IReadOnlyList<SandboxWorkspace.FileChange> DecodeStreaming(Stream stream, Guid repositoryId,
+    private sealed record LoadedReview(Guid RepositoryId, string RepositoryPath, SandboxWorkspace.Limits Limits,
+        IReadOnlyList<SandboxWorkspace.FileChange> Changes);
+
+    private static LoadedReview ReadReviewRecord(Stream stream, Guid repositoryId,
         string repositoryPath, string privateDirectory)
     {
+        Span<byte> magic = stackalloc byte[8];
+        stream.ReadExactly(magic);
+        stream.Position = 0;
+        if (!magic.SequenceEqual(RecordMagic))
+        {
+            if (stream.Length > MaximumLegacyRecordBytes) throw new InvalidDataException("Legacy JSON review exceeds its compatibility bound.");
+            var legacy = Decode(stream, repositoryId, repositoryPath);
+            return new(legacy.RepositoryId, legacy.RepositoryPath, legacy.Limits,
+                legacy.Changes.Select(item => new SandboxWorkspace.FileChange(item.Path, item.OriginalHash, item.Content, legacy.Limits)).ToArray());
+        }
         var metadata = ReadStreamingMetadata(stream);
         if (metadata.RepositoryId != repositoryId || metadata.RepositoryPath != Path.GetFullPath(repositoryPath))
             throw new UnauthorizedAccessException("Review belongs to another repository.");
@@ -258,7 +263,7 @@ public sealed class MacSandboxReviewStore(string privateDirectory)
                 changes.Add(new(item.Path, item.OriginalHash, content, 0, item.ContentLength, item.UpdatedHash, metadata.Limits));
             }
             if (stream.ReadByte() != -1) throw new InvalidDataException("Trailing durable review bytes.");
-            return changes.AsReadOnly();
+            return new LoadedReview(metadata.RepositoryId, metadata.RepositoryPath, metadata.Limits, changes.AsReadOnly());
         }
         catch
         {

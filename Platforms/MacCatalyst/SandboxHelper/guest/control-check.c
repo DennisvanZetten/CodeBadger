@@ -27,7 +27,9 @@ int main(void) {
         close(input[0]); close(output[1]);
         #ifdef CODEBADGER_GENERAL_RUNNER
         if (chdir("/workspace")) _exit(2);
-        execl("/codebadger/node", "node", "/codebadger/sdk-runner.mjs", (char *)0);
+        execl("/codebadger/node", "node", "/codebadger/sdk-runner.mjs",
+              "--session-config", "/codebadger/session-config.mjs",
+              "--session-control", "/codebadger/session-control.mjs", (char *)0);
         #else
         if (setenv("CODEBADGER_SDK_CONTROL_CHECK", "1", 1)) _exit(2);
         execl("/codebadger/node", "node", "/codebadger/sdk-smoke.mjs", (char *)0);

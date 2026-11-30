@@ -434,7 +434,14 @@ internal static class MacSandboxXpcDiagnostic
             throw new InvalidDataException("Owned session review/termination/source validation failed.");
         var store = new Services.MacSandboxReviewStore(Services.MacSandboxWorkspace.PrepareReviewDirectory(cache));
         Guid reviewId = store.Save(repository, source, changes);
-        if (store.Load(reviewId, repository, source).Count != 1) throw new InvalidDataException("Owned session review reload failed.");
+        foreach (var change in changes) change.Dispose();
+        var recovered = store.Load(reviewId, repository, source);
+        try
+        {
+            if (recovered.Count != 1 || System.Text.Encoding.UTF8.GetString(recovered[0].GetContent()) != "selected reviewed edit\n")
+                throw new InvalidDataException("Owned session review reload failed.");
+        }
+        finally { foreach (var change in recovered) change.Dispose(); }
         Console.WriteLine("MAC_SANDBOX_XPC_SESSION_PASS");
     }
 }

@@ -1,5 +1,6 @@
 """Build a local synthetic XPC service + Catalyst bridge, not a VM runtime."""
 import argparse
+import json
 from pathlib import Path
 import plistlib
 import subprocess
@@ -10,9 +11,21 @@ parser.add_argument("--sign", required=True, help="Explicit local test signing c
 parser.add_argument("--certificate-sha1", required=True, help="Exact lowercase test certificate SHA-1 pin")
 parser.add_argument("--guest-helper", required=True, type=Path, help="Verified local helper bundle supplying fixed guest resources")
 parser.add_argument("--general-control", type=Path, help="Static ARM64 guest control parent compiled with CODEBADGER_GENERAL_RUNNER")
+parser.add_argument("--workspace-transfer", type=Path, help="Static ARM64 selected snapshot import executable")
+parser.add_argument("--review-check", type=Path, help="Static ARM64 bounded review capture executable")
+parser.add_argument("--provider-proxy", type=Path, help="Static ARM64 host-provider relay executable")
+parser.add_argument("--vsock-check", type=Path, help="Static ARM64 vsock module/boot check executable")
+parser.add_argument("--sdk-runtime", type=Path, help="Offline SDK runtime archive")
+parser.add_argument("--sdk-runtime-sha256", help="Trusted SHA-256 for offline SDK runtime archive")
 args = parser.parse_args()
+args.output = Path(args.output).resolve()
 if len(args.certificate_sha1) != 40 or any(c not in "0123456789abcdef" for c in args.certificate_sha1):
     raise ValueError("Canonical certificate pin required")
+if args.general_control and any(value is None for value in
+        (args.workspace_transfer, args.review_check, args.provider_proxy, args.vsock_check, args.sdk_runtime)):
+    raise ValueError("General owned-session runner requires explicit workspace/review/provider/vsock binaries and SDK archive")
+if bool(args.sdk_runtime) != bool(args.sdk_runtime_sha256):
+    raise ValueError("SDK runtime archive and trusted checksum must be supplied together")
 root = args.output.resolve()
 repository = Path(__file__).resolve().parents[1]
 if root == repository or repository in root.parents:
@@ -44,6 +57,24 @@ import shutil
 guest_helper = args.guest_helper.resolve()
 subprocess.run(["codesign", "--verify", "--strict", str(guest_helper)], check=True)
 shutil.copytree(guest_helper / "Contents/Resources/guest", worker / "Contents/Resources/guest")
+guest = worker / "Contents/Resources/guest"
+ramdisk = guest / "initramfs"
+overlay_entries = []
+for label, path in (("workspace-transfer", args.workspace_transfer), ("review-check", args.review_check)):
+    if path is None:
+        continue
+    binary = path.read_bytes()
+    if len(binary) < 20 or len(binary) > 4 * 1024 * 1024 or binary[:6] != b"\x7fELF\x02\x01" or binary[18:20] != b"\xb7\x00":
+        raise ValueError("Invalid static ARM64 guest " + label)
+    overlay_entries.append(("codebadger/" + label, 0o100500, binary))
+if overlay_entries:
+    import gzip
+    from MacSandboxGuest import cpio
+    ramdisk.write_bytes(ramdisk.read_bytes() + gzip.compress(cpio(overlay_entries), mtime=0))
+    manifest_path = guest / "manifest.json"
+    manifest = json.loads(manifest_path.read_text())
+    manifest["initramfsSha256"] = __import__("hashlib").sha256(ramdisk.read_bytes()).hexdigest()
+    manifest_path.write_text(json.dumps(manifest, indent=2) + "\n")
 if args.general_control:
     import gzip
     import hashlib
@@ -60,7 +91,7 @@ if args.general_control:
     if len(versions) != 1:
         raise ValueError("Exactly one bundled ICU version required for general init")
     icu = versions.pop().decode("ascii")
-    init = f"""#!/bin/sh
+    bootstrap = b"""#!/bin/sh
 set -e
 /bin/busybox mkdir -p /root /tmp /proc /sys /dev
 /bin/busybox mount -t proc proc /proc
@@ -70,7 +101,8 @@ set -e
 /bin/busybox mount -t tmpfs tmpfs /dev/shm
 export HOME=/root
 export LD_LIBRARY_PATH=/usr/lib
-export ICU_DATA=/usr/share/icu/{icu}
+"""
+    init = bootstrap + (f"export ICU_DATA=/usr/share/icu/{icu}\n".encode()) + b"""
 /bin/busybox insmod /codebadger/vsock.ko
 /bin/busybox insmod /codebadger/vmw_vsock_virtio_transport_common.ko
 /bin/busybox insmod /codebadger/vmw_vsock_virtio_transport.ko
@@ -89,19 +121,35 @@ wait "$proxy" || true
 /codebadger/review-check
 while :; do /bin/busybox sleep 60; done
 """.encode()
-    ramdisk.write_bytes(ramdisk.read_bytes() + gzip.compress(cpio([
+    sdk_archive = args.sdk_runtime.resolve()
+    if not sdk_archive.is_file(): raise ValueError("SDK diagnostic archive missing")
+    sdk_sha = hashlib.sha256(sdk_archive.read_bytes()).hexdigest()
+    if sdk_sha != args.sdk_runtime_sha256.lower(): raise ValueError("SDK runtime checksum mismatch")
+    sdk_runtime, sdk_icu = sdk_entries(sdk_archive, sdk_sha)
+    if sdk_icu != icu: raise ValueError("SDK archive ICU version does not match helper runtime")
+    entries = [
         ("codebadger/general-control", 0o100500, binary),
         ("codebadger/general-session-init", 0o100500, init),
         ("codebadger/sdk-runner.mjs", 0o100500, (repository / "Resources/Raw/mac-sandbox/sdk-runner.mjs").read_bytes()),
         ("codebadger/session-config.mjs", 0o100500, (repository / "Resources/Raw/mac-sandbox/session-config.mjs").read_bytes()),
         ("codebadger/session-control.mjs", 0o100500, (repository / "Resources/Raw/mac-sandbox/session-control.mjs").read_bytes()),
         ("codebadger/provider-transport.mjs", 0o100500, (repository / "Resources/Raw/mac-sandbox/provider-transport.mjs").read_bytes()),
-    ]), mtime=0))
+        ("codebadger/provider-proxy", 0o100500, args.provider_proxy.read_bytes()),
+        ("codebadger/workspace-transfer", 0o100500, args.workspace_transfer.read_bytes()),
+        ("codebadger/review-check", 0o100500, args.review_check.read_bytes()),
+        ("codebadger/vsock-check", 0o100500, args.vsock_check.read_bytes()),
+        *sdk_runtime,
+    ]
+    ramdisk.write_bytes(ramdisk.read_bytes() + gzip.compress(cpio(entries), mtime=0))
     manifest_file = guest / "manifest.json"
     manifest = json.loads(manifest_file.read_text())
     manifest["initramfsSha256"] = hashlib.sha256(ramdisk.read_bytes()).hexdigest()
     manifest["generalRunner"] = True
+    manifest["sdkSessionCheck"] = True
+    manifest["sdkMuxCheck"] = True
     manifest_file.write_text(json.dumps(manifest, indent=2))
+else:
+    raise ValueError("Release owned-session XPC bundle requires --general-control guest runtime")
 worker_object = root / "worker.o"
 limits_object = root / "worker-limits.o"
 subprocess.run(["xcrun", "clang", "-target", "arm64-apple-macos13.0", "-Wall", "-Wextra", "-Werror", "-c",

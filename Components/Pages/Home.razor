@@ -6,6 +6,7 @@
 @inject SlackNotificationService SlackNotifications
 @inject StartupDetectionService StartupDetection
 @inject WindowsSandboxSessionService SandboxSessions
+@inject MacSandboxSessionService MacSandboxSessions
 @inject WindowsTerminalSessionService WindowsTerminalSessions
 @inject AgentSessionNotificationService AgentSessionNotifications
 @inject SandboxApprovalService SandboxApprovals
@@ -53,7 +54,16 @@
                     <TabContent>
                         <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="1" Class="repository-tab-header-content">
                             <span class="repository-tab-label" data-repository-id="@repository.Id">
-                            @if (!OperatingSystem.IsMacCatalyst() && AgentTools.Normalize(repository.AgentTool) == AgentTools.OpenCode && repository.OpenCodeSandboxEnabled)
+                            @if (OperatingSystem.IsMacCatalyst() && AgentTools.Normalize(repository.AgentTool) == AgentTools.OpenCode &&
+                                 repository.OpenCodeSandboxEnabled && MacSandboxSessions.IsRunning(repository.Id, repository.Path))
+                            {
+                                <MudTooltip Class="repository-sandbox-indicator" Text="@L.T("Sandbox active")">
+                                    <MudIcon Icon="@Icons.Material.Filled.Shield" Size="Size.Small"
+                                             Class="repository-sandbox-shield" Color="Color.Success"
+                                             aria-label="@L.T("Sandbox active")" />
+                                </MudTooltip>
+                            }
+                            else if (!OperatingSystem.IsMacCatalyst() && AgentTools.Normalize(repository.AgentTool) == AgentTools.OpenCode && repository.OpenCodeSandboxEnabled)
                             {
                                 <MudTooltip Class="repository-sandbox-indicator" Text="@L.T(SandboxSessions.IsRunning(repository.Id) ? "Sandbox active" : "Sandbox enabled; not running")">
                                     <MudIcon Icon="@Icons.Material.Filled.Shield" Size="Size.Small"
@@ -191,6 +201,7 @@
         SlackNotifications.SessionNotificationsChanged += HandleSlackSessionNotificationsChanged;
         SandboxApprovals.Requested += HandleSandboxApproval;
         SandboxSessions.StateChanged += HandleSandboxState;
+        MacSandboxSessions.StateChanged += HandleMacSandboxState;
         DetachedWindows.StateChanged += HandleDetachedWindowsChanged;
         DetachedWindows.DockRequested += HandleDockRequested;
         DetachedWindows.DockDragChanged += HandleDockDragChanged;
@@ -428,6 +439,7 @@
         StateHasChanged();
     });
     private void HandleSandboxState(Guid id) => _ = InvokeAsync(StateHasChanged);
+    private void HandleMacSandboxState() => _ = InvokeAsync(StateHasChanged);
 
     private void CloseRepositoryContextMenu() => _contextMenuRepository = null;
 
@@ -1131,6 +1143,7 @@
         SandboxApprovals.Requested -= HandleSandboxApproval;
         SessionShares.ShareChanged -= HandleShareChanged;
         SandboxSessions.StateChanged -= HandleSandboxState;
+        MacSandboxSessions.StateChanged -= HandleMacSandboxState;
         DetachedWindows.StateChanged -= HandleDetachedWindowsChanged;
         DetachedWindows.DockRequested -= HandleDockRequested;
         DetachedWindows.DockDragChanged -= HandleDockDragChanged;

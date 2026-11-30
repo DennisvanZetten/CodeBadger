@@ -63,7 +63,11 @@ internal sealed class MacSandboxProviderChannel : IDisposable
         catch { _host.Dispose(); throw; }
     }
 
-    public void Stop() { _stop.Cancel(); _host.Shutdown(SocketShutdown.Both); }
+    public void Stop()
+    {
+        _stop.Cancel();
+        try { _host.Shutdown(SocketShutdown.Both); } catch (SocketException) { } catch (ObjectDisposedException) { }
+    }
     public void Dispose() { _stop.Cancel(); _host.Dispose(); _worker.Dispose(); }
 }
 #endif

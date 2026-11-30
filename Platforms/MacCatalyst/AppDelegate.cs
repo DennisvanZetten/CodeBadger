@@ -36,6 +36,8 @@ public class AppDelegate : MauiUIApplicationDelegate
                     NSProcessInfo.ProcessInfo.Arguments.Contains("--mac-sandbox-xpc-control-check") ||
                     NSProcessInfo.ProcessInfo.Arguments.Contains("--mac-sandbox-xpc-control-invalid-check") ||
                     NSProcessInfo.ProcessInfo.Arguments.Contains("--mac-sandbox-xpc-general-control-check") ||
+                    NSProcessInfo.ProcessInfo.Arguments.Contains("--mac-sandbox-xpc-session-check") ||
+                    NSProcessInfo.ProcessInfo.Arguments.Contains("--mac-sandbox-xpc-session-cancel-check") ||
                     NSProcessInfo.ProcessInfo.Arguments.Contains("--mac-sandbox-xpc-exit-check"))
                 {
                     MacSandboxXpcDiagnostic.Run();

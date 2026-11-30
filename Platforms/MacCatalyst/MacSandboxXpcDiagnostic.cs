@@ -12,6 +12,12 @@ internal static class MacSandboxXpcDiagnostic
 
     internal static void Run()
     {
+        if (NSProcessInfo.ProcessInfo.Arguments.Contains("--mac-sandbox-xpc-session-check") ||
+            NSProcessInfo.ProcessInfo.Arguments.Contains("--mac-sandbox-xpc-session-cancel-check"))
+        {
+            RunSessionAsync().GetAwaiter().GetResult();
+            return;
+        }
         string bundle = Path.Combine(NSBundle.MainBundle.BundlePath, "Contents", "XPCServices", "CodeBadgerXpcProbe.xpc");
         bool exitProbe = NSProcessInfo.ProcessInfo.Arguments.Contains("--mac-sandbox-xpc-exit-check");
         bool supervisor = NSProcessInfo.ProcessInfo.Arguments.Contains("--mac-sandbox-supervisor-check");
@@ -234,6 +240,67 @@ internal static class MacSandboxXpcDiagnostic
                 throw new InvalidDataException("Synthetic XPC identity/protocol probe failed.");
         }
         Console.WriteLine(generalControl ? "MAC_SANDBOX_XPC_GENERAL_CONTROL_PASS" : invalidControl ? "MAC_SANDBOX_XPC_CONTROL_INVALID_PASS" : controlling ? "MAC_SANDBOX_XPC_CONTROL_PASS" : editedRevocation ? "MAC_SANDBOX_XPC_EDITED_REVOCATION_PASS" : revocation ? "MAC_SANDBOX_XPC_REVOCATION_PASS" : cancelProvider ? "MAC_SANDBOX_WORKER_PROVIDER_CANCEL_PASS" : providing ? "MAC_SANDBOX_WORKER_PROVIDER_PASS" : review ? "MAC_SANDBOX_WORKER_REVIEW_PASS" : workspace ? "MAC_SANDBOX_WORKER_WORKSPACE_PASS" : vmEof ? "MAC_SANDBOX_WORKER_VM_EOF_EXIT_PASS" : vm ? "MAC_SANDBOX_WORKER_VM_STOP_EXIT_PASS" : lifecycle ? "MAC_SANDBOX_WORKER_LIFECYCLE_PASS" : workerDisconnect ? "MAC_SANDBOX_WORKER_DISCONNECT_NOT_EXIT" : worker ? "MAC_SANDBOX_WORKER_KERNEL_EXIT_OBSERVED" : supervisor ? "MAC_SANDBOX_SUPERVISOR_EXIT_OBSERVED" : "MAC_SANDBOX_XPC_CHECK_PASS_NOT_VM_OR_TERMINATION_PROOF");
+    }
+
+    private static async Task RunSessionAsync()
+    {
+        bool cancel = NSProcessInfo.ProcessInfo.Arguments.Contains("--mac-sandbox-xpc-session-cancel-check");
+        string cache = Path.GetFullPath(FileSystem.CacheDirectory);
+        string source = Path.Combine(cache, "xpc-owned-session-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(source);
+        File.SetUnixFileMode(source, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        File.WriteAllText(Path.Combine(source, "selected.txt"), "selected original\n");
+        File.WriteAllText(Path.Combine(source, "unselected.txt"), "never transferred");
+        var lifetime = new Services.MacSandboxSessionLifetime();
+        var fixture = Services.MacSandboxHelperService.CreateEditingFixtureProvider();
+        string model = "owned-session-model";
+        var provider = new Services.MacSandboxProviderProtocol(model, async (body, token) =>
+        {
+            var request = System.Text.Json.Nodes.JsonNode.Parse(body)!;
+            request["model"] = "fixture-model";
+            string reply = await fixture.HandleAsync("{\"operation\":\"complete\",\"body\":" + request.ToJsonString() + "}", token);
+            using var parsed = System.Text.Json.JsonDocument.Parse(reply);
+            return parsed.RootElement.GetProperty("response").GetRawText();
+        });
+        var pending = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        if (cancel) provider = new Services.MacSandboxProviderProtocol(model, async (_, token) =>
+        {
+            pending.TrySetResult();
+            await Task.Delay(Timeout.InfiniteTimeSpan, token);
+            throw new OperationCanceledException(token);
+        });
+        Guid repository = Guid.NewGuid();
+        await using var session = await MacSandboxXpcSession.StartAsync(repository, source, ["selected.txt"], new(1, 1), model, provider, lifetime);
+        if (!lifetime.IsRunning(repository)) throw new InvalidDataException("Owned session missing lifetime registration.");
+        if (cancel)
+        {
+            Task<string> turn = session.PromptAsync("Hold a host request until canceled.");
+            await pending.Task.WaitAsync(TimeSpan.FromSeconds(15));
+            await lifetime.StopAsync(repository);
+            try { await turn; throw new InvalidDataException("Canceled turn succeeded."); }
+            catch (Exception error) when (error is IOException or OperationCanceledException or ObjectDisposedException) { }
+            try { await session.Completion; throw new InvalidDataException("Canceled session succeeded."); }
+            catch (OperationCanceledException) { }
+            if (!session.TerminationConfirmed || lifetime.IsRunning(repository) ||
+                File.ReadAllText(Path.Combine(source, "selected.txt")) != "selected original\n")
+                throw new InvalidDataException("Owned cancellation termination/source validation failed.");
+            try { await session.StopAndReviewAsync(); throw new InvalidDataException("Aborted session returned review."); }
+            catch (InvalidOperationException) { }
+            Console.WriteLine("MAC_SANDBOX_XPC_SESSION_CANCEL_PASS");
+            return;
+        }
+        foreach (string prompt in new[] { "Edit the selected copy.", "Summarize this copied file: αβ." })
+            if (await session.PromptAsync(prompt) != "guest synthetic reply") throw new InvalidDataException("Owned session reply mismatch.");
+        await session.InterruptAsync();
+        var changes = await session.StopAndReviewAsync();
+        if (!session.TerminationConfirmed || lifetime.IsRunning(repository) || changes.Count != 1 ||
+            System.Text.Encoding.UTF8.GetString(changes[0].GetContent()) != "selected reviewed edit\n" ||
+            File.ReadAllText(Path.Combine(source, "selected.txt")) != "selected original\n")
+            throw new InvalidDataException("Owned session review/termination/source validation failed.");
+        var store = new Services.MacSandboxReviewStore(Services.MacSandboxWorkspace.PrepareReviewDirectory(cache));
+        Guid reviewId = store.Save(repository, source, changes);
+        if (store.Load(reviewId, repository, source).Count != 1) throw new InvalidDataException("Owned session review reload failed.");
+        Console.WriteLine("MAC_SANDBOX_XPC_SESSION_PASS");
     }
 }
 #endif

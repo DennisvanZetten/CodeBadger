@@ -23,6 +23,8 @@ parser.add_argument("--edited-revocation", action="store_true", help="Revoke dur
 parser.add_argument("--control", action="store_true", help="Two host prompts, interrupt, stop, SDK join/review/worker exit")
 parser.add_argument("--control-invalid", action="store_true", help="Invalid prompt ID refused without review")
 parser.add_argument("--general-control", action="store_true", help="General host controller: three arbitrary prompts, interrupt/stop and review")
+parser.add_argument("--session", action="store_true", help="Host-owned session component: snapshot, prompts, lifetime, termination and review")
+parser.add_argument("--session-cancel", action="store_true", help="Host-owned session active request cancellation; no review")
 args = parser.parse_args()
 bundle = args.bundle.resolve()
 service = bundle / "Contents/XPCServices/CodeBadgerXpcProbe.xpc"
@@ -65,9 +67,21 @@ if args.edited_revocation: argument = "--mac-sandbox-xpc-edited-revocation-check
 if args.control: argument = "--mac-sandbox-xpc-control-check"
 if args.control_invalid: argument = "--mac-sandbox-xpc-control-invalid-check"
 if args.general_control: argument = "--mac-sandbox-xpc-general-control-check"
+if args.session: argument = "--mac-sandbox-xpc-session-check"
+if args.session_cancel: argument = "--mac-sandbox-xpc-session-cancel-check"
 result = subprocess.run([str(bundle / "Contents/MacOS" / executable), argument],
                         capture_output=True, text=True, timeout=115 if args.review or args.provider else 95)
 output = result.stdout + result.stderr
+if args.session_cancel:
+    if result.returncode != 0 or "MAC_SANDBOX_XPC_SESSION_CANCEL_PASS" not in output:
+        raise RuntimeError("Host-owned XPC cancellation failed:\n" + output[-5000:])
+    print("PASS: host-owned session pending provider canceled, lifetime waits for kernel workerexit, review refused and source unchanged")
+    raise SystemExit(0)
+if args.session:
+    if result.returncode != 0 or "MAC_SANDBOX_XPC_SESSION_PASS" not in output:
+        raise RuntimeError("Host-owned XPC session failed:\n" + output[-5000:])
+    print("PASS: host-owned session selected-copy startup, model/prompts, interrupt/stop, lifetime workerexit barrier, validated saved review; source unchanged, no credentials/costs")
+    raise SystemExit(0)
 if args.general_control:
     if result.returncode != 0 or "mode=18 result=0 " not in output or "MAC_SANDBOX_XPC_GENERAL_CONTROL_PASS" not in output:
         raise RuntimeError("General XPC host controller failed:\n" + output[-5000:])

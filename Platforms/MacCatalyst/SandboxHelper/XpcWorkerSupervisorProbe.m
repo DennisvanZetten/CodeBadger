@@ -90,7 +90,7 @@ int codebadger_worker_supervision(int fault, int snapshotFd, int reviewFd, int p
             BOOL ended = count == 1 && event.ident == (uintptr_t)pid && event.filter == EVFILT_PROC &&
                 (event.fflags & NOTE_EXIT) != 0 && (event.flags & EV_ERROR) == 0;
             close(monitor);
-            return fault == 10 && ended ? 55 : 52;
+            return (fault == 10 || fault == 11) && ended ? 55 : 52;
         }
     }
     // No signal by PID. Fixed cooperative worker only; not malicious-peer proof.

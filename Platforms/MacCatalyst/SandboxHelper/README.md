@@ -1,5 +1,39 @@
 # Native macOS VM helper — boot milestone
 
+## Host-owned XPC session component — Release startup/stop/cancel validated
+
+`Platforms/MacCatalyst/MacSandboxXpcSession.cs` now owns one opt-in session's
+selected-only snapshot, anonymous transfer/review descriptors, separate provider
+and control socketpair capabilities, host model bootstrap, general control
+controller and repository lifetime registration. It exposes prompts, interrupt,
+stop-and-review, completion and abort. It requires an explicitly marked general
+runner; no sdk-smoke fallback. Failed channels abort; all cancellation paths wait
+for native workerexit or remain fenced. Output is decoded only after VZ stop and
+kernel workerexit; abort clears review and rejects subsequent prompts/review.
+
+Actual Release-Catalyst tests pass: `--session` with two host prompts/interrupt/
+normal stop, manifest-validated edit review save/reload; `--session-cancel` with a
+pending host provider callback, Mac lifetime cancellation, kernel workerexit,
+no review and unchanged source. Shutdown/dispose does not swallow unconfirmed
+termination as successful cleanup. Native result 55 distinguishes confirmed
+workerexit after failed/canceled control/provider flow from unconfirmed exit.
+
+```sh
+python3 -B tests/MacSandboxXpcProbe.py \
+  bin/Release/net11.0-maccatalyst/maccatalyst-arm64/CodeBadger.app --session
+python3 -B tests/MacSandboxXpcProbe.py \
+  bin/Release/net11.0-maccatalyst/maccatalyst-arm64/CodeBadger.app --session-cancel
+```
+
+This component is compiled only for the explicit diagnostic build and is not
+registered in production UI or normal repository start. It does not resolve the
+still-running supervisor's authority/lifetime, read-only descriptor capability
+hardening/output disk quota, production supported model configuration, OS file
+selection/security scope, runtime provenance/licensing/update packaging or
+distribution. Snapshot remnants stay private for inspection rather than deleting
+unknown work. No user repository/provider keys/model costs were used. Windows
+and the fail-closed Mac startup guard remain unchanged.
+
 ## General guest runner and host model bootstrap — integrated Release validated
 
 The optional XPC builder `--general-control` packages a separately compiled

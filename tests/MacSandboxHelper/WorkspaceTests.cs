@@ -87,12 +87,20 @@ internal static class WorkspaceTests
         Directory.CreateSymbolicLink(Path.Combine(repository, "alias"), Path.Combine(repository, "src"));
         Refuse(() => MacSandboxWorkspace.Create(repository, snapshots, ["link.txt"]));
         Refuse(() => MacSandboxWorkspace.Create(repository, snapshots, ["alias/one.txt"]));
+        var browserTree = MacSandboxWorkspace.GetBrowserTree(repository);
+        var sourceDirectory = browserTree.Single(entry => entry.RelativePath == "src");
+        if (!sourceDirectory.IsDirectory || sourceDirectory.Children.Single().RelativePath != "src/one.txt" ||
+            browserTree.Any(entry => entry.Name is ".env" or "link.txt" or "alias"))
+            throw new Exception("Mac sandbox browser tree did not expose only safe regular files.");
         using (var link = System.Diagnostics.Process.Start("/bin/ln", new[] { Path.Combine(repository, "src", "one.txt"), Path.Combine(repository, "hardlink.txt") })!)
         {
             link.WaitForExit();
             if (link.ExitCode != 0) throw new Exception("Hardlink fixture creation failed.");
         }
         Refuse(() => MacSandboxWorkspace.Create(repository, snapshots, ["hardlink.txt"]));
+        browserTree = MacSandboxWorkspace.GetBrowserTree(repository);
+        if (browserTree.Any(entry => entry.Name == "hardlink.txt"))
+            throw new Exception("Mac sandbox browser exposed a hard-linked file.");
         Refuse(() => MacSandboxWorkspace.Create(repository, snapshots, ["src/one.txt"]));
         using (var fifo = System.Diagnostics.Process.Start("/usr/bin/mkfifo", new[] { Path.Combine(repository, "fifo") })!)
         {
@@ -100,6 +108,9 @@ internal static class WorkspaceTests
             if (fifo.ExitCode != 0) throw new Exception("FIFO fixture creation failed.");
         }
         Refuse(() => MacSandboxWorkspace.Create(repository, snapshots, ["fifo"]));
+        browserTree = MacSandboxWorkspace.GetBrowserTree(repository);
+        if (browserTree.Any(entry => entry.Name == "fifo"))
+            throw new Exception("Mac sandbox browser exposed a special file.");
         File.WriteAllBytes(Path.Combine(repository, "boundary.bin"), new byte[1024 * 1024]);
         var boundary = MacSandboxWorkspace.Create(repository, snapshots, ["boundary.bin"], new(1, 1));
         if (boundary.Files.Single().Length != 1024 * 1024) throw new Exception("Exact copy size boundary failed.");

@@ -15,7 +15,8 @@ public static class MacSandboxWorkspace
     private const int NoFollow = 0x100, DirectoryFlag = 0x100000, CloseOnExec = 0x1000000;
     private const int SearchOnly = 0x40000000;
     private const int NonBlock = 4, ReadOnly = 0, WriteOnly = 1, CreateFlag = 0x200, Exclusive = 0x800;
-    private const ushort TypeMask = 0xf000, Regular = 0x8000;
+    private const ushort TypeMask = 0xf000, Regular = 0x8000, DirectoryType = 0x4000;
+    private const int SymlinkType = 0xa000, AtSymlinkNoFollow = 0x20;
 
     /// <summary>Create an anonymous host-private staging file. Unix unlink
     /// removes its pathname immediately; the descriptor survives until close.
@@ -111,6 +112,82 @@ public static class MacSandboxWorkspace
             ValidatePrivateStorage(directory);
         }
         return Path.Combine(root, "mac-sandbox-reviews");
+    }
+
+    /// <summary>Lists a bounded Mac repository tree for explicit sandbox selection.
+    /// Directory entries are inspected without following links; only regular
+    /// single-link files with safe, supported relative paths are selectable.</summary>
+    public static IReadOnlyList<SandboxWorkspace.BrowserEntry> GetBrowserTree(string repositoryPath)
+    {
+        RequireMac();
+        using var root = OpenDirectory(Absolute(repositoryPath));
+        int visited = 0;
+        return ListDirectory(root, string.Empty, 0, ref visited);
+    }
+
+    private static IReadOnlyList<SandboxWorkspace.BrowserEntry> ListDirectory(SafeFileHandle directory,
+        string relative, int depth, ref int visited)
+    {
+        if (depth > 20) return [];
+        int descriptor = dup(Fd(directory));
+        if (descriptor < 0) throw NativeError();
+        IntPtr stream = fdopendir(descriptor);
+        if (stream == IntPtr.Zero) { close(descriptor); throw NativeError(); }
+        var entries = new List<SandboxWorkspace.BrowserEntry>();
+        try
+        {
+            while (true)
+            {
+                Marshal.SetLastPInvokeError(0);
+                IntPtr entry = readdir(stream);
+                if (entry == IntPtr.Zero)
+                {
+                    if (Marshal.GetLastPInvokeError() != 0) throw NativeError();
+                    break;
+                }
+                int length = (ushort)Marshal.ReadInt16(entry, 18);
+                if (length == 0) continue;
+                string? name = Marshal.PtrToStringUTF8(IntPtr.Add(entry, 21), length);
+                if (string.IsNullOrEmpty(name) || name is "." or "..") continue;
+                if (++visited > 10000) throw new InvalidDataException("Repository tree exceeds the 10,000 entry browser limit.");
+                string childRelative = relative.Length == 0 ? name : relative + "/" + name;
+                if (!IsSupportedTransferPath(childRelative)) continue;
+                if (fstatat(Fd(directory), name, out Stat info, AtSymlinkNoFollow) != 0)
+                {
+                    int error = Marshal.GetLastPInvokeError();
+                    if (error is 2 or 20 or 40) continue; // vanished, non-directory, or symbolic link
+                    throw NativeError();
+                }
+                ushort type = (ushort)(info.Mode & TypeMask);
+                if (type == DirectoryType)
+                {
+                    SafeFileHandle child;
+                    try { child = OpenAt(directory, name, ReadOnly | DirectoryFlag); }
+                    catch (IOException error) when (error.InnerException is Win32Exception { NativeErrorCode: 2 or 20 or 40 or 62 }) { continue; }
+                    using (child)
+                    {
+                        var children = ListDirectory(child, childRelative, depth + 1, ref visited);
+                        entries.Add(new(name, childRelative, true, false, children));
+                    }
+                }
+                else if (type == Regular && info.Links == 1)
+                {
+                    entries.Add(new(name, childRelative, false, false, []));
+                }
+                // Symlinks, hardlinks and special files are intentionally hidden.
+            }
+        }
+        finally { closedir(stream); }
+        return entries.OrderBy(entry => entry.Name, StringComparer.OrdinalIgnoreCase).ToArray();
+    }
+
+    private static bool IsSupportedTransferPath(string relative)
+    {
+        if (relative.Length > 1024 || relative.Any(c => !(char.IsAsciiLetterOrDigit(c) || c is '/' or '.' or '_' or '-')))
+            return false;
+        try { ValidateSelection(relative); return true; }
+        catch (ArgumentException) { return false; }
+        catch (UnauthorizedAccessException) { return false; }
     }
 
     internal static IReadOnlyList<Guid> ListReviewRecords(string privateParent)
@@ -744,6 +821,7 @@ public static class MacSandboxWorkspace
     [DllImport("/usr/lib/libSystem.B.dylib", SetLastError = true)] private static extern int acl_get_tag_type(IntPtr entry, out int tag);
     [DllImport("/usr/lib/libSystem.B.dylib", SetLastError = true)] private static extern int renameat(int fromDirectory, string from, int toDirectory, string to);
     [DllImport("/usr/lib/libSystem.B.dylib", SetLastError = true)] private static extern int dup(int fd);
+    [DllImport("/usr/lib/libSystem.B.dylib", SetLastError = true)] private static extern int fstatat(int directory, string path, out Stat info, int flags);
     [DllImport("/usr/lib/libSystem.B.dylib")] private static extern int close(int fd);
     [DllImport("/usr/lib/libSystem.B.dylib", SetLastError = true)] private static extern IntPtr fdopendir(int fd);
     [DllImport("/usr/lib/libSystem.B.dylib", SetLastError = true)] private static extern IntPtr readdir(IntPtr directory);

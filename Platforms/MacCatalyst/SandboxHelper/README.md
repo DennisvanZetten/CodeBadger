@@ -1,5 +1,41 @@
 # Native macOS VM helper — boot milestone
 
+## Explicit Debug synthetic UI build — startup/chat/stop validated
+
+`MacSandboxTestUi=true` now compiles/packages the certificate-signed general XPC
+backend in a normal Debug UI build, without the auto-exiting Release diagnostic
+entrypoint. It requires ARM64, explicit `MacSandboxXpcProbeBundle` and
+`MacSandboxXpcProbeIdentity`; no runtime download or ad-hoc fallback. Debug parent
+entitlements remain unchanged (unsandboxed development host), while both native
+XPC components retain their exact isolated profiles. This is not Release proof.
+
+Settings → Sandbox distinguishes VM diagnostics from synthetic test readiness,
+and offers repository selection plus **Open synthetic sandbox test** when the
+backend is bundled. A passed VM connection check alone never enables sessions.
+Normal repository sandbox/startup guards remain unchanged. Synthetic test UI
+never loads provider keys, modifies approvals or applies review to the repository.
+
+The Debug startup blocker was the standard macOS parent ACL `everyone deny
+delete` on Library/Caches and Application Support. Storage-parent checks now
+permit deny-only ACL entries (which grant no access), while refusing any allow
+entry; child snapshot/review directories/files still refuse all ACLs. No host
+ACLs are removed or edited. Host tests cover deny-only acceptance and allow-entry
+refusal. The actual Debug UI service startup/chat/interrupt/stop test passes:
+
+```sh
+dotnet build CodeBadger.csproj -f net11.0-maccatalyst -c Debug --no-restore \
+  -p:RuntimeIdentifier=maccatalyst-arm64 -p:MacSandboxTestUi=true \
+  -p:MacSandboxXpcProbeBundle=/absolute/general-xpc-probe \
+  -p:MacSandboxXpcProbeIdentity=<local-test-certificate-identity>
+python3 -B tests/MacSandboxXpcProbe.py \
+  bin/Debug/net11.0-maccatalyst/maccatalyst-arm64/CodeBadger.app \
+  --ui-service --debug-ui-parent
+```
+
+Launching this build normally stays in the UI; no special commandline flag is
+needed. Building without `MacSandboxTestUi` excludes the session backend again.
+Manual repository selection/click-through still requires user validation.
+
 ## Explicit synthetic test UI — available in signed diagnostic builds
 
 Repository settings → Sandbox → **Mac sandbox UI test** now opens selection,

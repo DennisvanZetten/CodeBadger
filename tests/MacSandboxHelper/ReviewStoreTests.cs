@@ -76,6 +76,24 @@ internal static class ReviewStoreTests
         File.CreateSymbolicLink(Path.Combine(unsafeParent, "mac-sandbox-reviews"), prepared);
         Refuse(() => MacSandboxWorkspace.PrepareReviewDirectory(unsafeParent));
         Refuse(() => MacSandboxWorkspace.FindExistingReviewDirectory(unsafeParent));
+        string denyParent = Path.Combine(root, "deny-parent");
+        Directory.CreateDirectory(denyParent);
+        using (var chmod = Process.Start(new ProcessStartInfo("/bin/chmod") {
+            UseShellExecute = false, ArgumentList = { "+a", "everyone deny delete", denyParent }
+        })!)
+        {
+            chmod.WaitForExit();
+            if (chmod.ExitCode != 0) throw new Exception("Deny ACL fixture failed.");
+        }
+        string denyStore = MacSandboxWorkspace.PrepareReviewDirectory(denyParent);
+        if (MacSandboxWorkspace.FindExistingReviewDirectory(denyParent) != denyStore) throw new Exception("Safe deny-only parent refused.");
+        using (var chmod = Process.Start(new ProcessStartInfo("/bin/chmod") {
+            UseShellExecute = false, ArgumentList = { "+a", "everyone allow read", denyParent }
+        })!) { chmod.WaitForExit(); if (chmod.ExitCode != 0) throw new Exception("Allow ACL fixture failed."); }
+        bool allowRefused = false;
+        try { MacSandboxWorkspace.PrepareReviewDirectory(denyParent); }
+        catch (UnauthorizedAccessException) { allowRefused = true; }
+        if (!allowRefused) throw new Exception("Access-granting parent ACL accepted.");
         string bounded = Path.Combine(root, "bounded");
         Directory.CreateDirectory(bounded);
         File.SetUnixFileMode(bounded, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);

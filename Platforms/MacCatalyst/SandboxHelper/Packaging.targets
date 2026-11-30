@@ -8,8 +8,8 @@
     </ItemGroup>
     <Target Name="PackageMacSandboxXpcProbe" BeforeTargets="_CollectCodesigningData"
             Condition="'$(TargetPlatformIdentifier)' == 'maccatalyst' and '$(MacSandboxXpcProbeBundle)' != ''">
-        <Error Condition="'$(MacSandboxReleaseLaunchDiagnostic)' != 'true' or '$(Configuration)' != 'Release' or '$(RuntimeIdentifier)' != 'maccatalyst-arm64'"
-               Text="Synthetic XPC probe packaging requires the explicit ARM64 Release launch diagnostic; not a distribution build." />
+        <Error Condition="('$(MacSandboxReleaseLaunchDiagnostic)' != 'true' and '$(MacSandboxTestUi)' != 'true') or ('$(MacSandboxTestUi)' != 'true' and '$(Configuration)' != 'Release') or '$(RuntimeIdentifier)' != 'maccatalyst-arm64'"
+               Text="XPC packaging requires an explicit ARM64 diagnostic or synthetic test UI build; not a distribution build." />
         <Error Condition="'$(MacSandboxXpcProbeIdentity)' == '' or '$(MacSandboxXpcProbeIdentity)' == '-'"
                Text="Mutual XPC identity probe requires an explicit local certificate identity; no ad-hoc fallback." />
         <PropertyGroup>
@@ -21,8 +21,18 @@
              below reapplies the exact service profile and reseals the parent. -->
     </Target>
     <Target Name="SealMacSandboxXpcProbe" AfterTargets="_CodesignAppBundle"
-            Condition="'$(MacSandboxXpcProbeBundle)' != '' and '$(MacSandboxReleaseLaunchDiagnostic)' == 'true'">
+            Condition="'$(MacSandboxXpcProbeBundle)' != '' and ('$(MacSandboxReleaseLaunchDiagnostic)' == 'true' or '$(MacSandboxTestUi)' == 'true')">
         <Exec Command="python3 -B &quot;$(MSBuildThisFileDirectory)../../../installer/Seal-MacSandboxXpcCertificateProbe.py&quot; &quot;$(AppBundleDir)&quot; &quot;$(MSBuildThisFileDirectory)Entitlements.plist&quot; &quot;$(MacSandboxXpcProbeIdentity)&quot;" />
+    </Target>
+    <Target Name="ConfigureMacSandboxTestUi" BeforeTargets="CoreCompile"
+            Condition="'$(TargetPlatformIdentifier)' == 'maccatalyst' and '$(MacSandboxTestUi)' == 'true'">
+        <Error Condition="'$(RuntimeIdentifier)' != 'maccatalyst-arm64' or '$(MacSandboxXpcProbeBundle)' == '' or '$(MacSandboxXpcProbeIdentity)' == '' or '$(MacSandboxXpcProbeIdentity)' == '-'"
+               Text="Synthetic test UI requires ARM64, an explicit general-runner XPC bundle and a local certificate identity. No runtime downloads/fallback." />
+        <Error Condition="'$(MacSandboxReleaseLaunchDiagnostic)' == 'true'"
+               Text="Choose either test UI or auto-exiting Release diagnostics, not both." />
+        <PropertyGroup>
+            <DefineConstants>$(DefineConstants);MAC_SANDBOX_XPC_PROBE</DefineConstants>
+        </PropertyGroup>
     </Target>
     <PropertyGroup Condition="'$(TargetPlatformIdentifier)' == 'maccatalyst' and '$(MacSandboxReleaseLaunchDiagnostic)' == 'true'">
         <CodesignEntitlements>$(MSBuildThisFileDirectory)../Entitlements.plist</CodesignEntitlements>

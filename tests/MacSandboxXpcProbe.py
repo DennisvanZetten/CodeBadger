@@ -29,6 +29,7 @@ parser.add_argument("--session-revoke", action="store_true", help="Owned general
 parser.add_argument("--expect-supervisor-watch-blocked", action="store_true", help="Known-negative XPC kqueue capability handoff; not termination success")
 parser.add_argument("--expect-endpoint-blocked", action="store_true", help="Known-negative secure endpoint archival over plain C-XPC")
 parser.add_argument("--ui-service", action="store_true", help="Synthetic UI service start/chat/interrupt/stop with non-fixture-selected filename")
+parser.add_argument("--debug-ui-parent", action="store_true", help="Explicit unsandboxed Debug UI parent; never a Release sandbox proof")
 args = parser.parse_args()
 bundle = args.bundle.resolve()
 service = bundle / "Contents/XPCServices/CodeBadgerXpcProbe.xpc"
@@ -40,6 +41,10 @@ for path in (bundle, service, worker):
     if path != bundle:
         if entitlements != {"com.apple.security.app-sandbox": True, "com.apple.security.virtualization": True}:
             raise RuntimeError("XPC service privileges changed")
+    elif args.debug_ui_parent:
+        if not args.ui_service or entitlements.get("com.apple.security.app-sandbox") is True or set(entitlements) - {
+                "com.apple.security.network.client", "com.apple.security.cs.allow-jit", "get-task-allow", "com.apple.security.get-task-allow"}:
+            raise RuntimeError("Unexpected explicit Debug UI parent privileges")
     elif entitlements.get("com.apple.security.app-sandbox") is not True or set(entitlements) - {
             "com.apple.security.app-sandbox", "com.apple.security.network.client", "com.apple.security.cs.allow-jit"}:
         raise RuntimeError("Parent privileges changed")

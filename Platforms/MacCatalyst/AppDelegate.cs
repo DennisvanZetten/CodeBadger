@@ -79,6 +79,17 @@ public class AppDelegate : MauiUIApplicationDelegate
     {
         bool launched = base.FinishedLaunching(application, launchOptions);
         var arguments = NSProcessInfo.ProcessInfo.Arguments;
+#if MAC_SANDBOX_XPC_PROBE
+        if (arguments.Contains("--mac-sandbox-ui-service-check"))
+        {
+            _ = Task.Run(() =>
+            {
+                try { MacSandboxXpcDiagnostic.Run(); Environment.Exit(0); }
+                catch (Exception error) { Console.WriteLine("MAC_SANDBOX_UI_SERVICE_FAILED " + error); Environment.Exit(2); }
+            });
+            return launched;
+        }
+#endif
         int restart = Array.IndexOf(arguments, "--mac-sandbox-restart-check");
         if (restart >= 0)
         {

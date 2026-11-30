@@ -11,6 +11,7 @@
 @inject IDialogService DialogService
 @inject ApplicationLogService ApplicationLogs
 @inject MacSandboxHelperService MacSandboxHelper
+@inject MacSandboxTestSessionService MacSandboxTests
 @inject GitHostService GitHosts
 @inject ILogger<GitHostService> GitLogger
 @implements IDisposable
@@ -601,10 +602,10 @@
                         <MudDivider Class="my-2" />
                         <MudText Typo="Typo.h6">@L.T("Mac sandbox VM")</MudText>
                         <MudAlert Severity="Severity.Warning" Variant="Variant.Outlined">
-                            @L.T("The isolated Linux VM is not available yet. Repository sandbox settings are read-only until the VM runtime is ready.")
+                            @L.T("Normal Mac sandbox sessions remain disabled. VM diagnostics and synthetic UI tests are separate from production sandbox startup.")
                         </MudAlert>
                         <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2" Class="flex-wrap">
-                            <MudChip T="string" Color="Color.Warning" Variant="Variant.Outlined">@L.T("VM unavailable")</MudChip>
+                            <MudChip T="string" Color="Color.Warning" Variant="Variant.Outlined">@L.T(MacSandboxTests.IsAvailable ? "Synthetic test ready" : MacSandboxHelper.IsAvailable ? "VM diagnostics available" : "VM unavailable")</MudChip>
                             <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.CloudDownload" Disabled="true">
                                 @L.T("Prepare Linux VM")
                             </MudButton>
@@ -618,6 +619,20 @@
                         @if (_macVmBootStatus is not null)
                         {
                             <MudText Typo="Typo.body2">@_macVmBootStatus</MudText>
+                        }
+                        @if (MacSandboxTests.IsAvailable)
+                        {
+                            <MudSelect T="Guid?" @bind-Value="_macTestRepository" Label="@L.T("Repository for synthetic sandbox test")">
+                                @foreach (var repository in Settings.Repositories.Where(item => AgentTools.Normalize(item.AgentTool) == AgentTools.OpenCode))
+                                {
+                                    <MudSelectItem T="Guid?" Value="@((Guid?)repository.Id)">@(string.IsNullOrWhiteSpace(repository.Name) ? repository.Path : repository.Name)</MudSelectItem>
+                                }
+                            </MudSelect>
+                            <MudButton Variant="Variant.Outlined" Disabled="@(_macTestRepository is null)" OnClick="OpenMacTestAsync">@L.T("Open synthetic sandbox test")</MudButton>
+                        }
+                        else
+                        {
+                            <MudText Typo="Typo.caption">@L.T("A passed VM connection check does not install the XPC test runtime. This build does not include the synthetic session backend.")</MudText>
                         }
                     }
                     else
@@ -658,6 +673,19 @@
 @code {
     private bool _checkingMacVm;
     private string? _macVmBootStatus;
+    private Guid? _macTestRepository;
+
+    private async Task OpenMacTestAsync()
+    {
+        var repository = Settings.Repositories.FirstOrDefault(item => item.Id == _macTestRepository);
+        if (repository is null) return;
+        var dialog = await DialogService.ShowAsync<MacSandboxTestDialog>(L.T("Mac sandbox UI test"), new DialogParameters<MacSandboxTestDialog> {
+            { component => component.RepositoryId, repository.Id }, { component => component.RepositoryPath, repository.Path },
+            { component => component.RepositoryName, repository.Name }, { component => component.SelectedFiles, repository.OpenCodeSandboxFiles },
+            { component => component.MaxFileMb, Settings.SandboxMaxFileMb }, { component => component.MaxTotalMb, Settings.SandboxMaxTotalMb }
+        }, new DialogOptions { FullWidth = true, MaxWidth = MaxWidth.Large, CloseButton = false, CloseOnEscapeKey = false, BackdropClick = false });
+        await dialog.Result;
+    }
 
     private async Task CheckMacVmBootAsync()
         => await CheckMacVmAsync(checkVsock: false);

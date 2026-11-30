@@ -27,7 +27,7 @@ public static class MacSandboxWorkspace
         var info = Info(parent);
         if (info.User != geteuid() || (info.Mode & 0x12) != 0)
             throw new UnauthorizedAccessException("Review staging parent must be host-owned and not writable by others.");
-        RefuseAcl(parent);
+        RefuseAcl(parent, allowDenyOnly: true);
         string name = "mac-review-" + Guid.NewGuid().ToString("N");
         var file = OpenAt(parent, name, 2 | CreateFlag | Exclusive, 0x180); // O_RDWR, 0600
         try
@@ -83,7 +83,7 @@ public static class MacSandboxWorkspace
         var info = Info(parent);
         if (info.User != geteuid() || (info.Mode & 0x12) != 0)
             throw new UnauthorizedAccessException("Review parent is not host-owned.");
-        RefuseAcl(parent);
+        RefuseAcl(parent, allowDenyOnly: true);
         const string name = "mac-sandbox-reviews";
         if (mkdirat(Fd(parent), name, 0x1c0) != 0 && Marshal.GetLastPInvokeError() != 17) throw NativeError();
         using var directory = OpenAt(parent, name, ReadOnly | DirectoryFlag);
@@ -107,7 +107,7 @@ public static class MacSandboxWorkspace
             var info = Info(parent);
             if (info.User != geteuid() || (info.Mode & 0x12) != 0)
                 throw new UnauthorizedAccessException("Review parent is not host-owned.");
-            RefuseAcl(parent);
+            RefuseAcl(parent, allowDenyOnly: true);
             ValidatePrivateStorage(directory);
         }
         return Path.Combine(root, "mac-sandbox-reviews");
@@ -276,7 +276,7 @@ public static class MacSandboxWorkspace
         var info = Info(parent);
         if (info.User != geteuid() || (info.Mode & 0x12) != 0)
             throw new UnauthorizedAccessException("Permission directory must be host-owned and not writable by others.");
-        RefuseAcl(parent);
+        RefuseAcl(parent, allowDenyOnly: true);
     }
 
     private static void ValidatePrivateStorage(SafeFileHandle parent)
@@ -667,7 +667,7 @@ public static class MacSandboxWorkspace
         if (fstat(Fd(handle), out Stat info) != 0) throw NativeError();
         return info;
     }
-    private static void RefuseAcl(SafeFileHandle handle)
+    private static void RefuseAcl(SafeFileHandle handle, bool allowDenyOnly = false)
     {
         IntPtr acl = acl_get_fd_np(Fd(handle), 0x100); // ACL_TYPE_EXTENDED
         if (acl == IntPtr.Zero)
@@ -677,10 +677,20 @@ public static class MacSandboxWorkspace
         }
         try
         {
-            int result = acl_get_entry(acl, 0, out _); // ACL_FIRST_ENTRY
+            int result = acl_get_entry(acl, 0, out IntPtr entry); // ACL_FIRST_ENTRY
             // Darwin returns 0 for an entry and -1/EINVAL at the end. Reject
             // every explicit ACL conservatively, including inherited entries.
-            if (result == 0) throw new UnauthorizedAccessException("Explicit or inherited ACLs are not permitted on Mac snapshot storage.");
+            if (allowDenyOnly)
+            {
+                int count = 0;
+                while (result == 0)
+                {
+                    if (++count > 128 || acl_get_tag_type(entry, out int tag) != 0 || tag != 2) // ACL_EXTENDED_DENY
+                        throw new UnauthorizedAccessException("Access-granting ACLs are not permitted on Mac storage parents.");
+                    result = acl_get_entry(acl, 1, out entry); // ACL_NEXT_ENTRY
+                }
+            }
+            else if (result == 0) throw new UnauthorizedAccessException("Explicit or inherited ACLs are not permitted on Mac snapshot storage.");
             if (result != -1 || Marshal.GetLastPInvokeError() != 22) throw NativeError();
         }
         finally { acl_free(acl); }
@@ -731,6 +741,7 @@ public static class MacSandboxWorkspace
     [DllImport("/usr/lib/libSystem.B.dylib", SetLastError = true)] private static extern int linkat(int fromDirectory, string from, int toDirectory, string to, int flags);
     [DllImport("/usr/lib/libSystem.B.dylib", SetLastError = true)] private static extern int fsync(int fd);
     [DllImport("/usr/lib/libSystem.B.dylib", SetLastError = true)] private static extern int fcntl(int fd, int command, int argument);
+    [DllImport("/usr/lib/libSystem.B.dylib", SetLastError = true)] private static extern int acl_get_tag_type(IntPtr entry, out int tag);
     [DllImport("/usr/lib/libSystem.B.dylib", SetLastError = true)] private static extern int renameat(int fromDirectory, string from, int toDirectory, string to);
     [DllImport("/usr/lib/libSystem.B.dylib", SetLastError = true)] private static extern int dup(int fd);
     [DllImport("/usr/lib/libSystem.B.dylib")] private static extern int close(int fd);

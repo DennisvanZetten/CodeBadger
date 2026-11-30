@@ -271,7 +271,7 @@ public static class MacSandboxWorkspace
         finally { unlinkat(Fd(parent), temporary, 0); }
     }
 
-        internal static byte[] ReadReviewRecord(string privateParent, string name, int maximumBytes)
+    internal static byte[] ReadReviewRecord(string privateParent, string name, int maximumBytes)
     {
         RequireMac();
         ValidateRecordName(name);
@@ -290,11 +290,17 @@ public static class MacSandboxWorkspace
         var before = Info(handle);
         ValidateFile(before);
         RefuseAcl(handle);
-        if (before.User != geteuid() || (before.Mode & 0x3f) != 0 || before.Size > maximumBytes || before.Size > int.MaxValue - 64 * 1024 * 1024)
+        if (before.User != geteuid() || (before.Mode & 0x3f) != 0 || before.Size > maximumBytes)
             throw new UnauthorizedAccessException("Review record storage or size is invalid.");
         using var stream = new FileStream(handle, FileAccess.Read);
         T result = read(stream);
-        if (!Unchanged(before, Info(handle))) throw new IOException("Review record changed during read.");
+        if (!Unchanged(before, Info(handle)))
+        {
+            if (result is IDisposable disposable) disposable.Dispose();
+            else if (result is IEnumerable<SandboxWorkspace.FileChange> changes)
+                foreach (var change in changes) change.Dispose();
+            throw new IOException("Review record changed during read.");
+        }
         return result;
     }
 

@@ -34,14 +34,80 @@ internal static class ReviewStoreTests
         Guid id = store.Save(repository, "/synthetic/repository", changes);
         var loaded = new MacSandboxReviewStore(root).Load(id, repository, "/synthetic/repository");
         if (loaded.Count != 1 || !loaded[0].GetContent().SequenceEqual("reviewed"u8.ToArray())) throw new Exception("Review recovery failed.");
+        byte[] savedHeader = new byte[8];
+        using (var savedRecord = File.OpenRead(Path.Combine(root, "review-" + id.ToString("N") + ".json"))) savedRecord.ReadExactly(savedHeader);
+        if (!savedHeader.AsSpan().SequenceEqual("CBRREV02"u8))
+            throw new Exception("New review record did not use the streaming format.");
+        Guid legacyId = Guid.NewGuid();
+        string legacyJson = System.Text.Json.JsonSerializer.Serialize(new {
+            Schema = 1, RepositoryId = repository, RepositoryPath = "/synthetic/repository",
+            Limits = new { FileMb = 1, TotalMb = 1 },
+            Changes = new[] { new { Path = "legacy.txt", OriginalHash = originalHash,
+                UpdatedHash = Convert.ToHexString(SHA256.HashData("legacy"u8)), Content = Convert.ToBase64String("legacy"u8) } }
+        });
+        using (var legacyRecord = new MemoryStream(System.Text.Encoding.UTF8.GetBytes(legacyJson)))
+            MacSandboxWorkspace.WriteReviewRecord(root, "review-" + legacyId.ToString("N") + ".json", legacyRecord, 1024 * 1024);
+        if (!new MacSandboxReviewStore(root).Load(legacyId, repository, "/synthetic/repository")[0].GetContent().SequenceEqual("legacy"u8.ToArray()))
+            throw new Exception("Legacy JSON review recovery failed.");
+        if (store.Discover(repository, "/synthetic/repository").Reviews.All(summary => summary.Id != legacyId))
+            throw new Exception("Legacy JSON review discovery failed.");
+        store.Discard(legacyId, repository, "/synthetic/repository");
         Refuse(() => store.Load(id, Guid.NewGuid(), "/synthetic/repository"));
         Refuse(() => store.Load(id, repository, "/another/repository"));
-        if (store.Discover(repository, "/synthetic/repository").Reviews.Single().Id != id ||
+        if (!store.Discover(repository, "/synthetic/repository").Reviews.Any(summary => summary.Id == id) ||
             store.Discover(repository, "/another/repository").Reviews.Count != 0) throw new Exception("Discovery binding failed.");
         Refuse(() => store.Discard(id, Guid.NewGuid(), "/synthetic/repository"));
         Guid discard = store.Save(repository, "/synthetic/repository", changes);
         store.Discard(discard, repository, "/synthetic/repository");
         Refuse(() => store.Load(discard, repository, "/synthetic/repository"));
+
+        // Large content must be streamed through staging and durable storage;
+        // do not call GetContent() on this fixture.
+        const int largeLength = 16 * 1024 * 1024 + 1;
+        string largePath = Path.Combine(source, "large.txt");
+        using (var output = new FileStream(largePath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+        {
+            byte[] block = new byte[65536];
+            Array.Fill(block, (byte)'z');
+            for (int remaining = largeLength; remaining > 0; remaining -= Math.Min(remaining, block.Length))
+                output.Write(block, 0, Math.Min(remaining, block.Length));
+        }
+        string stagedLarge = Path.Combine(copies, "large-snapshot");
+        Directory.CreateDirectory(stagedLarge);
+        File.SetUnixFileMode(stagedLarge, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        File.Copy(largePath, Path.Combine(stagedLarge, "large.txt"));
+        var largeWorkspace = new SandboxWorkspace.PreparedWorkspace(stagedLarge,
+            [new("large.txt", Convert.ToHexString(SHA256.HashData(new byte[0])), largeLength)], new(32, 32));
+        var largeReviewBytes = new MemoryStream();
+        void WriteUInt(uint value)
+        {
+            Span<byte> data = stackalloc byte[4];
+            System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(data, value);
+            largeReviewBytes.Write(data);
+        }
+        largeReviewBytes.Write("CBRV0002"u8);
+        WriteUInt(1); WriteUInt(32 * 1024 * 1024); WriteUInt(32 * 1024 * 1024); WriteUInt(largeLength);
+        using (var input = File.OpenRead(largePath)) input.CopyTo(largeReviewBytes);
+        largeReviewBytes.Position = 0;
+        string originalLargeHash = Convert.ToHexString(SHA256.HashData(new byte[0]));
+        // Rebind limits and source metadata for this isolated durable-store test.
+        var actualLargeWorkspace = largeWorkspace with { Limits = new(32, 32), Files = [new("large.txt", originalLargeHash, largeLength)] };
+        using var staging = MacSandboxWorkspace.CreateReviewStagingStream(root);
+        staging.Write(largeReviewBytes.ToArray());
+        staging.Position = 0;
+        var largeChanges = MacSandboxWorkspace.ReadReviewAsync(actualLargeWorkspace, staging, reviewStagingParent: root).GetAwaiter().GetResult();
+        Guid largeId = store.Save(repository, "/synthetic/repository", largeChanges);
+        var largeSummary = store.Discover(repository, "/synthetic/repository").Reviews.Single(summary => summary.Id == largeId);
+        if (largeSummary.ContentBytes != largeLength) throw new Exception("Large streamed review discovery length mismatch.");
+        var largeLoaded = store.Load(largeId, repository, "/synthetic/repository");
+        using (var content = largeLoaded.Single().OpenContentRead())
+        {
+            if (content.Length != largeLength || content.ReadByte() != 'z') throw new Exception("Large streamed review reload failed.");
+            content.Position = largeLength - 1;
+            if (content.ReadByte() != 'z') throw new Exception("Large streamed review tail mismatch.");
+        }
+        store.Discard(largeId, repository, "/synthetic/repository");
+        foreach (var change in largeChanges.Concat(largeLoaded)) change.Dispose();
         string file = Path.Combine(root, "review-" + id.ToString("N") + ".json");
         if ((File.GetUnixFileMode(file) & (UnixFileMode.GroupRead | UnixFileMode.OtherRead | UnixFileMode.GroupWrite | UnixFileMode.OtherWrite)) != 0)
             throw new Exception("Review record not private.");
@@ -52,7 +118,8 @@ internal static class ReviewStoreTests
         Refuse(() => store.Load(id, repository, "/synthetic/repository"));
         File.WriteAllText(file, contents.Replace("cmV2aWV3ZWQ=", "bW9kaWZpZWQ="));
         Refuse(() => store.Load(id, repository, "/synthetic/repository"));
-        if (store.Discover(repository, "/synthetic/repository") is not { Reviews.Count: 0, UnavailableCount: 1 })
+        var corruptDiscovery = store.Discover(repository, "/synthetic/repository");
+        if (corruptDiscovery.UnavailableCount != 1 || corruptDiscovery.Reviews.Any(summary => summary.Id == id))
             throw new Exception("Corrupt record discovered.");
         File.WriteAllText(file, contents[..(contents.Length / 2)]);
         Refuse(() => store.Load(id, repository, "/synthetic/repository"));
@@ -62,7 +129,8 @@ internal static class ReviewStoreTests
         File.Delete(file); // Only the fixture created by this test.
         File.CreateSymbolicLink(file, Path.Combine(root, ".pending-" + partial.ToString("N")));
         Refuse(() => store.Load(id, repository, "/synthetic/repository"));
-        if (store.Discover(repository, "/synthetic/repository") is not { Reviews.Count: 0, UnavailableCount: 1 })
+        var linkedDiscovery = store.Discover(repository, "/synthetic/repository");
+        if (linkedDiscovery.Reviews.Any(summary => summary.Id == id) || linkedDiscovery.UnavailableCount != 1)
             throw new Exception("Linked record discovered.");
         if (MacSandboxWorkspace.FindExistingReviewDirectory(root) is not null || Directory.Exists(Path.Combine(root, "mac-sandbox-reviews")))
             throw new Exception("Startup discovery created a review store.");

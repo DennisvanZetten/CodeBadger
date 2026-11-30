@@ -7,13 +7,18 @@ namespace CodeBadger.Services;
 /// helper exit; loading does not apply edits or restart a sandbox.</summary>
 public sealed class MacSandboxReviewStore(string privateDirectory)
 {
-    // Stored per-file before/after content and JSON envelope are protocol-capped.
-    private const int MaximumRecordBytes = int.MaxValue - 64 * 1024 * 1024;
+    private const long MaximumRecordBytes = 2048L * 1024 * 1024 + 16 * 1024 * 1024;
+    private const int MaximumMetadataBytes = 16 * 1024 * 1024;
+    private const int MaximumLegacyRecordBytes = 24 * 1024 * 1024;
+    private static readonly byte[] RecordMagic = "CBRREV02"u8.ToArray();
     internal Action<string>? PublicationCheckpoint { get; init; }
     public sealed record Summary(Guid Id, int ChangeCount, long ContentBytes);
     public sealed record Discovery(IReadOnlyList<Summary> Reviews, int UnavailableCount);
     private sealed record Item(string Path, string OriginalHash, string? UpdatedHash, byte[]? Content);
     private sealed record Record(int Schema, Guid RepositoryId, string RepositoryPath, SandboxWorkspace.Limits Limits, Item[] Changes);
+    private sealed record StreamItem(string Path, string OriginalHash, string? UpdatedHash, long ContentLength);
+    private sealed record StreamRecord(int Schema, Guid RepositoryId, string RepositoryPath, SandboxWorkspace.Limits Limits, StreamItem[] Changes);
+    private sealed record SummaryData(Guid RepositoryId, string RepositoryPath, int ChangeCount, long ContentBytes);
     public Guid Save(Guid repositoryId, string repositoryPath, IReadOnlyList<SandboxWorkspace.FileChange> changes)
     {
         if (!OperatingSystem.IsMacCatalyst() && !OperatingSystem.IsMacOS()) throw new PlatformNotSupportedException();
@@ -22,48 +27,34 @@ public sealed class MacSandboxReviewStore(string privateDirectory)
         var limits = changes[0].Limits;
         limits.Validate();
         if (changes.Any(change => change.Limits != limits)) throw new InvalidDataException("Review limit mismatch.");
+        var metadata = new StreamRecord(2, repositoryId, Path.GetFullPath(repositoryPath), limits,
+            changes.Select(change => new StreamItem(change.RelativePath, change.OriginalSha256, change.UpdatedSha256, change.ContentLength)).ToArray());
+        byte[] metadataBytes = JsonSerializer.SerializeToUtf8Bytes(metadata);
+        if (metadataBytes.Length > MaximumMetadataBytes) throw new InvalidDataException("Review metadata exceeds its protocol bound.");
         using var recordBuffer = MacSandboxWorkspace.CreateReviewStagingStream(privateDirectory);
-        WriteUtf8(recordBuffer, "{\"Schema\":1,\"RepositoryId\":");
-        WriteJsonValue(recordBuffer, repositoryId.ToString());
-        WriteUtf8(recordBuffer, ",\"RepositoryPath\":");
-        WriteJsonValue(recordBuffer, Path.GetFullPath(repositoryPath));
-        WriteUtf8(recordBuffer, ",\"Limits\":");
-        JsonSerializer.Serialize(recordBuffer, new { limits.FileMb, limits.TotalMb });
-        WriteUtf8(recordBuffer, ",\"Changes\":[");
+        recordBuffer.Write(RecordMagic);
+        WriteUInt32(recordBuffer, (uint)metadataBytes.Length);
+        recordBuffer.Write(metadataBytes);
         long total = 0;
-        byte[] buffer = new byte[48 * 1024]; // divisible by three for streaming base64
-        for (int index = 0; index < changes.Count; index++)
+        byte[] buffer = new byte[65536];
+        foreach (var change in changes)
         {
-            var change = changes[index];
             if (change.ContentLength > limits.FileBytes || (total += change.ContentLength) > limits.TotalBytes)
                 throw new InvalidDataException("Durable review exceeds its configured workspace quota.");
-            if (index > 0) WriteUtf8(recordBuffer, ",");
-            WriteUtf8(recordBuffer, "{\"Path\":"); WriteJsonValue(recordBuffer, change.RelativePath);
-            WriteUtf8(recordBuffer, ",\"OriginalHash\":"); WriteJsonValue(recordBuffer, change.OriginalSha256);
-            WriteUtf8(recordBuffer, ",\"UpdatedHash\":");
-            if (change.UpdatedSha256 is null) WriteUtf8(recordBuffer, "null"); else WriteJsonValue(recordBuffer, change.UpdatedSha256);
-            WriteUtf8(recordBuffer, ",\"Content\":");
-            if (change.Deleted) WriteUtf8(recordBuffer, "null");
-            else
+            if (!change.Deleted)
             {
-                WriteUtf8(recordBuffer, "\"");
                 using var content = change.OpenContentRead();
                 long remaining = change.ContentLength;
                 while (remaining > 0)
                 {
                     int count = (int)Math.Min(buffer.Length, remaining);
                     content.ReadExactly(buffer.AsSpan(0, count));
-                    string encoded = Convert.ToBase64String(buffer, 0, count);
-                    WriteUtf8(recordBuffer, encoded);
+                    recordBuffer.Write(buffer, 0, count);
                     remaining -= count;
                     if (recordBuffer.Length > MaximumRecordBytes) throw new InvalidDataException("Durable review exceeds its protocol storage bound.");
                 }
-                WriteUtf8(recordBuffer, "\"");
             }
-            WriteUtf8(recordBuffer, "}");
-            if (recordBuffer.Length > MaximumRecordBytes) throw new InvalidDataException("Durable review exceeds its protocol storage bound.");
         }
-        WriteUtf8(recordBuffer, "]}");
         if (recordBuffer.Length > MaximumRecordBytes) throw new InvalidDataException("Durable review exceeds its protocol storage bound.");
         Guid id = Guid.NewGuid();
         recordBuffer.Position = 0;
@@ -71,10 +62,11 @@ public sealed class MacSandboxReviewStore(string privateDirectory)
         return id;
     }
 
-    private static void WriteUtf8(Stream output, string text) => output.Write(System.Text.Encoding.UTF8.GetBytes(text));
-    private static void WriteJsonValue(Stream output, string value)
+    private static void WriteUInt32(Stream output, uint value)
     {
-        output.Write(JsonSerializer.SerializeToUtf8Bytes(value));
+        Span<byte> bytes = stackalloc byte[4];
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes, value);
+        output.Write(bytes);
     }
 
     public IReadOnlyList<SandboxWorkspace.FileChange> Load(Guid id, Guid repositoryId, string repositoryPath)
@@ -83,8 +75,14 @@ public sealed class MacSandboxReviewStore(string privateDirectory)
         ValidateRepository(repositoryId, repositoryPath);
         return MacSandboxWorkspace.ReadReviewRecord(privateDirectory, Name(id), MaximumRecordBytes, stream =>
         {
-            var record = Decode(stream, repositoryId, repositoryPath);
-            return record.Changes.Select(item => new SandboxWorkspace.FileChange(item.Path, item.OriginalHash, item.Content, record.Limits)).ToArray();
+            if (!stream.CanSeek) throw new InvalidDataException("Review record stream must be seekable.");
+            Span<byte> magic = stackalloc byte[8];
+            stream.ReadExactly(magic);
+            stream.Position = 0;
+            if (magic.SequenceEqual(RecordMagic)) return DecodeStreaming(stream, repositoryId, repositoryPath, privateDirectory);
+            if (stream.Length > MaximumLegacyRecordBytes) throw new InvalidDataException("Legacy JSON review exceeds its compatibility bound.");
+            var legacy = Decode(stream, repositoryId, repositoryPath);
+            return legacy.Changes.Select(item => new SandboxWorkspace.FileChange(item.Path, item.OriginalHash, item.Content, legacy.Limits)).ToArray();
         });
     }
 
@@ -98,9 +96,25 @@ public sealed class MacSandboxReviewStore(string privateDirectory)
         {
             try
             {
-                var record = MacSandboxWorkspace.ReadReviewRecord(privateDirectory, Name(id), MaximumRecordBytes, stream => Decode(stream));
+                var record = MacSandboxWorkspace.ReadReviewRecord(privateDirectory, Name(id), MaximumRecordBytes, stream =>
+                {
+                    Span<byte> magic = stackalloc byte[8];
+                    stream.ReadExactly(magic);
+                    stream.Position = 0;
+                    if (magic.SequenceEqual(RecordMagic))
+                    {
+                        var metadata = ReadStreamingMetadata(stream);
+                        ValidateAndDrainStreaming(stream, metadata);
+                        return new SummaryData(metadata.RepositoryId, metadata.RepositoryPath, metadata.Changes.Length,
+                            metadata.Changes.Sum(change => change.ContentLength));
+                    }
+                    if (stream.Length > MaximumLegacyRecordBytes) throw new InvalidDataException("Legacy JSON review exceeds its compatibility bound.");
+                    var legacy = Decode(stream);
+                    return new SummaryData(legacy.RepositoryId, legacy.RepositoryPath,
+                        legacy.Changes.Length, legacy.Changes.Sum(item => item.Content?.LongLength ?? 0));
+                });
                 if (record.RepositoryId == repositoryId && record.RepositoryPath == Path.GetFullPath(repositoryPath))
-                    reviews.Add(new(id, record.Changes.Length, record.Changes.Sum(item => item.Content?.LongLength ?? 0)));
+                    reviews.Add(new(id, record.ChangeCount, record.ContentBytes));
             }
             catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException or ArgumentException or JsonException)
             { unavailable++; }
@@ -120,7 +134,21 @@ public sealed class MacSandboxReviewStore(string privateDirectory)
             int read;
             while ((read = stream.Read(buffer, 0, buffer.Length)) > 0) { digest.AppendData(buffer, 0, read); length += read; }
             stream.Position = 0;
-            Decode(stream, repositoryId, repositoryPath);
+            Span<byte> magic = stackalloc byte[8];
+            stream.ReadExactly(magic);
+            stream.Position = 0;
+            if (magic.SequenceEqual(RecordMagic))
+            {
+                var metadata = ReadStreamingMetadata(stream);
+                if (metadata.RepositoryId != repositoryId || metadata.RepositoryPath != Path.GetFullPath(repositoryPath))
+                    throw new UnauthorizedAccessException("Review belongs to another repository.");
+                ValidateAndDrainStreaming(stream, metadata);
+            }
+            else
+            {
+                if (stream.Length > MaximumLegacyRecordBytes) throw new InvalidDataException("Legacy JSON review exceeds its compatibility bound.");
+                Decode(stream, repositoryId, repositoryPath);
+            }
             return (length, Convert.ToHexString(digest.GetHashAndReset()));
         });
         MacSandboxWorkspace.DeleteReviewRecord(privateDirectory, Name(id), size, hash);
@@ -158,6 +186,136 @@ public sealed class MacSandboxReviewStore(string privateDirectory)
             throw new UnauthorizedAccessException("Review belongs to another repository.");
         Validate(record);
         return record;
+    }
+
+    private static StreamRecord ReadStreamingMetadata(Stream stream)
+    {
+        Span<byte> magic = stackalloc byte[8];
+        stream.ReadExactly(magic);
+        if (!magic.SequenceEqual(RecordMagic)) throw new InvalidDataException("Unknown review record version.");
+        Span<byte> lengthBytes = stackalloc byte[4];
+        stream.ReadExactly(lengthBytes);
+        uint metadataLength = System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(lengthBytes);
+        if (metadataLength is 0 or > MaximumMetadataBytes) throw new InvalidDataException("Review metadata length exceeds bounds.");
+        byte[] metadata = new byte[checked((int)metadataLength)];
+        stream.ReadExactly(metadata);
+        using var document = JsonDocument.Parse(metadata, new JsonDocumentOptions { MaxDepth = 8 });
+        RefuseDuplicateFields(document.RootElement);
+        RequireFields(document.RootElement, ["Schema", "RepositoryId", "RepositoryPath", "Limits", "Changes"]);
+        var record = JsonSerializer.Deserialize<StreamRecord>(metadata, new JsonSerializerOptions {
+            MaxDepth = 8, UnmappedMemberHandling = System.Text.Json.Serialization.JsonUnmappedMemberHandling.Disallow })
+            ?? throw new InvalidDataException("Review metadata invalid.");
+        var limitsElement = document.RootElement.GetProperty("Limits");
+        var limitFields = limitsElement.EnumerateObject().Select(property => property.Name).ToHashSet(StringComparer.Ordinal);
+        if (!(limitFields.SetEquals(["FileMb", "TotalMb"]) || limitFields.SetEquals(["FileMb", "TotalMb", "FileBytes", "TotalBytes"])))
+            throw new InvalidDataException("Review limit fields are missing or unexpected.");
+        if (limitsElement.TryGetProperty("FileBytes", out var fileBytes) && fileBytes.GetInt64() != record.Limits.FileBytes ||
+            limitsElement.TryGetProperty("TotalBytes", out var totalBytes) && totalBytes.GetInt64() != record.Limits.TotalBytes)
+            throw new InvalidDataException("Review byte limits do not match their configured MiB limits.");
+        foreach (var item in document.RootElement.GetProperty("Changes").EnumerateArray())
+            RequireFields(item, ["Path", "OriginalHash", "UpdatedHash", "ContentLength"]);
+        ValidateStreamingMetadata(record);
+        return record;
+    }
+
+    private static IReadOnlyList<SandboxWorkspace.FileChange> DecodeStreaming(Stream stream, Guid repositoryId,
+        string repositoryPath, string privateDirectory)
+    {
+        var metadata = ReadStreamingMetadata(stream);
+        if (metadata.RepositoryId != repositoryId || metadata.RepositoryPath != Path.GetFullPath(repositoryPath))
+            throw new UnauthorizedAccessException("Review belongs to another repository.");
+        var changes = new List<SandboxWorkspace.FileChange>(metadata.Changes.Length);
+        try
+        {
+            long total = 0;
+            byte[] buffer = new byte[65536];
+            foreach (var item in metadata.Changes)
+            {
+                if (item.UpdatedHash is null)
+                {
+                    if (item.ContentLength != 0) throw new InvalidDataException("Deletion has unexpected review content.");
+                    changes.Add(new(item.Path, item.OriginalHash, null, metadata.Limits));
+                    continue;
+                }
+                if (item.ContentLength <= 0 || item.ContentLength > metadata.Limits.FileBytes ||
+                    checked(total += item.ContentLength) > metadata.Limits.TotalBytes)
+                    throw new InvalidDataException("Durable review exceeds workspace limits.");
+                var content = MacSandboxWorkspace.CreateReviewStagingStream(privateDirectory);
+                using var digest = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+                long remaining = item.ContentLength;
+                while (remaining > 0)
+                {
+                    int count = (int)Math.Min(buffer.Length, remaining);
+                    stream.ReadExactly(buffer.AsSpan(0, count));
+                    content.Write(buffer, 0, count);
+                    digest.AppendData(buffer, 0, count);
+                    remaining -= count;
+                }
+                string hash = Convert.ToHexString(digest.GetHashAndReset());
+                if (!hash.Equals(item.UpdatedHash, StringComparison.OrdinalIgnoreCase))
+                { content.Dispose(); throw new InvalidDataException("Durable review content hash mismatch."); }
+                content.Flush(flushToDisk: true);
+                changes.Add(new(item.Path, item.OriginalHash, content, 0, item.ContentLength, item.UpdatedHash, metadata.Limits));
+            }
+            if (stream.ReadByte() != -1) throw new InvalidDataException("Trailing durable review bytes.");
+            return changes.AsReadOnly();
+        }
+        catch
+        {
+            foreach (var change in changes) change.Dispose();
+            throw;
+        }
+    }
+
+    private static void ValidateAndDrainStreaming(Stream stream, StreamRecord metadata)
+    {
+        long total = 0;
+        byte[] buffer = new byte[65536];
+        foreach (var item in metadata.Changes)
+        {
+            if (item.UpdatedHash is null)
+            {
+                if (item.ContentLength != 0) throw new InvalidDataException("Deletion has unexpected content.");
+                continue;
+            }
+            if (item.ContentLength <= 0 || item.ContentLength > metadata.Limits.FileBytes ||
+                checked(total += item.ContentLength) > metadata.Limits.TotalBytes) throw new InvalidDataException("Review content exceeds workspace quota.");
+            using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+            long remaining = item.ContentLength;
+            while (remaining > 0)
+            {
+                int count = (int)Math.Min(buffer.Length, remaining);
+                stream.ReadExactly(buffer.AsSpan(0, count));
+                hash.AppendData(buffer, 0, count);
+                remaining -= count;
+            }
+            if (!Convert.ToHexString(hash.GetHashAndReset()).Equals(item.UpdatedHash, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException("Review content hash mismatch.");
+        }
+        if (stream.ReadByte() != -1) throw new InvalidDataException("Trailing durable review bytes.");
+    }
+
+    private static void ValidateStreamingMetadata(StreamRecord record)
+    {
+        if (record.Schema != 2 || record.Limits is null || record.Changes is null || record.Changes.Length is < 1 or > 10000)
+            throw new InvalidDataException("Streaming review schema/count invalid.");
+        record.Limits.Validate();
+        ValidateRepository(record.RepositoryId, record.RepositoryPath);
+        var paths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        long total = 0;
+        foreach (var item in record.Changes)
+        {
+            if (item is null || !paths.Add(MacSandboxWorkspace.ValidateSelection(item.Path)) || !Hash(item.OriginalHash))
+                throw new InvalidDataException("Invalid or duplicate streaming review path/hash.");
+            if (item.UpdatedHash is null)
+            {
+                if (item.ContentLength != 0) throw new InvalidDataException("Deletion metadata/content mismatch.");
+                continue;
+            }
+            if (!Hash(item.UpdatedHash) || item.ContentLength <= 0 || item.ContentLength > record.Limits.FileBytes ||
+                checked(total += item.ContentLength) > record.Limits.TotalBytes)
+                throw new InvalidDataException("Streaming review metadata exceeds workspace quotas.");
+        }
     }
     private static void RequireFields(JsonElement value, string[] expected)
     {

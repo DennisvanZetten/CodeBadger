@@ -115,13 +115,17 @@ public sealed class MacSandboxSessionService(SandboxOpenCodeProviderService prov
             try
             {
                 var changes = await _session.StopAndReviewAsync();
+                IReadOnlyList<SandboxWorkspace.FileChange> returnedChanges = changes;
                 if (changes.Count > 0)
                 {
                     var store = new MacSandboxReviewStore(MacSandboxWorkspace.PrepareReviewDirectory(Path.GetFullPath(FileSystem.AppDataDirectory)));
-                    store.Save(id, path, changes);
+                    Guid reviewId = store.Save(id, path, changes);
+                    returnedChanges = store.Load(reviewId, id, path);
                 }
                 await _session.DisposeAsync(); _session = null; _repository = null; _path = null;
-                return changes;
+                if (!ReferenceEquals(returnedChanges, changes))
+                    foreach (var change in changes) change.Dispose();
+                return returnedChanges;
             }
             catch { await AbortCoreAsync(); throw; }
 #else

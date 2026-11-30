@@ -12,6 +12,15 @@ internal static class MacSandboxXpcDiagnostic
 
     internal static void Run()
     {
+        if (NSProcessInfo.ProcessInfo.Arguments.Contains("--mac-sandbox-supervisor-socket-check"))
+        {
+            string supervisorBundle = Path.Combine(NSBundle.MainBundle.BundlePath, "Contents", "XPCServices", "CodeBadgerXpcProbe.xpc");
+            int result = codebadger_xpc_probe(supervisorBundle, 21, -1, -1, -1, -1, out int pid);
+            Console.WriteLine($"MAC_SUPERVISOR_SOCKET result={result} pid={pid}");
+            if (result != 0) throw new InvalidDataException("Supervisor socket kernel identity/exit test failed: " + result);
+            Console.WriteLine("MAC_SUPERVISOR_SOCKET_EXIT_PASS");
+            return;
+        }
         if (NSProcessInfo.ProcessInfo.Arguments.Contains("--mac-sandbox-ui-service-check"))
         {
             RunUiServiceAsync().GetAwaiter().GetResult();

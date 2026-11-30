@@ -45,6 +45,7 @@ public class AppDelegate : MauiUIApplicationDelegate
                     NSProcessInfo.ProcessInfo.Arguments.Contains("--mac-sandbox-xpc-session-revoke-check") ||
                     NSProcessInfo.ProcessInfo.Arguments.Contains("--mac-sandbox-supervisor-watch-check") ||
                     NSProcessInfo.ProcessInfo.Arguments.Contains("--mac-sandbox-supervisor-endpoint-check") ||
+                    NSProcessInfo.ProcessInfo.Arguments.Contains("--mac-sandbox-supervisor-socket-check") ||
                     NSProcessInfo.ProcessInfo.Arguments.Contains("--mac-sandbox-xpc-exit-check"))
                 {
                     MacSandboxXpcDiagnostic.Run();

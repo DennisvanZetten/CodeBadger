@@ -29,6 +29,7 @@ parser.add_argument("--session-revoke", action="store_true", help="Owned general
 parser.add_argument("--expect-supervisor-watch-blocked", action="store_true", help="Known-negative XPC kqueue capability handoff; not termination success")
 parser.add_argument("--expect-endpoint-blocked", action="store_true", help="Known-negative secure endpoint archival over plain C-XPC")
 parser.add_argument("--ui-service", action="store_true", help="Synthetic UI service start/chat/interrupt/stop with non-fixture-selected filename")
+parser.add_argument("--supervisor-socket", action="store_true", help="Kernel socket peer identity and kernel-confirmed supervisor exit")
 parser.add_argument("--debug-ui-parent", action="store_true", help="Explicit unsandboxed Debug UI parent; never a Release sandbox proof")
 args = parser.parse_args()
 bundle = args.bundle.resolve()
@@ -82,9 +83,15 @@ if args.session_revoke: argument = "--mac-sandbox-xpc-session-revoke-check"
 if args.expect_supervisor_watch_blocked: argument = "--mac-sandbox-supervisor-watch-check"
 if args.expect_endpoint_blocked: argument = "--mac-sandbox-supervisor-endpoint-check"
 if args.ui_service: argument = "--mac-sandbox-ui-service-check"
+if args.supervisor_socket: argument = "--mac-sandbox-supervisor-socket-check"
 result = subprocess.run([str(bundle / "Contents/MacOS" / executable), argument],
                         capture_output=True, text=True, timeout=115 if args.review or args.provider else 95)
 output = result.stdout + result.stderr
+if args.supervisor_socket:
+    if result.returncode != 0 or "MAC_SUPERVISOR_SOCKET result=0 " not in output or "MAC_SUPERVISOR_SOCKET_EXIT_PASS" not in output:
+        raise RuntimeError("Supervisor socket identity/exit failed:\n" + output[-5000:])
+    print("PASS: kernel LOCAL_PEERPID after authenticated XPC descriptor handoff; supervisor NOTE_EXIT observed, no reported-PID signaling")
+    raise SystemExit(0)
 if args.ui_service:
     if result.returncode != 0 or "MAC_SANDBOX_UI_SERVICE_PASS" not in output:
         raise RuntimeError("Synthetic UI service failed:\n" + output[-5000:])

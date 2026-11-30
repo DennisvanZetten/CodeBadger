@@ -2,6 +2,7 @@
 #import <xpc/xpc.h>
 #include <unistd.h>
 #include <sys/event.h>
+#include <sys/socket.h>
 extern int codebadger_verify_isolation(void);
 extern void codebadger_supervisor_probe(void (^completion)(int));
 extern int codebadger_worker_supervision(int fault, int snapshotFd, int reviewFd, int providerFd, int controlFd);
@@ -15,12 +16,16 @@ static void acceptPeer(xpc_connection_t peer) {
             __block uint64_t next = 1;
             __block BOOL stopped = NO;
             __block int selfWatch = -1;
+            __block int identitySocket = -1;
+            __block BOOL ownedSession = NO;
+            __block BOOL workerEnded = NO;
             xpc_connection_set_event_handler(peer, ^(xpc_object_t message) {
                 if (xpc_get_type(message) == XPC_TYPE_ERROR) {
                     if (selfWatch >= 0) { close(selfWatch); selfWatch = -1; }
+                    if (identitySocket >= 0) { close(identitySocket); identitySocket = -1; }
                     return;
                 }
-                if (xpc_get_type(message) != XPC_TYPE_DICTIONARY || stopped) { xpc_connection_cancel(peer); return; }
+                if (xpc_get_type(message) != XPC_TYPE_DICTIONARY) { xpc_connection_cancel(peer); return; }
                 size_t length = 0;
                 const void *payload = xpc_dictionary_get_data(message, "payload", &length);
                 uint64_t sequence = xpc_dictionary_get_uint64(message, "sequence");
@@ -42,12 +47,18 @@ static void acceptPeer(xpc_connection_t peer) {
                 BOOL watchSelf = operation != NULL && strcmp(operation, "watch-supervisor") == 0;
                 BOOL exitSelf = operation != NULL && strcmp(operation, "exit-supervisor") == 0;
                 BOOL endpointRequest = operation != NULL && strcmp(operation, "supervisor-endpoint") == 0;
+                BOOL socketIdentity = operation != NULL && strcmp(operation, "supervisor-socket-identity") == 0;
+                if (stopped && !(exitSelf && ownedSession && workerEnded)) { xpc_connection_cancel(peer); return; }
                 if (fields != (controlling ? 7 : providing ? 6 : review ? 5 : workspace ? 4 : 3) || xpc_get_type(xpc_dictionary_get_value(message, "sequence")) != XPC_TYPE_UINT64 ||
                     sequence != next || next > 8 || payload == NULL || length > 65536 ||
-                    operation == NULL || (!endpointRequest && !watchSelf && !exitSelf && !stop && !supervise && !worker && !workerDisconnect && !lifecycle && !crash && !vm && !vmEof && !workspace && strcmp(operation, "echo") != 0)) { xpc_connection_cancel(peer); return; }
+                    operation == NULL || (!socketIdentity && !endpointRequest && !watchSelf && !exitSelf && !stop && !supervise && !worker && !workerDisconnect && !lifecycle && !crash && !vm && !vmEof && !workspace && strcmp(operation, "echo") != 0)) { xpc_connection_cancel(peer); return; }
                 next++;
                 if (exitSelf) {
-                    if (selfWatch < 0 || ![workerGate tryLock]) { xpc_connection_cancel(peer); return; }
+                    if (ownedSession) {
+                        BOOL ended;
+                        @synchronized(workerGate) { ended = workerEnded; }
+                        if (!ended) { xpc_connection_cancel(peer); return; }
+                    } else if ((selfWatch < 0 && identitySocket < 0) || ![workerGate tryLock]) { xpc_connection_cancel(peer); return; }
                     // Dedicated probe only; no worker session may be active.
                     exit(0);
                 }
@@ -56,6 +67,19 @@ static void acceptPeer(xpc_connection_t peer) {
                 xpc_dictionary_set_data(reply, "payload", payload, length);
                 xpc_dictionary_set_uint64(reply, "sequence", sequence);
                 xpc_dictionary_set_uint64(reply, "pid", (uint64_t)getpid());
+                if (socketIdentity) {
+                    int pair[2];
+                    // Fixed owned-session bootstrap acquires the service gate
+                    // before the host registers its OS-bound process watch.
+                    ownedSession = length == 5 && memcmp(payload, "owned", 5) == 0;
+                    if (ownedSession && ![workerGate tryLock]) { xpc_connection_cancel(peer); return; }
+                    if (identitySocket >= 0 || socketpair(AF_UNIX, SOCK_STREAM, 0, pair) != 0) { xpc_connection_cancel(peer); return; }
+                    identitySocket = pair[0];
+                    xpc_dictionary_set_fd(reply, "identitySocket", pair[1]);
+                    xpc_connection_send_message(peer, reply);
+                    close(pair[1]);
+                    return;
+                }
                 if (endpointRequest) {
                     NSData *endpoint = codebadger_supervisor_endpoint();
                     if (endpoint.length == 0 || endpoint.length > 16384) {
@@ -81,7 +105,7 @@ static void acceptPeer(xpc_connection_t peer) {
                 if (worker || workerDisconnect || lifecycle || crash || vm || vmEof || workspace) {
                     stopped = YES;
                     dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
-                        if (![workerGate tryLock]) {
+                        if (!ownedSession && ![workerGate tryLock]) {
                             xpc_dictionary_set_uint64(reply, "supervision", 50);
                             xpc_connection_send_message(peer, reply);
                             return;
@@ -113,7 +137,8 @@ static void acceptPeer(xpc_connection_t peer) {
                         // is unknown. Never allow a racing restart after failure.
                         // Intentional lifecycle faults are experimental only;
                         // production may not exempt unknown early death.
-                        if (result == 0) [workerGate unlock];
+                        if (ownedSession) { @synchronized(workerGate) { workerEnded = result == 0 || result == 55; } }
+                        else if (result == 0) [workerGate unlock];
                         xpc_dictionary_set_uint64(reply, "supervision", (uint64_t)result);
                         xpc_connection_send_message(peer, reply);
                     });

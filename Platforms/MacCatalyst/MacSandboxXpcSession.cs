@@ -115,7 +115,7 @@ internal sealed class MacSandboxXpcSession : IAsyncDisposable
         int result = await Task.Run(() => codebadger_xpc_probe(bundle, 18,
             checked((int)_transfer.SafeFileHandle.DangerousGetHandle()), checked((int)_review.SafeFileHandle.DangerousGetHandle()),
             _provider.WorkerDescriptor, checked((int)_controlWorker.Handle), out _));
-        if (result is not (0 or 55)) throw new IOException("VM/worker termination unconfirmed; session remains fenced. Native result=" + result);
+        if (result is not (0 or 55)) throw new IOException("VM/worker/supervisor termination unconfirmed; session remains fenced. Native result=" + result);
         TerminationConfirmed = true;
         _provider.Stop();
         await _provider.Completion;

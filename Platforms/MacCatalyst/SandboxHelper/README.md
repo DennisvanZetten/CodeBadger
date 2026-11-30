@@ -1,5 +1,39 @@
 # Native macOS VM helper — boot milestone
 
+## Supervisor kernel socket identity/exit — owned-session integration validated
+
+The supervisor creates a fresh anonymous Unix socketpair and transfers one fd
+through certificate-authenticated XPC. Public Catalyst `getsockopt(SOL_LOCAL,
+LOCAL_PEERPID)` retrieves its kernel peer PID after handoff. The host validates
+the bootstrap shape and PID agreement, registers NOTE_EXIT before workerstart,
+and never signals a reported PID. Socketpair creation needs no host pathname,
+listener or network entitlement. The dedicated socket identity/exit test passes.
+
+Owned-session native mode 18 now acquires the supervisor service gate during this
+bootstrap; work runs on the same XPC connection with correlated sequence 2. After
+kernel-confirmed workerexit (normal result 0 or canceled result 55), the host sends
+sequence 3 supervisor-exit and waits for kernel NOTE_EXIT of the bootstrapped
+supervisor. Success/cancellation is returned to Mac lifetime only after that
+observation; mismatched identities, missing exit or errors remain fenced. The
+supervisor will not accept another work operation while owned/fenced. No new
+helper layers/private APIs are added.
+
+Actual Release tests passed for normal owned-session SDK edit/review and post-edit
+broker revocation with both worker and supervisor exits preceding permission
+publication. This replaces the earlier unresolved still-running supervisor for
+owned-session mode; legacy diagnostics retain their distinct behavior. Still
+needed before ordinary UI enablement: repeated negative/race testing, real
+provider wiring and credentials consent, repository security scope/selection,
+aggregate storage analysis and durable local runtime/install configuration.
+The local signing certificate is for testing, not Developer ID/notarization.
+
+```sh
+python3 -B tests/MacSandboxXpcProbe.py \
+  bin/Release/net11.0-maccatalyst/maccatalyst-arm64/CodeBadger.app --supervisor-socket
+python3 -B tests/MacSandboxXpcProbe.py \
+  bin/Release/net11.0-maccatalyst/maccatalyst-arm64/CodeBadger.app --session-revoke
+```
+
 ## Explicit Debug synthetic UI build — startup/chat/stop validated
 
 `MacSandboxTestUi=true` now compiles/packages the certificate-signed general XPC

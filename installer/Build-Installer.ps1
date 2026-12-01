@@ -139,7 +139,9 @@ try {
     if ($packageSignature.Status -notin @("Valid", "NotTrusted") -or
         -not $packageSignature.SignerCertificate -or
         $packageSignature.SignerCertificate.Thumbprint -ne $signingCertificate.Thumbprint) {
-        throw "The generated MSIX signature is invalid or does not match the configured CodeBadger certificate."
+        $actualThumbprint = if ($packageSignature.SignerCertificate) { $packageSignature.SignerCertificate.Thumbprint } else { "<none>" }
+        $statusMessage = if ($packageSignature.StatusMessage) { $packageSignature.StatusMessage } else { "<no status message>" }
+        throw "The generated MSIX signature failed validation. Status='$($packageSignature.Status)'; signer='$actualThumbprint'; expected='$($signingCertificate.Thumbprint)'; details='$statusMessage'."
     }
 
     Copy-Item -LiteralPath $generatedPackage.FullName -Destination (Join-Path $outputDirectory "CodeBadger.msix") -Force

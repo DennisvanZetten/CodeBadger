@@ -81,6 +81,10 @@ else
             <MudAppBar Elevation="0" Color="Color.Surface" Dense="true">
                 <img class="appbar-logo mr-3" src="codebadger.svg" alt="CodeBadger" />
                 <MudText Typo="Typo.h6">CodeBadger</MudText>
+                @if (IsDebugBuild)
+                {
+                    <span class="debug-build-badge">DEBUG</span>
+                }
                 <MudSpacer />
                 <MudBadge Dot="true" Visible="@AgentUpdates.HasUpdates" Color="Color.Warning" Class="settings-update-badge" Overlap="true" Origin="Origin.TopRight">
                     <MudIconButton Class="appbar-action-button" Icon="@Icons.Material.Filled.Settings" Color="Color.Default" Size="Size.Small"
@@ -106,6 +110,12 @@ else
 }
 
 @code {
+#if DEBUG
+    private const bool IsDebugBuild = true;
+#else
+    private const bool IsDebugBuild = false;
+#endif
+
     private string? _appliedLanguage;
     private string? _appliedTheme;
     private LauncherTheme _theme = LauncherThemes.Get(null);

@@ -23,12 +23,14 @@ final class ReviewCheck: NSObject, VZVirtioSocketListenerDelegate {
         }
         return true
     }
-    private static func capture(_ fd: Int32) throws -> ReviewSpool {
+    static func capture(_ fd: Int32) throws -> ReviewSpool {
         var timeout = timeval(tv_sec: 10, tv_usec: 0)
         var noSigPipe: Int32 = 1
         guard setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size)) == 0,
               setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size)) == 0,
               setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &noSigPipe, socklen_t(MemoryLayout<Int32>.size)) == 0 else { throw failure() }
+        let magic = try read(fd, 8)
+        guard magic == Data("CBRV0002".utf8) else { throw failure() }
         let manifestHeader = try read(fd, 4)
         let files = number(manifestHeader)
         guard files > 0, files <= 10000 else { throw failure() }
@@ -51,7 +53,7 @@ final class ReviewCheck: NSObject, VZVirtioSocketListenerDelegate {
             try result.append(data, countsTowardCurrentFile: false)
             sentBytes += size
         }
-        try send(Data("CBRV0002".utf8))
+        try send(magic)
         try send(manifestHeader)
         try send(withLittleEndian(fileLimit))
         try send(withLittleEndian(totalLimit))
@@ -75,10 +77,22 @@ final class ReviewCheck: NSObject, VZVirtioSocketListenerDelegate {
                 remaining -= chunk.count
             }
         }
-        var byte: UInt8 = 0
         guard try read(fd, 8) == Data("CBRVDONE".utf8) else { throw failure() }
-        byte = 75
-        guard Darwin.write(fd, &byte, 1) == 1 else { throw failure() }
+        var trailing: UInt8 = 0
+        while true {
+            let count = Darwin.read(fd, &trailing, 1)
+            if count < 0 && errno == EINTR { continue }
+            guard count == 0 else { throw failure() }
+            break
+        }
+        var acknowledgement: UInt8 = 75
+        var offset = 0
+        while offset < 1 {
+            let written = Darwin.write(fd, &acknowledgement, 1)
+            if written < 0 && errno == EINTR { continue }
+            guard written > 0 else { throw failure() }
+            offset += written
+        }
         return result
     }
     private static func number(_ bytes: Data) -> UInt32 {

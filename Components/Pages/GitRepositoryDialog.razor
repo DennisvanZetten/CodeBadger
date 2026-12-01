@@ -3109,7 +3109,11 @@
         }
         await RunGitOperationAsync(async () =>
         {
-            var result = await GitBranchService.PushWhenUpToDateAsync(RepositoryPath, false);
+            var result = await GitBranchService.PushWhenUpToDateAsync(RepositoryPath, false,
+                async (remote, branch) => await DialogService.ShowMessageBoxAsync(
+                    L.T("Remote branch does not exist"),
+                    L.T("Branch '{0}' does not exist on remote '{1}'. Create it by pushing?", branch, remote),
+                    yesText: L.T("Create branch and push"), cancelText: L.T("Cancel")) == true);
             if (!result.Success || !syncAfterPull || !autoSync) return result;
             var postPullSafety = await GitBranchService.CheckSubmoduleTreesCleanAsync(RepositoryPath);
             if (!postPullSafety.Success)
@@ -3126,6 +3130,8 @@
         try
         {
             var result = await operation();
+            if (result.Cancelled)
+                return;
             var isAuthenticationFailure = name == "Push" && !result.Success && IsGitAuthenticationFailure(result.Message);
             if (isAuthenticationFailure)
                 await ShowGitAuthenticationHelpAsync(result.Message);

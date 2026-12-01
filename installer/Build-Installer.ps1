@@ -32,6 +32,8 @@ $projectFile = Join-Path $projectDirectory "CodeBadger.csproj"
 $outputDirectory = Join-Path $projectDirectory "artifacts\installer\$Version"
 $appPackagesDirectory = Join-Path $projectDirectory "artifacts\installer\.packages\$Version"
 $appPackagesDirectoryRelative = "artifacts/installer/.packages/$Version/"
+$importedSigningCertificate = $false
+$signingCertificateThumbprint = $null
 New-Item -ItemType Directory -Path $outputDirectory -Force | Out-Null
 
 try {
@@ -47,6 +49,32 @@ try {
 
     if (-not $signingCertificate.HasPrivateKey) {
         throw "The PFX does not contain a private signing key."
+    }
+
+    $signingCertificateThumbprint = $signingCertificate.Thumbprint
+    $certificateStorePath = "Cert:\CurrentUser\My"
+    $storedCertificate = Get-ChildItem -Path $certificateStorePath |
+        Where-Object Thumbprint -eq $signingCertificateThumbprint |
+        Select-Object -First 1
+    if (-not $storedCertificate -or -not $storedCertificate.HasPrivateKey) {
+        $securePassword = ConvertTo-SecureString -String $CertificatePassword -AsPlainText -Force
+        try {
+            $null = Import-PfxCertificate `
+                -FilePath $certificateFile `
+                -CertStoreLocation $certificateStorePath `
+                -Password $securePassword `
+                -ErrorAction Stop
+        }
+        finally {
+            $securePassword.Dispose()
+        }
+        $importedSigningCertificate = $true
+    }
+    $storedCertificate = Get-ChildItem -Path $certificateStorePath |
+        Where-Object Thumbprint -eq $signingCertificateThumbprint |
+        Select-Object -First 1
+    if (-not $storedCertificate -or -not $storedCertificate.HasPrivateKey) {
+        throw "The signing certificate could not be imported into the current user's personal certificate store."
     }
 
     $repositoryCertificatePath = Join-Path $projectDirectory "Platforms\Windows\CodeBadger.cer"
@@ -65,7 +93,6 @@ try {
     }
     $repositoryCertificate.Dispose()
 
-    $env:PackageCertificatePassword = $CertificatePassword
     $publishArguments = @(
         $projectFile,
         "--configuration", $Configuration,
@@ -80,7 +107,7 @@ try {
         "-p:AppxPackageSigningTimestampDigestAlgorithm=SHA256",
         "-p:AppxSymbolPackageEnabled=false",
         "-p:AppxPackageSigningTimestampServerUrl=http://timestamp.digicert.com",
-        "-p:PackageCertificateKeyFile=$certificateFile",
+        "-p:PackageCertificateThumbprint=$signingCertificateThumbprint",
         "-p:CodeBadgerSigningCertificateThumbprint=$($signingCertificate.Thumbprint)",
         "-p:Version=$Version",
         "-p:ApplicationDisplayVersion=$Version",
@@ -195,7 +222,11 @@ try {
     Write-Host "Signed CodeBadger $Version installer created in: $outputDirectory" -ForegroundColor Green
 }
 finally {
-    Remove-Item Env:\PackageCertificatePassword -ErrorAction SilentlyContinue
+    if ($importedSigningCertificate -and $signingCertificateThumbprint) {
+        Get-ChildItem -Path "Cert:\CurrentUser\My" |
+            Where-Object Thumbprint -eq $signingCertificateThumbprint |
+            Remove-Item -Force -ErrorAction SilentlyContinue
+    }
     if ($repositoryCertificate) {
         $repositoryCertificate.Dispose()
     }

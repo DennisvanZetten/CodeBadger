@@ -215,7 +215,7 @@ jobs:
             -p:ApplicationDisplayVersion="$VERSION" \
             -p:ApplicationVersion=1 \
             -p:EnableCodeSigning=false
-          app="bin/Release/net11.0-maccatalyst/maccatalyst-arm64/publish/CodeBadger.app"
+          app="bin/Release/net11.0-maccatalyst/maccatalyst-arm64/CodeBadger.app"
           test -d "$app" || { echo "Expected app bundle not found: $app" >&2; find bin/Release/net11.0-maccatalyst -maxdepth 4 -print; exit 1; }
           ditto -c -k --sequesterRsrc --keepParent "$app" "$RUNNER_TEMP/CodeBadger-Mac-${VERSION}-internal.zip"
 

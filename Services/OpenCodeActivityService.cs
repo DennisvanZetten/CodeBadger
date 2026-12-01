@@ -999,8 +999,8 @@ public sealed class OpenCodeActivityService
     {
         if (!IsValidSessionId(sessionId))
             throw new ArgumentException("Invalid OpenCode session ID.", nameof(sessionId));
-        if (string.IsNullOrWhiteSpace(text) || text.Length > 32000)
-            throw new ArgumentException("Reply must contain 1–32,000 characters.", nameof(text));
+        if (string.IsNullOrWhiteSpace(text))
+            throw new ArgumentException("Reply must contain at least one non-whitespace character.", nameof(text));
         _logger.LogInformation("Submitting prompt to OpenCode session {SessionId} with agent {Agent}. Prompt excerpt: {PromptExcerpt}",
             sessionId, agent ?? "current", CreateLogExcerpt(text));
         if (!string.IsNullOrWhiteSpace(agent))

@@ -1,21 +1,120 @@
-name: Build and publish release
+name: Prepare and publish release
 
 on:
-  push:
-    tags:
-      - "v*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Release version without the v prefix (for example 1.2.0)
+        required: true
+        type: string
+      target_branch:
+        description: Branch to tag and release
+        required: true
+        default: main
+        type: string
+      release_notes:
+        description: Release notes (leave blank to use GitHub-generated notes)
+        required: false
+        type: string
 
 permissions:
   contents: write
 
 jobs:
-  release:
-    runs-on: windows-2022
-
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.release.outputs.tag }}
+      version: ${{ steps.release.outputs.version }}
+      source_sha: ${{ steps.release.outputs.source_sha }}
+      notes: ${{ steps.release.outputs.notes }}
     steps:
-      - name: Check out source
+      - name: Check out selected branch
         uses: actions/checkout@v4
         with:
+          ref: ${{ inputs.target_branch }}
+          fetch-depth: 0
+
+      - name: Validate version and create tag
+        id: release
+        env:
+          VERSION_INPUT: ${{ inputs.version }}
+          TARGET_BRANCH: ${{ inputs.target_branch }}
+          RELEASE_NOTES: ${{ inputs.release_notes }}
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="${VERSION_INPUT#v}"
+          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "Version must look like 1.2.3 (optionally prefixed with v)." >&2
+            exit 1
+          fi
+          if [[ ! "$version" =~ ^[1-9][0-9]*\.[0-9]+\.[0-9]+$ ]]; then
+            echo "The MSIX major version must be at least 1." >&2
+            exit 1
+          fi
+          if [[ -z "$TARGET_BRANCH" || "$TARGET_BRANCH" == -* ]]; then
+            echo "Enter a valid target branch name." >&2
+            exit 1
+          fi
+
+          git fetch origin --tags
+          branch_sha="$(git ls-remote origin "refs/heads/$TARGET_BRANCH" | cut -f1)"
+          if [[ -z "$branch_sha" ]]; then
+            echo "Branch '$TARGET_BRANCH' does not exist on origin." >&2
+            exit 1
+          fi
+          if [[ "$(git rev-parse HEAD)" != "$branch_sha" ]]; then
+            echo "The selected branch changed during checkout; retry the workflow." >&2
+            exit 1
+          fi
+
+          tag="v$version"
+          if git ls-remote --exit-code --tags origin "refs/tags/$tag" >/dev/null 2>&1; then
+            echo "Tag $tag already exists." >&2
+            exit 1
+          fi
+          highest="$(git tag -l 'v[0-9]*.[0-9]*.[0-9]*' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n1 || true)"
+          if [[ -n "$highest" ]] && [[ "$(printf '%s\n%s\n' "$highest" "$tag" | sort -V | tail -n1)" != "$tag" ]]; then
+            echo "Version $version must be greater than existing release $highest." >&2
+            exit 1
+          fi
+
+          notes_file="$RUNNER_TEMP/release-notes.md"
+          if [[ -n "$RELEASE_NOTES" ]]; then
+            printf '%s\n' "$RELEASE_NOTES" > "$notes_file"
+          else
+            gh api "repos/$GITHUB_REPOSITORY/releases/generate-notes" \
+              --method POST \
+              --field tag_name="$tag" \
+              --field target_commitish="$branch_sha" \
+              --jq .body > "$notes_file"
+          fi
+          notes="$(cat "$notes_file")"
+          if [[ -z "$notes" ]]; then
+            notes="Internal test release $tag."
+          fi
+
+          {
+            echo "tag=$tag"
+            echo "version=$version"
+            echo "source_sha=$branch_sha"
+            delimiter="$(uuidgen)"
+            echo "notes<<$delimiter"
+            cat "$notes_file"
+            echo
+            echo "$delimiter"
+          } >> "$GITHUB_OUTPUT"
+
+  windows:
+    needs: prepare
+    runs-on: windows-2022
+    steps:
+      - name: Check out release tag
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.source_sha }}
           fetch-depth: 0
 
       - name: Set up Visual Studio MSIX tools
@@ -57,46 +156,24 @@ jobs:
         shell: pwsh
         env:
           SIGNING_PFX_PASSWORD: ${{ secrets.CODE_SIGNING_PFX_PASSWORD }}
+          VERSION: ${{ needs.prepare.outputs.version }}
         run: |
-          $version = $env:GITHUB_REF_NAME.TrimStart('v')
-          if ($version -notmatch '^\d+\.\d+\.\d+$') {
-            throw "Release tag must look like v1.2.3; got $env:GITHUB_REF_NAME"
-          }
-          $tagExists = git tag --list $env:GITHUB_REF_NAME
-          if (-not $tagExists) {
-            throw "The release tag $env:GITHUB_REF_NAME was not found in the checked-out source."
-          }
-          $highestExistingVersion = git tag --list 'v*' |
-            Where-Object { $_ -ne $env:GITHUB_REF_NAME } |
-            ForEach-Object { if ($_ -match '^v(\d+\.\d+\.\d+)$') { try { [version]$Matches[1] } catch { } } } |
-            Sort-Object -Descending |
-            Select-Object -First 1
-          if ($highestExistingVersion -and [version]$version -le $highestExistingVersion) {
-            throw "Release version $version must be greater than the highest existing release version $highestExistingVersion."
-          }
           ./installer/Build-Installer.ps1 `
-            -Version $version `
+            -Version $env:VERSION `
             -CertificatePath $env:SIGNING_CERTIFICATE_PATH `
             -CertificatePassword $env:SIGNING_PFX_PASSWORD
-          $outputDirectory = Join-Path $PWD "artifacts/installer/$version"
+          $outputDirectory = Join-Path $PWD "artifacts/installer/$env:VERSION"
           $setupZip = Join-Path $env:RUNNER_TEMP 'CodeBadger-Setup.zip'
           Compress-Archive -Path (Join-Path $outputDirectory '*') -DestinationPath $setupZip -Force
           Move-Item -LiteralPath $setupZip -Destination (Join-Path $outputDirectory 'CodeBadger-Setup.zip') -Force
           "RELEASE_OUTPUT_DIRECTORY=$outputDirectory" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
 
-      - name: Publish GitHub Release
-        env:
-          GH_TOKEN: ${{ github.token }}
-        shell: pwsh
-        run: |
-          $outputDirectory = $env:RELEASE_OUTPUT_DIRECTORY
-          gh release create $env:GITHUB_REF_NAME `
-            (Join-Path $outputDirectory 'CodeBadger.msix') `
-            (Join-Path $outputDirectory 'CodeBadger.cer') `
-            (Join-Path $outputDirectory 'CodeBadger-WindowsAppRuntime-x64.msix') `
-            (Join-Path $outputDirectory 'CodeBadger-Setup.zip') `
-            --title $env:GITHUB_REF_NAME `
-            --generate-notes
+      - name: Upload Windows release files
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-release
+          path: ${{ github.workspace }}/artifacts/installer/${{ needs.prepare.outputs.version }}/*
+          if-no-files-found: error
 
       - name: Remove temporary signing key
         if: always()
@@ -105,3 +182,92 @@ jobs:
           if ($env:SIGNING_CERTIFICATE_PATH -and (Test-Path -LiteralPath $env:SIGNING_CERTIFICATE_PATH)) {
             Remove-Item -LiteralPath $env:SIGNING_CERTIFICATE_PATH -Force
           }
+
+  macos:
+    needs: prepare
+    runs-on: macos-15
+    steps:
+      - name: Check out release tag
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.source_sha }}
+
+      - name: Set up .NET 11
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 11.0.x
+          include-prerelease: true
+
+      - name: Install MAUI workload
+        run: dotnet workload install maui
+
+      - name: Build internal Mac test app
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          dotnet publish CodeBadger.csproj \
+            --configuration Release \
+            --framework net11.0-maccatalyst \
+            --runtime maccatalyst-arm64 \
+            -p:Version="$VERSION" \
+            -p:ApplicationDisplayVersion="$VERSION" \
+            -p:ApplicationVersion=1 \
+            -p:EnableCodeSigning=false
+          app="bin/Release/net11.0-maccatalyst/maccatalyst-arm64/publish/CodeBadger.app"
+          test -d "$app" || { echo "Expected app bundle not found: $app" >&2; find bin/Release/net11.0-maccatalyst -maxdepth 4 -print; exit 1; }
+          ditto -c -k --sequesterRsrc --keepParent "$app" "$RUNNER_TEMP/CodeBadger-Mac-${VERSION}-internal.zip"
+
+      - name: Upload Mac internal test artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: macos-internal-test
+          path: ${{ runner.temp }}/CodeBadger-Mac-${{ needs.prepare.outputs.version }}-internal.zip
+          if-no-files-found: error
+
+  publish:
+    needs: [prepare, windows, macos]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source commit
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.source_sha }}
+          fetch-depth: 0
+
+      - name: Download Windows artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: windows-release
+          path: release-files
+
+      - name: Download Mac internal artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: macos-internal-test
+          path: release-files
+
+      - name: Publish internal test prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
+          RELEASE_NOTES: ${{ needs.prepare.outputs.notes }}
+          SOURCE_SHA: ${{ needs.prepare.outputs.source_sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if git ls-remote --exit-code --tags origin "refs/tags/$RELEASE_TAG" >/dev/null 2>&1; then
+            echo "Tag $RELEASE_TAG already exists; refusing to overwrite it." >&2
+            exit 1
+          fi
+          git tag -a "$RELEASE_TAG" "$SOURCE_SHA" -m "Release $RELEASE_TAG"
+          git push origin "refs/tags/$RELEASE_TAG"
+          printf '%s\n\n> The Mac build is an internal test artifact. It is not signed or notarized for public distribution.\n' "$RELEASE_NOTES" > "$RUNNER_TEMP/final-release-notes.md"
+          mapfile -d '' assets < <(find release-files -maxdepth 1 -type f -print0)
+          if [[ ${#assets[@]} -eq 0 ]]; then
+            echo "No release assets were downloaded." >&2
+            exit 1
+          fi
+          gh release create "$RELEASE_TAG" "${assets[@]}" \
+            --title "$RELEASE_TAG" \
+            --notes-file "$RUNNER_TEMP/final-release-notes.md" \
+            --prerelease

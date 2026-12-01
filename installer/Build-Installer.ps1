@@ -33,6 +33,7 @@ $outputDirectory = Join-Path $projectDirectory "artifacts\installer\$Version"
 $appPackagesDirectory = Join-Path $projectDirectory "artifacts\installer\.packages\$Version"
 $appPackagesDirectoryRelative = "artifacts/installer/.packages/$Version/"
 $importedSigningCertificate = $false
+$trustedSigningCertificate = $false
 $signingCertificateThumbprint = $null
 New-Item -ItemType Directory -Path $outputDirectory -Force | Out-Null
 
@@ -85,6 +86,17 @@ try {
     $repositoryCertificate = [System.Security.Cryptography.X509Certificates.X509CertificateLoader]::LoadCertificateFromFile($repositoryCertificatePath)
     if ($repositoryCertificate.Thumbprint -ne $signingCertificate.Thumbprint) {
         throw "The PFX signing key does not match Platforms/Windows/CodeBadger.cer."
+    }
+    $rootStorePath = "Cert:\CurrentUser\Root"
+    $trustedCertificate = Get-ChildItem -Path $rootStorePath |
+        Where-Object Thumbprint -eq $signingCertificateThumbprint |
+        Select-Object -First 1
+    if (-not $trustedCertificate) {
+        $null = Import-Certificate `
+            -FilePath $repositoryCertificatePath `
+            -CertStoreLocation $rootStorePath `
+            -ErrorAction Stop
+        $trustedSigningCertificate = $true
     }
     $packagePublisher = [xml](Get-Content -LiteralPath (Join-Path $projectDirectory "Platforms\Windows\Package.appxmanifest") -Raw)
     $packagePublisherName = $packagePublisher.Package.Identity.Publisher
@@ -224,6 +236,11 @@ try {
     Write-Host "Signed CodeBadger $Version installer created in: $outputDirectory" -ForegroundColor Green
 }
 finally {
+    if ($trustedSigningCertificate -and $signingCertificateThumbprint) {
+        Get-ChildItem -Path "Cert:\CurrentUser\Root" |
+            Where-Object Thumbprint -eq $signingCertificateThumbprint |
+            Remove-Item -Force -ErrorAction SilentlyContinue
+    }
     if ($importedSigningCertificate -and $signingCertificateThumbprint) {
         Get-ChildItem -Path "Cert:\CurrentUser\My" |
             Where-Object Thumbprint -eq $signingCertificateThumbprint |

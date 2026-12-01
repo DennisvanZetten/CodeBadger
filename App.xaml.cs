@@ -14,7 +14,12 @@ public partial class App : Application
 
 	protected override Window CreateWindow(IActivationState? activationState)
 	{
-		var window = new Window(new MainPage()) { Title = "CodeBadger" };
+#if DEBUG
+		const string title = "CodeBadger [DEBUG]";
+#else
+		const string title = "CodeBadger";
+#endif
+		var window = new Window(new MainPage()) { Title = title };
 		_titleBar.Configure(window);
 		window.Destroying += (_, _) => _detachedWindows.CloseUtilityWindows();
 		return window;

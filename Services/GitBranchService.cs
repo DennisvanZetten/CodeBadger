@@ -1132,7 +1132,8 @@ public sealed class GitBranchService
 
     public async Task<GitOperationResult> PushAsync(string path) => await RunGitAsync(path, "push");
 
-    public async Task<GitOperationResult> PushWhenUpToDateAsync(string path, bool autoSyncSubmodules = false)
+    public async Task<GitOperationResult> PushWhenUpToDateAsync(string path, bool autoSyncSubmodules = false,
+        Func<string, string, Task<bool>>? confirmCreateRemoteBranchAsync = null)
     {
         if (autoSyncSubmodules)
         {
@@ -1175,10 +1176,24 @@ public sealed class GitBranchService
         }
 
         var remoteRef = $"refs/remotes/{remote}/{remoteBranch}";
-        var remoteBranchExistsResult = await RunGitAllowExitOneAsync(path, "show-ref", "--verify", "--quiet", remoteRef);
-        var remoteBranchExists = remoteBranchExistsResult.Success;
-        if (!remoteBranchExists && remoteBranchExistsResult.ExitCode != 1)
-            return new GitOperationResult(false, _localization.T("Push aborted: failed to check remote branch. {0}", remoteBranchExistsResult.Message), string.Empty);
+        bool remoteBranchExists;
+        if (confirmCreateRemoteBranchAsync is not null)
+        {
+            var remoteBranchResult = await RunGitAsync(path, "ls-remote", "--heads", remote, $"refs/heads/{remoteBranch}");
+            if (!remoteBranchResult.Success)
+                return new GitOperationResult(false, _localization.T("Push aborted: failed to check remote branch. {0}", remoteBranchResult.Message), string.Empty);
+
+            remoteBranchExists = !string.IsNullOrWhiteSpace(remoteBranchResult.Output);
+            if (!remoteBranchExists && !await confirmCreateRemoteBranchAsync(remote, branch))
+                return new GitOperationResult(false, _localization.T("Push cancelled."), string.Empty, Cancelled: true);
+        }
+        else
+        {
+            var remoteBranchExistsResult = await RunGitAllowExitOneAsync(path, "show-ref", "--verify", "--quiet", remoteRef);
+            remoteBranchExists = remoteBranchExistsResult.Success;
+            if (!remoteBranchExists && remoteBranchExistsResult.ExitCode != 1)
+                return new GitOperationResult(false, _localization.T("Push aborted: failed to check remote branch. {0}", remoteBranchExistsResult.Message), string.Empty);
+        }
 
         if (remoteBranchExists)
         {
@@ -1875,7 +1890,7 @@ public sealed record GitFileChange(string Path, bool IsStaged, bool IsUnstaged, 
     public bool IsUntracked => Status == "??";
 }
 public sealed record GitStashEntry(string Reference, string Message, string Date, string CommitHash);
-public sealed record GitOperationResult(bool Success, string Message, string Output, int ExitCode = 0);
+public sealed record GitOperationResult(bool Success, string Message, string Output, int ExitCode = 0, bool Cancelled = false);
 public sealed record GitMaintenanceSnapshot(
     string GitVersion,
     long LooseObjectCount,

@@ -82,6 +82,7 @@ try {
         "-p:AppxPackageSigningTimestampServerUrl=http://timestamp.digicert.com",
         "-p:PackageCertificateKeyFile=$certificateFile",
         "-p:CodeBadgerSigningCertificateThumbprint=$($signingCertificate.Thumbprint)",
+        "-p:Version=$Version",
         "-p:ApplicationDisplayVersion=$Version",
         "-p:ApplicationVersion=0",
         "-p:PackageLocation=$appPackagesDirectoryRelative"

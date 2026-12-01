@@ -2,9 +2,13 @@
 
 CodeBadger is a Windows app for managing repositories, coding agents, MCP servers, skills, and Git workflows. It is built with .NET MAUI Blazor Hybrid and MudBlazor. Windows releases are packaged as MSIX and signed with a stable self-signed certificate.
 
-## Publishing a GitHub release
+## Publishing an internal test release
 
-GitHub Actions builds and signs a Windows MSIX whenever a version tag such as `v1.2.0` is pushed. The workflow attaches the MSIX, public certificate, Windows App Runtime dependency, and a `CodeBadger-Setup.zip` containing the full installer.
+Use **Actions → Prepare and publish release → Run workflow**. Choose the branch to release, enter a new three-part version such as `1.2.0`, and optionally provide release notes. If notes are left blank, GitHub generates them from commits since the previous release. The workflow checks that the branch exists and the version is newer than existing version tags, then builds both platforms. It creates and pushes the `v1.2.0` tag only after both builds succeed, and publishes a GitHub prerelease with the assets and notes.
+
+The Windows job builds and signs the MSIX and produces `CodeBadger-Setup.zip` containing the installer, public certificate, and Windows App Runtime dependency. The Mac job produces an Apple Silicon `.app` zip for internal testing. The Mac app is not signed or notarized for public distribution; macOS may require local approval to open it. Mac Release repository access has not yet been end-to-end validated, so treat it as a test build.
+
+The Windows build requires the repository Actions secrets `CODE_SIGNING_PFX_BASE64` and `CODE_SIGNING_PFX_PASSWORD` described below. If either is missing, the workflow will fail and will not create the release tag.
 
 Create one stable self-signed certificate for all releases. Run this once in PowerShell on Windows:
 
@@ -18,17 +22,9 @@ Run this script once before making a release commit. It creates the public certi
 [Convert]::ToBase64String([IO.File]::ReadAllBytes("$env:USERPROFILE\CodeBadgerSigning\CodeBadger-signing.pfx")) | Set-Clipboard
 ```
 
-Commit `Platforms/Windows/CodeBadger.cer`. The build verifies that it matches the PFX and the manifest's publisher identity.
+Commit `Platforms/Windows/CodeBadger.cer` before starting a release. The build verifies that it matches the PFX and the manifest's publisher identity.
 
-Push the code, certificate, and workflow commit to GitHub first. Then tag that commit with a new version greater than any existing release. For example:
-
-```powershell
-git tag v1.0.1
-git push origin main
-git push origin v1.0.1
-```
-
-Monitor the run under the repository's Actions tab. When it succeeds, open Releases and share the `CodeBadger-Setup.zip` asset with customers. The zip contains the MSIX, public certificate, Windows App Runtime dependency, and installer script. In PowerShell, customers extract it and run `powershell -ExecutionPolicy Bypass -File .\Install-CodeBadger.ps1`. They will be asked to trust the self-signed publisher certificate the first time. For future releases, CodeBadger checks at startup and asks whether to download and install the update. Choosing "Not now" hides that version's prompt; a later version will still be offered.
+When the workflow succeeds, open **Releases** to review the prerelease assets and notes. The Windows setup zip can be installed using `powershell -ExecutionPolicy Bypass -File .\Install-CodeBadger.ps1` after extracting it. These releases are marked prerelease and are intended for internal testing. Do not distribute the Mac artifact to customers until Mac Release behavior is validated and Apple signing/notarization is configured.
 
 **Migration note:** previous local builds used temporary certificates. Install the first GitHub release manually from its setup ZIP. That release pins the permanent signing certificate; future versions can then be offered in-app.
 

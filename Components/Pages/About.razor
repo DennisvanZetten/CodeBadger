@@ -217,17 +217,7 @@
     }
 
     private static string GetAppVersion()
-    {
-#if WINDOWS
-        try
-        {
-            var version = Windows.ApplicationModel.Package.Current.Id.Version;
-            return $"{version.Major}.{version.Minor}.{version.Build}";
-        }
-        catch { }
-#endif
-        return typeof(About).Assembly.GetName().Version?.ToString(3) ?? "—";
-    }
+        => typeof(About).Assembly.GetName().Version?.ToString(4) ?? "—";
 
     private static async Task<string> GetCommandVersionAsync(string command, string argument)
     {

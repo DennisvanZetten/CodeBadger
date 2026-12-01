@@ -1,7 +1,6 @@
 # Build output
 [Bb]in/
 [Oo]bj/
-[Aa]rtifacts/
 /AppPackages/
 *.SdkResolver.*.proj.Backup.tmp
 

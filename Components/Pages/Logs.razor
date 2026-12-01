@@ -1,0 +1,291 @@
+@page "/logs"
+@implements IDisposable
+@inject ApplicationLogService LogService
+@inject LocalizationService L
+@inject RepositoryDetachedWindowService DetachedWindows
+@inject ISnackbar Snackbar
+@inject IJSRuntime JS
+
+<PageTitle>@L.T("Application logs") - CodeBadger</PageTitle>
+
+<MudContainer MaxWidth="MaxWidth.ExtraLarge" Class="@ContainerClass">
+    <MudStack Spacing="3" Class="logs-page-content">
+        <MudStack Row="true" AlignItems="AlignItems.Center" Justify="Justify.SpaceBetween" Class="flex-wrap">
+            <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2">
+                @if (OperatingSystem.IsMacCatalyst())
+                {
+                    <MudButton Variant="Variant.Text" StartIcon="@Icons.Material.Filled.ArrowBack" OnClick="ReturnToCodeBadger">
+                        @L.T("Back to CodeBadger")
+                    </MudButton>
+                }
+                <MudIcon Icon="@Icons.Material.Filled.Article" Color="Color.Primary" />
+                <MudText Typo="Typo.h5">@L.T("Application logs")</MudText>
+                <MudChip T="string" Size="Size.Small" Variant="Variant.Outlined" Color="Color.Success">@L.T("Live")</MudChip>
+            </MudStack>
+            <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="1">
+                <MudTooltip Text="@L.T(_newestFirst ? "Sort oldest first" : "Sort newest first")">
+                    <MudIconButton Icon="@Icons.Material.Filled.SwapVert"
+                                   aria-label="@L.T(_newestFirst ? "Sort oldest first" : "Sort newest first")"
+                                   OnClick="ToggleSortDirection" />
+                </MudTooltip>
+                <MudSwitch T="bool" Value="_followLatest" ValueChanged="SetFollowLatest" Color="Color.Primary" Label="@L.T("Follow latest")" />
+                <MudIconButton Icon="@Icons.Material.Filled.Refresh" aria-label="@L.T("Refresh")" OnClick="RefreshAsync" />
+                <MudButton Variant="Variant.Outlined" Color="Color.Error" StartIcon="@Icons.Material.Filled.DeleteOutline" OnClick="ClearLogs">@L.T("Clear logs")</MudButton>
+            </MudStack>
+        </MudStack>
+
+        <MudTabs @bind-ActivePanelIndex="_activeTab" Rounded="true" Border="true" ApplyEffectsToContainer="true">
+            @foreach (var category in ApplicationLogCategories.All)
+            {
+                <MudTabPanel Text="@L.T(category)">
+                    <MudStack Spacing="2" Class="pt-3 logs-panel-content">
+                        <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2" Class="log-filter-row">
+                            <MudTextField T="string" @bind-Value="_search" Immediate="true" Placeholder="@L.T("Search logs")"
+                                          Adornment="Adornment.Start" AdornmentIcon="@Icons.Material.Filled.Search"
+                                          Clearable="true" Variant="Variant.Outlined" Margin="Margin.Dense" Class="log-search" />
+                            <MudSelect T="string" @bind-Value="_levelFilter" Label="@L.T("Minimum level")" Variant="Variant.Outlined" Margin="Margin.Dense" Class="log-level-filter">
+                                <MudSelectItem T="string" Value="@("All")">@L.T("All levels")</MudSelectItem>
+                                @foreach (var level in VisibleLevels)
+                                {
+                                    <MudSelectItem T="string" Value="@level">@L.T(level)</MudSelectItem>
+                                }
+                            </MudSelect>
+                        </MudStack>
+                        <div class="log-entries" @ref="_entriesElement">
+                            @if (VisibleEntries(category).Count == 0)
+                            {
+                                <MudText Typo="Typo.body2" Color="Color.Secondary" Class="pa-4">@L.T("No log entries match the current filters.")</MudText>
+                            }
+                            else
+                            {
+                                @foreach (var entry in VisibleEntries(category))
+                                {
+                                    <div class="log-entry">
+                                        <span class="log-time">@entry.Timestamp.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss.fff")</span>
+                                        <MudChip T="string" Size="Size.Small" Color="LevelColor(entry.Level)" Variant="Variant.Outlined" Class="log-level-chip">@L.T(entry.Level.ToString())</MudChip>
+                                        @if (category != ApplicationLogCategories.General)
+                                        {
+                                            <span class="log-repository">@(string.IsNullOrWhiteSpace(entry.Repository) ? L.T("Unknown repository") : entry.Repository)</span>
+                                        }
+                                        @if (IsExpandable(entry.Message))
+                                        {
+                                            <details class="log-message-details">
+                                                <summary>
+                                                    <span class="log-message-summary">@GetMessageSummary(entry.Message)</span>
+                                                    <span class="log-expand-hint">@L.T("Show full message")</span>
+                                                </summary>
+                                                <pre>@GetDisplayMessage(entry.Message)</pre>
+                                            </details>
+                                        }
+                                        else
+                                        {
+                                            <span class="log-message">@GetDisplayMessage(entry.Message)</span>
+                                        }
+                                        @if (!string.IsNullOrWhiteSpace(entry.Exception))
+                                        {
+                                            <details class="log-exception"><summary>@L.T("Exception details")</summary><pre>@entry.Exception</pre></details>
+                                        }
+                                        <MudTooltip Text="@L.T("Copy to clipboard")">
+                                            <MudIconButton Class="log-copy-button" Size="Size.Small" Icon="@Icons.Material.Filled.ContentCopy"
+                                                           aria-label="@L.T("Copy to clipboard")"
+                                                           OnClick="@(args => OpenCopyMenu(entry, category, args))" />
+                                        </MudTooltip>
+                                    </div>
+                                }
+                            }
+                        </div>
+                        <MudText Typo="Typo.caption" Color="Color.Secondary">@L.T("Showing up to {0} recent entries. Older entries are retained according to the logging settings.", MaxVisibleEntries)</MudText>
+                    </MudStack>
+                </MudTabPanel>
+            }
+        </MudTabs>
+    </MudStack>
+</MudContainer>
+@if (_copyMenuEntry is not null)
+{
+    <div class="git-context-menu-backdrop log-copy-menu-backdrop" @onclick="CloseCopyMenu" @oncontextmenu:preventDefault="true"></div>
+    <div class="git-commit-context-menu log-copy-menu" style="left:@(_copyMenuX)px;top:@(_copyMenuY)px" @onclick:stopPropagation="true">
+        <div class="git-commit-context-menu-section-label">@L.T("Copy to clipboard")</div>
+        <button class="git-commit-context-menu-item" @onclick="CopyFullEntryAsync">
+            <MudIcon Icon="@Icons.Material.Filled.Subject" Size="Size.Small" />
+            <span>@L.T("Copy entire log entry")</span>
+        </button>
+        <button class="git-commit-context-menu-item" @onclick="CopyMessageAsync">
+            <MudIcon Icon="@Icons.Material.Filled.Message" Size="Size.Small" />
+            <span>@L.T("Copy message")</span>
+        </button>
+    </div>
+}
+
+<style>
+    .logs-page-macos { padding-top: calc(1.5rem + 36px) !important; }
+    .log-filter-row { display: grid !important; grid-template-columns: minmax(0, 1fr) minmax(220px, 32%); align-items: center; width: 100%; }
+    .log-filter-row ::deep .log-search, .log-filter-row ::deep .mud-input-control { min-width: 0; margin-top: 0; }
+    .log-filter-row ::deep .log-level-filter .mud-input-control { margin-top: 0; }
+    .log-filter-row ::deep .log-level-filter .mud-input-label { transform: translateY(-50%) scale(.75); transform-origin: top left; }
+    .log-entries { max-height: calc(100vh - 270px); min-height: 280px; overflow: auto; border: 1px solid var(--mud-palette-lines-default); border-radius: 8px; }
+    .log-entry { position: relative; display: grid; grid-template-columns: max-content max-content 180px minmax(0, 1fr); gap: 8px; align-items: center; padding: 8px 48px 8px 12px; border-bottom: 1px solid var(--mud-palette-divider); font-family: Consolas, monospace; font-size: .82rem; }
+    .log-entry ::deep .log-level-chip { margin: 0; }
+    .log-copy-button { position: absolute; top: 4px; right: 6px; }
+    .log-time { color: var(--mud-palette-text-secondary); white-space: nowrap; }
+    .log-repository { overflow-wrap: anywhere; color: var(--mud-palette-primary); }
+    .log-message { overflow-wrap: anywhere; white-space: pre-wrap; }
+    .log-message-details, .log-exception { grid-column: 4; min-width: 0; white-space: normal; }
+    .log-message-details summary { cursor: pointer; }
+    .log-message-summary { overflow-wrap: anywhere; }
+    .log-expand-hint { display: inline-block; margin-left: 10px; color: var(--mud-palette-primary); font-family: var(--mud-typography-default-family); font-size: .75rem; }
+    .log-message-details pre, .log-exception pre { margin: 6px 0 0; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; }
+    .log-copy-menu-backdrop { z-index: 1500; }
+    .log-copy-menu { position: fixed; z-index: 1501; min-width: 13rem; }
+    @@media (max-width: 700px) { .log-filter-row { grid-template-columns: 1fr; } .log-entry { grid-template-columns: 1fr auto; } .log-time, .log-repository, .log-message, .log-exception { grid-column: 1 / -1; } }
+</style>
+
+@code {
+    private const int MaxVisibleEntries = 1000;
+    private string ContainerClass => OperatingSystem.IsMacCatalyst() ? "py-4 logs-page-macos" : "py-4";
+    private static readonly string[] VisibleLevels = ["Trace", "Debug", "Information", "Warning", "Error", "Critical"];
+    private ElementReference _entriesElement;
+    private int _activeTab;
+    private bool _followLatest;
+    private bool _newestFirst = true;
+    private string _search = string.Empty;
+    private string _levelFilter = "All";
+    private bool _scrollPending;
+    private ApplicationLogEntry? _copyMenuEntry;
+    private string _copyMenuCategory = string.Empty;
+    private double _copyMenuX;
+    private double _copyMenuY;
+
+    private void ReturnToCodeBadger() => DetachedWindows.CloseUtilityWindow("/logs");
+
+    protected override void OnInitialized()
+    {
+        LogService.EntryWritten += HandleEntryWritten;
+        L.LanguageChanged += HandleLanguageChanged;
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (_scrollPending && _followLatest)
+        {
+            _scrollPending = false;
+            try { await JS.InvokeVoidAsync("codeBadgerLogs.scrollToLatest", _entriesElement, _newestFirst); }
+            catch (JSException) { }
+        }
+    }
+
+    private IReadOnlyList<ApplicationLogEntry> VisibleEntries(string category)
+    {
+        var minimum = _levelFilter == "All" ? LogLevel.Trace : Enum.Parse<LogLevel>(_levelFilter);
+        var filteredEntries = LogService.GetEntries(category, MaxVisibleEntries)
+            .Where(entry => entry.Level >= minimum &&
+                (string.IsNullOrWhiteSpace(_search) || entry.Message.Contains(_search, StringComparison.CurrentCultureIgnoreCase) ||
+                 (entry.Exception?.Contains(_search, StringComparison.CurrentCultureIgnoreCase) ?? false)));
+        return (_newestFirst
+            ? filteredEntries.OrderByDescending(entry => entry.Timestamp)
+            : filteredEntries.OrderBy(entry => entry.Timestamp)).ToArray();
+    }
+
+    private const int MessagePreviewLength = 140;
+
+    private static string GetDisplayMessage(string message) =>
+        System.Text.RegularExpressions.Regex.Replace(message, @"(?:\.\s*)?Error:\s*$", string.Empty,
+            System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+
+    private static bool IsExpandable(string message) => GetDisplayMessage(message).Length > MessagePreviewLength;
+
+    private static string GetMessageSummary(string message)
+    {
+        var displayMessage = GetDisplayMessage(message).Trim();
+        var firstLine = displayMessage.Split(['\r', '\n'], 2)[0];
+        if (firstLine.Length <= MessagePreviewLength)
+            return firstLine;
+
+        var sentenceEnd = firstLine.IndexOf(". ", StringComparison.Ordinal);
+        if (sentenceEnd is > 20 and < MessagePreviewLength)
+            return firstLine[..(sentenceEnd + 1)];
+
+        return firstLine[..MessagePreviewLength].TrimEnd() + "…";
+    }
+
+    private void HandleEntryWritten(ApplicationLogEntry entry)
+    {
+        _ = InvokeAsync(() =>
+        {
+            if (string.Equals(entry.Category, ApplicationLogCategories.All[_activeTab], StringComparison.Ordinal))
+            {
+                _scrollPending = _followLatest;
+                StateHasChanged();
+            }
+        });
+    }
+
+    private void SetFollowLatest(bool followLatest)
+    {
+        _followLatest = followLatest;
+        _scrollPending = followLatest;
+    }
+
+    private void ToggleSortDirection()
+    {
+        _newestFirst = !_newestFirst;
+        _scrollPending = _followLatest;
+    }
+
+    private void OpenCopyMenu(ApplicationLogEntry entry, string category, Microsoft.AspNetCore.Components.Web.MouseEventArgs args)
+    {
+        _copyMenuEntry = entry;
+        _copyMenuCategory = category;
+        _copyMenuX = Math.Max(8, args.ClientX - 205);
+        _copyMenuY = Math.Max(8, args.ClientY);
+    }
+
+    private void CloseCopyMenu() => _copyMenuEntry = null;
+
+    private Task CopyFullEntryAsync() => CopyLogTextAsync(FormatFullEntry(_copyMenuEntry!, _copyMenuCategory), "Log entry copied.");
+
+    private Task CopyMessageAsync() => CopyLogTextAsync(GetDisplayMessage(_copyMenuEntry!.Message), "Message copied.");
+
+    private string FormatFullEntry(ApplicationLogEntry entry, string category)
+    {
+        var repository = string.IsNullOrWhiteSpace(entry.Repository) ? string.Empty : $" [{entry.Repository}]";
+        var line = $"{entry.Timestamp.ToLocalTime():yyyy-MM-dd HH:mm:ss.fff} [{entry.Level}] [{category}]{repository} {GetDisplayMessage(entry.Message)}";
+        return string.IsNullOrWhiteSpace(entry.Exception) ? line : $"{line}{Environment.NewLine}{entry.Exception}";
+    }
+
+    private async Task CopyLogTextAsync(string text, string successMessage)
+    {
+        CloseCopyMenu();
+        try
+        {
+            if (OperatingSystem.IsMacCatalyst())
+                await Microsoft.Maui.ApplicationModel.DataTransfer.Clipboard.Default.SetTextAsync(text);
+            else
+                await JS.InvokeVoidAsync("navigator.clipboard.writeText", text);
+            Snackbar.Add(L.T(successMessage), Severity.Success);
+        }
+        catch (Exception)
+        {
+            Snackbar.Add(L.T("Could not copy to clipboard."), Severity.Error);
+        }
+    }
+
+    private void HandleLanguageChanged() => _ = InvokeAsync(StateHasChanged);
+    private Task RefreshAsync() => InvokeAsync(StateHasChanged);
+    private void ClearLogs() => LogService.Clear();
+
+    private static Color LevelColor(LogLevel level) => level switch
+    {
+        LogLevel.Trace or LogLevel.Debug => Color.Default,
+        LogLevel.Information => Color.Info,
+        LogLevel.Warning => Color.Warning,
+        LogLevel.Error or LogLevel.Critical => Color.Error,
+        _ => Color.Default
+    };
+
+    public void Dispose()
+    {
+        LogService.EntryWritten -= HandleEntryWritten;
+        L.LanguageChanged -= HandleLanguageChanged;
+    }
+}

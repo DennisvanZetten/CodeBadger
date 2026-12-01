@@ -1,0 +1,199 @@
+@page "/repository/{RepositoryId:guid}"
+@inject LauncherSettingsService SettingsService
+@inject LocalizationService L
+@inject GitBranchService GitBranchService
+@inject StartupDetectionService StartupDetection
+@inject RepositoryDetachedWindowService DetachedWindows
+@inject NavigationManager Navigation
+@inject IDialogService DialogService
+@inject IJSRuntime JS
+@implements IAsyncDisposable
+
+<PageTitle>@_title</PageTitle>
+
+<MudContainer MaxWidth="MaxWidth.False" Class="pt-1 pb-1 detached-repository-home">
+    @if (_repository is null)
+    {
+        <MudAlert Severity="Severity.Error">@L.T("Repository is no longer available.")</MudAlert>
+    }
+    else
+    {
+        <div @ref="_tabHeader" id="@TabHeaderId" class="px-2 pb-2 detached-repository-tab-header">
+            <img class="repository-agent-logo" src="@AgentLogo(_repository)" alt="" />
+            <span>@_title</span>
+            <MudIconButton Icon="@Icons.Material.Filled.Dock" Size="Size.Small"
+                           Class="repository-dock-button" aria-label="@L.T("Dock tab")"
+                           title="@L.T("Dock tab")" OnClick="DockTab" />
+        </div>
+        <RepositoryWorkspace @key="_repository.Id" Repository="_repository" RepositoryTitle="@_title"
+                             RepositoryExists="@Directory.Exists(_repository.Path)"
+                             AgentAvailable="@StartupDetection.IsAgentAvailable(_repository.AgentTool)"
+                             IsVisible="true" GitBranchLabel="@BranchLabel" GitSnapshot="@_snapshot"
+                             OnGitStatusRefresh="RefreshGitStatusAsync"
+                             OnOpenGitOverview="OpenGitOverviewAsync" />
+    }
+</MudContainer>
+
+@code {
+    [Parameter] public Guid RepositoryId { get; set; }
+
+    private LauncherSettings _settings = new();
+    private RepositoryEntry? _repository;
+    private GitRepositorySnapshot? _snapshot;
+    private string _title = string.Empty;
+    private readonly CancellationTokenSource _statusMonitorCancellation = new();
+    private ElementReference _tabHeader;
+    private DotNetObjectReference<DetachedRepository>? _dragReference;
+    private IJSObjectReference? _dragModule;
+    private IJSObjectReference? _dragHandle;
+    private bool _dragInitializationStarted;
+    private string TabHeaderId => $"detached-repository-tab-{RepositoryId:N}";
+    private string BranchLabel => _snapshot?.Branch is { } branch
+        ? L.T("Branch: {0}", branch)
+        : L.T("Branch: not loaded yet");
+
+    private static string AgentLogo(RepositoryEntry repository) => AgentTools.Normalize(repository.AgentTool) switch
+    {
+        AgentTools.ClaudeCode => "claude-code.svg",
+        AgentTools.Codex => "codex.svg",
+        AgentTools.Hermes => "hermes.svg",
+        _ => "opencode.svg"
+    };
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (Guid.TryParse(Navigation.ToBaseRelativePath(Navigation.Uri).Split('/', StringSplitOptions.RemoveEmptyEntries).LastOrDefault(), out var id))
+            RepositoryId = id;
+        _settings = await SettingsService.LoadAsync();
+        _repository = _settings.Repositories.FirstOrDefault(repository => repository.Id == RepositoryId && repository.IsActive);
+        if (_repository is null)
+            return;
+        _title = string.IsNullOrWhiteSpace(_repository.Name) ? Path.GetFileName(_repository.Path) : _repository.Name;
+        if (Directory.Exists(_repository.Path))
+            _snapshot = await GitBranchService.GetRepositorySnapshotAsync(_repository.Path);
+        _ = MonitorGitStatusAsync(_statusMonitorCancellation.Token);
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        // Async repository loading can leave the header absent on the first render.
+        // Initialize once the render has actually assigned its element reference.
+        if (_dragInitializationStarted || _repository is null || string.IsNullOrEmpty(_tabHeader.Id) || Application.Current?.Windows.FirstOrDefault(window =>
+                (window.Page as MainPage)?.DetachedRepositoryId == RepositoryId) is not { } window)
+            return;
+        _dragInitializationStarted = true;
+        DetachedWindows.RegisterDetached(RepositoryId, window);
+        _dragReference = DotNetObjectReference.Create(this);
+        _dragModule = await JS.InvokeAsync<IJSObjectReference>("import", "./repository-tabs.js");
+        // Resolve the header inside this WebView on Mac rather than marshalling
+        // an ElementReference through WebKit. Keep the working Windows path.
+        object header = OperatingSystem.IsMacCatalyst() ? TabHeaderId : _tabHeader;
+        _dragHandle = await _dragModule.InvokeAsync<IJSObjectReference>("attachDetached", header, _dragReference);
+        if (DetachedWindows.ShouldPreserveSession(RepositoryId))
+        {
+            await Task.Delay(250);
+            DetachedWindows.MarkWorkspaceAttached(RepositoryId);
+        }
+    }
+
+    [JSInvokable]
+    public void DockDragStarted() => DetachedWindows.SetDockDragActive(true);
+
+    [JSInvokable]
+    public void DockDragEnded()
+    {
+        DetachedWindows.EndDetachedWindowDrag(RepositoryId);
+        DetachedWindows.SetDockDragActive(false);
+    }
+
+    [JSInvokable]
+    public void BeginDetachedWindowDrag(int pointerX, int pointerY) =>
+        DetachedWindows.BeginDetachedWindowDrag(RepositoryId, pointerX, pointerY);
+
+    [JSInvokable]
+    public bool MoveDetachedWindow(int pointerX, int pointerY) =>
+        DetachedWindows.MoveDetachedWindow(RepositoryId, pointerX, pointerY);
+
+    [JSInvokable]
+    public bool DockAtCursor() => DetachedWindows.TryDockAtCursor(RepositoryId);
+
+    private void DockTab() => DetachedWindows.Dock(RepositoryId);
+
+    private async Task MonitorGitStatusAsync(CancellationToken cancellationToken)
+    {
+        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(3));
+        try
+        {
+            while (await timer.WaitForNextTickAsync(cancellationToken))
+            {
+                if (_repository is null || !Directory.Exists(_repository.Path))
+                    continue;
+                var status = await GitBranchService.GetRepositoryStatusAsync(_repository.Path);
+                if (!status.IsValid)
+                    continue;
+                await InvokeAsync(() =>
+                {
+                    if (_snapshot is null || !_snapshot.IsValid)
+                        return;
+                    _snapshot = _snapshot with
+                    {
+                        Branch = status.Branch.Branch ?? _snapshot.Branch,
+                        ChangedFiles = status.ChangedFiles,
+                        StagedFiles = status.StagedFiles,
+                        UnstagedFiles = status.UnstagedFiles,
+                        Ahead = status.Ahead,
+                        Behind = status.Behind
+                    };
+                    StateHasChanged();
+                });
+            }
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { }
+        catch (ObjectDisposedException) { }
+    }
+
+    private async Task OpenGitOverviewAsync()
+    {
+        if (_repository is null)
+            return;
+        var dialog = await DialogService.ShowAsync<GitRepositoryDialog>(L.T("Git overview"),
+            new DialogParameters<GitRepositoryDialog>
+            {
+                { component => component.RepositoryName, _repository.Name },
+                { component => component.RepositoryPath, _repository.Path },
+                { component => component.AiSettings, _settings },
+                { component => component.RepositorySettings, _repository }
+            }, new DialogOptions { FullWidth = true, MaxWidth = MaxWidth.False, CloseButton = true, NoHeader = true, CloseOnEscapeKey = true });
+        await dialog.Result;
+        if (Directory.Exists(_repository.Path))
+            _snapshot = await GitBranchService.GetRepositorySnapshotAsync(_repository.Path);
+        await InvokeAsync(StateHasChanged);
+    }
+
+    private async Task RefreshGitStatusAsync()
+    {
+        if (_repository is null || !Directory.Exists(_repository.Path))
+            return;
+        _snapshot = await GitBranchService.GetRepositorySnapshotAsync(_repository.Path);
+        await InvokeAsync(StateHasChanged);
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        _statusMonitorCancellation.Cancel();
+        _statusMonitorCancellation.Dispose();
+        DetachedWindows.SetDockDragActive(false);
+        if (_dragHandle is not null)
+        {
+            try { await _dragHandle.InvokeVoidAsync("dispose"); await _dragHandle.DisposeAsync(); }
+            catch (JSDisconnectedException) { }
+        }
+        if (_dragModule is not null)
+        {
+            try { await _dragModule.DisposeAsync(); }
+            catch (JSDisconnectedException) { }
+        }
+        _dragReference?.Dispose();
+    }
+
+}

@@ -2,11 +2,14 @@
 [Bb]in/
 [Oo]bj/
 [Aa]rtifacts/
+/AppPackages/
+*.SdkResolver.*.proj.Backup.tmp
 
 # Visual Studio and IDE files
 .vs/
 .idea/
 *.user
+CodeBadger.MacSandbox.local.props
 *.suo
 *.userosscache
 *.sln.docstates
@@ -20,3 +23,12 @@
 .DS_Store
 Thumbs.db
 Desktop.ini
+
+# SDK probe dependencies and generated standalone artifacts
+node_modules/
+tests/sdk-probe/*.exe
+tests/sdk-probe/bundled-*.mjs
+Resources/Raw/sandbox-sdk/
+
+# Temporary files
+temp/

@@ -1,12 +1,15 @@
 using System.Diagnostics;
-using RepoLauncher.Models;
+using CodeBadger.Models;
 
-namespace RepoLauncher.Services;
+namespace CodeBadger.Services;
 
 public sealed class PowerShellLauncher
 {
     public int LaunchAll(LauncherSettings settings, IReadOnlyCollection<RepositoryEntry> repositories)
     {
+        if (!OperatingSystem.IsWindows())
+            throw new PlatformNotSupportedException("Windows Terminal is only available on Windows.");
+
         var startInfo = new ProcessStartInfo
         {
             FileName = "wt.exe",
@@ -32,10 +35,10 @@ public sealed class PowerShellLauncher
                 : repository.Name);
             startInfo.ArgumentList.Add("-d");
             startInfo.ArgumentList.Add(repository.Path);
-            startInfo.ArgumentList.Add(settings.PowerShellExecutable);
+            startInfo.ArgumentList.Add("pwsh.exe");
             startInfo.ArgumentList.Add("-NoExit");
             startInfo.ArgumentList.Add("-Command");
-            startInfo.ArgumentList.Add(settings.ToolCommand);
+            startInfo.ArgumentList.Add(AgentTools.GetCommand(repository.AgentTool));
             startedCount++;
         }
 

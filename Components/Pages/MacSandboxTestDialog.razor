@@ -1,0 +1,171 @@
+@implements IAsyncDisposable
+@inject MacSandboxTestSessionService Sessions
+@inject LocalizationService L
+@inject IDialogService Dialogs
+@inject Microsoft.Extensions.Logging.ILogger<MacSandboxTestDialog> Logger
+
+<MudDialog>
+    <DialogContent>
+        <MudStack Spacing="2">
+            <MudText Typo="Typo.h6">@L.T("Mac sandbox UI test") — @RepositoryName</MudText>
+            <MudAlert Severity="Severity.Warning">@L.T("Synthetic test only: no real model, keys, network approvals or permission revocation. Stopping does not confirm supervisor termination. Repository files are never applied.")</MudAlert>
+            <MudText Typo="Typo.caption">@RepositoryPath</MudText>
+            <MudTextField T="string" @bind-Value="_files" Label="@L.T("Selected relative files (one per line)")"
+                          Lines="5" Variant="Variant.Outlined" Disabled="@(_running || _busy)"
+                          HelperText="@L.T("Explicit files only. Links, sensitive paths and either size limit refuse startup; no direct access fallback.")" />
+            <MudStack Row="true">
+                <MudNumericField T="int" @bind-Value="_fileMb" Label="@L.T("Maximum per file (MB)")" Min="1" Max="512" Disabled="@(_running || _busy)" />
+                <MudNumericField T="int" @bind-Value="_totalMb" Label="@L.T("Maximum total selection (MB)")" Min="1" Max="2048" Disabled="@(_running || _busy)" />
+            </MudStack>
+            <MudText Typo="Typo.caption">@L.T("The selected files are bounded by the per-file and total limits above. Test settings are not saved to the repository.")</MudText>
+            <MudText Typo="Typo.caption">@L.T("This diagnostic build has a short session deadline. Stop promptly after testing; a timeout refuses review.")</MudText>
+            @if (!Sessions.IsAvailable)
+            {
+                <MudAlert Severity="Severity.Info">@L.T("A signed general XPC test bundle must be packaged to run this test.")</MudAlert>
+            }
+            <MudButton OnClick="StartAsync" Disabled="@(_busy || _running || !Sessions.IsAvailable || Sessions.IsFenced)" Variant="Variant.Outlined">@L.T("Start synthetic sandbox test")</MudButton>
+            @foreach (var message in _messages)
+            {
+                <MudPaper Outlined="true" Class="pa-2"><MudText Style="white-space: pre-wrap;">@message</MudText></MudPaper>
+            }
+            <MudTextField T="string" @bind-Value="_prompt" Label="@L.T("Message")" Lines="3" Disabled="@(!_running || _sending || _busy)" />
+            <MudStack Row="true" Class="flex-wrap">
+                <MudButton OnClick="SendAsync" Disabled="@(!_running || _sending || _busy || string.IsNullOrWhiteSpace(_prompt))">@L.T("Send")</MudButton>
+                <MudButton OnClick="InterruptAsync" Disabled="@(!_running || _busy)">@L.T("Interrupt")</MudButton>
+                <MudButton OnClick="StopAsync" Disabled="@(!_running || _busy)" Color="Color.Warning">@L.T("Stop test and review (not revocation)")</MudButton>
+                <MudButton OnClick="AbortAsync" Disabled="@(!_running || _busy)" Color="Color.Error">@L.T("Abort test without review")</MudButton>
+            </MudStack>
+            @if (_status is not null) { <MudAlert Severity="Severity.Info">@_status</MudAlert> }
+            @if (_error is not null) { <MudAlert Severity="Severity.Error">@_error</MudAlert> }
+            @if (_busy || _sending) { <MudProgressLinear Indeterminate="true" /> }
+            @if (_reviewAvailable)
+            {
+                <MudButton OnClick="ReviewAsync">@L.T("Review sandbox changes")</MudButton>
+                <MudButton OnClick="DiscardReview">@L.T("Discard")</MudButton>
+            }
+        </MudStack>
+    </DialogContent>
+    <DialogActions><MudButton Disabled="@(_busy || _sending)" OnClick="CloseAsync">@L.T("Close")</MudButton></DialogActions>
+</MudDialog>
+
+@code {
+    [CascadingParameter] private IMudDialogInstance MudDialog { get; set; } = null!;
+    [Parameter] public Guid RepositoryId { get; set; }
+    [Parameter] public string RepositoryPath { get; set; } = string.Empty;
+    [Parameter] public string RepositoryName { get; set; } = string.Empty;
+    [Parameter] public string SelectedFiles { get; set; } = string.Empty;
+    [Parameter] public int MaxFileMb { get; set; } = 64;
+    [Parameter] public int MaxTotalMb { get; set; } = 1024;
+    private string _files = string.Empty, _prompt = string.Empty;
+    private int _fileMb, _totalMb;
+    private bool _running, _busy, _sending, _reviewAvailable;
+    private string? _status, _error;
+    private readonly List<string> _messages = [];
+    private IReadOnlyList<SandboxWorkspace.FileChange> _changes = [];
+    protected override void OnInitialized() { _files = SelectedFiles; _fileMb = MaxFileMb; _totalMb = MaxTotalMb; }
+    private async Task StartAsync()
+    {
+        _busy = true; _error = null; _status = null;
+        try
+        {
+            if (_reviewAvailable) throw new InvalidOperationException(L.T("Discard the previous test review before starting again."));
+            string[] files = _files.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            if (files.Length == 0 || files.Length > 10000 ||
+                files.Distinct(StringComparer.OrdinalIgnoreCase).Count() != files.Length)
+            {
+                _error = L.T("Select 1–10,000 distinct regular files.");
+                return;
+            }
+            await Sessions.StartAsync(RepositoryId, RepositoryPath, files, new(_fileMb, _totalMb));
+            _running = true;
+            _status = L.T("Synthetic SDK ready. Replies are simulated; no edits are requested by this test provider.");
+        }
+        catch (Exception error)
+        {
+            Logger.LogError(error, "Mac sandbox UI test failed during start for repository {RepositoryName} ({RepositoryId})",
+                RepositoryName, RepositoryId);
+            _error = L.T("Test failed: {0}", error.Message);
+        }
+        finally { _busy = false; }
+    }
+    private async Task SendAsync()
+    {
+        if (string.IsNullOrWhiteSpace(_prompt) || _prompt.Contains('\0') || System.Text.Encoding.UTF8.GetByteCount(_prompt) > 32000)
+        { _error = L.T("Prompt requires 1–32,000 UTF-8 bytes without NUL."); return; }
+        if (_messages.Count >= 200) { _error = L.T("Test conversation limit reached. Stop the test."); return; }
+        string prompt = _prompt; _prompt = string.Empty; _sending = true; _error = null;
+        _messages.Add(L.T("You") + ": " + prompt);
+        try { _messages.Add("SDK: " + await Sessions.PromptAsync(RepositoryId, prompt)); }
+        catch (OperationCanceledException) { _status = L.T("Turn interrupted or test canceled."); }
+        catch (Exception error)
+        {
+            Logger.LogError(error, "Mac sandbox UI test failed during prompt for repository {RepositoryName} ({RepositoryId})",
+                RepositoryName, RepositoryId);
+            _error = L.T("Test failed: {0}", error.Message);
+        }
+        finally { _sending = false; }
+    }
+    private async Task InterruptAsync()
+    {
+        _busy = true;
+        try { await Sessions.InterruptAsync(RepositoryId); _status = L.T("Turn interrupted. No permission was revoked."); }
+        catch (Exception error)
+        {
+            Logger.LogError(error, "Mac sandbox UI test failed during interrupt for repository {RepositoryName} ({RepositoryId})",
+                RepositoryName, RepositoryId);
+            _error = L.T("Test failed: {0}", error.Message);
+        }
+        finally { _busy = false; }
+    }
+    private async Task StopAsync()
+    {
+        _busy = true; _error = null;
+        try
+        {
+            _changes = await Sessions.StopAndReviewAsync(RepositoryId);
+            _reviewAvailable = true; _running = false;
+            _status = L.T("Test VM/worker stopped. Supervisor termination and permission revocation are not confirmed. Review is read-only.");
+        }
+        catch (Exception error)
+        {
+            Logger.LogError(error, "Mac sandbox UI test stop/review failed for repository {RepositoryName} ({RepositoryId})",
+                RepositoryName, RepositoryId);
+            _error = L.T("Test stop could not be confirmed: {0}", error.Message);
+        }
+        finally { _running = Sessions.IsRunning(RepositoryId); _busy = false; }
+    }
+    private async Task AbortAsync()
+    {
+        _busy = true;
+        try { await Sessions.AbortAsync(RepositoryId); _running = false; _status = L.T("Test aborted without review. No permission revocation was performed."); }
+        catch (Exception error)
+        {
+            Logger.LogError(error, "Mac sandbox UI test abort failed for repository {RepositoryName} ({RepositoryId})",
+                RepositoryName, RepositoryId);
+            _error = L.T("Test stop could not be confirmed: {0}", error.Message);
+        }
+        finally { _running = Sessions.IsRunning(RepositoryId); _busy = false; }
+    }
+    private async Task ReviewAsync()
+    {
+        var dialog = await Dialogs.ShowAsync<SandboxChangesDialog>(L.T("Review sandbox changes"), new DialogParameters<SandboxChangesDialog> {
+            { component => component.RepositoryName, RepositoryName }, { component => component.RepositoryPath, RepositoryPath },
+            { component => component.Changes, _changes }, { component => component.ReadOnly, true }
+        }, new DialogOptions { FullWidth = true, MaxWidth = MaxWidth.Large, CloseButton = true });
+        await dialog.Result;
+    }
+    private void DiscardReview() { _changes = []; _reviewAvailable = false; }
+    private async Task CloseAsync()
+    {
+        if (_running) { await AbortAsync(); if (_running) return; }
+        MudDialog.Close();
+    }
+    public async ValueTask DisposeAsync()
+    {
+        if (Sessions.IsRunning(RepositoryId))
+        {
+            try { await Sessions.AbortAsync(RepositoryId); }
+            catch { /* Service stays fenced; UI never claims successful cleanup. */ }
+        }
+    }
+}

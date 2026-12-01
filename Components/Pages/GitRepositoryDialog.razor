@@ -1,0 +1,3306 @@
+@using System.Globalization
+@using System.Text
+@using CodeBadger.Models
+@using CodeBadger.Components.Shared
+@inject LocalizationService L
+@inject GitBranchService GitBranchService
+@inject LauncherSettingsService LauncherSettingsService
+@inject AiCommitMessageService AiCommitMessageService
+@inject IDialogService DialogService
+@inject IJSRuntime JS
+@inject ISnackbar Snackbar
+@inject ILogger<GitRepositoryDialog> Logger
+@inject WindowsTerminalSessionService TerminalService
+@implements IAsyncDisposable
+
+<MudDialog Class="git-overview-dialog">
+    <DialogContent>
+        <div class="git-overview-content">
+            @if (_isLoading && _snapshot is null)
+            {
+                <MudStack Spacing="3" Class="git-overview-main git-overview-initial-loading">
+                    <MudStack Row="true" AlignItems="AlignItems.Center" Justify="Justify.SpaceBetween" Class="flex-wrap">
+                        <MudText Typo="Typo.subtitle1">@RepositoryName</MudText>
+                        <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="1">
+                            @GitOverviewSizeMenu()
+                            <MudIconButton Icon="@Icons.Material.Filled.Close" aria-label="@L.T("Close")" OnClick="Close" />
+                        </MudStack>
+                    </MudStack>
+                    <div class="git-overview-progress git-overview-progress-active" aria-live="polite">
+                        <MudProgressLinear Indeterminate="true" Color="Color.Primary" />
+                        <span>@L.T(_loadingStage)</span>
+                        @if (_loadedBranchCount is not null)
+                        {
+                            <span class="git-overview-progress-count">@L.T("Branches loaded: {0}", _loadedBranchCount.Value)</span>
+                        }
+                    </div>
+                    <div class="git-overview-loading-space"></div>
+                </MudStack>
+            }
+            else if (_snapshot is null || !_snapshot.IsValid)
+            {
+                <MudAlert Severity="Severity.Error" Variant="Variant.Outlined">@(_snapshot?.Error ?? L.T("Git status unavailable."))</MudAlert>
+                <MudIconButton Class="git-overview-close" Icon="@Icons.Material.Filled.Close" aria-label="@L.T("Close")" OnClick="Close" />
+            }
+            else
+            {
+              <MudStack Spacing="3" Class="git-overview-main">
+                <MudStack Row="true" AlignItems="AlignItems.Center" Justify="Justify.SpaceBetween" Class="flex-wrap">
+                    <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2">
+                        <MudChip T="string" Color="Color.Primary" Variant="Variant.Outlined" Icon="@Icons.Material.Filled.CallSplit">@_snapshot.Branch</MudChip>
+                    </MudStack>
+                    <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="1">
+                        <MudButton Variant="Variant.Outlined" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Add"
+                                   Disabled="@_isOperating" OnClick="@(() => OpenCreateBranchDialog("HEAD"))">@L.T("New branch")</MudButton>
+                        <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Download"
+                                   Disabled="@_isOperating" OnClick="PullAsync">@L.T("Pull ({0})", _snapshot.Behind)</MudButton>
+                        <MudButton Variant="Variant.Filled" Color="Color.Success" StartIcon="@Icons.Material.Filled.Upload"
+                                   Disabled="@_isOperating" OnClick="PushAsync">@L.T("Push ({0})", _snapshot.Ahead)</MudButton>
+                        <MudButton Variant="Variant.Outlined" Color="Color.Primary" StartIcon="@Icons.Material.Filled.SaveAlt"
+                                   Disabled="@(_isOperating || _files.Count == 0)" OnClick="StashChangesAsync">@L.T("Stash")</MudButton>
+                        <MudButton Variant="Variant.Outlined" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Unarchive"
+                                   Disabled="@(_isOperating || _stashes.Count == 0)" OnClick="PopLatestStashAsync">@L.T("Pop")</MudButton>
+                         <MudIconButton Icon="@Icons.Material.Filled.Refresh" aria-label="@L.T("Refresh Git status")"
+                                        Disabled="@_isOperating" OnClick="@(() => RefreshAsync(fetch: true))" />
+                                     @GitOverviewSizeMenu()
+                                     <MudIconButton Icon="@Icons.Material.Filled.Close" aria-label="@L.T("Close")" OnClick="Close" />
+                    </MudStack>
+                </MudStack>
+                <div class="git-overview-progress @(_isLoading || _isOperating || _isLoadingSubmodules ? "git-overview-progress-active" : "")" aria-live="polite">
+                    <MudProgressLinear Indeterminate="true" Color="Color.Primary" />
+                    <span>@L.T(_isLoading || _isOperating ? _loadingStage : "Loading submodules...")</span>
+                    @if ((_isLoading || _isOperating) && _loadedBranchCount is not null)
+                    {
+                        <span class="git-overview-progress-count">@L.T("Branches loaded: {0}", _loadedBranchCount.Value)</span>
+                    }
+                </div>
+                @if (!string.IsNullOrWhiteSpace(_snapshot.Warning))
+                {
+                    <MudAlert Severity="Severity.Warning" Variant="Variant.Outlined">@_snapshot.Warning</MudAlert>
+                }
+
+                 <MudButtonGroup Color="Color.Primary" Variant="Variant.Outlined" Class="git-view-switch">
+                    <MudButton Class="@(_view == GitView.History ? "git-view-active" : "git-view-inactive")"
+                               StartIcon="@Icons.Material.Filled.AccountTree" Color="@(_view == GitView.History ? Color.Primary : Color.Default)" Variant="@(_view == GitView.History ? Variant.Filled : Variant.Outlined)"
+                                OnClick="@(() => _view = GitView.History)">@L.T("Branches & commits")</MudButton>
+                    <MudButton Class="@(_view == GitView.Commit ? "git-view-active" : "git-view-inactive")"
+                               StartIcon="@Icons.Material.Filled.EditNote" Color="@(_view == GitView.Commit ? Color.Primary : Color.Default)" Variant="@(_view == GitView.Commit ? Variant.Filled : Variant.Outlined)"
+                                 OnClick="@(() => SwitchToCommitViewAsync())">@L.T("Create commit")</MudButton>
+                    <MudButton Class="@(_view == GitView.Submodules ? "git-view-active" : "git-view-inactive")"
+                               StartIcon="@Icons.Material.Filled.AccountTree" Color="@(_view == GitView.Submodules ? Color.Primary : Color.Default)" Variant="@(_view == GitView.Submodules ? Variant.Filled : Variant.Outlined)"
+                                 OnClick="@(() => SwitchToSubmodulesViewAsync())">@L.T("Submodules")@(!_isLoadingSubmodules ? $" ({_submodules.Entries.Count})" : "")</MudButton>
+                     <MudButton Class="@(_view == GitView.Maintenance ? "git-view-active" : "git-view-inactive")"
+                                StartIcon="@Icons.Material.Filled.Build" Color="@(_view == GitView.Maintenance ? Color.Primary : Color.Default)" Variant="@(_view == GitView.Maintenance ? Variant.Filled : Variant.Outlined)"
+                                OnClick="@SwitchToMaintenanceViewAsync">@L.T("Maintenance")</MudButton>
+                    <MudButton Class="@(_view == GitView.Terminal ? "git-view-active" : "git-view-inactive")"
+                               StartIcon="@Icons.Material.Filled.Terminal" Color="@(_view == GitView.Terminal ? Color.Primary : Color.Default)" Variant="@(_view == GitView.Terminal ? Variant.Filled : Variant.Outlined)"
+                               OnClick="SwitchToTerminalViewAsync">@L.T("PowerShell")</MudButton>
+                </MudButtonGroup>
+
+                @if (_snapshot.Conflicts.Count > 0)
+                {
+                    <MudAlert Severity="Severity.Error" Variant="Variant.Outlined" Icon="@Icons.Material.Filled.Warning">
+                        <MudText Typo="Typo.subtitle2">@L.T("Conflicts found ({0})", _snapshot.Conflicts.Count)</MudText>
+                        <MudStack Spacing="1" Class="mt-2">
+                            @foreach (var conflict in _snapshot.Conflicts)
+                            {
+                                <MudStack Row="true" AlignItems="AlignItems.Center" Justify="Justify.SpaceBetween" @key="conflict">
+                                    <MudText Typo="Typo.body2" Class="text-break">@conflict</MudText>
+                                    <MudButton Size="Size.Small" Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.CompareArrows"
+                                                OnClick="@(() => ResolveConflictAsync(conflict))">@L.T("Resolve conflict")</MudButton>
+                                    <MudButton Size="Size.Small" Variant="Variant.Text" StartIcon="@Icons.Material.Filled.OpenInNew"
+                                                OnClick="@(() => OpenConflictAsync(conflict))">@L.T("Open in VS Code")</MudButton>
+                                </MudStack>
+                            }
+                        </MudStack>
+                    </MudAlert>
+                }
+
+                @if (_view == GitView.Submodules)
+                {
+                    <MudPaper Class="pa-3 git-dialog-panel git-submodules-panel" Outlined="true" Elevation="0">
+                        <MudStack Spacing="2">
+                            <MudStack Row="true" AlignItems="AlignItems.Center" Justify="Justify.SpaceBetween" Class="flex-wrap">
+                                <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2">
+                                <MudText Typo="Typo.subtitle1">@L.T("Submodules")</MudText>
+                                    <MudSwitch T="bool" Value="@(_repositorySettings?.AutoSyncSubmodules ?? false)" ValueChanged="SetAutoSyncSubmodulesAsync" Color="Color.Primary" Disabled="@(_isOperating || _repositorySettings is null)" Label="@L.T("Automatically sync after branch changes")" />
+                                </MudStack>
+                                <MudStack Row="true" Spacing="1" Class="flex-wrap">
+                                    <MudButton Variant="Variant.Outlined" Disabled="@_isOperating" OnClick="RefreshSubmodulesAsync">@L.T("Refresh status")</MudButton>
+                                    <MudButton Variant="Variant.Outlined" Disabled="@_isOperating" OnClick="SyncSubmoduleUrlsAsync">@L.T("Sync URLs")</MudButton>
+                                    <MudButton Variant="Variant.Outlined" Disabled="@_isOperating" OnClick="SyncAndUpdateSubmodulesAsync">@L.T("Sync URLs and update")</MudButton>
+                                    <MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="@(_isOperating || _submodules.Entries.Count == 0)" OnClick="UpdateSubmodulesAsync">@L.T("Synchronize all")</MudButton>
+                                </MudStack>
+                            </MudStack>
+            @if (!_isLoadingSubmodules && _submodules.Entries.Count == 0)
+            {
+                <MudText Typo="Typo.body2" Color="Color.Secondary">@L.T("No submodules in this repository.")</MudText>
+            }
+            else if (!_isLoadingSubmodules)
+                            {
+                                <MudText Typo="Typo.body2" Color="Color.Secondary">@L.T("Submodules: {0} in sync · {1} out of sync · {2} not initialized", _submodules.InSyncCount, _submodules.OutOfSyncCount, _submodules.UninitializedCount)</MudText>
+                                <div class="git-submodule-tree">@SubmoduleTree(string.Empty)</div>
+                            }
+                            @if (!string.IsNullOrWhiteSpace(_submoduleMessage))
+                            {
+                                <MudAlert Severity="@(_submoduleOperationSucceeded ? Severity.Success : Severity.Warning)" Variant="Variant.Outlined">@_submoduleMessage</MudAlert>
+                            }
+                        </MudStack>
+                    </MudPaper>
+                }
+                else if (_view == GitView.Maintenance)
+                {
+                    <div class="git-maintenance-workspace">
+                        <MudText Typo="Typo.h6">@L.T("Repository health")</MudText>
+                        <MudText Typo="Typo.body2" Color="Color.Secondary">@L.T("Inspect local Git storage and run safe maintenance without rewriting history.")</MudText>
+
+                        @if (_isLoadingMaintenance && _maintenanceSnapshot is null)
+                        {
+                            <MudProgressLinear Indeterminate="true" Color="Color.Primary" />
+                        }
+                        else if (_maintenanceSnapshot is not null)
+                        {
+                            @if (_isLoadingMaintenance)
+                            {
+                                <MudProgressLinear Indeterminate="true" Color="Color.Primary" />
+                            }
+                            <MudGrid Spacing="2">
+                                <MudItem xs="12" sm="6" md="3">
+                                    <MudPaper Class="pa-3 git-maintenance-stat" Outlined="true" Elevation="0">
+                                        <MudText Typo="Typo.caption" Color="Color.Secondary">@L.T("Loose objects")</MudText>
+                                        <MudText Typo="Typo.h6">@_maintenanceSnapshot.LooseObjectCount.ToString("N0")</MudText>
+                                        <MudText Typo="Typo.caption">@FormatGitSize(_maintenanceSnapshot.LooseObjectSizeKb)</MudText>
+                                    </MudPaper>
+                                </MudItem>
+                                <MudItem xs="12" sm="6" md="3">
+                                    <MudPaper Class="pa-3 git-maintenance-stat" Outlined="true" Elevation="0">
+                                        <MudText Typo="Typo.caption" Color="Color.Secondary">@L.T("Pack files")</MudText>
+                                        <MudText Typo="Typo.h6">@_maintenanceSnapshot.PackCount.ToString("N0")</MudText>
+                                        <MudText Typo="Typo.caption">@FormatGitSize(_maintenanceSnapshot.PackedObjectSizeKb)</MudText>
+                                    </MudPaper>
+                                </MudItem>
+                                        <MudItem xs="12" sm="6" md="3">
+                                            <MudPaper Class="pa-3 git-maintenance-stat git-maintenance-version-stat" Outlined="true" Elevation="0">
+                                                    <MudText Typo="Typo.caption" Color="Color.Secondary">@L.T("Git version")</MudText>
+                                                <MudText Class="git-maintenance-installed-version" Typo="Typo.body1">@_maintenanceSnapshot.GitVersion</MudText>
+                                                <div class="git-maintenance-version-row @(_gitCliUpdateCheck is { IsUpdateAvailable: true } ? "git-maintenance-version-row-update" : "")">
+                                                    <div class="git-maintenance-version-status" title="@(_gitCliUpdateCheck is { IsUpdateAvailable: true } ? L.T("Git {0} is available.", _gitCliUpdateCheck.LatestVersion) : null)">
+                                                        @if (_gitCliUpdateCheck is { IsUpdateAvailable: true })
+                                                        {
+                                                            <MudText Class="git-maintenance-update-status" Typo="Typo.caption" Color="Color.Warning">@L.T("Git {0} is available.", _gitCliUpdateCheck.LatestVersion)</MudText>
+                                                        }
+                                                        else if (_gitCliUpdateCheck is { IsUpdateAvailable: false })
+                                                        {
+                                                            <MudText Class="git-maintenance-update-status" Typo="Typo.caption" Color="Color.Success">@L.T("Git is up to date.")</MudText>
+                                                        }
+                                                        else if (_isCheckingGitCliUpdate)
+                                                        {
+                                                            <MudText Class="git-maintenance-update-status" Typo="Typo.caption" Color="Color.Secondary">@L.T("Checking for Git updates...")</MudText>
+                                                        }
+                                                        else if (_gitCliUpdateCheckFailed)
+                                                        {
+                                                            <MudText Class="git-maintenance-update-status" Typo="Typo.caption" Color="Color.Secondary">@L.T("Could not check for Git updates.")</MudText>
+                                                        }
+                                                    </div>
+                                                    @if (_gitCliUpdateCheck is { IsUpdateAvailable: true })
+                                                    {
+                                                        <MudButton Class="git-maintenance-update-button" Size="Size.Small" Variant="Variant.Outlined" Color="Color.Primary"
+                                                                   Disabled="@_isOperating"
+                                                                   OnClick="UpdateGitCliAsync">@L.T("Update")</MudButton>
+                                                    }
+                                                </div>
+                                            </MudPaper>
+                                        </MudItem>
+                            </MudGrid>
+                        }
+                        else
+                        {
+                            <MudAlert Severity="Severity.Warning" Variant="Variant.Outlined">@L.T("Repository diagnostics could not be loaded.")</MudAlert>
+                        }
+
+                        <MudPaper Class="pa-3 git-dialog-panel git-maintenance-safe" Outlined="true" Elevation="0">
+                            <MudStack Spacing="2">
+                                <MudAlert Severity="Severity.Success" Variant="Variant.Outlined" Icon="@Icons.Material.Filled.VerifiedUser">
+                                    @L.T("Safe local optimization: this does not remove branches or rewrite commit history.")
+                                </MudAlert>
+                                <MudText Typo="Typo.subtitle1">@L.T("Safe maintenance")</MudText>
+                                <MudText Typo="Typo.body2" Color="Color.Secondary">@L.T("Git maintenance optimizes local storage and commit indexes. It does not delete branches or rewrite commit history.")</MudText>
+                                <MudStack Row="true" Spacing="2" Class="flex-wrap">
+                                    <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Build"
+                                               Disabled="@(_isOperating || _isLoadingMaintenance)" OnClick="RunGitMaintenanceAsync">
+                                        @(_isOperating ? L.T("Running maintenance...") : L.T("Run Git maintenance"))
+                                    </MudButton>
+                                    <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Sync"
+                                               Disabled="@(_isOperating || _isLoadingMaintenance)" OnClick="PruneRemoteReferencesAsync">
+                                        @L.T("Prune remote references")
+                                    </MudButton>
+                                </MudStack>
+                                @if (!string.IsNullOrWhiteSpace(_maintenanceMessage))
+                                {
+                                    <MudAlert Severity="@(_maintenanceSucceeded ? Severity.Success : Severity.Warning)" Variant="Variant.Outlined">@_maintenanceMessage</MudAlert>
+                                }
+                            </MudStack>
+                        </MudPaper>
+
+                        <MudPaper Class="pa-3 git-dialog-panel git-maintenance-safe" Outlined="true" Elevation="0">
+                            <MudStack Spacing="1">
+                                <MudText Typo="Typo.subtitle1">@L.T("Faster Git status")</MudText>
+                                <MudText Typo="Typo.body2" Color="Color.Secondary">@L.T("These repository-local options can speed up status checks on supported file systems. Enable them only if they work correctly in your environment.")</MudText>
+                                @if (_maintenanceSnapshot is not null)
+                                {
+                                    @if (_maintenanceSnapshot.SupportsBuiltInFileSystemMonitor)
+                                    {
+                                        <MudSwitch T="bool" Value="@_maintenanceSnapshot.IsFileSystemMonitorEnabled"
+                                                   ValueChanged="@(enabled => SetStatusOptimizationAsync(true, enabled))"
+                                                   Disabled="@(_isOperating || _isLoadingMaintenance)" Color="Color.Primary"
+                                                   Label="@L.T("Use Git file system monitor")" />
+                                    }
+                                    else
+                                    {
+                                        <MudText Typo="Typo.caption" Color="Color.Secondary">@L.T("The built-in file system monitor requires Git 2.37 or newer. External monitors can be configured separately.")</MudText>
+                                    }
+                                    <MudSwitch T="bool" Value="@_maintenanceSnapshot.IsUntrackedCacheEnabled"
+                                               ValueChanged="@(enabled => SetStatusOptimizationAsync(false, enabled))"
+                                               Disabled="@(_isOperating || _isLoadingMaintenance)" Color="Color.Primary"
+                                               Label="@L.T("Use Git untracked cache")" />
+                                }
+                            </MudStack>
+                        </MudPaper>
+
+                        <MudPaper Class="pa-3 git-dialog-panel git-maintenance-destructive" Outlined="true" Elevation="0">
+                            <MudStack Spacing="2">
+                                <MudAlert Severity="Severity.Warning" Variant="Variant.Outlined" Icon="@Icons.Material.Filled.Warning">
+                                    <MudText Typo="Typo.subtitle2">@L.T("Branch cleanup changes local references")</MudText>
+                                    <MudText Typo="Typo.body2"><strong>@L.T("Only local branches are removed. Remote branches are not changed.")</strong></MudText>
+                                    <MudText Typo="Typo.body2">@L.T("Removing a branch does not delete commits from shared history, but an unmerged branch may contain work you still need. Review candidates and keep a backup if unsure.")</MudText>
+                                </MudAlert>
+                                <MudStack Row="true" AlignItems="AlignItems.Center" Justify="Justify.SpaceBetween" Class="flex-wrap">
+                                    <div>
+                                        <MudText Typo="Typo.subtitle1">@L.T("Old merged local branches")</MudText>
+                                        @if (!string.IsNullOrWhiteSpace(_maintenanceSnapshot?.DefaultBranchName))
+                                        {
+                                            <MudText Typo="Typo.body2" Color="Color.Secondary">@L.T("Candidates are checked against the detected default branch '{0}' and inactive for at least 90 days. Protected branches are excluded.", _maintenanceSnapshot.DefaultBranchName)</MudText>
+                                        }
+                                        else
+                                        {
+                                            <MudText Typo="Typo.body2" Color="Color.Warning">@L.T("Could not detect the default branch. Branch candidates cannot be safely determined.")</MudText>
+                                        }
+                                    </div>
+                                    <MudStack Row="true" Spacing="1" Class="flex-wrap">
+                                        <MudButton Variant="Variant.Outlined" Disabled="@(_isOperating || _isLoadingMaintenance)" OnClick="LoadMaintenanceSnapshotAsync">@L.T("Refresh candidates")</MudButton>
+                                        <MudButton Variant="Variant.Outlined" Color="Color.Warning" Disabled="@(_isOperating || _isLoadingMaintenance || _selectedMaintenanceBranches.Count == 0 || _maintenanceSnapshot?.DefaultBranchName is null)"
+                                                   OnClick="@(() => RemoveMaintenanceBranchesAsync(false))">@L.T("Remove selected local ({0})", _selectedMaintenanceBranches.Count)</MudButton>
+                                        <MudButton Variant="Variant.Filled" Color="Color.Error" Disabled="@(_isOperating || _isLoadingMaintenance || _maintenanceSnapshot?.OldMergedBranches.Count == 0 || _maintenanceSnapshot?.DefaultBranchName is null)"
+                                                   OnClick="@(() => RemoveMaintenanceBranchesAsync(true))">@L.T("Remove all listed local branches")</MudButton>
+                                    </MudStack>
+                                </MudStack>
+                                @if (_maintenanceSnapshot?.DefaultBranchName is null)
+                                {
+                                    <MudText Typo="Typo.body2" Color="Color.Secondary">@L.T("Set the remote default branch (origin/HEAD), or ensure a local main, master, develop, or development branch exists, then refresh candidates.")</MudText>
+                                }
+                                else if (_maintenanceSnapshot.OldMergedBranches.Count > 0)
+                                {
+                                    <MudCheckBox T="bool" Value="@AreAllMaintenanceBranchesSelected" ValueChanged="SetAllMaintenanceBranchesSelected"
+                                                 Label="@L.T("Select all branches")" Disabled="@_isOperating" Size="Size.Small" />
+                                    <MudList T="string" Dense="true">
+                                        @foreach (var branch in _maintenanceSnapshot.OldMergedBranches)
+                                        {
+                                            <MudListItem T="string" Value="@branch.Name">
+                                                <MudStack Row="true" AlignItems="AlignItems.Center" Justify="Justify.SpaceBetween" Class="w-100 flex-wrap">
+                                                    <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="1">
+                                                        <MudCheckBox T="bool" Value="@_selectedMaintenanceBranches.Contains(branch.Name)"
+                                                                     ValueChanged="@(selected => SetMaintenanceBranchSelected(branch.Name, selected))"
+                                                                     Disabled="@_isOperating" Size="Size.Small" />
+                                                        <MudText>@branch.Name <MudText Inline="true" Typo="Typo.caption" Color="Color.Secondary">@L.T("Inactive for {0} days", branch.AgeDays)</MudText></MudText>
+                                                    </MudStack>
+                                                    <MudButton Size="Size.Small" Variant="Variant.Outlined" Color="Color.Warning"
+                                                                Disabled="@_isOperating" OnClick="@(() => DeleteMergedBranchAsync(branch))">@L.T("Remove local branch")</MudButton>
+                                                </MudStack>
+                                            </MudListItem>
+                                        }
+                                    </MudList>
+                                }
+                                else if (!_isLoadingMaintenance && _maintenanceSnapshot is not null)
+                                {
+                                    <MudText Typo="Typo.body2" Color="Color.Secondary">@L.T("No old merged local branches found.")</MudText>
+                                }
+                            </MudStack>
+                        </MudPaper>
+
+                        <MudPaper Class="pa-3 git-dialog-panel git-maintenance-destructive git-remote-maintenance-panel" Outlined="true" Elevation="0">
+                            <MudStack Spacing="2">
+                                <MudAlert Severity="Severity.Error" Variant="Variant.Outlined" Icon="@Icons.Material.Filled.Warning">
+                                    <MudText Typo="Typo.subtitle2">@L.T("Remote branch cleanup deletes branches from origin")</MudText>
+                                    <MudText Typo="Typo.body2">@L.T("This permanently removes the selected branch references from the origin server. Check with the last commit author before deleting.")</MudText>
+                                </MudAlert>
+                                <MudStack Row="true" AlignItems="AlignItems.Center" Justify="Justify.SpaceBetween" Class="flex-wrap">
+                                    <div>
+                                        <MudText Typo="Typo.subtitle1">@L.T("Old merged remote branches (origin)")</MudText>
+                                        @if (!string.IsNullOrWhiteSpace(_remoteMaintenanceSnapshot?.DefaultBranchName))
+                                        {
+                                            <MudText Typo="Typo.body2" Color="Color.Secondary">@L.T("Remote candidates are checked against '{0}' and inactive for at least 90 days. Protected branches are excluded.", _remoteMaintenanceSnapshot.DefaultBranchName)</MudText>
+                                        }
+                                        else
+                                        {
+                                            <MudText Typo="Typo.body2" Color="Color.Warning">@L.T("Could not detect the origin default branch. Remote branch candidates cannot be safely determined.")</MudText>
+                                        }
+                                    </div>
+                                    <MudStack Row="true" Spacing="1" Class="flex-wrap">
+                                        <MudButton Variant="Variant.Outlined" Disabled="@(_isOperating || _isLoadingRemoteMaintenance)" OnClick="LoadRemoteMaintenanceSnapshotAsync">@L.T("Refresh candidates")</MudButton>
+                                        <MudButton Variant="Variant.Filled" Color="Color.Error" Disabled="@(_isOperating || _isLoadingRemoteMaintenance || _selectedRemoteMaintenanceBranches.Count == 0 || _remoteMaintenanceSnapshot?.Success != true)"
+                                                   OnClick="RemoveRemoteMaintenanceBranchesAsync">@L.T("Remove selected from origin ({0})", _selectedRemoteMaintenanceBranches.Count)</MudButton>
+                                    </MudStack>
+                                </MudStack>
+                                @if (_isLoadingRemoteMaintenance)
+                                {
+                                    <div class="git-overview-progress git-overview-progress-active" aria-live="polite">
+                                        <MudProgressLinear Indeterminate="true" Color="Color.Primary" />
+                                        <span>@L.T("Loading remote branch candidates...")</span>
+                                    </div>
+                                }
+                                @if (_remoteMaintenanceSnapshot is { Success: false })
+                                {
+                                    <MudAlert Severity="Severity.Warning" Variant="Variant.Outlined">@L.T("Could not load remote branch candidates: {0}", _remoteMaintenanceSnapshot.Message)</MudAlert>
+                                }
+                                else if (_remoteMaintenanceSnapshot?.DefaultBranchName is not null && _remoteMaintenanceSnapshot.OldMergedBranches.Count > 0)
+                                {
+                                    <div class="git-remote-maintenance-filters">
+                                        <MudSelect T="string" Value="@_remoteMaintenanceAuthorFilter" ValueChanged="SetRemoteMaintenanceAuthorFilter"
+                                                   Placeholder="@L.T("Last commit author")" Dense="true" Variant="Variant.Outlined" Clearable="true"
+                                                   Disabled="@(_isOperating || _isLoadingRemoteMaintenance)" Class="git-remote-maintenance-author-filter">
+                                            @foreach (var author in RemoteMaintenanceAuthors)
+                                            {
+                                                <MudSelectItem T="string" Value="@author.Key">@author.Label</MudSelectItem>
+                                            }
+                                        </MudSelect>
+                                        <MudNumericField T="int?" Value="@_remoteMaintenanceMinimumAgeDays" ValueChanged="SetRemoteMaintenanceMinimumAgeDays"
+                                                         Label="@L.T("Minimum age (days)")" Min="90" Max="36500" Step="1" Variant="Variant.Outlined"
+                                                         Disabled="@(_isOperating || _isLoadingRemoteMaintenance)" Class="git-remote-maintenance-age-filter" />
+                                        <MudText Typo="Typo.caption" Color="Color.Secondary">@L.T("Showing {0} of {1}", FilteredRemoteMaintenanceBranches.Count, _remoteMaintenanceSnapshot.OldMergedBranches.Count)</MudText>
+                                    </div>
+                                    <MudCheckBox T="bool" Value="@AreAllRemoteMaintenanceBranchesSelected" ValueChanged="SetAllRemoteMaintenanceBranchesSelected"
+                                                 Label="@L.T("Select all branches")" Disabled="@(_isOperating || _isLoadingRemoteMaintenance || FilteredRemoteMaintenanceBranches.Count == 0)" Size="Size.Small" Class="git-remote-maintenance-select-all" />
+                                    <MudList T="string" Dense="true">
+                                        @foreach (var branch in FilteredRemoteMaintenanceBranches)
+                                        {
+                                            <MudListItem T="string" Value="@branch.Name">
+                                                <MudStack Row="true" AlignItems="AlignItems.Center" Justify="Justify.SpaceBetween" Class="w-100 flex-wrap">
+                                                    <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="1">
+                                                         <MudCheckBox T="bool" Value="@_selectedRemoteMaintenanceBranches.Contains(branch.Name)"
+                                                                      ValueChanged="@(selected => SetRemoteMaintenanceBranchSelected(branch.Name, selected))"
+                                                                      Disabled="@(_isOperating || _isLoadingRemoteMaintenance)" Size="Size.Small" Class="git-remote-maintenance-branch-checkbox" />
+                                                        <MudStack Spacing="0">
+                                                            <MudText>@branch.Name <MudText Inline="true" Typo="Typo.caption" Color="Color.Secondary">@L.T("Inactive for {0} days", branch.AgeDays)</MudText></MudText>
+                                                            <MudText Typo="Typo.caption" Color="Color.Secondary">@L.T("Last commit author: {0}", string.IsNullOrWhiteSpace(branch.Author) ? L.T("Unknown") : branch.Author)</MudText>
+                                                        </MudStack>
+                                                    </MudStack>
+                                                </MudStack>
+                                            </MudListItem>
+                                        }
+                                    </MudList>
+                                    @if (FilteredRemoteMaintenanceBranches.Count == 0)
+                                    {
+                                        <MudText Typo="Typo.body2" Color="Color.Secondary">@L.T("No branches match these filters.")</MudText>
+                                    }
+                                }
+                                else if (_remoteMaintenanceSnapshot is { Success: true, DefaultBranchName: not null })
+                                {
+                                    <MudText Typo="Typo.body2" Color="Color.Secondary">@L.T("No old merged remote branches found.")</MudText>
+                                }
+                                else if (!_isLoadingRemoteMaintenance && _remoteMaintenanceSnapshot is not null)
+                                {
+                                    <MudText Typo="Typo.body2" Color="Color.Warning">@L.T("Could not detect the origin default branch. Remote branch candidates cannot be safely determined.")</MudText>
+                                }
+                            </MudStack>
+                        </MudPaper>
+
+                        <MudAlert Severity="Severity.Info" Variant="Variant.Outlined" Icon="@Icons.Material.Filled.Info">
+                            @L.T("Removing commits from shared history is not a routine speed optimization. For large historical files, consider a filtered clone or a carefully backed-up history rewrite instead.")
+                        </MudAlert>
+                    </div>
+                }
+                else if (_view == GitView.History)
+                {
+                    <div class="git-history-workspace @(_isBranchPanelCollapsed ? "git-history-workspace-collapsed" : "") @(_isCommitFilesPanelCollapsed ? "git-history-commit-files-collapsed" : "")">
+                        <MudPaper Class="pa-3 git-dialog-panel git-branch-panel" Outlined="true" Elevation="0">
+                            <div class="git-branch-header">
+                                <MudIconButton Class="git-branch-collapse-button" Icon="@Icons.Material.Filled.ChevronLeft"
+                                               aria-label="@L.T("Collapse branch panel")" OnClick="ToggleBranchPanel" />
+                            </div>
+                            <div class="git-branch-groups @(_stashes.Count > 0 ? "git-branch-groups-with-stashes" : "git-branch-groups-without-stashes")">
+                                <details class="git-branch-group" open>
+                                    <summary><span>@L.T("Local branches")</span><span class="git-branch-count">@LocalBranches.Count</span></summary>
+                                    <div class="git-dialog-list git-branch-list">
+                                        <MudTextField T="string" Value="@_localBranchSearch" ValueChanged="SetLocalBranchSearch"
+                                                      Placeholder="@L.T("Search local branches")" aria-label="@L.T("Search local branches")"
+                                                      Adornment="Adornment.Start" AdornmentIcon="@Icons.Material.Filled.Search"
+                                                      Immediate="true" Clearable="true" Margin="Margin.Dense" Variant="Variant.Outlined" />
+                                        <MudText Typo="Typo.caption" Color="Color.Secondary">@L.T("Showing {0} of {1}", VisibleLocalBranches.Count, FilteredLocalBranches.Count)</MudText>
+                                        @foreach (var folder in VisibleLocalBranchFolders)
+                                        {
+                                            @BranchFolderContent(folder, false)
+                                        }
+                                        @if (LocalBranches.Count == 0)
+                                        {
+                                            <MudText Typo="Typo.caption" Color="Color.Secondary">@L.T("No local branches.")</MudText>
+                                        }
+                                        else if (FilteredLocalBranches.Count == 0)
+                                        {
+                                            <MudText Typo="Typo.caption" Color="Color.Secondary">@L.T("No branches match your search.")</MudText>
+                                        }
+                                        @if (VisibleLocalBranches.Count < FilteredLocalBranches.Count)
+                                        {
+                                            <MudButton Size="Size.Small" Variant="Variant.Text" OnClick="LoadMoreLocalBranches">@L.T("Load more local branches")</MudButton>
+                                        }
+                                    </div>
+                                </details>
+                                <div class="git-history-splitter git-branch-group-splitter" data-branch-group-splitter="0"
+                                     role="separator" aria-orientation="horizontal" aria-label="@L.T("Resize local branches and remote branches")" tabindex="0"></div>
+                                <details class="git-branch-group" open>
+                                    <summary><span>@L.T("Remote branches")</span><span class="git-branch-count">@RemoteBranches.Count</span></summary>
+                                    <div class="git-dialog-list git-branch-list">
+                                        <MudTextField T="string" Value="@_remoteBranchSearch" ValueChanged="SetRemoteBranchSearch"
+                                                      Placeholder="@L.T("Search remote branches")" aria-label="@L.T("Search remote branches")"
+                                                      Adornment="Adornment.Start" AdornmentIcon="@Icons.Material.Filled.Search"
+                                                      Immediate="true" Clearable="true" Margin="Margin.Dense" Variant="Variant.Outlined" />
+                                        <MudText Typo="Typo.caption" Color="Color.Secondary">@L.T("Showing {0} of {1}", VisibleRemoteBranches.Count, FilteredRemoteBranches.Count)</MudText>
+                                        @foreach (var folder in VisibleRemoteBranchFolders)
+                                        {
+                                            @BranchFolderContent(folder, true)
+                                        }
+                                        @if (RemoteBranches.Count == 0)
+                                        {
+                                            <MudText Typo="Typo.caption" Color="Color.Secondary">@L.T("No remote branches.")</MudText>
+                                        }
+                                        else if (FilteredRemoteBranches.Count == 0)
+                                        {
+                                            <MudText Typo="Typo.caption" Color="Color.Secondary">@L.T("No branches match your search.")</MudText>
+                                        }
+                                        @if (VisibleRemoteBranches.Count < FilteredRemoteBranches.Count)
+                                        {
+                                            <MudButton Size="Size.Small" Variant="Variant.Text" OnClick="LoadMoreRemoteBranches">@L.T("Load more remote branches")</MudButton>
+                                        }
+                                    </div>
+                                </details>
+                                @if (_stashes.Count > 0)
+                                {
+                                    <div class="git-history-splitter git-branch-group-splitter" data-branch-group-splitter="1"
+                                         role="separator" aria-orientation="horizontal" aria-label="@L.T("Resize remote branches and stashes")" tabindex="0"></div>
+                                    <section class="git-branch-group git-stash-group">
+                                         <div class="git-stash-header">
+                                             <MudText Typo="Typo.body2">@L.T("Stashes")</MudText>
+                                             <div class="git-stash-header-actions">
+                                                 <MudText Typo="Typo.caption" Class="git-stash-count">@_stashes.Count</MudText>
+                                                 <MudIconButton Size="Size.Small" Icon="@Icons.Material.Filled.DeleteSweep"
+                                                                aria-label="@L.T("Delete all stashes")" title="@L.T("Delete all stashes")"
+                                                                Disabled="@(_isOperating || _stashes.Count == 0)" OnClick="DeleteAllStashesAsync" />
+                                                 @if (HiddenStashCount > 0)
+                                                 {
+                                                     <MudIconButton Size="Size.Small" Icon="@(_showHiddenStashes ? Icons.Material.Filled.VisibilityOff : Icons.Material.Filled.Visibility)"
+                                                                    aria-label="@(_showHiddenStashes ? L.T("Hide hidden stashes") : L.T("Show hidden stashes ({0})", HiddenStashCount))"
+                                                                    title="@(_showHiddenStashes ? L.T("Hide hidden stashes") : L.T("Show hidden stashes ({0})", HiddenStashCount))"
+                                                                    OnClick="ToggleHiddenStashes" />
+                                                 }
+                                             </div>
+                                         </div>
+                                         <div class="git-dialog-list git-branch-list git-stash-list">
+                                             @foreach (var stash in VisibleStashes)
+                                             {
+                                                 <div @key="stash.CommitHash" class="git-stash-item" @oncontextmenu:preventDefault="true"
+                                                      @oncontextmenu="@(args => OpenStashContextMenu(stash, args))">
+                                                     <div class="git-stash-main" role="button" tabindex="0" title="@L.T("Double-click to pop this stash")"
+                                                          @ondblclick="@(() => PopStashAsync(stash))"
+                                                          @onkeydown="@(args => HandleStashKeyDownAsync(args, stash))">
+                                                         <MudText Typo="Typo.body2" Class="git-stash-message">@stash.Message</MudText>
+                                                         <MudText Typo="Typo.caption" Color="Color.Secondary">@FormatDate(stash.Date)</MudText>
+                                                     </div>
+                                                     <MudIconButton Class="git-stash-menu-button" Size="Size.Small" Icon="@Icons.Material.Filled.MoreVert"
+                                                                    aria-label="@L.T("Stash actions")" title="@L.T("Stash actions")"
+                                                                    OnClick="@(args => OpenStashContextMenu(stash, args))"
+                                                                    @oncontextmenu:preventDefault="true" />
+                                                 </div>
+                                             }
+                                         </div>
+                                     </section>
+                                 }
+                                @if (_contextMenuStash is not null)
+                                {
+                                <div class="git-context-menu-backdrop git-stash-context-backdrop" @onclick="CloseStashContextMenu" @oncontextmenu:preventDefault="true">
+                                        <div class="git-commit-context-menu git-stash-context-menu" @onclick:stopPropagation="true">
+                                            <button class="git-commit-context-menu-item" disabled="@_isOperating" @onclick="ApplyContextStashAsync">
+                                                <MudIcon Icon="@Icons.Material.Filled.PlayArrow" Size="Size.Small" /><span>@L.T("Apply stash")</span>
+                                            </button>
+                                            <button class="git-commit-context-menu-item" disabled="@_isOperating" @onclick="PopContextStashAsync">
+                                                <MudIcon Icon="@Icons.Material.Filled.Unarchive" Size="Size.Small" /><span>@L.T("Pop stash")</span>
+                                            </button>
+                                            <button class="git-commit-context-menu-item" disabled="@_isOperating" @onclick="DeleteContextStashAsync">
+                                                <MudIcon Icon="@Icons.Material.Filled.DeleteOutline" Size="Size.Small" /><span>@L.T("Delete stash")</span>
+                                            </button>
+                                            <div class="git-context-menu-separator" role="separator"></div>
+                                            <button class="git-commit-context-menu-item" disabled="@_isOperating" @onclick="EditContextStashMessage">
+                                                <MudIcon Icon="@Icons.Material.Filled.Edit" Size="Size.Small" /><span>@L.T("Edit stash message")</span>
+                                            </button>
+                                            <div class="git-context-menu-separator" role="separator"></div>
+                                            <button class="git-commit-context-menu-item" @onclick="ToggleContextStashHidden">
+                                                <MudIcon Icon="@(_hiddenStashCommitHashes.Contains(_contextMenuStash.CommitHash) ? Icons.Material.Filled.Visibility : Icons.Material.Filled.VisibilityOff)" Size="Size.Small" />
+                                                <span>@(_hiddenStashCommitHashes.Contains(_contextMenuStash.CommitHash) ? L.T("Unhide stash") : L.T("Hide stash"))</span>
+                                            </button>
+                                        </div>
+                                    </div>
+                                }
+                                @if (_stashBeingEdited is not null)
+                                {
+                                    <div class="git-create-branch-backdrop" @onclick="CloseEditStashDialog">
+                                        <div class="git-create-branch-dialog" role="dialog" aria-modal="true" aria-labelledby="edit-stash-title" @onclick:stopPropagation="true">
+                                            <MudText id="edit-stash-title" Typo="Typo.h6">@L.T("Edit stash message")</MudText>
+                                            <MudText Typo="Typo.caption" Color="Color.Secondary">@L.T("Editing moves the stash to the top of the list.")</MudText>
+                                            <MudTextField @bind-Value="_editedStashMessage" Label="@L.T("Stash message")" Variant="Variant.Outlined" AutoFocus="true"
+                                                          OnKeyDown="HandleEditStashKeyDown" Disabled="@_isOperating" />
+                                            <MudStack Row="true" Justify="Justify.FlexEnd" Spacing="2" Class="mt-2">
+                                                <MudButton Variant="Variant.Text" Disabled="@_isOperating" OnClick="CloseEditStashDialog">@L.T("Cancel")</MudButton>
+                                                <MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="@(_isOperating || string.IsNullOrWhiteSpace(_editedStashMessage))" OnClick="SaveStashMessageAsync">
+                                                    @L.T("Save")
+                                                </MudButton>
+                                            </MudStack>
+                                        </div>
+                                    </div>
+                                }
+                            </div>
+                            <div class="git-branch-collapsed-rail">
+                                <MudIconButton Icon="@Icons.Material.Filled.ChevronRight" aria-label="@L.T("Expand branch panel")" OnClick="ToggleBranchPanel" />
+                                <button class="git-branch-rail-item" aria-label="@L.T("Local branches") — @LocalBranches.Count" title="@L.T("Local branches")" @onclick="ExpandBranchPanel">
+                                    <MudIcon Icon="@Icons.Material.Filled.CallSplit" Size="Size.Small" />
+                                    <span>@LocalBranches.Count</span>
+                                </button>
+                                <button class="git-branch-rail-item" aria-label="@L.T("Remote branches") — @RemoteBranches.Count" title="@L.T("Remote branches")" @onclick="ExpandBranchPanel">
+                                    <MudIcon Icon="@Icons.Material.Filled.Cloud" Size="Size.Small" />
+                                    <span>@RemoteBranches.Count</span>
+                                </button>
+                            </div>
+                        </MudPaper>
+                        <div class="git-history-splitter git-history-branch-splitter" role="separator" aria-orientation="vertical" aria-label="Resize branch panel" tabindex="0"></div>
+                        <MudPaper Class="pa-3 git-dialog-panel git-commit-history-panel" Outlined="true" Elevation="0">
+                                <div class="git-commit-history-header">
+                                    <MudText Typo="Typo.subtitle1">@L.T("Recent commits")</MudText>
+                                    <MudMenu Icon="@Icons.Material.Filled.Settings" Size="Size.Small" Dense="true" AnchorOrigin="Origin.BottomRight" TransformOrigin="Origin.TopRight" Class="git-commit-column-menu" aria-label="@L.T("Commit display settings")">
+                                        <MudMenuItem OnClick="@(() => ToggleCommitDisplayOptionAsync(CommitDisplayOption.BranchLabels))">
+                                            <MudIcon Icon="@CommitDisplayIcon(CommitDisplayOption.BranchLabels)" Size="Size.Small" /> @L.T("Branch labels")
+                                        </MudMenuItem>
+                                        <MudMenuItem OnClick="@(() => ToggleCommitDisplayOptionAsync(CommitDisplayOption.Graph))">
+                                            <MudIcon Icon="@CommitDisplayIcon(CommitDisplayOption.Graph)" Size="Size.Small" /> @L.T("Commit graph")
+                                        </MudMenuItem>
+                                        <MudMenuItem OnClick="@(() => ToggleCommitDisplayOptionAsync(CommitDisplayOption.Author))">
+                                            <MudIcon Icon="@CommitDisplayIcon(CommitDisplayOption.Author)" Size="Size.Small" /> @L.T("Author")
+                                        </MudMenuItem>
+                                        <MudMenuItem OnClick="@(() => ToggleCommitDisplayOptionAsync(CommitDisplayOption.Date))">
+                                            <MudIcon Icon="@CommitDisplayIcon(CommitDisplayOption.Date)" Size="Size.Small" /> @L.T("Date / time")
+                                        </MudMenuItem>
+                                        <MudMenuItem OnClick="@(() => ToggleCommitDisplayOptionAsync(CommitDisplayOption.Sha))">
+                                            <MudIcon Icon="@CommitDisplayIcon(CommitDisplayOption.Sha)" Size="Size.Small" /> @L.T("Short SHA")
+                                        </MudMenuItem>
+                                    </MudMenu>
+                                </div>
+                                 <MudStack Spacing="0" Class="git-dialog-list git-commit-list">
+                                    @foreach (var commit in _snapshot.Commits)
+                                    {
+                                        <div @key="commit.Hash"
+                                             class="git-commit-row @(IsSelectedCommit(commit) ? "git-commit-row-selected" : "") @(IsSoloDimmedCommit(commit) ? "git-commit-row-solo-dimmed" : "")"
+                                             role="button" tabindex="0" aria-pressed="@IsSelectedCommit(commit)"
+                                             @onclick="@(args => HandleCommitRowClickAsync(args, commit))"
+                                             @oncontextmenu:preventDefault="true"
+                                             @oncontextmenu="@(args => OpenCommitContextMenuAsync(commit, args))"
+                                             @onkeydown="@(args => HandleCommitRowKeyDown(args, commit))">
+                                             @if (_showCommitBranchLabels)
+                                             {
+                                             <div class="git-commit-branch-labels">
+                                                 @if (commit.BranchLabels is { Count: > 0 })
+                                                {
+                                                    @foreach (var label in commit.BranchLabels)
+                                                    {
+                                                        <span @key="label.Name" class="git-commit-branch-label @(IsSoloDimmedBranchLabel(label) ? "git-solo-dimmed" : "")"
+                                                               style="--branch-color: @GraphColor(label.Color)" title="@label.Name"
+                                                               @oncontextmenu:preventDefault="true" @oncontextmenu:stopPropagation="true">
+                                                            @if (label.IsLocal)
+                                                            {
+                                                                <MudIcon Icon="@Icons.Material.Filled.CallSplit" Size="Size.Small" aria-label="@L.T("Local")" Class="git-branch-label-icon" />
+                                                            }
+                                                            @if (label.IsRemote)
+                                                            {
+                                                                <MudIcon Icon="@Icons.Material.Filled.Cloud" Size="Size.Small" aria-label="@L.T("Remote")" Class="git-branch-label-icon" />
+                                                            }
+                                                            <span class="git-commit-branch-name">@label.Name</span>
+                                                        </span>
+                                                    }
+                                                }
+                                                else if (IsSelectedCommit(commit) && GetPathBranchLabel(commit) is { } pathLabel)
+                                                {
+                                                    <span class="git-commit-branch-label git-commit-branch-label-context @(IsSoloDimmedBranchLabel(pathLabel) ? "git-solo-dimmed" : "")"
+                                                          style="--branch-color: @GraphColor(pathLabel.Color)" title="@pathLabel.Name">
+                                                        @if (pathLabel.IsLocal)
+                                                        {
+                                                            <MudIcon Icon="@Icons.Material.Filled.CallSplit" Size="Size.Small" aria-label="@L.T("Local")" Class="git-branch-label-icon" />
+                                                        }
+                                                        @if (pathLabel.IsRemote)
+                                                        {
+                                                            <MudIcon Icon="@Icons.Material.Filled.Cloud" Size="Size.Small" aria-label="@L.T("Remote")" Class="git-branch-label-icon" />
+                                                        }
+                                                        <span class="git-commit-branch-name">@pathLabel.Name</span>
+                                                    </span>
+                                                }
+                                             </div>
+                                             }
+                                             @if (_showCommitGraph)
+                                             {
+                                              <svg class="git-commit-graph" width="@GraphPixelWidth" height="52"
+                                                  viewBox="0 0 @GraphPixelWidth 52" preserveAspectRatio="xMinYMid meet" aria-hidden="true">
+                                                @if (commit.GraphEdges is not null)
+                                                {
+                                                    @foreach (var edge in commit.GraphEdges)
+                                                    {
+                                                        <path class="@(IsSoloDimmedGraphEdge(edge) ? "git-solo-dimmed" : "")" d="@GraphPath(edge)" fill="none" stroke="@GraphColor(edge.Color)" style="@GraphStrokeStyle(edge.Color)" stroke-width="2.5" stroke-linecap="round" />
+                                                    }
+                                                }
+                                                <circle class="@(IsSoloDimmedCommit(commit) ? "git-solo-dimmed" : "")" cx="@GraphX(commit.GraphColumn)" cy="26" r="5.5" fill="var(--mud-palette-surface)" stroke="@GraphColor(commit.GraphColor)" style="@GraphStrokeStyle(commit.GraphColor)" stroke-width="3" />
+                                              </svg>
+                                             }
+                                             <div class="git-commit-content">
+                                                 <MudText Typo="Typo.body2" Class="git-commit-subject" title="@commit.Subject">@commit.Subject</MudText>
+                                                 @if (HasVisibleCommitMetadata)
+                                                 {
+                                                     <MudText Typo="Typo.caption" Color="Color.Secondary" Class="git-commit-metadata" title="@CommitMetadataTitle(commit)">@CommitMetadata(commit)</MudText>
+                                                 }
+                                             </div>
+                                        </div>
+                                    }
+                                    @if (_snapshot.Commits.Count == 0)
+                                    {
+                                        <MudText Typo="Typo.body2" Color="Color.Secondary">@L.T("No commits found.")</MudText>
+                                    }
+                                </MudStack>
+                                @if (_contextMenuCommit is not null)
+                                {
+                                    <div class="git-context-menu-backdrop" @onclick="CloseCommitContextMenu">
+                                        <div class="git-commit-context-menu" @onclick:stopPropagation="true">
+                                            @if (_contextMenuCommit.BranchLabels is { Count: > 0 } soloLabels)
+                                            {
+                                                @foreach (var label in soloLabels)
+                                                {
+                                                    <button @key="label.Name" class="git-commit-context-menu-item" @onclick="@(() => ToggleSoloBranch(label))">
+                                                        <MudIcon Icon="@(string.Equals(_soloBranchName, label.Name, StringComparison.Ordinal) ? Icons.Material.Filled.VisibilityOff : Icons.Material.Filled.Visibility)" Size="Size.Small" />
+                                                        <span>@L.T(string.Equals(_soloBranchName, label.Name, StringComparison.Ordinal) ? "Stop soloing {0}" : "Solo branch: {0}", label.Name)</span>
+                                                    </button>
+                                                }
+                                                <div class="git-context-menu-separator" role="separator"></div>
+                                            }
+                                            <button class="git-commit-context-menu-item" disabled="@_isOperating" @onclick="@(() => OpenCreateBranchDialog(_contextMenuCommit.Hash))">
+                                                <MudIcon Icon="@Icons.Material.Filled.Add" Size="Size.Small" />
+                                                <span>@L.T("Create branch here")</span>
+                                            </button>
+                                            <button class="git-commit-context-menu-item" disabled="@_isOperating" @onclick="CheckoutSelectedCommitAsync">
+                                                <MudIcon Icon="@Icons.Material.Filled.CallSplit" Size="Size.Small" />
+                                                <span>@L.T("Checkout commit (detached HEAD)")</span>
+                                            </button>
+                                            <div class="git-context-menu-separator" role="separator"></div>
+                                             <button class="git-commit-context-menu-item" disabled="@(_isCheckingCherryPick || _isCommitOnCurrentBranch != false || _isOperating)"
+                                                     aria-readonly="@(_isCheckingCherryPick || _isCommitOnCurrentBranch != false || _isOperating)"
+                                                     @onclick="CherryPickSelectedCommitAsync">
+                                                <MudIcon Icon="@Icons.Material.Filled.CallSplit" Size="Size.Small" />
+                                                <span>@L.T("Cherry-pick commit")</span>
+                                             </button>
+                                              <button class="git-commit-context-menu-item" disabled="@_isOperating" @onclick="RevertSelectedCommitAsync">
+                                                  <MudIcon Icon="@Icons.Material.Filled.Undo" Size="Size.Small" />
+                                                  <span>@L.T("Revert commit")</span>
+                                              </button>
+                                              <div class="git-context-menu-separator" role="separator"></div>
+                                              <div class="git-commit-context-menu-section-label">@L.T("Reset current branch to this commit")</div>
+                                              <button class="git-commit-context-menu-item" disabled="@_isOperating" @onclick="@(() => ResetSelectedCommitAsync("soft"))">
+                                                  <MudIcon Icon="@Icons.Material.Filled.FastForward" Size="Size.Small" />
+                                                  <span>@L.T("Soft reset")</span>
+                                              </button>
+                                              <button class="git-commit-context-menu-item" disabled="@_isOperating" @onclick="@(() => ResetSelectedCommitAsync("mixed"))">
+                                                  <MudIcon Icon="@Icons.Material.Filled.DriveFileMove" Size="Size.Small" />
+                                                  <span>@L.T("Mixed reset")</span>
+                                              </button>
+                                              <button class="git-commit-context-menu-item" disabled="@_isOperating" @onclick="@(() => ResetSelectedCommitAsync("hard"))">
+                                                  <MudIcon Icon="@Icons.Material.Filled.DeleteForever" Size="Size.Small" />
+                                                  <span>@L.T("Hard reset")</span>
+                                              </button>
+                                              @if (_contextMenuMergeBranch is not null && !string.IsNullOrWhiteSpace(_contextMenuTargetBranch))
+                                            {
+                                                <button class="git-commit-context-menu-item" disabled="@(_isCheckingMergeBranch || !_mergeBranchReady || _isOperating)"
+                                                        title="@(_mergeBranchError ?? string.Empty)" @onclick="MergeSelectedBranchAsync">
+                                                    @if (_isCheckingMergeBranch)
+                                                    {
+                                                        <MudProgressCircular Indeterminate="true" Size="Size.Small" />
+                                                    }
+                                                    else
+                                                    {
+                                                        <MudIcon Icon="@Icons.Material.Filled.Merge" Size="Size.Small" />
+                                                    }
+                                                    <span>@L.T("Merge {0} into {1}", _contextMenuMergeBranch, _contextMenuTargetBranch)</span>
+                                                </button>
+                                            }
+                                            <div class="git-context-menu-separator" role="separator"></div>
+                                            <div class="git-commit-context-menu-section-label">@L.T("Copy to clipboard")</div>
+                                            <button class="git-commit-context-menu-item" @onclick="@(() => CopyCommitBranchNamesAsync(_contextMenuCommit))">
+                                                <MudIcon Icon="@Icons.Material.Filled.AccountTree" Size="Size.Small" />
+                                                <span>@L.T("Copy branch name")</span>
+                                            </button>
+                                             <button class="git-commit-context-menu-item" @onclick="@(() => CopyCommitInfoAsync(_contextMenuCommit))">
+                                                 <MudIcon Icon="@Icons.Material.Filled.Subject" Size="Size.Small" />
+                                                 <span>@L.T("Copy commit info")</span>
+                                             </button>
+                                             <button class="git-commit-context-menu-item" @onclick="@(() => CopyCommitMessageAsync(_contextMenuCommit))">
+                                                 <MudIcon Icon="@Icons.Material.Filled.Message" Size="Size.Small" />
+                                                 <span>@L.T("Copy commit message")</span>
+                                             </button>
+                                             <button class="git-commit-context-menu-item" @onclick="@(() => CopyCommitShaAsync(_contextMenuCommit))">
+                                                <MudIcon Icon="@Icons.Material.Filled.ContentCopy" Size="Size.Small" />
+                                                <span>@L.T("Copy commit SHA")</span>
+                                            </button>
+                                         </div>
+                                     </div>
+                                }
+                                @if (_isCreateBranchDialogOpen)
+                                {
+                                    <div class="git-create-branch-backdrop" @onclick="CloseCreateBranchDialog">
+                                        <div class="git-create-branch-dialog" role="dialog" aria-modal="true" aria-labelledby="create-branch-title" @onclick:stopPropagation="true">
+                                            <MudText id="create-branch-title" Typo="Typo.h6">@L.T("Create new branch")</MudText>
+                                            <MudText Typo="Typo.body2" Color="Color.Secondary">@L.T("Create branch from {0}", _createBranchStartPointLabel)</MudText>
+                                            <MudTextField @bind-Value="_newBranchName" Label="@L.T("Branch name")" Variant="Variant.Outlined" AutoFocus="true"
+                                                          OnKeyDown="HandleCreateBranchKeyDown" Disabled="@_isCreatingBranch" />
+                                            <MudStack Row="true" Justify="Justify.FlexEnd" Spacing="2" Class="mt-2">
+                                                <MudButton Variant="Variant.Text" Disabled="@_isCreatingBranch" OnClick="CloseCreateBranchDialog">@L.T("Cancel")</MudButton>
+                                                <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Add"
+                                                           Disabled="@(_isCreatingBranch || string.IsNullOrWhiteSpace(_newBranchName))" OnClick="CreateBranchAsync">
+                                                    @L.T("Create and checkout")
+                                                </MudButton>
+                                            </MudStack>
+                                        </div>
+                                    </div>
+                                }
+                        </MudPaper>
+                        <div class="git-history-splitter git-history-commit-files-splitter" role="separator" aria-orientation="vertical" aria-label="@L.T("Resize commit files panel")" tabindex="0"></div>
+                        <MudPaper Class="pa-3 git-dialog-panel git-commit-files-panel" Outlined="true" Elevation="0">
+                            @if (!_isCommitFilesPanelCollapsed)
+                            {
+                                <div class="git-commit-files-header">
+                                    <MudText Typo="Typo.subtitle1">@L.T("Commit files")</MudText>
+                                    <MudIconButton Icon="@Icons.Material.Filled.ChevronRight" aria-label="@L.T("Collapse commit files panel")" OnClick="ToggleCommitFilesPanel" />
+                                </div>
+                                @if (_selectedCommit is null)
+                                {
+                                    <MudText Typo="Typo.caption" Color="Color.Secondary">@L.T("Select a commit to view its files.")</MudText>
+                                }
+                                else if (_isLoadingCommitFiles)
+                                {
+                                    <MudProgressLinear Indeterminate="true" Color="Color.Primary" />
+                                }
+                                else
+                                {
+                                    <div class="git-commit-files-list">
+                                        @if (_commitFiles.Count == 0)
+                                        {
+                                            <MudText Typo="Typo.caption" Color="Color.Secondary">@L.T("No files changed in this commit.")</MudText>
+                                        }
+                                        @foreach (var file in _commitFiles)
+                                        {
+                                            <button @key="file.Path" class="git-commit-file-button @( _selectedCommitFile?.Path == file.Path ? "selected" : "")"
+                                                    title="@file.Path" @onclick="@(() => SelectCommitFileAsync(file))">
+                                                <span class="git-commit-file-status">@file.Status</span>
+                                                <span class="git-commit-file-path">@file.Path</span>
+                                            </button>
+                                        }
+                                    </div>
+                                    @if (_selectedCommitFile is not null)
+                                    {
+                                        <div class="git-history-splitter git-commit-file-detail-splitter" role="separator" aria-orientation="horizontal" aria-label="@L.T("Resize commit file list and diff")" tabindex="0"></div>
+                                        <MudText Typo="Typo.caption" Class="git-commit-file-diff-title" title="@_selectedCommitFile.Path">@_selectedCommitFile.Path</MudText>
+                                        <GitDiffViewer Diff="@_selectedCommitFileDiff" IsLoading="@_isLoadingCommitFileDiff" CssClass="git-commit-file-diff" />
+                                    }
+                                }
+                            }
+                            else
+                            {
+                                <div class="git-commit-files-collapsed-rail">
+                                    <MudIconButton Icon="@Icons.Material.Filled.ChevronLeft" aria-label="@L.T("Expand commit files panel")" OnClick="ToggleCommitFilesPanel" />
+                                    @if (_selectedCommit is not null)
+                                    {
+                                        <MudIcon Icon="@Icons.Material.Filled.Description" Size="Size.Small" title="@L.T("Commit files")" />
+                                        <span class="git-commit-files-count">@_commitFiles.Count</span>
+                                    }
+                                    else
+                                    {
+                                        <MudIcon Icon="@Icons.Material.Filled.Description" Size="Size.Small" title="@L.T("Commit files")" />
+                                    }
+                                </div>
+                            }
+                        </MudPaper>
+                    </div>
+                }
+                else if (_view == GitView.Terminal)
+                {
+                    <MudPaper Class="pa-3 git-dialog-panel git-powershell-panel" Outlined="true" Elevation="0">
+                        <MudStack Spacing="1">
+                            <MudText Typo="Typo.caption" Color="Color.Secondary">@L.T("PowerShell is running in the repository folder. Commands run with your current Windows user permissions.")</MudText>
+                            @if (_terminalSessionStarted)
+                            {
+                                <RepositoryTerminal @key="_terminalGeneration" SessionId="@_terminalSessionId" RepositoryPath="@RepositoryPath"
+                                                    Command="" IsVisible="true" UsePowerShell="true" PreserveSession="true" />
+                            }
+                        </MudStack>
+                    </MudPaper>
+                }
+                else
+                {
+                    <div class="git-commit-workspace">
+                            <MudPaper Class="pa-3 git-dialog-panel git-diff-panel" Outlined="true" Elevation="0">
+                                <MudStack Spacing="2" Class="git-diff-section">
+                                    <MudText Typo="Typo.subtitle1">@L.T("Diff {0}", _selectedFile is null ? "" : $"— {_selectedFile.Path}")</MudText>
+                                    @if (_selectedFile is null)
+                                    {
+                                        <MudText Typo="Typo.body2" Color="Color.Secondary">@L.T("Select a file to view its diff.")</MudText>
+                                    }
+                                    else
+                                    {
+                                        <GitDiffViewer Diff="@_selectedDiff" IsLoading="@_isLoadingDiff" />
+                                    }
+                                </MudStack>
+                            </MudPaper>
+                            <div class="git-commit-splitter" role="separator" aria-orientation="vertical" aria-label="@L.T("Resize diff and staging panels")" tabindex="0"></div>
+                            <div class="git-commit-side-panel">
+                                <MudPaper Class="pa-3 git-dialog-panel git-file-panel" Outlined="true" Elevation="0">
+                                    <MudStack Spacing="1" Class="git-file-list-section">
+                                        <MudStack Row="true" AlignItems="AlignItems.Center" Justify="Justify.SpaceBetween" Class="git-file-list-heading">
+                                            <MudText Typo="Typo.subtitle1">@L.T("Unstaged ({0})", UnstagedFiles.Count)</MudText>
+                                            <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="1" Class="git-file-actions">
+                                                <MudTooltip Text="@L.T("Stage all")">
+                                                    <MudIconButton Class="git-file-action-button" Size="Size.Small" Variant="Variant.Outlined"
+                                                                   Icon="@Icons.Material.Filled.PlaylistAddCheck" aria-label="@L.T("Stage all")"
+                                                                    Disabled="@(_isOperating || StageableUnstagedFiles.Count == 0)" OnClick="StageAllAsync" />
+                                                </MudTooltip>
+                                                 <MudTooltip Text="@L.T("Stage selected ({0})", SelectedStageableUnstagedFiles.Count)">
+                                                     <MudIconButton Class="git-file-action-button" Size="Size.Small" Variant="Variant.Outlined"
+                                                                    Icon="@Icons.Material.Filled.PlaylistAdd" aria-label="@L.T("Stage selected ({0})", SelectedStageableUnstagedFiles.Count)"
+                                                                    Disabled="@(_isOperating || SelectedStageableUnstagedFiles.Count == 0)"
+                                                                   OnClick="StageSelectedAsync" />
+                                                </MudTooltip>
+                                                <MudTooltip Text="@L.T("Undo selected ({0})", SelectedUnstagedFiles.Count)">
+                                                    <MudIconButton Class="git-file-action-button" Size="Size.Small" Variant="Variant.Outlined"
+                                                                   Color="Color.Error" Icon="@Icons.Material.Filled.DeleteOutline"
+                                                                   aria-label="@L.T("Undo selected ({0})", SelectedUnstagedFiles.Count)"
+                                                                   Disabled="@(_isOperating || SelectedUnstagedFiles.Count == 0)"
+                                                                   OnClick="DiscardSelectedUnstagedFilesAsync" />
+                                                </MudTooltip>
+                                            </MudStack>
+                                        </MudStack>
+                                        @if (UnstagedFiles.Count > 0)
+                                        {
+                                            <MudStack Row="true" AlignItems="AlignItems.Center" Justify="Justify.SpaceBetween" Class="git-unstaged-actions">
+                                                <MudCheckBox Class="git-file-checkbox git-select-all-checkbox" T="bool" Value="@AreAllUnstagedFilesSelected" ValueChanged="SetAllUnstagedFilesSelected"
+                                                             Label="@L.T("Select all")" Disabled="@_isOperating" Size="Size.Small" />
+                                            </MudStack>
+                                        }
+                                        @if (UnstagedFiles.Count == 0)
+                                        {
+                                            <MudText Typo="Typo.caption" Color="Color.Secondary">@L.T("No unstaged changes.")</MudText>
+                                        }
+                                        <div class="git-file-list-scroll">
+                                            @foreach (var file in UnstagedFiles)
+                                            {
+                                                @FileRow(file, false)
+                                            }
+                                        </div>
+                                    </MudStack>
+                                </MudPaper>
+                                <MudPaper Class="pa-3 git-dialog-panel git-file-panel" Outlined="true" Elevation="0">
+                                    <MudStack Spacing="1" Class="git-file-list-section">
+                                        <MudText Typo="Typo.subtitle1">@L.T("Staged ({0})", StagedFiles.Count)</MudText>
+                                        @if (StagedFiles.Count == 0)
+                                        {
+                                            <MudText Typo="Typo.caption" Color="Color.Secondary">@L.T("No staged changes.")</MudText>
+                                        }
+                                        <div class="git-file-list-scroll">
+                                            @foreach (var file in StagedFiles)
+                                            {
+                                                @FileRow(file, true)
+                                            }
+                                        </div>
+                                    </MudStack>
+                                </MudPaper>
+                                <MudPaper Class="pa-3 git-dialog-panel git-message-panel" Outlined="true" Elevation="0">
+                                    <MudStack Spacing="2">
+                                        <MudStack Row="true" AlignItems="AlignItems.Center" Justify="Justify.SpaceBetween">
+                                            <MudText Typo="Typo.subtitle1">@L.T("Commit message")</MudText>
+                                            <MudButton Size="Size.Small" Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.AutoAwesome"
+                                                       Disabled="@(_isGeneratingMessage || _isCheckingAiConnection || !_hasAiConnection || StagedFiles.Count == 0)" OnClick="GenerateCommitMessageAsync">
+                                                @(_isGeneratingMessage ? L.T("Generating...") : L.T("Generate with AI"))
+                                            </MudButton>
+                                        </MudStack>
+                                        @if (_isCheckingAiConnection)
+                                        {
+                                            <MudText Typo="Typo.caption" Color="Color.Secondary">@L.T("Checking AI connection...")</MudText>
+                                        }
+                                        <MudTextField @bind-Value="_commitTitle" Label="@L.T("Title (required)")" Margin="Margin.Dense" Variant="Variant.Outlined"
+                                                      Placeholder="@L.T("Short summary of the change")" MaxLength="72" Counter="72" Immediate="true" />
+                                        <MudTextField @bind-Value="_commitDescription" Label="@L.T("Description (optional)")" Lines="2" Margin="Margin.Dense" Variant="Variant.Outlined"
+                                                      Placeholder="@L.T("More context about the change...")" />
+                                        <MudButton Size="Size.Small" Variant="Variant.Filled" Color="Color.Success" StartIcon="@Icons.Material.Filled.Check"
+                                                   Disabled="@(_isOperating || StagedFiles.Count == 0 || string.IsNullOrWhiteSpace(_commitTitle))"
+                                                    OnClick="CommitChangesAsync">@L.T("Commit ({0} files)", StagedFiles.Count)</MudButton>
+                                    </MudStack>
+                                </MudPaper>
+                            </div>
+                    </div>
+                }
+
+                <MudText Typo="Typo.caption" Color="Color.Secondary" Class="git-overview-status">
+                    @_snapshot.ChangedFiles @L.T("changed") · @_snapshot.StagedFiles @L.T("Staged changes") · @_snapshot.UnstagedFiles @L.T("Unstaged changes") · @_snapshot.Ahead @L.T("Ahead") / @_snapshot.Behind @L.T("Behind")
+                </MudText>
+              </MudStack>
+            }
+        </div>
+    </DialogContent>
+</MudDialog>
+
+@code {
+    [CascadingParameter] private IMudDialogInstance MudDialog { get; set; } = null!;
+    [Parameter] public string RepositoryName { get; set; } = string.Empty;
+    [Parameter] public string RepositoryPath { get; set; } = string.Empty;
+    [Parameter] public LauncherSettings AiSettings { get; set; } = new();
+    [Parameter] public RepositoryEntry? RepositorySettings { get; set; }
+
+    private GitRepositorySnapshot? _snapshot;
+    private GitSubmoduleSnapshot _submodules = new([]);
+    private RepositoryEntry? _repositorySettings;
+    private string? _submoduleMessage;
+    private bool _submoduleOperationSucceeded;
+    private IReadOnlyList<GitFileChange> _files = [];
+    private IReadOnlyList<GitStashEntry> _stashes = [];
+    private GitFileChange? _selectedFile;
+    private bool _selectedFileIsStaged;
+    private string _selectedDiff = string.Empty;
+    private string _commitTitle = string.Empty;
+    private string _commitDescription = string.Empty;
+    private bool _isLoading = true;
+    private bool _isLoadingSubmodules = true;
+    private int _submoduleRefreshVersion;
+    private bool _isDisposed;
+    private string _loadingStage = "Checking repository...";
+    private int? _loadedBranchCount;
+    private bool _isLoadingDiff;
+    private bool _isOperating;
+    private bool _isLoadingMaintenance;
+    private bool _isLoadingRemoteMaintenance;
+    private bool _isCheckingGitCliUpdate;
+    private bool _gitCliUpdateCheckFailed;
+    private GitCliUpdateCheck? _gitCliUpdateCheck;
+    private bool _maintenanceSucceeded;
+    private string? _maintenanceMessage;
+    private GitMaintenanceSnapshot? _maintenanceSnapshot;
+    private readonly HashSet<string> _selectedMaintenanceBranches = new(StringComparer.Ordinal);
+    private GitRemoteMaintenanceSnapshot? _remoteMaintenanceSnapshot;
+    private readonly HashSet<string> _selectedRemoteMaintenanceBranches = new(StringComparer.Ordinal);
+    private string _remoteMaintenanceAuthorFilter = string.Empty;
+    private int? _remoteMaintenanceMinimumAgeDays = 90;
+    private bool _isGeneratingMessage;
+    private bool _isCheckingAiConnection = true;
+    private bool _hasAiConnection;
+    private GitView _view = GitView.History;
+    private readonly Guid _terminalSessionId = Guid.NewGuid();
+    private bool _terminalSessionStarted;
+    private int _terminalGeneration;
+    private bool _isRefreshingGitVersionAfterUpdate;
+    private readonly StringBuilder _gitUpdateOutputBuffer = new();
+    private readonly object _gitUpdateOutputLock = new();
+    private bool _isBranchPanelCollapsed;
+    private bool _isCommitFilesPanelCollapsed;
+    private bool _showCommitBranchLabels = true;
+    private bool _showCommitGraph = true;
+    private bool _showCommitAuthor = true;
+    private bool _showCommitDate = true;
+    private bool _showCommitSha = true;
+    private bool _isLoadingCommitFiles;
+    private bool _isLoadingCommitFileDiff;
+    private string _gitOverviewStartSize = "Large";
+    private bool _gitOverviewSizeNeedsApply = true;
+    private bool _gitOverviewSizeLoaded;
+    private GitCommitEntry? _selectedCommit;
+    private IReadOnlyList<GitCommitFile> _commitFiles = [];
+    private GitCommitFile? _selectedCommitFile;
+    private string _selectedCommitFileDiff = string.Empty;
+    private GitCommitEntry? _contextMenuCommit;
+    private double _contextMenuX;
+    private double _contextMenuY;
+    private bool _contextMenuNeedsPosition;
+    private bool _isCheckingCherryPick;
+    private bool? _isCommitOnCurrentBranch;
+    private string? _contextMenuMergeBranch;
+    private string? _contextMenuTargetBranch;
+    private bool _isCheckingMergeBranch;
+    private bool _mergeBranchReady;
+    private string? _mergeBranchError;
+    private bool _isCreateBranchDialogOpen;
+    private bool _isCreatingBranch;
+    private string _newBranchName = string.Empty;
+    private string _createBranchStartPoint = "HEAD";
+    private string _createBranchStartPointLabel = "HEAD";
+    private string _localBranchSearch = string.Empty;
+    private string _remoteBranchSearch = string.Empty;
+    private int _localBranchLimit = 100;
+    private int _remoteBranchLimit = 100;
+    private bool _shouldScrollToCurrentBranch;
+    private IJSObjectReference? _gitHistoryModule;
+    private string? _selectedCommitHash;
+    private string? _soloBranchName;
+    private HashSet<string> _soloBranchCommitHashes = new(StringComparer.Ordinal);
+    private GitStashEntry? _contextMenuStash;
+    private GitStashEntry? _stashBeingEdited;
+    private string _editedStashMessage = string.Empty;
+    private bool _showHiddenStashes;
+    private double _stashContextMenuX;
+    private double _stashContextMenuY;
+    private bool _stashContextMenuNeedsPosition;
+    private readonly HashSet<string> _hiddenStashCommitHashes = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _selectedUnstagedFilePaths = new(StringComparer.Ordinal);
+    private IReadOnlyList<GitBranchEntry> LocalBranches => _snapshot?.Branches.Where(branch => !branch.IsRemote).ToList() ?? [];
+    private IReadOnlyList<GitBranchEntry> RemoteBranches => _snapshot?.Branches.Where(branch => branch.IsRemote).ToList() ?? [];
+    private IReadOnlyList<GitBranchEntry> FilteredLocalBranches => FilterBranches(LocalBranches, _localBranchSearch);
+    private IReadOnlyList<GitBranchEntry> FilteredRemoteBranches => FilterBranches(RemoteBranches, _remoteBranchSearch);
+    private IReadOnlyList<GitBranchEntry> VisibleLocalBranches => FilteredLocalBranches.Take(_localBranchLimit).ToList();
+    private IReadOnlyList<GitBranchEntry> VisibleRemoteBranches => FilteredRemoteBranches.Take(_remoteBranchLimit).ToList();
+    private bool AreAllMaintenanceBranchesSelected => _maintenanceSnapshot?.OldMergedBranches.Count > 0 &&
+        _maintenanceSnapshot.OldMergedBranches.All(branch => _selectedMaintenanceBranches.Contains(branch.Name));
+    private bool AreAllRemoteMaintenanceBranchesSelected => _remoteMaintenanceSnapshot?.OldMergedBranches.Count > 0 &&
+        FilteredRemoteMaintenanceBranches.Count > 0 &&
+        FilteredRemoteMaintenanceBranches.All(branch => _selectedRemoteMaintenanceBranches.Contains(branch.Name));
+    private IReadOnlyList<GitRemoteMaintenanceBranch> FilteredRemoteMaintenanceBranches =>
+        _remoteMaintenanceSnapshot?.OldMergedBranches
+            .Where(branch => branch.AgeDays >= (_remoteMaintenanceMinimumAgeDays ?? 90) &&
+                (string.IsNullOrEmpty(_remoteMaintenanceAuthorFilter) || string.Equals(GetRemoteMaintenanceAuthorKey(branch), _remoteMaintenanceAuthorFilter, StringComparison.OrdinalIgnoreCase)))
+            .ToList() ?? [];
+    private IReadOnlyList<(string Key, string Label)> RemoteMaintenanceAuthors => _remoteMaintenanceSnapshot?.OldMergedBranches
+        .GroupBy(GetRemoteMaintenanceAuthorKey, StringComparer.OrdinalIgnoreCase)
+        .Select(group => (Key: group.Key, Label: group.Select(branch => branch.Author.Trim()).FirstOrDefault(author => !string.IsNullOrWhiteSpace(author)) ?? L.T("Unknown")))
+        .OrderBy(author => author.Label, StringComparer.OrdinalIgnoreCase)
+        .ToList() ?? [];
+    private static string GetRemoteMaintenanceAuthorKey(GitRemoteMaintenanceBranch branch) =>
+        string.IsNullOrWhiteSpace(branch.AuthorEmail) ? $"unknown:{branch.Author.Trim()}" : branch.AuthorEmail.Trim();
+    private IReadOnlyList<BranchFolder> VisibleLocalBranchFolders => GroupBranchesIntoFolders(VisibleLocalBranches);
+    private IReadOnlyList<BranchFolder> VisibleRemoteBranchFolders => GroupBranchesIntoFolders(VisibleRemoteBranches);
+    private IReadOnlyList<GitFileChange> StagedFiles => _files.Where(file => file.IsStaged && !file.IsConflicted).ToList();
+    private IReadOnlyList<GitFileChange> UnstagedFiles => _files.Where(file => file.IsUnstaged || file.IsUntracked).ToList();
+    private IReadOnlyList<GitFileChange> StageableUnstagedFiles => UnstagedFiles.Where(file => !file.IsConflicted).ToList();
+    private IReadOnlyList<GitFileChange> SelectedUnstagedFiles => UnstagedFiles.Where(file => _selectedUnstagedFilePaths.Contains(file.Path)).ToList();
+    private IReadOnlyList<GitFileChange> SelectedStageableUnstagedFiles => SelectedUnstagedFiles.Where(file => !file.IsConflicted).ToList();
+    private bool AreAllUnstagedFilesSelected => UnstagedFiles.Count > 0 && UnstagedFiles.All(file => _selectedUnstagedFilePaths.Contains(file.Path));
+    private int HiddenStashCount => _stashes.Count(stash => _hiddenStashCommitHashes.Contains(stash.CommitHash));
+    private IReadOnlyList<GitStashEntry> VisibleStashes => _stashes.Where(stash => _showHiddenStashes || !_hiddenStashCommitHashes.Contains(stash.CommitHash)).ToList();
+    private bool HasVisibleCommitMetadata => _showCommitSha || _showCommitAuthor || _showCommitDate;
+    private RenderFragment GitOverviewSizeMenu() => @<MudMenu Icon="@Icons.Material.Filled.AspectRatio" Size="Size.Small" Dense="true" Disabled="@(!_gitOverviewSizeLoaded)"
+                 AnchorOrigin="Origin.BottomRight" TransformOrigin="Origin.TopRight"
+                 AriaLabel="@L.T("Git overview start size")" title="@L.T("Git overview start size")">
+            <MudMenuItem Class="@GitOverviewSizeMenuClass("Small")" role="menuitemradio" aria-checked="@(_gitOverviewStartSize == "Small" ? "true" : "false")" OnClick="@(() => SetGitOverviewStartSizeAsync("Small"))">
+                @L.T("Small")
+            </MudMenuItem>
+            <MudMenuItem Class="@GitOverviewSizeMenuClass("Medium")" role="menuitemradio" aria-checked="@(_gitOverviewStartSize == "Medium" ? "true" : "false")" OnClick="@(() => SetGitOverviewStartSizeAsync("Medium"))">
+                @L.T("Medium")
+            </MudMenuItem>
+            <MudMenuItem Class="@GitOverviewSizeMenuClass("Large")" role="menuitemradio" aria-checked="@(_gitOverviewStartSize == "Large" ? "true" : "false")" OnClick="@(() => SetGitOverviewStartSizeAsync("Large"))">
+                @L.T("Large")
+            </MudMenuItem>
+        </MudMenu>;
+
+    private string GitOverviewSizeMenuClass(string size) => _gitOverviewStartSize == size ? "git-overview-size-selected" : string.Empty;
+
+    private async Task SetGitOverviewStartSizeAsync(string size)
+    {
+        _gitOverviewStartSize = size;
+        _gitOverviewSizeNeedsApply = true;
+        AiSettings.GitOverviewStartSize = size;
+
+        if (_gitHistoryModule is not null)
+        {
+            await _gitHistoryModule.InvokeVoidAsync("setOverviewSize", MudDialog.ElementId, size);
+            _gitOverviewSizeNeedsApply = false;
+        }
+
+        var settings = await LauncherSettingsService.LoadAsync();
+        settings.GitOverviewStartSize = size;
+        await LauncherSettingsService.SaveAsync(settings);
+    }
+
+    private string CommitMetadata(GitCommitEntry commit) => string.Join(" · ", new[]
+    {
+        _showCommitSha ? commit.ShortHash : null,
+        _showCommitAuthor ? commit.Author : null,
+        _showCommitDate ? FormatDate(commit.Date) : null
+    }.Where(value => !string.IsNullOrWhiteSpace(value)));
+
+    private string CommitMetadataTitle(GitCommitEntry commit) => CommitMetadata(commit);
+
+    private string CommitDisplayIcon(CommitDisplayOption option) => IsCommitDisplayOptionEnabled(option)
+        ? Icons.Material.Filled.CheckBox
+        : Icons.Material.Filled.CheckBoxOutlineBlank;
+
+    private bool IsCommitDisplayOptionEnabled(CommitDisplayOption option) => option switch
+    {
+        CommitDisplayOption.BranchLabels => _showCommitBranchLabels,
+        CommitDisplayOption.Graph => _showCommitGraph,
+        CommitDisplayOption.Author => _showCommitAuthor,
+        CommitDisplayOption.Date => _showCommitDate,
+        CommitDisplayOption.Sha => _showCommitSha,
+        _ => false
+    };
+
+    private async Task ToggleCommitDisplayOptionAsync(CommitDisplayOption option)
+    {
+        switch (option)
+        {
+            case CommitDisplayOption.BranchLabels:
+                _showCommitBranchLabels = !_showCommitBranchLabels;
+                break;
+            case CommitDisplayOption.Graph:
+                _showCommitGraph = !_showCommitGraph;
+                break;
+            case CommitDisplayOption.Author:
+                _showCommitAuthor = !_showCommitAuthor;
+                break;
+            case CommitDisplayOption.Date:
+                _showCommitDate = !_showCommitDate;
+                break;
+            case CommitDisplayOption.Sha:
+                _showCommitSha = !_showCommitSha;
+                break;
+        }
+
+        await SaveCommitDisplayOptionsAsync();
+    }
+
+    private async Task SaveCommitDisplayOptionsAsync()
+    {
+        if (RepositorySettings is null)
+            return;
+
+        RepositorySettings.ShowCommitBranchLabels = _showCommitBranchLabels;
+        RepositorySettings.ShowCommitGraph = _showCommitGraph;
+        RepositorySettings.ShowCommitAuthor = _showCommitAuthor;
+        RepositorySettings.ShowCommitDate = _showCommitDate;
+        RepositorySettings.ShowCommitSha = _showCommitSha;
+
+        var settings = await LauncherSettingsService.LoadAsync();
+        var repository = settings.Repositories.FirstOrDefault(entry => entry.Id == RepositorySettings.Id);
+        if (repository is null)
+            return;
+
+        repository.ShowCommitBranchLabels = _showCommitBranchLabels;
+        repository.ShowCommitGraph = _showCommitGraph;
+        repository.ShowCommitAuthor = _showCommitAuthor;
+        repository.ShowCommitDate = _showCommitDate;
+        repository.ShowCommitSha = _showCommitSha;
+        await LauncherSettingsService.SaveAsync(settings);
+    }
+
+    protected override void OnParametersSet()
+    {
+        _hiddenStashCommitHashes.Clear();
+        if (RepositorySettings?.HiddenStashCommitHashes is { } hiddenHashes)
+            _hiddenStashCommitHashes.UnionWith(hiddenHashes);
+        _showCommitBranchLabels = RepositorySettings?.ShowCommitBranchLabels ?? true;
+        _showCommitGraph = RepositorySettings?.ShowCommitGraph ?? true;
+        _showCommitAuthor = RepositorySettings?.ShowCommitAuthor ?? true;
+        _showCommitDate = RepositorySettings?.ShowCommitDate ?? true;
+        _showCommitSha = RepositorySettings?.ShowCommitSha ?? true;
+        _repositorySettings = RepositorySettings;
+    }
+
+    protected override async Task OnInitializedAsync()
+    {
+        var settings = await LauncherSettingsService.LoadAsync();
+        _gitOverviewStartSize = settings.GitOverviewStartSize;
+        _gitOverviewSizeNeedsApply = true;
+        _gitOverviewSizeLoaded = true;
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender)
+        {
+            _ = CheckAiConnectionAsync();
+            _gitHistoryModule = await JS.InvokeAsync<IJSObjectReference>("import", "./git-history.js");
+        }
+
+        if (_gitOverviewSizeNeedsApply && _gitOverviewSizeLoaded && _gitHistoryModule is not null)
+        {
+            await _gitHistoryModule.InvokeVoidAsync("setOverviewSize", MudDialog.ElementId, _gitOverviewStartSize);
+            _gitOverviewSizeNeedsApply = false;
+        }
+
+        if (_snapshot?.IsValid == true && _gitHistoryModule is not null)
+        {
+            await _gitHistoryModule.InvokeVoidAsync("attachHistorySplitter");
+            if (_view == GitView.History && _shouldScrollToCurrentBranch)
+            {
+                _shouldScrollToCurrentBranch = false;
+                await _gitHistoryModule.InvokeVoidAsync("scrollToCurrentBranch");
+            }
+        }
+
+        if (_contextMenuNeedsPosition && _contextMenuCommit is not null && _gitHistoryModule is not null)
+        {
+            await _gitHistoryModule.InvokeVoidAsync("positionCommitContextMenu", _contextMenuX, _contextMenuY);
+            _contextMenuNeedsPosition = false;
+        }
+
+        if (_stashContextMenuNeedsPosition && _contextMenuStash is not null && _gitHistoryModule is not null)
+        {
+            await _gitHistoryModule.InvokeVoidAsync("positionStashContextMenu", _stashContextMenuX, _stashContextMenuY);
+            _stashContextMenuNeedsPosition = false;
+        }
+
+        if (!firstRender)
+            return;
+        await RefreshAsync();
+        _view = _files.Count > 0 ? GitView.Commit : GitView.History;
+        await InvokeAsync(StateHasChanged);
+    }
+
+    private async Task RefreshAsync(bool fetch = false)
+    {
+        ++_submoduleRefreshVersion;
+        _isLoading = true;
+        _loadingStage = fetch ? "Fetching remotes..." : "Checking repository...";
+        _loadedBranchCount = null;
+        _isLoadingSubmodules = true;
+        try
+        {
+            _snapshot = await GitBranchService.GetRepositorySnapshotAsync(RepositoryPath, fetch, ReportSnapshotProgressAsync);
+            RefreshSoloBranchCommits();
+            await InvokeAsync(StateHasChanged);
+            _ = LoadSubmodulesInBackgroundAsync();
+            await ReportSnapshotProgressAsync(new GitSnapshotProgress("Loading files..."));
+            _shouldScrollToCurrentBranch = _snapshot?.IsValid == true && _snapshot.Branch is not null;
+            _files = await GitBranchService.GetFileChangesAsync(RepositoryPath);
+            await ReportSnapshotProgressAsync(new GitSnapshotProgress("Loading stashes..."));
+            _stashes = await GitBranchService.GetStashesAsync(RepositoryPath);
+            _selectedUnstagedFilePaths.IntersectWith(UnstagedFiles.Select(file => file.Path));
+            if (_snapshot?.IsValid == true && _files.Count > 0)
+                _view = GitView.Commit;
+            else if (_snapshot?.IsValid == true && _view == GitView.Commit)
+                _view = GitView.History;
+            if (_selectedFile is not null)
+            {
+                _selectedFile = _files.FirstOrDefault(file => file.Path == _selectedFile.Path);
+                if (_selectedFile is not null)
+                    await LoadDiffAsync(_selectedFile);
+            }
+            await ReportSnapshotProgressAsync(new GitSnapshotProgress("Ready"));
+        }
+        finally
+        {
+            _isLoading = false;
+        }
+    }
+
+    protected override void OnInitialized()
+    {
+        TerminalService.OutputReceived += HandleGitUpdateTerminalOutput;
+    }
+
+    private void HandleGitUpdateTerminalOutput(Guid sessionId, string output)
+    {
+        if (sessionId != _terminalSessionId || _isDisposed || _isRefreshingGitVersionAfterUpdate)
+            return;
+
+        lock (_gitUpdateOutputLock)
+        {
+            _gitUpdateOutputBuffer.Append(output);
+            if (_gitUpdateOutputBuffer.Length > 4096)
+                _gitUpdateOutputBuffer.Remove(0, _gitUpdateOutputBuffer.Length - 4096);
+            if (!_gitUpdateOutputBuffer.ToString().Contains("CODEBADGER_GIT_UPDATE_COMPLETE", StringComparison.Ordinal))
+                return;
+        }
+
+        _isRefreshingGitVersionAfterUpdate = true;
+        _ = InvokeAsync(async () =>
+        {
+            try
+            {
+                // winget can return before its installer has updated PATH and Git's files.
+                await Task.Delay(TimeSpan.FromSeconds(3));
+                var refreshedVersion = await GitBranchService.GetGitVersionAsync(RepositoryPath);
+                if (refreshedVersion is not null && _maintenanceSnapshot is not null)
+                {
+                    _maintenanceSnapshot = _maintenanceSnapshot with { GitVersion = refreshedVersion };
+                    _gitCliUpdateCheck = await GitBranchService.CheckForGitCliUpdateAsync(refreshedVersion);
+                    _gitCliUpdateCheckFailed = _gitCliUpdateCheck is null;
+                    await InvokeAsync(StateHasChanged);
+                }
+
+                // Restart the shell so command discovery uses the updated PATH.
+                await TerminalService.StopAsync(_terminalSessionId);
+                TerminalService.ClearRecentOutput(_terminalSessionId);
+                _terminalGeneration++;
+                await InvokeAsync(StateHasChanged);
+            }
+            catch (Exception exception)
+            {
+                Logger.LogWarning(exception, "Could not refresh Git version after the update.");
+            }
+            finally
+            {
+                _isRefreshingGitVersionAfterUpdate = false;
+                lock (_gitUpdateOutputLock)
+                    _gitUpdateOutputBuffer.Clear();
+            }
+        });
+    }
+
+    private async Task LoadSubmodulesInBackgroundAsync()
+    {
+        try
+        {
+            await RefreshSubmoduleSnapshotAsync();
+        }
+        catch (Exception exception)
+        {
+            Logger.LogWarning(exception, "Could not load submodule overview for {RepositoryPath}", RepositoryPath);
+        }
+    }
+
+    private async Task SwitchToMaintenanceViewAsync()
+    {
+        _view = GitView.Maintenance;
+        if (_maintenanceSnapshot is null)
+            await LoadMaintenanceSnapshotAsync();
+        if (_remoteMaintenanceSnapshot is null)
+            await LoadRemoteMaintenanceSnapshotAsync();
+    }
+
+    private Task SwitchToTerminalViewAsync()
+    {
+        _terminalSessionStarted = true;
+        _view = GitView.Terminal;
+        return Task.CompletedTask;
+    }
+
+    private async Task LoadMaintenanceSnapshotAsync()
+    {
+        _isLoadingMaintenance = true;
+        try
+        {
+            _maintenanceSnapshot = await GitBranchService.GetMaintenanceSnapshotAsync(RepositoryPath);
+            _selectedMaintenanceBranches.IntersectWith(_maintenanceSnapshot?.OldMergedBranches.Select(branch => branch.Name) ?? []);
+            if (_maintenanceSnapshot is not null && _gitCliUpdateCheck is null)
+                _ = CheckGitCliUpdateAsync();
+        }
+        finally
+        {
+            _isLoadingMaintenance = false;
+        }
+    }
+
+    private async Task CheckGitCliUpdateAsync()
+    {
+        if (_maintenanceSnapshot is null || _isCheckingGitCliUpdate)
+            return;
+
+        _isCheckingGitCliUpdate = true;
+        _gitCliUpdateCheckFailed = false;
+        await InvokeAsync(StateHasChanged);
+        try
+        {
+            _gitCliUpdateCheck = await GitBranchService.CheckForGitCliUpdateAsync(_maintenanceSnapshot.GitVersion);
+            _gitCliUpdateCheckFailed = _gitCliUpdateCheck is null;
+        }
+        finally
+        {
+            _isCheckingGitCliUpdate = false;
+            await InvokeAsync(StateHasChanged);
+        }
+    }
+
+    private async Task UpdateGitCliAsync()
+    {
+        if (_gitCliUpdateCheck is not { IsUpdateAvailable: true } update)
+            return;
+
+        var command = "$ProgressPreference = 'SilentlyContinue'; winget upgrade --id Git.Git --exact; if ($LASTEXITCODE -eq 0) { Write-Output 'CODEBADGER_GIT_UPDATE_COMPLETE' } else { Write-Host 'winget did not update Git. You can download the official installer at https://git-scm.com/download/win' -ForegroundColor Yellow }";
+        try
+        {
+            lock (_gitUpdateOutputLock)
+                _gitUpdateOutputBuffer.Clear();
+            if (!_terminalSessionStarted)
+            {
+                await TerminalService.StartPowerShellWithCommandAsync(_terminalSessionId, RepositoryPath, command);
+                _terminalSessionStarted = true;
+            }
+            else
+            {
+                if (!TerminalService.IsRunning(_terminalSessionId))
+                    await TerminalService.StartPowerShellAsync(_terminalSessionId, RepositoryPath);
+                await TerminalService.WriteInputAsync(_terminalSessionId, command + "\r\n");
+            }
+
+            _view = GitView.Terminal;
+            Snackbar.Add(L.T("Started Git update check for version {0} in PowerShell.", update.LatestVersion), Severity.Info);
+        }
+        catch (Exception exception)
+        {
+            Snackbar.Add(L.T("Could not start the Git update in PowerShell: {0}", exception.Message), Severity.Error);
+        }
+    }
+
+    private async Task LoadRemoteMaintenanceSnapshotAsync()
+    {
+        _isLoadingRemoteMaintenance = true;
+        await InvokeAsync(StateHasChanged);
+        await Task.Yield();
+        try
+        {
+            _remoteMaintenanceSnapshot = await GitBranchService.GetRemoteMaintenanceSnapshotAsync(RepositoryPath);
+            _selectedRemoteMaintenanceBranches.IntersectWith(
+                _remoteMaintenanceSnapshot.OldMergedBranches.Select(branch => branch.Name));
+        }
+        finally
+        {
+            _isLoadingRemoteMaintenance = false;
+        }
+    }
+
+    private void SetRemoteMaintenanceAuthorFilter(string? author) => _remoteMaintenanceAuthorFilter = author ?? string.Empty;
+
+    private void SetRemoteMaintenanceMinimumAgeDays(int? ageDays) => _remoteMaintenanceMinimumAgeDays = Math.Max(90, ageDays ?? 90);
+
+    private async Task RunGitMaintenanceAsync()
+    {
+        _isOperating = true;
+        _maintenanceMessage = null;
+        try
+        {
+            var result = await GitBranchService.RunMaintenanceAsync(RepositoryPath);
+            _maintenanceSucceeded = result.Success;
+            _maintenanceMessage = result.Success
+                ? L.T("Git maintenance completed successfully.")
+                : L.T("Git maintenance failed: {0}", result.Message);
+            await LoadMaintenanceSnapshotAsync();
+            if (!result.Success)
+                Snackbar.Add(_maintenanceMessage, Severity.Warning);
+        }
+        finally
+        {
+            _isOperating = false;
+        }
+    }
+
+    private async Task PruneRemoteReferencesAsync()
+    {
+        var confirmed = await DialogService.ShowMessageBoxAsync(
+            L.T("Prune remote references?"),
+            L.T("This fetches all remotes and removes local remote-tracking references for branches that no longer exist on their remotes. It does not delete remote branches."),
+            yesText: L.T("Prune references"), cancelText: L.T("Cancel"),
+            options: new DialogOptions { CloseOnEscapeKey = true });
+        if (confirmed != true)
+            return;
+
+        _isOperating = true;
+        _maintenanceMessage = null;
+        try
+        {
+            var result = await GitBranchService.PruneRemotesAsync(RepositoryPath);
+            _maintenanceSucceeded = result.Success;
+            _maintenanceMessage = result.Success
+                ? L.T("Remote references pruned successfully.")
+                : L.T("Could not prune remote references: {0}", result.Message);
+            _snapshot = await GitBranchService.GetRepositorySnapshotAsync(RepositoryPath);
+            await LoadMaintenanceSnapshotAsync();
+        }
+        finally
+        {
+            _isOperating = false;
+        }
+    }
+
+    private async Task SetStatusOptimizationAsync(bool fileSystemMonitor, bool enabled)
+    {
+        _isOperating = true;
+        _maintenanceMessage = null;
+        try
+        {
+            var result = await GitBranchService.SetStatusOptimizationAsync(RepositoryPath, fileSystemMonitor, enabled);
+            _maintenanceSucceeded = result.Success;
+            _maintenanceMessage = result.Success
+                ? L.T("Git status optimization setting updated.")
+                : L.T("Could not update Git status optimization: {0}", result.Message);
+            await LoadMaintenanceSnapshotAsync();
+        }
+        finally
+        {
+            _isOperating = false;
+        }
+    }
+
+    private async Task DeleteMergedBranchAsync(GitMaintenanceBranch branch)
+    {
+        var confirmed = await DialogService.ShowMessageBoxAsync(
+            L.T("Remove local branch?"),
+            L.T("Remove the local branch '{0}'? It is merged into the current branch. This does not remove any remote branch.", branch.Name),
+            yesText: L.T("Remove branch"), cancelText: L.T("Cancel"),
+            options: new DialogOptions { CloseOnEscapeKey = true });
+        if (confirmed != true)
+            return;
+
+        _isOperating = true;
+        _maintenanceMessage = null;
+        try
+        {
+            var result = await GitBranchService.DeleteMergedBranchAsync(RepositoryPath, branch.Name);
+            _maintenanceSucceeded = result.Success;
+            _maintenanceMessage = result.Success
+                ? L.T("Local branch '{0}' removed.", branch.Name)
+                : L.T("Could not remove local branch '{0}': {1}", branch.Name, result.Message);
+            await LoadMaintenanceSnapshotAsync();
+        }
+        finally
+        {
+            _isOperating = false;
+        }
+    }
+
+    private void SetAllMaintenanceBranchesSelected(bool selected)
+    {
+        _selectedMaintenanceBranches.Clear();
+        if (selected && _maintenanceSnapshot is not null)
+            _selectedMaintenanceBranches.UnionWith(_maintenanceSnapshot.OldMergedBranches.Select(branch => branch.Name));
+    }
+
+    private void SetMaintenanceBranchSelected(string branchName, bool selected)
+    {
+        if (selected)
+            _selectedMaintenanceBranches.Add(branchName);
+        else
+            _selectedMaintenanceBranches.Remove(branchName);
+    }
+
+    private async Task RemoveMaintenanceBranchesAsync(bool removeAll)
+    {
+        if (_maintenanceSnapshot is null)
+            return;
+
+        var branches = removeAll
+            ? _maintenanceSnapshot.OldMergedBranches
+            : _maintenanceSnapshot.OldMergedBranches.Where(branch => _selectedMaintenanceBranches.Contains(branch.Name)).ToList();
+        if (branches.Count == 0)
+            return;
+
+        var confirmed = await DialogService.ShowMessageBoxAsync(
+            removeAll ? L.T("Remove all listed old merged local branches?") : L.T("Remove selected local branches?"),
+            removeAll
+                ? L.T("Remove all {0} old merged local branches? Each branch will be checked again and Git will refuse removal if it is not safely merged.", branches.Count)
+                : L.T("Remove {0} selected local branches? Each branch will be checked again and Git will refuse removal if it is not safely merged.", branches.Count),
+            yesText: L.T("Remove {0} local branches", branches.Count), cancelText: L.T("Cancel"),
+            options: new DialogOptions { CloseOnEscapeKey = true });
+        if (confirmed != true)
+            return;
+
+        _isOperating = true;
+        _maintenanceMessage = null;
+        try
+        {
+            var removed = 0;
+            var failures = new List<string>();
+            foreach (var branch in branches)
+            {
+                var result = await GitBranchService.DeleteMergedBranchAsync(RepositoryPath, branch.Name);
+                if (result.Success)
+                {
+                    removed++;
+                    _selectedMaintenanceBranches.Remove(branch.Name);
+                }
+                else
+                    failures.Add(branch.Name);
+            }
+
+            await LoadMaintenanceSnapshotAsync();
+            _maintenanceSucceeded = failures.Count == 0;
+            _maintenanceMessage = failures.Count == 0
+                ? L.T("Removed {0} local branches.", removed)
+                : L.T("Removed {0} of {1} branches. These branches could not be removed: {2}", removed, branches.Count, string.Join(", ", failures));
+        }
+        finally
+        {
+            _isOperating = false;
+        }
+    }
+
+    private void SetAllRemoteMaintenanceBranchesSelected(bool selected)
+    {
+        foreach (var branch in FilteredRemoteMaintenanceBranches)
+        {
+            if (selected)
+                _selectedRemoteMaintenanceBranches.Add(branch.Name);
+            else
+                _selectedRemoteMaintenanceBranches.Remove(branch.Name);
+        }
+    }
+
+    private void SetRemoteMaintenanceBranchSelected(string branchName, bool selected)
+    {
+        if (selected)
+            _selectedRemoteMaintenanceBranches.Add(branchName);
+        else
+            _selectedRemoteMaintenanceBranches.Remove(branchName);
+    }
+
+    private async Task RemoveRemoteMaintenanceBranchesAsync()
+    {
+        if (_remoteMaintenanceSnapshot is not { Success: true })
+            return;
+
+        var branches = _remoteMaintenanceSnapshot.OldMergedBranches
+            .Where(branch => _selectedRemoteMaintenanceBranches.Contains(branch.Name))
+            .ToList();
+        if (branches.Count == 0)
+            return;
+
+        var branchReview = string.Join("\n", branches.Select(branch =>
+            $"{branch.Name} — {L.T("Last commit author: {0}", string.IsNullOrWhiteSpace(branch.Author) ? L.T("Unknown") : branch.Author)}"));
+        var confirmed = await DialogService.ShowMessageBoxAsync(
+            L.T("Delete selected remote branches?"),
+            L.T("This permanently deletes {0} branch(es) from origin. Check with the last commit author before proceeding:\n{1}", branches.Count, branchReview),
+            yesText: L.T("Delete from origin"), cancelText: L.T("Cancel"),
+            options: new DialogOptions { CloseOnEscapeKey = true });
+        if (confirmed != true)
+            return;
+
+        _isOperating = true;
+        _maintenanceMessage = null;
+        try
+        {
+            var removed = 0;
+            var failures = new List<string>();
+            foreach (var branch in branches)
+            {
+                var result = await GitBranchService.DeleteMergedRemoteBranchAsync(RepositoryPath, branch.Name, branch.TipHash);
+                if (result.Success)
+                {
+                    removed++;
+                    _selectedRemoteMaintenanceBranches.Remove(branch.Name);
+                }
+                else
+                {
+                    failures.Add($"{branch.Name}: {result.Message}");
+                }
+            }
+
+            _maintenanceSucceeded = failures.Count == 0;
+            _maintenanceMessage = failures.Count == 0
+                ? L.T("Deleted {0} remote branches from origin.", removed)
+                : L.T("Deleted {0} of {1} remote branches. Check these results: {2}", removed, branches.Count, string.Join("; ", failures));
+            await LoadRemoteMaintenanceSnapshotAsync();
+            _snapshot = await GitBranchService.GetRepositorySnapshotAsync(RepositoryPath);
+        }
+        finally
+        {
+            _isOperating = false;
+        }
+    }
+
+    private static string FormatGitSize(long sizeKb) => sizeKb >= 1024 * 1024
+        ? $"{sizeKb / (1024d * 1024):N1} GB"
+        : $"{sizeKb / 1024d:N1} MB";
+
+    private async Task ReportSnapshotProgressAsync(GitSnapshotProgress progress)
+    {
+        _loadingStage = progress.Stage;
+        if (progress.BranchCount is not null)
+            _loadedBranchCount = progress.BranchCount;
+
+        await InvokeAsync(StateHasChanged);
+        await Task.Yield();
+    }
+
+    private async Task SwitchToCommitViewAsync()
+    {
+        _view = GitView.Commit;
+        await RefreshAsync();
+    }
+
+    private static IReadOnlyList<GitBranchEntry> FilterBranches(IReadOnlyList<GitBranchEntry> branches, string search) =>
+        branches
+            .Where(branch => string.IsNullOrWhiteSpace(search) || branch.Name.Contains(search.Trim(), StringComparison.OrdinalIgnoreCase))
+            .OrderByDescending(branch => branch.IsCurrent)
+            .ThenBy(branch => branch.Name, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+    private void SetLocalBranchSearch(string? search)
+    {
+        _localBranchSearch = search ?? string.Empty;
+        _localBranchLimit = 100;
+    }
+
+    private void SetRemoteBranchSearch(string? search)
+    {
+        _remoteBranchSearch = search ?? string.Empty;
+        _remoteBranchLimit = 100;
+    }
+
+    private void LoadMoreLocalBranches() => _localBranchLimit += 100;
+
+    private void LoadMoreRemoteBranches() => _remoteBranchLimit += 100;
+
+    private async Task SelectFileAsync(GitFileChange file, bool staged)
+    {
+        _selectedFile = file;
+        _selectedFileIsStaged = staged;
+        await LoadDiffAsync(file);
+    }
+
+    private async Task<bool> LoadDiffAsync(GitFileChange file)
+    {
+        _isLoadingDiff = true;
+        try
+        {
+            var result = await GitBranchService.GetFileDiffAsync(RepositoryPath, file, _selectedFileIsStaged);
+            _selectedDiff = result.Success ? result.Output : result.Message;
+            return result.Success;
+        }
+        finally
+        {
+            _isLoadingDiff = false;
+        }
+    }
+
+    private async Task StageAsync(GitFileChange file)
+    {
+        if (file.IsConflicted)
+            return;
+
+        await RunFileOperationAsync(() => GitBranchService.StageFileAsync(RepositoryPath, file.Path));
+    }
+
+    private async Task UnstageAsync(GitFileChange file)
+    {
+        await RunFileOperationAsync(() => GitBranchService.UnstageFileAsync(RepositoryPath, file.Path));
+    }
+
+    private async Task StageAllAsync()
+    {
+        _isOperating = true;
+        try
+        {
+            var conflictedCount = UnstagedFiles.Count(file => file.IsConflicted);
+            var failed = 0;
+            foreach (var file in StageableUnstagedFiles)
+            {
+                var result = await GitBranchService.StageFileAsync(RepositoryPath, file.Path);
+                if (!result.Success)
+                    failed++;
+            }
+            if (failed > 0)
+                Snackbar.Add(L.T("Stage failed for {0} file(s).", failed), Severity.Error);
+            if (conflictedCount > 0)
+                Snackbar.Add(L.T("Skipped {0} conflicted file(s).", conflictedCount), Severity.Warning);
+            await RefreshAsync();
+        }
+        finally
+        {
+            _isOperating = false;
+        }
+    }
+
+    private async Task StageSelectedAsync()
+    {
+        var files = SelectedStageableUnstagedFiles.ToList();
+        var conflictedCount = SelectedUnstagedFiles.Count(file => file.IsConflicted);
+        if (files.Count == 0)
+        {
+            if (conflictedCount > 0)
+                Snackbar.Add(L.T("Skipped {0} conflicted file(s).", conflictedCount), Severity.Warning);
+            return;
+        }
+
+        _isOperating = true;
+        try
+        {
+            var failed = 0;
+            foreach (var file in files)
+            {
+                var result = await GitBranchService.StageFileAsync(RepositoryPath, file.Path);
+                if (!result.Success)
+                    failed++;
+                else
+                    _selectedUnstagedFilePaths.Remove(file.Path);
+            }
+
+            await RefreshAsync();
+            if (failed > 0)
+                Snackbar.Add(L.T("Stage failed for {0} file(s).", failed), Severity.Error);
+            if (conflictedCount > 0)
+                Snackbar.Add(L.T("Skipped {0} conflicted file(s).", conflictedCount), Severity.Warning);
+        }
+        finally
+        {
+            _isOperating = false;
+        }
+    }
+
+    private void SetAllUnstagedFilesSelected(bool selected)
+    {
+        if (selected)
+            _selectedUnstagedFilePaths.UnionWith(UnstagedFiles.Select(file => file.Path));
+        else
+            _selectedUnstagedFilePaths.Clear();
+    }
+
+    private void ToggleUnstagedFileSelection(GitFileChange file, bool selected)
+    {
+        if (selected)
+            _selectedUnstagedFilePaths.Add(file.Path);
+        else
+            _selectedUnstagedFilePaths.Remove(file.Path);
+    }
+
+    private async Task DiscardSelectedUnstagedFilesAsync()
+    {
+        var files = SelectedUnstagedFiles.ToList();
+        if (files.Count == 0)
+            return;
+
+        var ordinaryFiles = files.Where(file => !file.IsConflicted).ToList();
+        if (ordinaryFiles.Count > 0)
+        {
+            var confirmed = await DialogService.ShowMessageBoxAsync(
+                L.T("Undo unstaged changes?"),
+                (MarkupString)string.Format(L.T("Undo confirmation"), ordinaryFiles.Count),
+                yesText: L.T("Undo changes"),
+                cancelText: L.T("Cancel"),
+                options: new DialogOptions { CloseOnEscapeKey = true });
+            if (confirmed != true)
+                return;
+        }
+
+        _isOperating = true;
+        try
+        {
+            var failed = 0;
+            var discarded = 0;
+            bool? applyToRemainingConflicts = null;
+            foreach (var file in files)
+            {
+                if (file.IsConflicted)
+                {
+                    bool confirmed;
+                    if (applyToRemainingConflicts.HasValue)
+                    {
+                        confirmed = applyToRemainingConflicts.Value;
+                    }
+                    else
+                    {
+                        var parameters = new DialogParameters<ConfirmConflictDiscardDialog>
+                        {
+                            { dialog => dialog.FilePath, file.Path },
+                            { dialog => dialog.HasFollowingConflicts, files.SkipWhile(candidate => !string.Equals(candidate.Path, file.Path, StringComparison.Ordinal)).Skip(1).Any(candidate => candidate.IsConflicted) }
+                        };
+                        var dialog = await DialogService.ShowAsync<ConfirmConflictDiscardDialog>(
+                            L.T("Undo conflicted file?"), parameters,
+                            new DialogOptions { CloseOnEscapeKey = true, MaxWidth = MaxWidth.Small });
+                        var dialogResult = await dialog.Result;
+                        if (dialogResult is null || dialogResult.Canceled || dialogResult.Data is not ValueTuple<bool, bool> choice)
+                            break;
+
+                        confirmed = choice.Item1;
+                        if (choice.Item2)
+                            applyToRemainingConflicts = confirmed;
+                    }
+
+                    if (!confirmed)
+                        continue;
+                }
+
+                var result = await GitBranchService.DiscardUnstagedFileAsync(RepositoryPath, file);
+                if (!result.Success)
+                    failed++;
+                else
+                {
+                    discarded++;
+                    _selectedUnstagedFilePaths.Remove(file.Path);
+                }
+            }
+
+            await RefreshAsync();
+            if (failed > 0)
+                Snackbar.Add(L.T("Undo failed for {0} file(s).", failed), Severity.Error);
+            else if (discarded > 0)
+                Snackbar.Add(L.T("Unstaged changes undone."), Severity.Success);
+        }
+        finally
+        {
+            _isOperating = false;
+        }
+    }
+
+    private async Task RunFileOperationAsync(Func<Task<GitOperationResult>> operation)
+    {
+        _isOperating = true;
+        try
+        {
+            var result = await operation();
+            if (!result.Success)
+                Snackbar.Add(result.Message, Severity.Error);
+            await RefreshAsync();
+        }
+        finally
+        {
+            _isOperating = false;
+        }
+    }
+
+    private async Task GenerateCommitMessageAsync()
+    {
+        _isGeneratingMessage = true;
+        try
+        {
+            var diff = await GitBranchService.GetStagedDiffAsync(RepositoryPath);
+            if (!diff.Success)
+            {
+                Snackbar.Add(L.T("Failed to load staged diff: {0}", diff.Message), Severity.Error);
+                return;
+            }
+
+            var branch = await GitBranchService.GetCurrentBranchAsync(RepositoryPath);
+            var result = await AiCommitMessageService.GenerateAsync(AiSettings, diff.Output, branch.Branch,
+                RepositorySettings?.AiCustomInstruction, RepositoryPath);
+            if (result.Success)
+            {
+                _commitTitle = result.Title;
+                _commitDescription = result.Description;
+            }
+            else
+                Snackbar.Add(result.Error, Severity.Error);
+        }
+        finally
+        {
+            _isGeneratingMessage = false;
+        }
+    }
+
+    private async Task CommitChangesAsync()
+    {
+        _isOperating = true;
+        _loadingStage = "Creating commit...";
+        try
+        {
+            var commitMessage = string.IsNullOrWhiteSpace(_commitDescription)
+                ? _commitTitle.Trim()
+                : $"{_commitTitle.Trim()}\n\n{_commitDescription.Trim()}";
+            var result = await GitBranchService.CommitAsync(RepositoryPath, commitMessage);
+            Snackbar.Add(result.Success ? L.T("Commit created.") : L.T("Commit failed: {0}", result.Message),
+                result.Success ? Severity.Success : Severity.Error);
+            if (result.Success)
+            {
+                _commitTitle = string.Empty;
+                _commitDescription = string.Empty;
+                _selectedFile = null;
+                _selectedDiff = string.Empty;
+                await RefreshAsync();
+            }
+        }
+        finally
+        {
+            _isOperating = false;
+        }
+    }
+
+    private RenderFragment FileRow(GitFileChange file, bool staged) => @<div @key="@(staged + file.Path)" class="git-file-row @( _selectedFile?.Path == file.Path ? "selected" : "")">
+        @if (!staged)
+        {
+            <MudCheckBox Class="git-file-checkbox" T="bool" Value="@_selectedUnstagedFilePaths.Contains(file.Path)"
+                         ValueChanged="@(selected => ToggleUnstagedFileSelection(file, selected))"
+                         AriaLabel="@L.T("Select file for undo")" Disabled="@_isOperating" Size="Size.Small" />
+        }
+        <button class="git-file-select" @onclick="@(() => SelectFileAsync(file, staged))" title="@file.Path">
+            <MudIcon Class="git-file-status-icon" Icon="@GetFileStatusIcon(file)" Size="Size.Small" Color="@GetFileStatusColor(file)" />
+            <span class="git-file-path">@file.Path</span>
+            @if (file.IsConflicted)
+            {
+                <span class="git-file-conflict-label">@L.T("Conflict")</span>
+            }
+            <span class="git-file-status">@file.Status</span>
+        </button>
+        @if (!file.IsConflicted)
+        {
+            <MudTooltip Text="@(staged ? L.T("Unstage file") : L.T("Stage file"))">
+                <MudIconButton Class="git-file-action-button git-file-row-action-button" Size="Size.Small" Variant="Variant.Outlined"
+                               Icon="@(staged ? Icons.Material.Filled.Remove : Icons.Material.Filled.Add)"
+                               Color="@(staged ? Color.Warning : Color.Success)"
+                               aria-label="@(staged ? L.T("Unstage file") : L.T("Stage file"))"
+                               Disabled="@_isOperating" OnClick="@(staged ? (() => UnstageAsync(file)) : (() => StageAsync(file)))" />
+            </MudTooltip>
+        }
+    </div>;
+
+    private static string GetFileStatusIcon(GitFileChange file)
+    {
+        if (file.IsConflicted)
+            return Icons.Material.Filled.Warning;
+
+        var status = file.Status;
+        if (file.IsUntracked || status.Contains('A') || status.Contains('?'))
+            return Icons.Material.Filled.Add;
+        if (status.Contains('D'))
+            return Icons.Material.Filled.Remove;
+        return Icons.Material.Filled.Edit;
+    }
+
+    private async Task StashChangesAsync()
+    {
+        _isOperating = true;
+        try
+        {
+            var result = await GitBranchService.StashChangesAsync(RepositoryPath);
+            Snackbar.Add(result.Success ? L.T("Changes stashed.") : result.Message,
+                result.Success ? Severity.Success : Severity.Error);
+            await RefreshAsync();
+            await RefreshStashesAsync();
+            if (result.Success)
+            {
+                _view = GitView.History;
+                await InvokeAsync(StateHasChanged);
+            }
+        }
+        finally
+        {
+            _isOperating = false;
+        }
+    }
+
+    private Task PopLatestStashAsync() => _stashes.Count > 0
+        ? PopStashAsync(_stashes[0])
+        : Task.CompletedTask;
+
+    private async Task PopStashAsync(GitStashEntry stash)
+    {
+        if (_isOperating)
+            return;
+
+        _isOperating = true;
+        try
+        {
+            var result = await GitBranchService.PopStashAsync(RepositoryPath, GetCurrentStashReference(stash));
+            Snackbar.Add(result.Success ? L.T("Stash popped.") : L.T("Could not pop stash: {0}", result.Message),
+                result.Success ? Severity.Success : Severity.Error);
+            if (result.Success && _hiddenStashCommitHashes.Remove(stash.CommitHash))
+                await SaveHiddenStashesAsync();
+            await RefreshAsync();
+            await RefreshStashesAsync();
+        }
+        finally
+        {
+            _isOperating = false;
+        }
+    }
+
+    private void OpenStashContextMenu(GitStashEntry stash, MouseEventArgs args)
+    {
+        _contextMenuStash = stash;
+        _stashContextMenuX = args.ClientX;
+        _stashContextMenuY = args.ClientY;
+        _stashContextMenuNeedsPosition = true;
+    }
+
+    private void CloseStashContextMenu()
+    {
+        _contextMenuStash = null;
+        _stashContextMenuNeedsPosition = false;
+    }
+
+    private async Task ApplyContextStashAsync()
+    {
+        var stash = _contextMenuStash;
+        CloseStashContextMenu();
+        if (stash is null || _isOperating)
+            return;
+
+        _isOperating = true;
+        try
+        {
+            var result = await GitBranchService.ApplyStashAsync(RepositoryPath, GetCurrentStashReference(stash));
+            Snackbar.Add(result.Success ? L.T("Stash applied.") : L.T("Could not apply stash: {0}", result.Message),
+                result.Success ? Severity.Success : Severity.Error);
+            await RefreshAsync();
+            await RefreshStashesAsync();
+        }
+        finally
+        {
+            _isOperating = false;
+        }
+    }
+
+    private Task PopContextStashAsync()
+    {
+        var stash = _contextMenuStash;
+        CloseStashContextMenu();
+        return stash is null ? Task.CompletedTask : PopStashAsync(stash);
+    }
+
+    private async Task DeleteContextStashAsync()
+    {
+        var stash = _contextMenuStash;
+        CloseStashContextMenu();
+        if (stash is null || _isOperating)
+            return;
+
+        var confirmed = await DialogService.ShowMessageBoxAsync(
+            L.T("Delete stash"), L.T("Delete stash '{0}'? This cannot be undone.", stash.Message),
+            yesText: L.T("Delete"), cancelText: L.T("Cancel"));
+        if (confirmed != true)
+            return;
+
+        _isOperating = true;
+        try
+        {
+            var result = await GitBranchService.DropStashAsync(RepositoryPath, GetCurrentStashReference(stash));
+            Snackbar.Add(result.Success ? L.T("Stash deleted.") : L.T("Could not delete stash: {0}", result.Message),
+                result.Success ? Severity.Success : Severity.Error);
+            if (result.Success)
+                _hiddenStashCommitHashes.Remove(stash.CommitHash);
+            await SaveHiddenStashesAsync();
+            await RefreshAsync();
+            await RefreshStashesAsync();
+        }
+        finally
+        {
+            _isOperating = false;
+        }
+    }
+
+    private void EditContextStashMessage()
+    {
+        _stashBeingEdited = _contextMenuStash;
+        _editedStashMessage = GetStashMessageForEditing(_stashBeingEdited?.Message);
+        CloseStashContextMenu();
+    }
+
+    private static string GetStashMessageForEditing(string? message)
+    {
+        if (string.IsNullOrWhiteSpace(message))
+            return string.Empty;
+
+        var separator = message.IndexOf(": ", StringComparison.Ordinal);
+        return separator >= 0 && (message.StartsWith("On ", StringComparison.Ordinal) || message.StartsWith("WIP on ", StringComparison.Ordinal))
+            ? message[(separator + 2)..]
+            : message;
+    }
+
+    private void CloseEditStashDialog()
+    {
+        if (_isOperating)
+            return;
+        _stashBeingEdited = null;
+        _editedStashMessage = string.Empty;
+    }
+
+    private void HandleEditStashKeyDown(KeyboardEventArgs args)
+    {
+        if (args.Key == "Enter")
+            _ = SaveStashMessageAsync();
+        else if (args.Key == "Escape")
+            CloseEditStashDialog();
+    }
+
+    private async Task SaveStashMessageAsync()
+    {
+        var stash = _stashBeingEdited;
+        if (stash is null || _isOperating || string.IsNullOrWhiteSpace(_editedStashMessage))
+            return;
+
+        _isOperating = true;
+        try
+        {
+            var result = await GitBranchService.EditStashMessageAsync(RepositoryPath, stash, _editedStashMessage);
+            Snackbar.Add(result.Success ? L.T("Stash message updated.") : result.Message,
+                result.Success ? Severity.Success : Severity.Error);
+            if (result.Success)
+            {
+                _stashBeingEdited = null;
+                _editedStashMessage = string.Empty;
+                await RefreshStashesAsync();
+            }
+        }
+        finally
+        {
+            _isOperating = false;
+        }
+    }
+
+    private string GetCurrentStashReference(GitStashEntry stash)
+    {
+        var currentIndex = _stashes.ToList().FindIndex(entry =>
+            string.Equals(entry.Reference, stash.Reference, StringComparison.Ordinal) &&
+            string.Equals(entry.CommitHash, stash.CommitHash, StringComparison.Ordinal));
+        if (currentIndex < 0)
+            currentIndex = _stashes.ToList().FindIndex(entry => string.Equals(entry.CommitHash, stash.CommitHash, StringComparison.Ordinal));
+        return currentIndex >= 0 ? $"stash@{{{currentIndex}}}" : stash.Reference;
+    }
+
+    private void ToggleHiddenStashes() => _showHiddenStashes = !_showHiddenStashes;
+
+    private async Task ToggleContextStashHidden()
+    {
+        var stash = _contextMenuStash;
+        CloseStashContextMenu();
+        if (stash is null)
+            return;
+
+        if (!_hiddenStashCommitHashes.Add(stash.CommitHash))
+            _hiddenStashCommitHashes.Remove(stash.CommitHash);
+        await SaveHiddenStashesAsync();
+    }
+
+    private async Task SaveHiddenStashesAsync()
+    {
+        if (RepositorySettings is null)
+            return;
+        RepositorySettings.HiddenStashCommitHashes = _hiddenStashCommitHashes.ToList();
+        var settings = await LauncherSettingsService.LoadAsync();
+        var repository = settings.Repositories.FirstOrDefault(entry => entry.Id == RepositorySettings.Id);
+        if (repository is null)
+            return;
+        repository.HiddenStashCommitHashes = RepositorySettings.HiddenStashCommitHashes.ToList();
+        await LauncherSettingsService.SaveAsync(settings);
+    }
+
+    private Task HandleStashKeyDownAsync(KeyboardEventArgs args, GitStashEntry stash) =>
+        args.Key is "Enter" or " " ? PopStashAsync(stash) : Task.CompletedTask;
+
+    private async Task RefreshStashesAsync()
+    {
+        _stashes = await GitBranchService.GetStashesAsync(RepositoryPath);
+        await InvokeAsync(StateHasChanged);
+    }
+
+    private static Color GetFileStatusColor(GitFileChange file)
+    {
+        if (file.IsConflicted)
+            return Color.Error;
+
+        var status = file.Status;
+        if (file.IsUntracked || status.Contains('A') || status.Contains('?'))
+            return Color.Success;
+        if (status.Contains('D'))
+            return Color.Error;
+        return Color.Warning;
+    }
+
+    private RenderFragment BranchFolderContent(BranchFolder folder, bool remote) => @<div>
+        @if (folder.Name is not null)
+        {
+            <details class="git-branch-folder" open="@folder.Branches.Any(branch => branch.IsCurrent)">
+                <summary><MudIcon Icon="@Icons.Material.Filled.Folder" Size="Size.Small" /><span>@folder.Name</span><span class="git-branch-count">@folder.Branches.Count</span></summary>
+                <MudStack Spacing="1" Class="git-branch-folder-children">
+                    @foreach (var branch in folder.Branches)
+                    {
+                        @BranchButton(branch, remote)
+                    }
+                </MudStack>
+            </details>
+        }
+        else
+        {
+            @foreach (var branch in folder.Branches)
+            {
+                @BranchButton(branch, remote)
+            }
+        }
+    </div>;
+
+    private RenderFragment BranchButton(GitBranchEntry branch, bool remote) => @<MudButton @key="branch.Name" FullWidth="true"
+        Class="@(branch.IsCurrent ? "git-branch-current" : string.Empty)"
+        data-branch-name="@(!remote && branch.IsCurrent ? branch.Name : null)"
+        Variant="@(branch.IsCurrent ? Variant.Filled : Variant.Text)"
+        Color="@(branch.IsCurrent ? Color.Primary : Color.Default)" Size="Size.Small"
+        StartIcon="@(remote ? Icons.Material.Filled.Cloud : Icons.Material.Filled.CallSplit)"
+        EndIcon="@(branch.IsCurrent ? Icons.Material.Filled.CheckCircle : null)"
+        Disabled="@(_isOperating || (!remote && branch.IsCurrent))"
+        OnClick="@(() => CheckoutBranchAsync(branch.Name))">
+        <span class="git-branch-name">@BranchLeafName(branch.Name)</span>
+    </MudButton>;
+
+    private static IReadOnlyList<BranchFolder> GroupBranchesIntoFolders(IReadOnlyList<GitBranchEntry> branches) => branches
+        .Select(branch =>
+        {
+            var separator = branch.Name.LastIndexOf('/');
+            return separator < 0
+                ? new BranchFolder(null, new[] { branch })
+                : new BranchFolder(branch.Name[..separator], new[] { branch });
+        })
+        .GroupBy(item => item.Name, StringComparer.OrdinalIgnoreCase)
+        .Select(group => new BranchFolder(group.Key, group.SelectMany(item => item.Branches).ToList()))
+        .OrderBy(folder => folder.Name is null ? 1 : 0)
+        .ThenBy(folder => folder.Name, StringComparer.OrdinalIgnoreCase)
+        .ToList();
+
+    private static string BranchLeafName(string branchName)
+    {
+        var separator = branchName.LastIndexOf('/');
+        return separator < 0 ? branchName : branchName[(separator + 1)..];
+    }
+
+    private void ToggleBranchPanel() => _isBranchPanelCollapsed = !_isBranchPanelCollapsed;
+
+    private void ExpandBranchPanel() => _isBranchPanelCollapsed = false;
+
+    private void ToggleCommitFilesPanel() => _isCommitFilesPanelCollapsed = !_isCommitFilesPanelCollapsed;
+
+    private bool IsSelectedCommit(GitCommitEntry commit) => _selectedCommitHash == commit.Hash;
+
+    private void ToggleSoloBranch(GitCommitBranchLabel label)
+    {
+        _soloBranchName = string.Equals(_soloBranchName, label.Name, StringComparison.Ordinal) ? null : label.Name;
+        RefreshSoloBranchCommits();
+        CloseCommitContextMenu();
+    }
+
+    private void RefreshSoloBranchCommits()
+    {
+        _soloBranchCommitHashes.Clear();
+        if (_soloBranchName is null || _snapshot is null)
+            return;
+
+        var branch = _snapshot.Commits
+            .SelectMany(commit => commit.BranchLabels ?? [])
+            .FirstOrDefault(label => string.Equals(label.Name, _soloBranchName, StringComparison.Ordinal));
+        if (branch is null)
+        {
+            _soloBranchName = null;
+            return;
+        }
+
+        var commitsByHash = _snapshot.Commits.ToDictionary(commit => commit.Hash, StringComparer.Ordinal);
+        var pending = new Stack<string>();
+        pending.Push(branch.TipHash);
+        while (pending.TryPop(out var hash))
+        {
+            if (!_soloBranchCommitHashes.Add(hash) || !commitsByHash.TryGetValue(hash, out var commit))
+                continue;
+
+            foreach (var parent in commit.Parents)
+                pending.Push(parent);
+        }
+    }
+
+    private bool IsSoloDimmedCommit(GitCommitEntry commit) =>
+        _soloBranchName is not null && !_soloBranchCommitHashes.Contains(commit.Hash);
+
+    private bool IsSoloDimmedBranchLabel(GitCommitBranchLabel label) =>
+        _soloBranchName is not null && !string.Equals(label.Name, _soloBranchName, StringComparison.Ordinal);
+
+    private bool IsSoloDimmedGraphEdge(GitGraphEdge edge) =>
+        _soloBranchName is not null && !_soloBranchCommitHashes.Contains(edge.PathHash);
+
+    private async Task HandleCommitRowClickAsync(MouseEventArgs args, GitCommitEntry commit)
+    {
+        if (args.Detail >= 2)
+        {
+            await CheckoutCommitBranchAsync(commit);
+            return;
+        }
+
+        await SelectCommit(commit);
+    }
+
+    private async Task CheckoutCommitBranchAsync(GitCommitEntry commit)
+    {
+        if (_isOperating || _snapshot is null)
+            return;
+
+        var label = commit.BranchLabels?
+            .Where(branchLabel => branchLabel.IsLocal)
+            .OrderBy(branchLabel => string.Equals(branchLabel.Name, _snapshot.Branch, StringComparison.Ordinal))
+            .FirstOrDefault()
+            ?? GetPathBranchLabel(commit);
+        var branch = label is { IsLocal: true }
+            ? LocalBranches.FirstOrDefault(candidate => string.Equals(candidate.Name, label.Name, StringComparison.Ordinal))?.Name
+            : label is { IsRemote: true }
+                ? RemoteBranches.FirstOrDefault(candidate => candidate.Name == label.Name)?.Name
+                : null;
+
+        branch ??= RemoteBranches.FirstOrDefault(candidate => candidate.TipHash == commit.Hash)?.Name;
+        if (branch is null)
+        {
+            Snackbar.Add(L.T("No branch is attached to this commit."), Severity.Warning);
+            return;
+        }
+
+        await CheckoutBranchAsync(branch);
+    }
+
+    private async Task SelectCommit(GitCommitEntry commit)
+    {
+        if (IsSelectedCommit(commit))
+        {
+            _selectedCommitHash = null;
+            _selectedCommit = null;
+            _commitFiles = [];
+            _selectedCommitFile = null;
+            _selectedCommitFileDiff = string.Empty;
+            return;
+        }
+
+        _selectedCommitHash = commit.Hash;
+        _selectedCommit = commit;
+        _selectedCommitFile = null;
+        _selectedCommitFileDiff = string.Empty;
+        _isCommitFilesPanelCollapsed = false;
+        _isLoadingCommitFiles = true;
+        try
+        {
+            var result = await GitBranchService.GetCommitFilesAsync(RepositoryPath, commit.Hash);
+            _commitFiles = result.Success ? ParseCommitFiles(result.Output) : [];
+            if (!result.Success)
+                _selectedCommitFileDiff = result.Message;
+        }
+        finally
+        {
+            _isLoadingCommitFiles = false;
+        }
+    }
+
+    private async Task SelectCommitFileAsync(GitCommitFile file)
+    {
+        if (_selectedCommit is null)
+            return;
+
+        _selectedCommitFile = file;
+        _isLoadingCommitFileDiff = true;
+        try
+        {
+            var result = await GitBranchService.GetCommitFileDiffAsync(RepositoryPath, _selectedCommit.Hash, file.Path);
+            _selectedCommitFileDiff = result.Success ? result.Output : result.Message;
+        }
+        finally
+        {
+            _isLoadingCommitFileDiff = false;
+        }
+    }
+
+    private async Task OpenCommitContextMenuAsync(GitCommitEntry commit, MouseEventArgs args)
+    {
+        _contextMenuCommit = commit;
+        _contextMenuX = args.ClientX;
+        _contextMenuY = args.ClientY;
+        _contextMenuNeedsPosition = true;
+        _isCommitOnCurrentBranch = null;
+        _isCheckingCherryPick = true;
+        _contextMenuTargetBranch = _snapshot?.Branch;
+        _contextMenuMergeBranch = ResolveMergeBranch(commit);
+        _isCheckingMergeBranch = _contextMenuMergeBranch is not null && !string.IsNullOrWhiteSpace(_contextMenuTargetBranch);
+        _mergeBranchReady = false;
+        _mergeBranchError = null;
+        await InvokeAsync(StateHasChanged);
+
+        var check = await GitBranchService.IsCommitOnCurrentBranchAsync(RepositoryPath, commit.Hash);
+        if (_contextMenuCommit?.Hash != commit.Hash)
+            return;
+        _isCommitOnCurrentBranch = check.IsOnCurrentBranch;
+        _isCheckingCherryPick = false;
+        if (check.Error is not null)
+            Snackbar.Add(check.Error, Severity.Error);
+        var sourceBranch = _contextMenuMergeBranch;
+        if (sourceBranch is not null && _isCheckingMergeBranch)
+        {
+            var mergeCheck = await GitBranchService.CheckBranchCanMergeAsync(RepositoryPath, sourceBranch);
+            if (_contextMenuCommit?.Hash != commit.Hash || !string.Equals(_contextMenuMergeBranch, sourceBranch, StringComparison.Ordinal))
+                return;
+
+            _isCheckingMergeBranch = false;
+            _mergeBranchReady = mergeCheck.CanMerge && !string.IsNullOrWhiteSpace(_contextMenuTargetBranch);
+            _mergeBranchError = mergeCheck.Error;
+        }
+    }
+
+    private string? ResolveMergeBranch(GitCommitEntry commit)
+    {
+        var labels = commit.BranchLabels ?? [];
+        var candidates = labels.Where(label => label.IsLocal && !string.Equals(label.Name, _snapshot?.Branch, StringComparison.Ordinal));
+        var label = candidates.FirstOrDefault() ?? GetPathBranchLabel(commit);
+        return label is { IsLocal: true } && !string.Equals(label.Name, _snapshot?.Branch, StringComparison.Ordinal) &&
+               LocalBranches.Any(branch => string.Equals(branch.Name, label.Name, StringComparison.Ordinal))
+            ? label.Name
+            : null;
+    }
+
+    private void CloseCommitContextMenu()
+    {
+        _contextMenuCommit = null;
+        _isCommitOnCurrentBranch = null;
+        _contextMenuMergeBranch = null;
+        _contextMenuTargetBranch = null;
+        _isCheckingMergeBranch = false;
+        _mergeBranchReady = false;
+        _mergeBranchError = null;
+    }
+
+    private async Task CopyCommitBranchNamesAsync(GitCommitEntry commit)
+    {
+        var branchNames = await GitBranchService.GetBranchesContainingCommitAsync(RepositoryPath, commit.Hash);
+        var currentBranch = _snapshot?.Branch;
+        if (branchNames.Count > 1 && !string.IsNullOrWhiteSpace(currentBranch))
+        {
+            var current = branchNames.FirstOrDefault(branch =>
+                string.Equals(branch, currentBranch, StringComparison.Ordinal) ||
+                branch.EndsWith('/' + currentBranch, StringComparison.Ordinal));
+            if (current is not null)
+                branchNames = new[] { current };
+        }
+        if (branchNames.Count == 0)
+        {
+            Snackbar.Add(L.T("No branch name is associated with this commit."), Severity.Info);
+            return;
+        }
+
+        await CopyCommitValueAsync(string.Join(Environment.NewLine, branchNames), L.T("Branch name copied."));
+    }
+
+    private async Task CopyCommitInfoAsync(GitCommitEntry commit)
+    {
+        var commitInfo = $"{commit.Subject}\n{commit.Author} · {FormatDate(commit.Date)}";
+        await CopyCommitValueAsync(commitInfo, L.T("Commit info copied."));
+    }
+
+    private Task CopyCommitMessageAsync(GitCommitEntry commit) =>
+        CopyCommitValueAsync(commit.Subject, L.T("Commit message copied."));
+
+    private Task CopyCommitShaAsync(GitCommitEntry commit) =>
+        CopyCommitValueAsync(commit.Hash, L.T("Commit SHA copied."));
+
+    private async Task CopyCommitValueAsync(string value, string successMessage)
+    {
+        try
+        {
+            if (OperatingSystem.IsMacCatalyst())
+                await Microsoft.Maui.ApplicationModel.DataTransfer.Clipboard.Default.SetTextAsync(value);
+            else
+                await JS.InvokeVoidAsync("navigator.clipboard.writeText", value);
+
+            Snackbar.Add(successMessage, Severity.Success);
+        }
+        catch (Exception)
+        {
+            Snackbar.Add(L.T("Could not copy to clipboard."), Severity.Error);
+        }
+        CloseCommitContextMenu();
+    }
+
+    private void OpenCreateBranchDialog(string startPoint)
+    {
+        var commit = _snapshot?.Commits.FirstOrDefault(item => item.Hash == startPoint);
+        _createBranchStartPoint = startPoint;
+        _createBranchStartPointLabel = commit is null
+            ? _snapshot?.Branch ?? "HEAD"
+            : $"{commit.ShortHash} · {commit.Subject}";
+        _newBranchName = string.Empty;
+        CloseCommitContextMenu();
+        _contextMenuNeedsPosition = false;
+        _isCreateBranchDialogOpen = true;
+    }
+
+    private void CloseCreateBranchDialog()
+    {
+        if (_isCreatingBranch)
+            return;
+        _isCreateBranchDialogOpen = false;
+    }
+
+    private void HandleCreateBranchKeyDown(KeyboardEventArgs args)
+    {
+        if (args.Key == "Enter" && !string.IsNullOrWhiteSpace(_newBranchName) && !_isCreatingBranch)
+            _ = CreateBranchAsync();
+        else if (args.Key == "Escape")
+            CloseCreateBranchDialog();
+    }
+
+    private async Task CreateBranchAsync()
+    {
+        if (_isCreatingBranch || string.IsNullOrWhiteSpace(_newBranchName))
+            return;
+
+        _isCreatingBranch = true;
+        try
+        {
+            var autoSync = _repositorySettings?.AutoSyncSubmodules == true;
+            if (autoSync)
+            {
+                var safety = await GitBranchService.CheckSubmoduleTreesCleanAsync(RepositoryPath);
+                if (!safety.Success)
+                {
+                    var proceed = await DialogService.ShowMessageBoxAsync(L.T("Submodule changes detected"),
+                        L.T("The branch can be switched, but submodules will not be synchronized to preserve local changes. Continue?\n\n{0}", safety.Message),
+                        yesText: L.T("Continue without syncing"), cancelText: L.T("Cancel"));
+                    if (proceed != true) return;
+                    autoSync = false;
+                }
+            }
+            var result = await GitBranchService.CreateAndCheckoutBranchAsync(RepositoryPath, _newBranchName, _createBranchStartPoint, autoSync);
+            if (!result.Success)
+            {
+                Snackbar.Add(L.T("Could not create branch: {0}", result.Message), Severity.Error);
+                return;
+            }
+
+            _isCreateBranchDialogOpen = false;
+            Snackbar.Add(L.T("Branch '{0}' created and checked out.", _newBranchName.Trim()), Severity.Success);
+            await RefreshAsync();
+        }
+        finally
+        {
+            _isCreatingBranch = false;
+        }
+    }
+
+    private async Task MergeSelectedBranchAsync()
+    {
+        var sourceBranch = _contextMenuMergeBranch;
+        var targetBranch = _contextMenuTargetBranch;
+        if (string.IsNullOrWhiteSpace(sourceBranch) || string.IsNullOrWhiteSpace(targetBranch) || !_mergeBranchReady || _isOperating)
+            return;
+
+        CloseCommitContextMenu();
+        _isOperating = true;
+        try
+        {
+            var autoSync = _repositorySettings?.AutoSyncSubmodules == true;
+            var safety = autoSync ? await GitBranchService.CheckSubmoduleTreesCleanAsync(RepositoryPath) : new GitOperationResult(true, string.Empty, string.Empty);
+            if (autoSync && !safety.Success)
+            {
+                var proceed = await DialogService.ShowMessageBoxAsync(L.T("Submodule changes detected"), L.T("The merge can continue, but submodules will not be synchronized to preserve local changes. Continue?\n\n{0}", safety.Message), yesText: L.T("Continue without syncing"), cancelText: L.T("Cancel"));
+                if (proceed != true) return;
+            }
+            var result = await GitBranchService.MergeBranchIntoCurrentAsync(RepositoryPath, sourceBranch, targetBranch, autoSync && safety.Success);
+            Snackbar.Add(result.Success
+                    ? L.T("Branch '{0}' merged into '{1}'.", sourceBranch, targetBranch)
+                    : L.T("Merge failed: {0}", result.Message),
+                result.Success ? Severity.Success : Severity.Error);
+            await RefreshAsync();
+        }
+        finally
+        {
+            _isOperating = false;
+        }
+    }
+
+    private async Task CheckoutSelectedCommitAsync()
+    {
+        var commit = _contextMenuCommit;
+        if (commit is null || _isOperating)
+            return;
+
+        CloseCommitContextMenu();
+        _contextMenuNeedsPosition = false;
+        _isOperating = true;
+        try
+        {
+            var autoSync = _repositorySettings?.AutoSyncSubmodules == true;
+            var safety = autoSync ? await GitBranchService.CheckSubmoduleTreesCleanAsync(RepositoryPath) : new GitOperationResult(true, string.Empty, string.Empty);
+            if (autoSync && !safety.Success)
+            {
+                var proceed = await DialogService.ShowMessageBoxAsync(L.T("Submodule changes detected"), L.T("The commit can be checked out, but submodules will not be synchronized to preserve local changes. Continue?\n\n{0}", safety.Message), yesText: L.T("Continue without syncing"), cancelText: L.T("Cancel"));
+                if (proceed != true) return;
+            }
+            var result = await GitBranchService.CheckoutCommitAsync(RepositoryPath, commit.Hash, autoSync && safety.Success);
+            Snackbar.Add(result.Success
+                    ? L.T("Checked out commit {0} in detached HEAD.", commit.ShortHash)
+                    : L.T("Could not check out commit: {0}", result.Message),
+                result.Success ? Severity.Success : Severity.Error);
+            await RefreshAsync();
+        }
+        finally
+        {
+            _isOperating = false;
+        }
+    }
+
+    private async Task CherryPickSelectedCommitAsync()
+    {
+        var commit = _contextMenuCommit;
+        if (commit is null || _isCheckingCherryPick || _isCommitOnCurrentBranch != false || _isOperating)
+            return;
+
+        CloseCommitContextMenu();
+        _isOperating = true;
+        try
+        {
+            var branchCheck = await GitBranchService.IsCommitOnCurrentBranchAsync(RepositoryPath, commit.Hash);
+            if (branchCheck.IsOnCurrentBranch != false)
+            {
+                Snackbar.Add(branchCheck.IsOnCurrentBranch == true
+                        ? L.T("Commit is already on the current branch.")
+                        : branchCheck.Error ?? L.T("Git status unavailable."),
+                    branchCheck.Error is null ? Severity.Warning : Severity.Error);
+                return;
+            }
+
+            var result = await GitBranchService.CherryPickCommitAsync(RepositoryPath, commit.Hash);
+            Snackbar.Add(result.Success
+                    ? L.T("Cherry-pick completed for commit {0}.", commit.ShortHash)
+                    : L.T("Cherry-pick failed: {0}", result.Message),
+                result.Success ? Severity.Success : Severity.Error);
+            await RefreshAsync();
+        }
+        finally
+        {
+            _isOperating = false;
+        }
+    }
+
+    private async Task RevertSelectedCommitAsync()
+    {
+        var commit = _contextMenuCommit;
+        if (commit is null || _isOperating)
+            return;
+
+        var confirmed = await DialogService.ShowMessageBoxAsync(
+            L.T("Revert commit?"),
+            (MarkupString)string.Format(L.T("Revert commit confirmation"), commit.ShortHash, commit.Subject),
+            yesText: L.T("Revert commit"),
+            cancelText: L.T("Cancel"),
+            options: new DialogOptions { CloseOnEscapeKey = true });
+        if (confirmed != true || _contextMenuCommit?.Hash != commit.Hash)
+            return;
+
+        CloseCommitContextMenu();
+        _isOperating = true;
+        try
+        {
+            var result = await GitBranchService.RevertCommitAsync(RepositoryPath, commit.Hash);
+            Snackbar.Add(result.Success
+                    ? L.T("Revert commit completed for {0}.", commit.ShortHash)
+                    : L.T("Revert commit failed: {0}", result.Message),
+                result.Success ? Severity.Success : Severity.Error);
+            await RefreshAsync();
+        }
+        finally
+        {
+            _isOperating = false;
+        }
+    }
+
+    private async Task ResetSelectedCommitAsync(string mode)
+    {
+        var commit = _contextMenuCommit;
+        if (commit is null || _isOperating || mode is not ("soft" or "mixed" or "hard"))
+            return;
+
+        var title = mode == "hard" ? L.T("Hard reset branch?") : L.T("Reset branch?");
+        var confirmation = mode switch
+        {
+            "soft" => L.T("Reset soft confirmation"),
+            "mixed" => L.T("Reset mixed confirmation"),
+            _ => L.T("Reset hard confirmation")
+        };
+        var confirmed = await DialogService.ShowMessageBoxAsync(
+            title,
+            (MarkupString)string.Format(confirmation, commit.ShortHash, commit.Subject),
+            yesText: mode == "hard" ? L.T("Hard reset") : L.T("Reset branch"),
+            cancelText: L.T("Cancel"),
+            options: new DialogOptions { CloseOnEscapeKey = true });
+        if (confirmed != true || _contextMenuCommit?.Hash != commit.Hash)
+            return;
+
+        CloseCommitContextMenu();
+        _isOperating = true;
+        try
+        {
+            var result = await GitBranchService.ResetToCommitAsync(RepositoryPath, commit.Hash, mode);
+            Snackbar.Add(result.Success
+                    ? L.T("Reset {0} completed for commit {1}.", mode, commit.ShortHash)
+                    : L.T("Reset failed: {0}", result.Message),
+                result.Success ? Severity.Success : Severity.Error);
+            await RefreshAsync();
+        }
+        finally
+        {
+            _isOperating = false;
+        }
+    }
+
+    private static IReadOnlyList<GitCommitFile> ParseCommitFiles(string output) => output
+        .Split('\n', StringSplitOptions.RemoveEmptyEntries)
+        .Select(line => line.TrimEnd('\r').Split('\t'))
+        .Where(parts => parts.Length >= 2)
+        .Select(parts => new GitCommitFile(parts[^1], parts[0]))
+        .ToList();
+
+    private void HandleCommitRowKeyDown(KeyboardEventArgs args, GitCommitEntry commit)
+    {
+        if (args.Key is "Enter" or " ")
+            _ = SelectCommit(commit);
+    }
+
+    private GitCommitBranchLabel? GetPathBranchLabel(GitCommitEntry commit)
+    {
+        if (_snapshot is null)
+            return null;
+
+        var currentBranch = _snapshot.Branches.FirstOrDefault(branch => branch.IsCurrent && !branch.IsRemote);
+        if (currentBranch is not null && IsCommitReachableFromTip(commit.Hash, currentBranch.TipHash))
+        {
+            var currentBranchLabel = _snapshot.Commits
+                .SelectMany(candidate => candidate.BranchLabels ?? [])
+                .FirstOrDefault(label => string.Equals(label.Name, currentBranch.Name, StringComparison.Ordinal));
+            if (currentBranchLabel is not null)
+                return currentBranchLabel;
+        }
+
+        if (commit.BranchLabels is { Count: > 0 })
+            return commit.BranchLabels[0];
+
+        var currentIndex = _snapshot.Commits.ToList().FindIndex(candidate => candidate.Hash == commit.Hash);
+        if (currentIndex < 0)
+            return null;
+
+        return _snapshot.Commits
+            .SelectMany((candidate, index) => (candidate.BranchLabels ?? [])
+                .Where(label => label.Color == commit.GraphColor)
+                .Select(label => (Label: label, Distance: Math.Abs(index - currentIndex), Index: index)))
+            .OrderBy(item => item.Distance)
+            .ThenBy(item => item.Index < currentIndex ? 1 : 0)
+            .Select(item => item.Label)
+            .FirstOrDefault();
+    }
+
+    private async Task RefreshSubmoduleSnapshotAsync()
+    {
+        var version = ++_submoduleRefreshVersion;
+        _isLoadingSubmodules = true;
+        try
+        {
+            var snapshot = await GitBranchService.GetSubmoduleSnapshotAsync(RepositoryPath);
+            if (!_isDisposed && version == _submoduleRefreshVersion)
+                _submodules = snapshot;
+        }
+        finally
+        {
+            if (!_isDisposed && version == _submoduleRefreshVersion)
+            {
+                _isLoadingSubmodules = false;
+                await InvokeAsync(StateHasChanged);
+            }
+        }
+    }
+
+    private async Task DeleteAllStashesAsync()
+    {
+        if (_isOperating || _stashes.Count == 0)
+            return;
+
+        var stashCount = _stashes.Count;
+        var confirmed = await DialogService.ShowMessageBoxAsync(
+            L.T("Delete all stashes"), L.T("Delete all {0} stashes? This cannot be undone.", stashCount),
+            yesText: L.T("Delete all"), cancelText: L.T("Cancel"));
+        if (confirmed != true)
+            return;
+
+        _isOperating = true;
+        var deletedCount = 0;
+        GitOperationResult? failure = null;
+        try
+        {
+            while (deletedCount < stashCount)
+            {
+                // Always drop the current top entry so the shifting stash indices remain valid.
+                var result = await GitBranchService.DropStashAsync(RepositoryPath, "stash@{0}");
+                if (!result.Success)
+                {
+                    failure = result;
+                    break;
+                }
+
+                deletedCount++;
+            }
+
+            _stashes = await GitBranchService.GetStashesAsync(RepositoryPath);
+            _hiddenStashCommitHashes.RemoveWhere(hash => _stashes.All(stash => !string.Equals(stash.CommitHash, hash, StringComparison.Ordinal)));
+            await SaveHiddenStashesAsync();
+
+            if (failure is null)
+                Snackbar.Add(L.T("Deleted {0} stashes.", deletedCount), Severity.Success);
+            else
+                Snackbar.Add(L.T("Deleted {0} of {1} stashes. Could not delete the rest: {2}", deletedCount, stashCount, failure.Message), Severity.Error);
+        }
+        finally
+        {
+            _isOperating = false;
+            await RefreshStashesAsync();
+        }
+    }
+
+    private async Task RefreshSubmodulesOnlyAsync()
+    {
+        await RefreshSubmoduleSnapshotAsync();
+        _submoduleMessage = null;
+    }
+
+    private void SwitchToSubmodulesViewAsync()
+    {
+        _view = GitView.Submodules;
+    }
+
+    private async Task SetAutoSyncSubmodulesAsync(bool enabled)
+    {
+        _repositorySettings ??= RepositorySettings;
+        if (_repositorySettings is null) return;
+        _repositorySettings.AutoSyncSubmodules = enabled;
+        var settings = await LauncherSettingsService.LoadAsync();
+        var repository = settings.Repositories.FirstOrDefault(item => item.Id == _repositorySettings.Id);
+        if (repository is null) return;
+        repository.AutoSyncSubmodules = enabled;
+        await LauncherSettingsService.SaveAsync(settings);
+    }
+
+    private RenderFragment SubmoduleTree(string parentPath) => @<div class="git-submodule-tree-level">
+        @foreach (var module in _submodules.Entries.Where(item => item.ParentPath == parentPath))
+        {
+            <details @key="module.Path" class="git-submodule-item">
+                <summary>
+                    <span class="git-submodule-name">@module.Name</span><span class="git-submodule-path">@module.Path</span>
+                    <MudChip T="string" Size="Size.Small" Color="@SubmoduleStatusColor(module)" Variant="Variant.Outlined">@SubmoduleStatus(module)</MudChip>
+                </summary>
+                <div class="git-submodule-details">
+                    <MudText Typo="Typo.caption">@L.T("Expected: {0}", ShortHash(module.ExpectedCommit)) · @L.T("Checked out: {0}", module.CheckedOutCommit is null ? "—" : ShortHash(module.CheckedOutCommit))</MudText>
+                    <MudText Typo="Typo.caption">@(module.Branch is null ? L.T("Detached HEAD") : L.T("Branch: {0}", module.Branch)) · @L.T("Local changes: {0}", module.HasLocalChanges ? L.T("Yes") : L.T("No")) · @L.T("Untracked: {0}", module.HasUntrackedFiles ? L.T("Yes") : L.T("No"))</MudText>
+                    @if (module.HasConflicts) { <MudText Typo="Typo.caption" Color="Color.Error">@L.T("Conflicts found")</MudText> }
+                    @if (!string.IsNullOrWhiteSpace(module.Error)) { <MudText Typo="Typo.caption" Color="Color.Error">@module.Error</MudText> }
+                    <MudButton Size="Size.Small" Variant="Variant.Outlined" Disabled="@_isOperating" OnClick="@(() => UpdateSubmoduleAsync(module.Path))">@L.T("Synchronize")</MudButton>
+                    @SubmoduleTree(module.Path)
+                </div>
+            </details>
+        }
+    </div>;
+
+    private string SubmoduleStatus(GitSubmoduleEntry module) => module.HasConflicts ? L.T("Conflict")
+        : module.Error is not null ? L.T("Error") : !module.IsInitialized ? L.T("Not initialized")
+        : module.InSync ? L.T("In sync") : L.T("Out of sync");
+
+    private static Color SubmoduleStatusColor(GitSubmoduleEntry module) => module.HasConflicts || module.Error is not null ? Color.Error
+        : !module.IsInitialized || !module.InSync ? Color.Warning : Color.Success;
+
+    private static string ShortHash(string hash) => hash.Length > 10 ? hash[..10] : hash;
+
+    private async Task RunSubmoduleOperationAsync(Func<Task<GitOperationResult>> operation, string progress)
+    {
+        _isOperating = true;
+        _loadingStage = progress;
+        _submoduleMessage = null;
+        try
+        {
+            var result = await operation();
+            _submoduleOperationSucceeded = result.Success;
+            _submoduleMessage = result.Success ? L.T("Submodule operation completed.") : result.Message;
+            await RefreshAsync();
+            _view = GitView.Submodules;
+        }
+        finally { _isOperating = false; }
+    }
+
+    private async Task RefreshSubmodulesAsync()
+    {
+        await RefreshSubmodulesOnlyAsync();
+    }
+
+    private Task SyncSubmoduleUrlsAsync() => RunSubmoduleOperationAsync(() => GitBranchService.SyncSubmoduleUrlsAsync(RepositoryPath), "Synchronizing submodule URLs...");
+    private Task SyncAndUpdateSubmodulesAsync() => RunSubmoduleOperationAsync(() => GitBranchService.SyncAndUpdateSubmodulesAsync(RepositoryPath), "Synchronizing submodules...");
+    private Task UpdateSubmodulesAsync() => RunSubmoduleOperationAsync(() => GitBranchService.UpdateSubmodulesAsync(RepositoryPath), "Updating submodules...");
+    private Task UpdateSubmoduleAsync(string path) => RunSubmoduleOperationAsync(() => GitBranchService.UpdateSubmodulesAsync(RepositoryPath, path), "Updating submodule...");
+
+    private async Task<GitOperationResult> CheckoutBranchWithSafetyAsync(string branch)
+    {
+        if (_repositorySettings?.AutoSyncSubmodules != true)
+            return await GitBranchService.CheckoutBranchAsync(RepositoryPath, branch);
+        var safety = await GitBranchService.CheckSubmoduleTreesCleanAsync(RepositoryPath);
+        if (!safety.Success)
+        {
+            var proceed = await DialogService.ShowMessageBoxAsync(L.T("Submodule changes detected"),
+                L.T("The branch can be switched, but submodules will not be synchronized to preserve local changes. Continue?\n\n{0}", safety.Message),
+                yesText: L.T("Continue without syncing"), cancelText: L.T("Cancel"), options: new DialogOptions { CloseOnEscapeKey = true });
+            if (proceed != true)
+                return new GitOperationResult(false, L.T("Branch switch cancelled."), string.Empty);
+        }
+        var result = await GitBranchService.CheckoutBranchAsync(RepositoryPath, branch);
+        if (!result.Success || !safety.Success) return result;
+        var update = await GitBranchService.UpdateSubmodulesAsync(RepositoryPath);
+        return update.Success ? result : new GitOperationResult(false, L.T("Branch switched, but submodules were not fully updated: {0}", update.Message), update.Output, update.ExitCode);
+    }
+
+    private bool IsCommitReachableFromTip(string targetHash, string tipHash)
+    {
+        if (_snapshot is null)
+            return false;
+
+        var commitsByHash = _snapshot.Commits.ToDictionary(candidate => candidate.Hash, StringComparer.Ordinal);
+        var pending = new Stack<string>();
+        var visited = new HashSet<string>(StringComparer.Ordinal);
+        pending.Push(tipHash);
+        while (pending.TryPop(out var hash))
+        {
+            if (!visited.Add(hash))
+                continue;
+            if (string.Equals(hash, targetHash, StringComparison.Ordinal))
+                return true;
+            if (commitsByHash.TryGetValue(hash, out var candidate))
+            {
+                foreach (var parent in candidate.Parents)
+                    pending.Push(parent);
+            }
+        }
+
+        return false;
+    }
+
+    private sealed record BranchFolder(string? Name, IReadOnlyList<GitBranchEntry> Branches);
+    private sealed record GitCommitFile(string Path, string Status);
+    private enum GitView { History, Commit, Submodules, Maintenance, Terminal }
+    private enum CommitDisplayOption { BranchLabels, Graph, Author, Date, Sha }
+
+    private async Task PullAsync()
+    {
+        var autoSync = _repositorySettings?.AutoSyncSubmodules == true;
+        var syncAfterPull = autoSync;
+        if (autoSync)
+        {
+            var safety = await GitBranchService.CheckSubmoduleTreesCleanAsync(RepositoryPath);
+            if (!safety.Success)
+            {
+                var proceed = await DialogService.ShowMessageBoxAsync(L.T("Submodule changes detected"),
+                    L.T("The pull can continue, but submodules will not be synchronized to preserve local changes. Continue?\n\n{0}", safety.Message),
+                    yesText: L.T("Continue without syncing"), cancelText: L.T("Cancel"));
+                if (proceed != true) return;
+                autoSync = false;
+            }
+        }
+        await RunGitOperationAsync(async () =>
+        {
+            var result = await GitBranchService.PullAsync(RepositoryPath, false);
+            if (!result.Success || !syncAfterPull || !autoSync) return result;
+            var postPullSafety = await GitBranchService.CheckSubmoduleTreesCleanAsync(RepositoryPath);
+            if (!postPullSafety.Success)
+                return new GitOperationResult(false, L.T("Pull completed, but submodules were not updated to preserve local changes: {0}", postPullSafety.Message), result.Output);
+            var update = await GitBranchService.UpdateSubmodulesAsync(RepositoryPath);
+            return update.Success ? result : new GitOperationResult(false, L.T("Pull completed, but submodules were not fully updated: {0}", update.Message), update.Output, update.ExitCode);
+        }, "Pull");
+    }
+
+    private async Task PushAsync()
+    {
+        var autoSync = _repositorySettings?.AutoSyncSubmodules == true;
+        var syncAfterPull = autoSync;
+        if (autoSync)
+        {
+            var safety = await GitBranchService.CheckSubmoduleTreesCleanAsync(RepositoryPath);
+            if (!safety.Success)
+            {
+                var proceed = await DialogService.ShowMessageBoxAsync(L.T("Submodule changes detected"),
+                    L.T("The push may pull remote changes, but submodules will not be synchronized to preserve local changes. Continue?\n\n{0}", safety.Message),
+                    yesText: L.T("Continue without syncing"), cancelText: L.T("Cancel"));
+                if (proceed != true) return;
+                autoSync = false;
+            }
+        }
+        await RunGitOperationAsync(async () =>
+        {
+            var result = await GitBranchService.PushWhenUpToDateAsync(RepositoryPath, false);
+            if (!result.Success || !syncAfterPull || !autoSync) return result;
+            var postPullSafety = await GitBranchService.CheckSubmoduleTreesCleanAsync(RepositoryPath);
+            if (!postPullSafety.Success)
+                return new GitOperationResult(false, L.T("Pull completed, but submodules were not updated to preserve local changes: {0}", postPullSafety.Message), result.Output);
+            var update = await GitBranchService.UpdateSubmodulesAsync(RepositoryPath);
+            return update.Success ? result : new GitOperationResult(false, L.T("Pull completed, but submodules were not fully updated: {0}", update.Message), update.Output, update.ExitCode);
+        }, "Push");
+    }
+
+    private async Task RunGitOperationAsync(Func<Task<GitOperationResult>> operation, string name)
+    {
+        _isOperating = true;
+        _loadingStage = name == "Pull" ? "Pulling changes..." : "Pushing changes...";
+        try
+        {
+            var result = await operation();
+            var isAuthenticationFailure = name == "Push" && !result.Success && IsGitAuthenticationFailure(result.Message);
+            if (isAuthenticationFailure)
+                await ShowGitAuthenticationHelpAsync(result.Message);
+            else
+                Snackbar.Add(result.Success ? L.T($"{name} completed.") : L.T($"{name} failed: {{0}}", result.Message),
+                    result.Success ? Severity.Success : Severity.Error);
+            await RefreshAsync(fetch: !isAuthenticationFailure);
+        }
+        finally
+        {
+            _isOperating = false;
+        }
+    }
+
+    private static bool IsGitAuthenticationFailure(string message) =>
+        message.Contains("could not read Username", StringComparison.OrdinalIgnoreCase) ||
+        message.Contains("could not read Password", StringComparison.OrdinalIgnoreCase) ||
+        message.Contains("Authentication failed", StringComparison.OrdinalIgnoreCase) ||
+        message.Contains("terminal prompts disabled", StringComparison.OrdinalIgnoreCase) ||
+        message.Contains("Permission denied (publickey)", StringComparison.OrdinalIgnoreCase) ||
+        message.Contains("could not read from remote repository", StringComparison.OrdinalIgnoreCase);
+
+    private async Task ShowGitAuthenticationHelpAsync(string error)
+    {
+        var host = GetGitHostFromError(error);
+        var parameters = new DialogParameters<GitAuthenticationHelpDialog>
+        {
+            { dialog => dialog.Host, host },
+            { dialog => dialog.Error, error },
+            { dialog => dialog.ShowGitKrakenNote, OperatingSystem.IsMacCatalyst() }
+        };
+        await DialogService.ShowAsync<GitAuthenticationHelpDialog>(
+            L.T("Git authentication required"), parameters,
+            new DialogOptions { FullWidth = true, MaxWidth = MaxWidth.Small, CloseButton = true, CloseOnEscapeKey = true });
+    }
+
+    private static string GetGitHostFromError(string error)
+    {
+        var httpsIndex = error.IndexOf("https://", StringComparison.OrdinalIgnoreCase);
+        if (httpsIndex >= 0)
+        {
+            var hostStart = httpsIndex + "https://".Length;
+            var hostEnd = error.IndexOfAny(['/', '\'', '"', ' ', ')'], hostStart);
+            var host = hostEnd < 0 ? error[hostStart..] : error[hostStart..hostEnd];
+            if (host.Equals("github.com", StringComparison.OrdinalIgnoreCase)) return "GitHub";
+            if (host.Equals("gitlab.com", StringComparison.OrdinalIgnoreCase)) return "GitLab";
+            if (host.Equals("bitbucket.org", StringComparison.OrdinalIgnoreCase)) return "Bitbucket";
+            if (host.Equals("dev.azure.com", StringComparison.OrdinalIgnoreCase) || host.EndsWith(".visualstudio.com", StringComparison.OrdinalIgnoreCase)) return "Azure DevOps";
+            if (!string.IsNullOrWhiteSpace(host)) return host;
+        }
+
+        if (error.Contains("github", StringComparison.OrdinalIgnoreCase)) return "GitHub";
+        if (error.Contains("gitlab", StringComparison.OrdinalIgnoreCase)) return "GitLab";
+        if (error.Contains("bitbucket", StringComparison.OrdinalIgnoreCase)) return "Bitbucket";
+        return "the Git remote";
+    }
+
+    private async Task CheckAiConnectionAsync()
+    {
+        _isCheckingAiConnection = true;
+        try
+        {
+            var result = await AiCommitMessageService.TestConnectionAsync(AiSettings);
+            _hasAiConnection = result.Success;
+        }
+        catch
+        {
+            _hasAiConnection = false;
+        }
+        finally
+        {
+            _isCheckingAiConnection = false;
+            await InvokeAsync(StateHasChanged);
+        }
+    }
+
+    private async Task CheckoutBranchAsync(string branch)
+    {
+        _isOperating = true;
+        try
+        {
+            var result = await CheckoutBranchWithSafetyAsync(branch);
+            Snackbar.Add(result.Success ? L.T("Branch '{0}' checked out.", branch) : result.Message,
+                result.Success ? Severity.Success : Severity.Error);
+            await RefreshAsync();
+            if (_view != GitView.History)
+            {
+                _view = GitView.History;
+                _shouldScrollToCurrentBranch = true;
+            }
+        }
+        finally
+        {
+            _isOperating = false;
+        }
+    }
+
+    private async Task OpenConflictAsync(string path)
+    {
+        var result = await GitBranchService.OpenConflictInVsCodeAsync(RepositoryPath, path);
+        Snackbar.Add(result.Message, result.Success ? Severity.Success : Severity.Error);
+    }
+
+    private async Task ResolveConflictAsync(string path)
+    {
+        var parameters = new DialogParameters<GitConflictDialog>
+        {
+            { dialog => dialog.RepositoryPath, RepositoryPath },
+            { dialog => dialog.ConflictPath, path }
+        };
+        var options = new DialogOptions { FullWidth = true, MaxWidth = MaxWidth.ExtraExtraLarge, CloseButton = true, NoHeader = true, CloseOnEscapeKey = true };
+        var dialog = await DialogService.ShowAsync<GitConflictDialog>(L.T("Resolve conflict"), parameters, options);
+        var result = await dialog.Result;
+        if (result is { Canceled: false })
+            await RefreshAsync();
+    }
+
+    private static string FormatDate(string date) => DateTimeOffset.TryParse(date, CultureInfo.InvariantCulture, out var parsed)
+        ? parsed.ToLocalTime().ToString("g", CultureInfo.CurrentCulture)
+        : date;
+    private int GraphX(int column) => 10 + column * 24;
+
+    private static readonly int[] GraphPalette = [0xB38CFF, 0x55A6FF, 0xFFB454, 0x42D6B5, 0xFF6B81, 0xD6D95A, 0x53C7D9, 0xF080D0];
+    private static string GraphColor(int color)
+    {
+        var index = Math.Abs(color % GraphPalette.Length);
+        return $"var(--git-graph-{index}, #{GraphPalette[index]:X6})";
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        _isDisposed = true;
+        TerminalService.OutputReceived -= HandleGitUpdateTerminalOutput;
+        if (_terminalSessionStarted)
+        {
+            await TerminalService.StopAsync(_terminalSessionId);
+            TerminalService.ClearRecentOutput(_terminalSessionId);
+        }
+        if (_gitHistoryModule is not null)
+        {
+            try
+            {
+                await _gitHistoryModule.InvokeVoidAsync("detachHistorySplitter");
+                await _gitHistoryModule.DisposeAsync();
+            }
+            catch (JSDisconnectedException) { }
+        }
+    }
+    private static string GraphStrokeStyle(int color) => $"stroke: {GraphColor(color)}";
+    private string GraphPath(GitGraphEdge edge)
+    {
+        var startX = GraphX(edge.FromColumn);
+        var endX = GraphX(edge.ToColumn);
+        if (edge.FromColumn == edge.ToColumn)
+            return $"M {startX} {edge.FromY} L {endX} {edge.ToY}";
+
+        // Use two short rounded corners around a horizontal bridge. This keeps the
+        // graph lanes mostly vertical and routes merges between commit nodes rather
+        // than drawing a broad S-curve past their centers.
+        const double cornerRadius = 6;
+        var direction = Math.Sign(endX - startX);
+        var cornerY = (edge.FromY + edge.ToY) / 2d;
+        var firstCornerY = cornerY - cornerRadius;
+        var secondCornerY = cornerY + cornerRadius;
+        var firstHorizontalX = startX + direction * cornerRadius;
+        var secondHorizontalX = endX - direction * cornerRadius;
+
+        return $"M {startX} {edge.FromY} L {startX} {firstCornerY:0.##} " +
+               $"Q {startX} {cornerY:0.##} {firstHorizontalX} {cornerY:0.##} " +
+               $"L {secondHorizontalX} {cornerY:0.##} " +
+               $"Q {endX} {cornerY:0.##} {endX} {secondCornerY:0.##} " +
+               $"L {endX} {edge.ToY}";
+    }
+
+    private int GraphPixelWidth => Math.Max(220, (_snapshot?.Commits.Select(commit => Math.Max(commit.GraphWidth, commit.GraphColumn + 1)).DefaultIfEmpty(1).Max() ?? 1) * 24 + 20);
+
+    private void Close() => MudDialog.Close();
+}

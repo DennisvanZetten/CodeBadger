@@ -1,8 +1,11 @@
 ﻿<Project Sdk="Microsoft.NET.Sdk.Razor">
 
+    <!-- Explicit machine-local opt-in; never committed or applied on other hosts. -->
+    <Import Project="CodeBadger.MacSandbox.local.props" Condition="Exists('CodeBadger.MacSandbox.local.props')" />
+
     <PropertyGroup>
         <TargetFrameworks>net10.0-android</TargetFrameworks>
-        <TargetFrameworks Condition="!$([MSBuild]::IsOSPlatform('linux'))">$(TargetFrameworks);net10.0-ios;net10.0-maccatalyst</TargetFrameworks>
+        <TargetFrameworks Condition="!$([MSBuild]::IsOSPlatform('linux'))">$(TargetFrameworks);net10.0-ios;net11.0-maccatalyst</TargetFrameworks>
         <TargetFrameworks Condition="$([MSBuild]::IsOSPlatform('windows'))">$(TargetFrameworks);net10.0-windows10.0.19041.0</TargetFrameworks>
 
         <!-- Note for MacCatalyst:
@@ -13,12 +16,14 @@
         <!-- For example: <RuntimeIdentifiers>maccatalyst-x64;maccatalyst-arm64</RuntimeIdentifiers> -->
 
         <OutputType>Exe</OutputType>
-        <RootNamespace>RepoLauncher</RootNamespace>
+        <RootNamespace>CodeBadger</RootNamespace>
         <UseMaui>true</UseMaui>
         <SingleProject>true</SingleProject>
         <ImplicitUsings>enable</ImplicitUsings>
         <EnableDefaultCssItems>false</EnableDefaultCssItems>
         <Nullable>enable</Nullable>
+        <!-- The standalone regression project has its own generated source and build outputs. -->
+        <DefaultItemExcludes>$(DefaultItemExcludes);tests/GitSubmoduleUrls/**;tests/MacSandboxHelper/**</DefaultItemExcludes>
 
         <!-- Enable XAML source generation for faster build times and improved performance.
              This generates C# code from XAML at compile time instead of runtime inflation.
@@ -29,10 +34,10 @@
         <MauiXamlInflator>SourceGen</MauiXamlInflator>
 
         <!-- Display name -->
-        <ApplicationTitle>Repo Launcher</ApplicationTitle>
+        <ApplicationTitle>CodeBadger</ApplicationTitle>
 
         <!-- App Identifier -->
-        <ApplicationId>com.local.repolauncher</ApplicationId>
+        <ApplicationId>com.local.codebadger</ApplicationId>
 
         <!-- Versions -->
         <ApplicationDisplayVersion>1.0</ApplicationDisplayVersion>
@@ -42,10 +47,11 @@
         <WindowsPackageType>MSIX</WindowsPackageType>
 
         <SupportedOSPlatformVersion Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'ios'">15.0</SupportedOSPlatformVersion>
-        <SupportedOSPlatformVersion Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'maccatalyst'">15.0</SupportedOSPlatformVersion>
+        <SupportedOSPlatformVersion Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'maccatalyst'">17.0</SupportedOSPlatformVersion>
         <SupportedOSPlatformVersion Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'android'">24.0</SupportedOSPlatformVersion>
         <SupportedOSPlatformVersion Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'windows'">10.0.17763.0</SupportedOSPlatformVersion>
         <TargetPlatformMinVersion Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'windows'">10.0.17763.0</TargetPlatformMinVersion>
+        <CodesignEntitlements Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'maccatalyst' and '$(Configuration)' == 'Debug'">Platforms\MacCatalyst\Entitlements.Debug.plist</CodesignEntitlements>
     </PropertyGroup>
 
     <ItemGroup>
@@ -53,10 +59,11 @@
         <MauiIcon Include="Resources\AppIcon\appicon.svg" ForegroundFile="Resources\AppIcon\appiconfg.svg" Color="#111827" />
 
         <!-- Splash Screen -->
-        <MauiSplashScreen Include="Resources\Splash\splash.svg" Color="#512BD4" BaseSize="128,128" />
+        <MauiSplashScreen Include="Resources\Splash\splash.svg" Color="#111827" BaseSize="200,200" />
 
         <!-- Images -->
         <MauiImage Include="Resources\Images\*" />
+        <MauiImage Include="wwwroot\codebadger.svg" BaseSize="32,32" Resize="true" />
         <MauiImage Update="Resources\Images\dotnet_bot.svg" BaseSize="168,208" />
 
         <!-- Custom Fonts -->
@@ -64,6 +71,7 @@
 
         <!-- Raw Assets (also remove the "Resources\Raw" prefix) -->
         <MauiAsset Include="Resources\Raw\**" LogicalName="%(RecursiveDir)%(Filename)%(Extension)" />
+        <MauiAsset Include="Services\WindowsRepositoryAccessLease.cs" LogicalName="sandbox/WindowsRepositoryAccessLease.cs" />
     </ItemGroup>
 
     <ItemGroup>
@@ -71,6 +79,38 @@
         <PackageReference Include="Microsoft.AspNetCore.Components.WebView.Maui" Version="$(MauiVersion)" />
         <PackageReference Include="Microsoft.Extensions.Logging.Debug" Version="10.0.0" />
         <PackageReference Include="MudBlazor" Version="9.11.0" />
+        <PackageReference Include="Markdig" Version="0.40.0" />
+        <PackageReference Include="Tomlyn" Version="2.11.0" />
+        <PackageReference Include="YamlDotNet" Version="16.3.0" />
     </ItemGroup>
 
+    <ItemGroup Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'maccatalyst'">
+        <PackageReference Include="Porta.Pty" Version="1.0.7" />
+        <NativeReference Include="$(NuGetPackageRoot)porta.pty/1.0.7/runtimes/osx-arm64/native/libporta_pty.dylib"
+                         Condition="'$(RuntimeIdentifier)' == 'maccatalyst-arm64'">
+            <Kind>Dynamic</Kind>
+            <SmartLink>false</SmartLink>
+        </NativeReference>
+        <NativeReference Include="$(NuGetPackageRoot)porta.pty/1.0.7/runtimes/osx-x64/native/libporta_pty.dylib"
+                         Condition="'$(RuntimeIdentifier)' == 'maccatalyst-x64'">
+            <Kind>Dynamic</Kind>
+            <SmartLink>false</SmartLink>
+        </NativeReference>
+    </ItemGroup>
+
+    <PropertyGroup Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'maccatalyst' and '$(Configuration)' == 'Debug'">
+        <CodesignEntitlements>Platforms\MacCatalyst\Entitlements.Debug.plist</CodesignEntitlements>
+    </PropertyGroup>
+
+    <ItemGroup Condition="'$(CodeBadgerSigningCertificateThumbprint)' != ''">
+        <AssemblyMetadata Include="CodeBadgerSigningCertificateThumbprint" Value="$(CodeBadgerSigningCertificateThumbprint)" />
+    </ItemGroup>
+
+    <Target Name="PrepareSandboxSdk" BeforeTargets="PrepareForBuild" Condition="$([MSBuild]::IsOSPlatform('windows')) and '$(DesignTimeBuild)' != 'true' and !Exists('Resources\Raw\sandbox-sdk\runtime.zip')">
+        <Exec Command="pwsh -NoProfile -File &quot;$(MSBuildProjectDirectory)\installer\Build-SandboxSdk.ps1&quot;" />
+        <ItemGroup>
+            <MauiAsset Include="Resources\Raw\sandbox-sdk\*" LogicalName="sandbox-sdk/%(Filename)%(Extension)" />
+        </ItemGroup>
+    </Target>
+    <Import Project="Platforms/MacCatalyst/SandboxHelper/Packaging.targets" />
 </Project>

@@ -1,0 +1,347 @@
+@inject LocalizationService L
+@inject RepositoryFolderPicker FolderPicker
+@inject StartupDetectionService StartupDetection
+@inject AgentConfigService AgentConfigService
+@inject IDialogService DialogService
+@inject ISnackbar Snackbar
+@inject MacSandboxSessionService MacSandboxSessions
+
+<MudDialog Class="repository-settings-dialog">
+    <TitleContent>
+        <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2">
+            <MudIcon Icon="@Icons.Material.Filled.Folder" Color="Color.Primary" />
+            <MudText Typo="Typo.h6">@L.T("Repository settings")</MudText>
+        </MudStack>
+    </TitleContent>
+    <DialogContent>
+        <MudStack Spacing="3">
+            <MudTextField @bind-Value="Repository.Name" Label="@L.T("Name")" Placeholder="@L.T("New repository")"
+                          Variant="Variant.Outlined" Margin="Margin.Dense" />
+            <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="1">
+                <MudTextField @bind-Value="Repository.Path" Label="@L.T("Path")" Variant="Variant.Outlined"
+                              Margin="Margin.Dense" Class="flex-grow-1" />
+                <MudIconButton Size="Size.Small" Icon="@Icons.Material.Filled.FolderOpen" Color="Color.Primary"
+                               aria-label="@L.T("Browse for repository folder")" Disabled="@(!FolderPicker.IsSupported)"
+                               OnClick="BrowseRepositoryAsync" />
+            </MudStack>
+            <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2">
+                <MudSelect T="string" Value="@AgentTools.Normalize(Repository.AgentTool)"
+                           ValueChanged="OnRepositoryAgentChangedAsync" Label="@L.T("Agent tool")"
+                           Variant="Variant.Outlined" Margin="Margin.Dense" Class="flex-grow-1">
+                    <MudSelectItem T="string" Value="@AgentTools.OpenCode">OpenCode</MudSelectItem>
+                    <MudSelectItem T="string" Value="@AgentTools.ClaudeCode">Claude Code</MudSelectItem>
+                    <MudSelectItem T="string" Value="@AgentTools.Codex">Codex</MudSelectItem>
+                    <MudSelectItem T="string" Value="@AgentTools.Hermes">Hermes</MudSelectItem>
+                </MudSelect>
+                @if (!StartupDetection.IsAgentAvailable(Repository.AgentTool))
+                {
+                    <MudTooltip Text="@L.T("Agent command not found")">
+                        <MudIcon Icon="@Icons.Material.Filled.Warning" Color="Color.Warning" Size="Size.Small" />
+                    </MudTooltip>
+                }
+                @if (!string.IsNullOrWhiteSpace(Repository.Path))
+                {
+                    @if (AgentTools.Normalize(Repository.AgentTool) == AgentTools.ClaudeCode)
+                    {
+                        <MudIconButton Size="Size.Small" Variant="Variant.Outlined" Icon="@Icons.Material.Filled.SettingsSuggest"
+                                       aria-label="@L.T("Claude Code config")" OnClick="OpenClaudeRepositoryConfigAsync" />
+                    }
+                    else if (AgentTools.Normalize(Repository.AgentTool) == AgentTools.OpenCode)
+                    {
+                        <MudIconButton Size="Size.Small" Variant="Variant.Outlined" Icon="@Icons.Material.Filled.SettingsSuggest"
+                                       aria-label="@L.T("OpenCode project config & skills")" OnClick="OpenOpenCodeRepositoryConfigAsync" />
+                    }
+                    else if (AgentTools.Normalize(Repository.AgentTool) == AgentTools.Codex)
+                    {
+                        <MudIconButton Size="Size.Small" Variant="Variant.Outlined" Icon="@Icons.Material.Filled.SettingsSuggest"
+                                       aria-label="@L.T("Codex project config & skills")" OnClick="OpenCodexRepositoryConfigAsync" />
+                    }
+                }
+            </MudStack>
+
+            @if (!OperatingSystem.IsMacCatalyst() || AgentTools.Normalize(Repository.AgentTool) == AgentTools.OpenCode)
+            {
+            <fieldset class="repository-dialog-section">
+                <legend>@L.T("Terminals")</legend>
+                <MudSwitch T="bool" @bind-Value="Repository.CodeBadgerTerminalEnabled" Color="Color.Primary"
+                            Label="@L.T(OperatingSystem.IsMacCatalyst() ? "Enable CodeBadger chat" : "Enable CodeBadger terminal")" />
+                <MudNumericField T="decimal?" @bind-Value="Repository.CodeBadgerSessionCostLimitUsd"
+                                 Label="@L.T("CodeBadger session cost limit (USD)")" Min="0" Step="1"
+                                 Adornment="Adornment.Start" AdornmentText="$" Variant="Variant.Outlined" Margin="Margin.Dense" />
+                <MudText Typo="Typo.caption" Color="Color.Secondary">
+                    @L.T("Limits reported OpenCode costs per CodeBadger session tab. Leave empty or set to zero to disable. Direct AI-terminal usage is not included. A running request may exceed the limit, and costs omitted by OpenCode cannot be counted.")
+                </MudText>
+                @if (Repository.CodeBadgerTerminalEnabled)
+                {
+                    <MudSelect T="string" @bind-Value="Repository.CodeBadgerOrchestrationMode" Label="@L.T("AI team orchestration")"
+                               Variant="Variant.Outlined" Margin="Margin.Dense">
+                        <MudSelectItem T="string" Value="@CodeBadgerOrchestrationModes.SingleAgent">@L.T("One agent for everything")</MudSelectItem>
+                        <MudSelectItem T="string" Value="@CodeBadgerOrchestrationModes.PlanBuild">@L.T("Plan and build")</MudSelectItem>
+                        <MudSelectItem T="string" Value="@CodeBadgerOrchestrationModes.Full">@L.T("Full orchestration")</MudSelectItem>
+                    </MudSelect>
+                }
+                @if (!OperatingSystem.IsMacCatalyst())
+                {
+                    <MudText Typo="Typo.caption" Color="Color.Secondary">
+                        @L.T("Show a CodeBadger terminal alongside the selected AI terminal. The AI terminal is collapsed by default.")
+                    </MudText>
+                }
+            </fieldset>
+            }
+
+            @if (Repository.CodeBadgerTerminalEnabled &&
+                 (!OperatingSystem.IsMacCatalyst() || AgentTools.Normalize(Repository.AgentTool) == AgentTools.OpenCode))
+            {
+                <fieldset class="repository-dialog-section">
+                    <legend>@L.T("AI team roles")</legend>
+                    <MudAlert Severity="Severity.Info" Variant="Variant.Outlined" Dense="true">
+                        @L.T("CodeBadger AI team preferences are configured per agent in Agent management. Unavailable models are skipped; remaining choices are considered in priority order.")
+                    </MudAlert>
+                </fieldset>
+            }
+
+            <fieldset class="repository-dialog-section">
+                <legend>@L.T("Submodules")</legend>
+                <MudSwitch T="bool" @bind-Value="Repository.AutoSyncSubmodules" Color="Color.Primary"
+                           Label="@L.T("Automatically sync after branch changes")" />
+                <MudText Typo="Typo.caption" Color="Color.Secondary">@L.T("Local submodule changes are checked before branch changes. You can cancel or continue without synchronization; changes are never stashed or discarded automatically.")</MudText>
+            </fieldset>
+
+            <fieldset class="repository-ticket-settings">
+                <legend>@L.T("Tickets")</legend>
+                <MudSwitch T="bool" @bind-Value="Repository.TicketRequired" Color="Color.Primary"
+                           Label="@L.T("Ticket required")" />
+                <div class="repository-ticket-controls">
+                    <MudSelect T="string" Value="@TicketSystems.Normalize(Repository.TicketSystem)"
+                               ValueChanged="@(value => Repository.TicketSystem = value)" Label="@L.T("Ticket system")"
+                               HelperText="@(Repository.TicketRequired && TicketSystems.Normalize(Repository.TicketSystem) == TicketSystems.None ? L.T("Choose a ticket system when tickets are required.") : null)"
+                               Variant="Variant.Outlined" Margin="Margin.Dense">
+                        <MudSelectItem T="string" Value="@TicketSystems.None">@L.T("None")</MudSelectItem>
+                        <MudSelectItem T="string" Value="@TicketSystems.Jira">Jira</MudSelectItem>
+                        <MudSelectItem T="string" Value="@TicketSystems.GitHub">GitHub Issues</MudSelectItem>
+                    </MudSelect>
+                    @if (TicketSystems.Normalize(Repository.TicketSystem) == TicketSystems.Jira)
+                    {
+                        <MudTextField @bind-Value="Repository.TicketProjectKey" Label="@L.T("Jira project key")"
+                                      Placeholder="PROJ" HelperText="@L.T("The project key used when creating Jira issues.")"
+                                      Variant="Variant.Outlined" Margin="Margin.Dense" />
+                    }
+                    @if (TicketSystems.Normalize(Repository.TicketSystem) != TicketSystems.None)
+                    {
+                        <MudSelect T="string" @bind-Value="Repository.TicketMcpServerName" Label="@L.T("MCP server")"
+                                   HelperText="@L.T("Select an MCP server configured for this repository's AI tool.")"
+                                   Variant="Variant.Outlined" Margin="Margin.Dense" Disabled="@_isLoadingMcpServers">
+                            @if (!string.IsNullOrWhiteSpace(Repository.TicketMcpServerName) &&
+                                 !_mcpServers.Any(server => server.Name == Repository.TicketMcpServerName))
+                            {
+                                <MudSelectItem T="string" Value="@Repository.TicketMcpServerName">
+                                    @Repository.TicketMcpServerName (@L.T("not found in this repository config"))
+                                </MudSelectItem>
+                            }
+                            @foreach (var server in _mcpServers)
+                            {
+                                <MudSelectItem T="string" Value="@server.Name" Disabled="@(!server.Enabled)">
+                                    @(server.Enabled ? server.Name : $"{server.Name} ({L.T("disabled")})")
+                                </MudSelectItem>
+                            }
+                        </MudSelect>
+                        <MudTooltip Text="@L.T("Refresh MCP list")">
+                            <MudIconButton Size="Size.Small" Icon="@Icons.Material.Filled.Refresh"
+                                           aria-label="@L.T("Refresh MCP list")" Disabled="@(string.IsNullOrWhiteSpace(Repository.Path) || _isLoadingMcpServers)"
+                                           OnClick="LoadMcpServersAsync" />
+                        </MudTooltip>
+                    }
+                </div>
+                <MudButton Size="Size.Small" Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.EditNote"
+                           OnClick="OpenStoryTemplateAsync">@L.T("AI story template")</MudButton>
+            </fieldset>
+
+            <MudTextField @bind-Value="Repository.AiCustomInstruction" Label="@L.T("Custom instructions for commit messages")"
+                          HelperText="@L.T("For example: use Conventional Commits and write in English.")"
+                          Lines="10" MaxLines="18" Sizing="InputSizing.Auto" Class="repository-instruction-editor" Variant="Variant.Outlined" />
+
+            @if (AgentTools.Normalize(Repository.AgentTool) == AgentTools.OpenCode)
+            {
+                <fieldset class="repository-dialog-section">
+                    <legend>Sandbox</legend>
+                    @if (OperatingSystem.IsMacCatalyst())
+                    {
+                        <MudStack Spacing="2">
+                            <MudSwitch T="bool" @bind-Value="Repository.OpenCodeSandboxEnabled" Color="Color.Warning"
+                                       Label="@L.T("Enabled")" Disabled="@(!MacSandboxSessions.IsAvailable)" />
+                            <MudAlert Dense="true" Severity="Severity.Info">
+                                @L.T(MacSandboxSessions.IsAvailable ? "Local Mac sandbox available. Only selected copies; provider access requires explicit startup consent and host network approval." : "Mac sandbox is read-only until the isolated VM runtime is available. VM setup will be managed in Settings → Sandbox.")
+                            </MudAlert>
+                            <MudButton Size="Size.Small" Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.History"
+                                       OnClick="OpenMacRecoveryAsync">@L.T("Completed reviews")</MudButton>
+                            <MudButton Size="Size.Small" Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Science"
+                                       OnClick="OpenMacTestAsync">@L.T("Mac sandbox UI test")</MudButton>
+                            @if (MacSandboxSessions.IsAvailable)
+                            {
+                                <MudButton OnClick="OpenSandboxSettingsAsync">@L.T("Settings")</MudButton>
+                                <MudButton OnClick="OpenSandboxPermissionsAsync">@L.T("Permissions")</MudButton>
+                            }
+                        </MudStack>
+                    }
+                    else
+                    {
+                        <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2" Class="flex-wrap">
+                            <MudSwitch T="bool" @bind-Value="Repository.OpenCodeSandboxEnabled" Color="Color.Warning" Label="@L.T("Enabled")" />
+                            <MudButton Size="Size.Small" Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Security"
+                                       OnClick="OpenSandboxPermissionsAsync">@L.T("Permissions")</MudButton>
+                            <MudButton Size="Size.Small" Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Tune"
+                                       OnClick="OpenSandboxSettingsAsync">@L.T("Settings")</MudButton>
+                        </MudStack>
+                    }
+                </fieldset>
+            }
+            @if (AgentTools.Normalize(Repository.AgentTool) == AgentTools.OpenCode)
+            {
+                <fieldset class="repository-dialog-section">
+                    <legend>@L.T("Slack notifications")</legend>
+                    <MudSwitch T="bool" @bind-Value="Repository.SlackNotificationsMuted" Color="Color.Primary"
+                               Label="@L.T("Mute session notifications for this repository")" Disabled="@(!Settings.SlackNotificationsEnabled)" />
+                </fieldset>
+            }
+        </MudStack>
+    </DialogContent>
+    <DialogActions>
+        <MudButton OnClick="Cancel">@L.T("Cancel")</MudButton>
+        <MudButton Color="Color.Primary" Variant="Variant.Filled" StartIcon="@Icons.Material.Filled.Save"
+                   OnClick="Save">@L.T("Save")</MudButton>
+    </DialogActions>
+</MudDialog>
+
+@code {
+    [CascadingParameter] private IMudDialogInstance MudDialog { get; set; } = null!;
+    [Parameter, EditorRequired] public RepositoryEntry Repository { get; set; } = new();
+    [Parameter, EditorRequired] public LauncherSettings Settings { get; set; } = new();
+
+    private IReadOnlyList<AgentMcpServer> _mcpServers = [];
+    private bool _isLoadingMcpServers;
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (!string.IsNullOrWhiteSpace(Repository.Path))
+            await LoadMcpServersAsync();
+    }
+
+    private async Task OnRepositoryAgentChangedAsync(string agentTool)
+    {
+        Repository.AgentTool = AgentTools.Normalize(agentTool);
+        await LoadMcpServersAsync();
+    }
+
+    private async Task LoadMcpServersAsync()
+    {
+        if (string.IsNullOrWhiteSpace(Repository.Path))
+        {
+            _mcpServers = [];
+            return;
+        }
+
+        _isLoadingMcpServers = true;
+        try
+        {
+            _mcpServers = await AgentConfigService.GetRepositoryMcpServersAsync(
+                AgentTools.Normalize(Repository.AgentTool), Repository, Settings.Repositories);
+        }
+        catch (Exception exception)
+        {
+            _mcpServers = [];
+            Snackbar.Add(L.T("Could not load MCP servers: {0}", exception.Message), Severity.Error);
+        }
+        finally
+        {
+            _isLoadingMcpServers = false;
+        }
+    }
+
+    private async Task BrowseRepositoryAsync()
+    {
+        var path = await FolderPicker.PickFolderAsync();
+        if (string.IsNullOrWhiteSpace(path))
+            return;
+
+        Repository.Path = path;
+        if (string.IsNullOrWhiteSpace(Repository.Name) || IsDefaultRepositoryName(Repository.Name))
+            Repository.Name = Path.GetFileName(Path.TrimEndingDirectorySeparator(path));
+        await LoadMcpServersAsync();
+    }
+
+    private static bool IsDefaultRepositoryName(string name) =>
+        name is "New repository" or "Nieuwe repository" or "Neues Repository" or "Nouveau dépôt";
+
+    private bool IsRepositoryConfigReadOnly => !StartupDetection.IsAgentAvailable(Repository.AgentTool);
+
+    private async Task OpenClaudeRepositoryConfigAsync() => await DialogService.ShowAsync<ClaudeRepositoryConfigDialog>(
+        L.T("Claude Code project config"), new DialogParameters<ClaudeRepositoryConfigDialog>
+        {
+            { dialog => dialog.RepositoryPath, Repository.Path },
+            { dialog => dialog.RepositoryName, Repository.Name },
+            { dialog => dialog.ReadOnly, IsRepositoryConfigReadOnly }
+        }, new DialogOptions { FullWidth = true, MaxWidth = MaxWidth.Large, CloseButton = true, CloseOnEscapeKey = true });
+
+    private async Task OpenOpenCodeRepositoryConfigAsync() => await DialogService.ShowAsync<OpenCodeRepositoryConfigDialog>(
+        L.T("OpenCode project config & skills"), new DialogParameters<OpenCodeRepositoryConfigDialog>
+        {
+            { dialog => dialog.RepositoryPath, Repository.Path },
+            { dialog => dialog.RepositoryName, Repository.Name },
+            { dialog => dialog.ReadOnly, IsRepositoryConfigReadOnly }
+        }, new DialogOptions { FullWidth = true, MaxWidth = MaxWidth.Large, CloseButton = true, CloseOnEscapeKey = true });
+
+    private async Task OpenCodexRepositoryConfigAsync() => await DialogService.ShowAsync<CodexRepositoryConfigDialog>(
+        L.T("Codex project config & skills"), new DialogParameters<CodexRepositoryConfigDialog>
+        {
+            { dialog => dialog.RepositoryPath, Repository.Path },
+            { dialog => dialog.RepositoryName, Repository.Name },
+            { dialog => dialog.ReadOnly, IsRepositoryConfigReadOnly }
+        }, new DialogOptions { FullWidth = true, MaxWidth = MaxWidth.Large, CloseButton = true, CloseOnEscapeKey = true });
+
+    private async Task OpenSandboxPermissionsAsync() => await DialogService.ShowAsync<SandboxPermissionsDialog>(
+        L.T("Sandbox permissions"), new DialogParameters<SandboxPermissionsDialog>
+        {
+            { dialog => dialog.RepositoryName, string.IsNullOrWhiteSpace(Repository.Name) ? Repository.Path : Repository.Name },
+            { dialog => dialog.RepositoryId, Repository.Id },
+            { dialog => dialog.RepositoryPath, Repository.Path }
+        }, new DialogOptions { FullWidth = true, MaxWidth = MaxWidth.Small, CloseButton = true, CloseOnEscapeKey = true });
+
+    private async Task OpenSandboxSettingsAsync() => await DialogService.ShowAsync<SandboxSettingsDialog>(
+        L.T("Sandbox settings"), new DialogParameters<SandboxSettingsDialog>
+        {
+            { dialog => dialog.Repository, Repository }
+        }, new DialogOptions { FullWidth = true, MaxWidth = MaxWidth.Medium, CloseButton = true });
+
+    private async Task OpenMacRecoveryAsync() => await DialogService.ShowAsync<MacSandboxRecoveryDialog>(
+        L.T("Completed reviews"), new DialogParameters<MacSandboxRecoveryDialog>
+        {
+            { dialog => dialog.RepositoryName, Repository.Name },
+            { dialog => dialog.RepositoryId, Repository.Id },
+            { dialog => dialog.RepositoryPath, Repository.Path }
+        }, new DialogOptions { FullWidth = true, MaxWidth = MaxWidth.Medium, CloseButton = true });
+
+    private async Task OpenStoryTemplateAsync()
+    {
+        var dialog = await DialogService.ShowAsync<RepositoryStoryTemplateDialog>(
+            L.T("AI story template — {0}", string.IsNullOrWhiteSpace(Repository.Name) ? Repository.Path : Repository.Name),
+            new DialogParameters<RepositoryStoryTemplateDialog> { { component => component.Template, Repository.TaskStoryTemplate } },
+            new DialogOptions { FullWidth = true, MaxWidth = MaxWidth.Medium, CloseButton = true, CloseOnEscapeKey = true });
+        var result = await dialog.Result;
+        if (result is { Canceled: false, Data: string template })
+            Repository.TaskStoryTemplate = template;
+    }
+
+    private async Task OpenMacTestAsync() => await DialogService.ShowAsync<MacSandboxTestDialog>(
+        L.T("Mac sandbox UI test"), new DialogParameters<MacSandboxTestDialog>
+        {
+            { dialog => dialog.RepositoryName, Repository.Name },
+            { dialog => dialog.RepositoryId, Repository.Id },
+            { dialog => dialog.RepositoryPath, Repository.Path },
+            { dialog => dialog.SelectedFiles, Repository.OpenCodeSandboxFiles },
+            { dialog => dialog.MaxFileMb, Settings.SandboxMaxFileMb },
+            { dialog => dialog.MaxTotalMb, Settings.SandboxMaxTotalMb }
+        }, new DialogOptions { FullWidth = true, MaxWidth = MaxWidth.Large, CloseButton = false, CloseOnEscapeKey = false, BackdropClick = false });
+
+    private void Save() => MudDialog.Close(DialogResult.Ok(Repository));
+    private void Cancel() => MudDialog.Cancel();
+}

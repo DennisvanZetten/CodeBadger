@@ -1,0 +1,102 @@
+@inject LocalizationService L
+@inject IDialogService Dialogs
+
+<MudDialog>
+    <DialogContent>
+        <MudStack Spacing="2">
+            <MudText Typo="Typo.subtitle1">@RepositoryName</MudText>
+            <MudAlert Severity="Severity.Info">@L.T("Recovered review is read-only. No files are applied and no sandbox is started.")</MudAlert>
+            @if (_busy) { <MudProgressLinear Indeterminate="true" /> }
+            @if (_error is not null) { <MudAlert Severity="Severity.Error">@_error</MudAlert> }
+            @if (!_busy && _reviews.Count == 0) { <MudText>@L.T("No completed reviews available.")</MudText> }
+            @foreach (var review in _reviews)
+            {
+                <MudPaper Outlined="true" Class="pa-3" @key="review.Id">
+                    <MudText Typo="Typo.body2">@review.Id — @review.ChangeCount @L.T("Changes") — @review.ContentBytes bytes</MudText>
+                    <MudButton Disabled="@_busy" OnClick="@(() => ReviewAsync(review.Id))">@L.T("Review sandbox changes")</MudButton>
+                    <MudButton Disabled="@_busy" Color="Color.Error" OnClick="@(() => DiscardAsync(review.Id))">@L.T("Discard")</MudButton>
+                </MudPaper>
+            }
+        </MudStack>
+    </DialogContent>
+    <DialogActions>
+        <MudButton Disabled="@(_busy || _store is null)" OnClick="RefreshAsync">@L.T("Refresh")</MudButton>
+        <MudButton Disabled="@_busy" OnClick="Close">@L.T("Close")</MudButton>
+    </DialogActions>
+</MudDialog>
+
+@code {
+    [CascadingParameter] private IMudDialogInstance MudDialog { get; set; } = null!;
+    [Parameter] public string RepositoryName { get; set; } = string.Empty;
+    [Parameter] public Guid RepositoryId { get; set; }
+    [Parameter] public string RepositoryPath { get; set; } = string.Empty;
+    private MacSandboxReviewStore? _store;
+    private IReadOnlyList<MacSandboxReviewStore.Summary> _reviews = [];
+    private bool _busy;
+    private string? _error;
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (!OperatingSystem.IsMacCatalyst()) return;
+        _busy = true;
+        try
+        {
+            string directory = await Task.Run(() => MacSandboxWorkspace.PrepareReviewDirectory(Path.GetFullPath(FileSystem.AppDataDirectory)));
+            _store = new(directory);
+            await ReloadAsync();
+        }
+        catch { _error = L.T("Could not load completed reviews. Nothing was applied or discarded."); }
+        finally { _busy = false; }
+    }
+
+    private async Task ReloadAsync()
+    {
+        var discovery = await Task.Run(() => _store!.Discover(RepositoryId, RepositoryPath));
+        _reviews = discovery.Reviews;
+        _error = discovery.UnavailableCount == 0 ? null : L.T("Some review records are unavailable. They were not applied or deleted.");
+    }
+
+    private async Task RefreshAsync()
+    {
+        _busy = true;
+        try { await ReloadAsync(); }
+        catch { _error = L.T("Could not load completed reviews. Nothing was applied or discarded."); }
+        finally { _busy = false; }
+    }
+
+    private async Task ReviewAsync(Guid id)
+    {
+        _busy = true;
+        try
+        {
+            var changes = await Task.Run(() => _store!.Load(id, RepositoryId, RepositoryPath));
+            var dialog = await Dialogs.ShowAsync<SandboxChangesDialog>(L.T("Review sandbox changes"),
+                new DialogParameters<SandboxChangesDialog>
+                {
+                    { component => component.RepositoryName, RepositoryName },
+                    { component => component.RepositoryPath, RepositoryPath },
+                    { component => component.Changes, changes },
+                    { component => component.ReadOnly, true }
+                }, new DialogOptions { FullWidth = true, MaxWidth = MaxWidth.Large, CloseButton = true });
+            await dialog.Result;
+        }
+        catch { _error = L.T("Could not load completed reviews. Nothing was applied or discarded."); }
+        finally { _busy = false; }
+    }
+
+    private async Task DiscardAsync(Guid id)
+    {
+        if (await Dialogs.ShowMessageBoxAsync(L.T("Discard completed review"),
+            L.T("Permanently remove this completed review? Repository files will not be changed."),
+            yesText: L.T("Discard"), cancelText: L.T("Cancel")) != true) return;
+        _busy = true;
+        try
+        {
+            await Task.Run(() => _store!.Discard(id, RepositoryId, RepositoryPath));
+            await ReloadAsync();
+        }
+        catch { _error = L.T("Review discard could not be confirmed. Reload before retrying."); }
+        finally { _busy = false; }
+    }
+    private void Close() => MudDialog.Close();
+}

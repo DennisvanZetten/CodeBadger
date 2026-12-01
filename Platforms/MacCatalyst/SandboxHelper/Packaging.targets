@@ -1,0 +1,84 @@
+<Project>
+    <!-- IDE/incremental compilation must see the same feature symbols as CLI
+         builds. Do not introduce them only as a CoreCompile target side effect. -->
+    <PropertyGroup Condition="'$(TargetFramework)' == 'net11.0-maccatalyst'">
+        <DefineConstants Condition="'$(MacSandboxTestUi)' == 'true' or ('$(MacSandboxReleaseLaunchDiagnostic)' == 'true' and '$(MacSandboxXpcProbeBundle)' != '')">$(DefineConstants);MAC_SANDBOX_XPC_PROBE</DefineConstants>
+        <DefineConstants Condition="'$(MacSandboxLocalSessions)' == 'true'">$(DefineConstants);MAC_SANDBOX_LOCAL_SESSIONS</DefineConstants>
+    </PropertyGroup>
+    <ItemGroup Condition="'$(TargetPlatformIdentifier)' == 'maccatalyst' and '$(MacSandboxXpcProbeBundle)' != ''">
+        <NativeReference Include="$(MacSandboxXpcProbeBundle)/libCodeBadgerXpcProbe.a">
+            <Kind>Static</Kind>
+            <ForceLoad>true</ForceLoad>
+            <Frameworks>Foundation Security</Frameworks>
+        </NativeReference>
+    </ItemGroup>
+    <Target Name="PackageMacSandboxXpcProbe" BeforeTargets="_CollectCodesigningData"
+            Condition="'$(TargetPlatformIdentifier)' == 'maccatalyst' and '$(MacSandboxXpcProbeBundle)' != ''">
+        <Error Condition="('$(MacSandboxReleaseLaunchDiagnostic)' != 'true' and '$(MacSandboxTestUi)' != 'true') or ('$(MacSandboxTestUi)' != 'true' and '$(Configuration)' != 'Release') or '$(RuntimeIdentifier)' != 'maccatalyst-arm64'"
+               Text="XPC packaging requires an explicit ARM64 diagnostic or synthetic test UI build; not a distribution build." />
+        <Error Condition="'$(MacSandboxXpcProbeIdentity)' == '' or '$(MacSandboxXpcProbeIdentity)' == '-'"
+               Text="Mutual XPC identity probe requires an explicit local certificate identity; no ad-hoc fallback." />
+        <PropertyGroup>
+            <_MacXpcDestination>$([System.IO.Path]::GetFullPath('$(AppBundleDir)/Contents/XPCServices/CodeBadgerXpcProbe.xpc'))</_MacXpcDestination>
+        </PropertyGroup>
+        <Exec Command="/usr/bin/codesign --verify --strict &quot;$(MacSandboxXpcProbeBundle)/CodeBadgerXpcProbe.xpc&quot;" />
+        <Exec Command="/usr/bin/ditto &quot;$(MacSandboxXpcProbeBundle)/CodeBadgerXpcProbe.xpc&quot; &quot;$(_MacXpcDestination)&quot;" />
+        <!-- SDK discovers native XPC bundles itself. Final local-probe signing
+             below reapplies the exact service profile and reseals the parent. -->
+    </Target>
+    <Target Name="SealMacSandboxXpcProbe" AfterTargets="_CodesignAppBundle"
+            Condition="'$(MacSandboxXpcProbeBundle)' != '' and ('$(MacSandboxReleaseLaunchDiagnostic)' == 'true' or '$(MacSandboxTestUi)' == 'true')">
+        <Exec Command="python3 -B &quot;$(MSBuildThisFileDirectory)../../../installer/Seal-MacSandboxXpcCertificateProbe.py&quot; &quot;$(AppBundleDir)&quot; &quot;$(MSBuildThisFileDirectory)Entitlements.plist&quot; &quot;$(MacSandboxXpcProbeIdentity)&quot;" />
+    </Target>
+    <Target Name="ConfigureMacSandboxTestUi" BeforeTargets="CoreCompile"
+            Condition="'$(TargetPlatformIdentifier)' == 'maccatalyst' and '$(MacSandboxTestUi)' == 'true'">
+        <Error Condition="'$(RuntimeIdentifier)' != 'maccatalyst-arm64' or '$(MacSandboxXpcProbeBundle)' == '' or '$(MacSandboxXpcProbeIdentity)' == '' or '$(MacSandboxXpcProbeIdentity)' == '-'"
+               Text="Synthetic test UI requires ARM64, an explicit general-runner XPC bundle and a local certificate identity. No runtime downloads/fallback." />
+        <Error Condition="'$(MacSandboxReleaseLaunchDiagnostic)' == 'true'"
+               Text="Choose either test UI or auto-exiting Release diagnostics, not both." />
+        <PropertyGroup>
+            <DefineConstants>$(DefineConstants);MAC_SANDBOX_XPC_PROBE</DefineConstants>
+        </PropertyGroup>
+    </Target>
+    <Target Name="ConfigureLocalMacSandboxSessions" BeforeTargets="CoreCompile"
+            Condition="'$(TargetPlatformIdentifier)' == 'maccatalyst' and '$(MacSandboxLocalSessions)' == 'true'">
+        <Error Condition="'$(MacSandboxTestUi)' != 'true'"
+               Text="Local real-provider sessions require the explicitly signed general XPC UI build. No ordinary-build fallback." />
+        <PropertyGroup><DefineConstants>$(DefineConstants);MAC_SANDBOX_LOCAL_SESSIONS</DefineConstants></PropertyGroup>
+    </Target>
+    <PropertyGroup Condition="'$(TargetPlatformIdentifier)' == 'maccatalyst' and '$(MacSandboxReleaseLaunchDiagnostic)' == 'true'">
+        <CodesignEntitlements>$(MSBuildThisFileDirectory)../Entitlements.plist</CodesignEntitlements>
+    </PropertyGroup>
+    <Target Name="ConfigureMacSandboxReleaseLaunchDiagnostic" BeforeTargets="CoreCompile"
+            Condition="'$(TargetPlatformIdentifier)' == 'maccatalyst' and '$(MacSandboxReleaseLaunchDiagnostic)' == 'true'">
+        <Error Condition="'$(Configuration)' != 'Release' or '$(RuntimeIdentifier)' != 'maccatalyst-arm64' or '$(MacSandboxHelperBundle)' == ''"
+               Text="The experimental sandboxed-parent launch probe requires Release, maccatalyst-arm64 and an explicit diagnostic helper bundle. It is not a distribution build." />
+        <PropertyGroup>
+            <DefineConstants>$(DefineConstants);MAC_SANDBOX_RELEASE_LAUNCH_DIAGNOSTIC</DefineConstants>
+            <DefineConstants Condition="'$(MacSandboxXpcProbeBundle)' != ''">$(DefineConstants);MAC_SANDBOX_XPC_PROBE</DefineConstants>
+        </PropertyGroup>
+    </Target>
+    <!-- Explicit opt-in to the diagnostic helper, not to sandbox sessions. -->
+    <Target Name="PackageMacSandboxHelper" BeforeTargets="_CollectCodesigningData"
+            Condition="'$(TargetPlatformIdentifier)' == 'maccatalyst' and '$(MacSandboxHelperBundle)' != '' and '$(DesignTimeBuild)' != 'true'">
+        <Error Condition="!Exists('$(MacSandboxHelperBundle)/Contents/MacOS/CodeBadgerSandboxHelper')"
+               Text="MacSandboxHelperBundle must point to a built native helper app." />
+        <Error Condition="'$(RuntimeIdentifier)' != 'maccatalyst-arm64'"
+               Text="The Mac sandbox boot diagnostic currently supports Apple Silicon only." />
+        <Error Condition="'$(Configuration)' != 'Debug' and !('$(Configuration)' == 'Release' and '$(MacSandboxReleaseLaunchDiagnostic)' == 'true')"
+                Text="The Mac helper packaging milestone is local Debug only; sandboxed-parent launch and release signing are not validated." />
+        <PropertyGroup>
+            <_MacSandboxHelperDestination>$([System.IO.Path]::GetFullPath('$(AppBundleDir)/Contents/Helpers/CodeBadgerSandboxHelper.app'))</_MacSandboxHelperDestination>
+        </PropertyGroup>
+        <Exec Command="/usr/bin/codesign --verify --strict &quot;$(MacSandboxHelperBundle)&quot;" />
+        <Exec Command="/usr/bin/ditto &quot;$(MacSandboxHelperBundle)&quot; &quot;$(_MacSandboxHelperDestination)&quot;" />
+        <ItemGroup>
+            <CodesignBundle Include="$(_MacSandboxHelperDestination)">
+                <CodesignEntitlements>$(MSBuildThisFileDirectory)Entitlements.plist</CodesignEntitlements>
+                <CodesignDisableTimestamp>true</CodesignDisableTimestamp>
+                <CodesignUseHardenedRuntime>false</CodesignUseHardenedRuntime>
+                <CodesignUseSecureTimestamp>false</CodesignUseSecureTimestamp>
+            </CodesignBundle>
+        </ItemGroup>
+    </Target>
+</Project>

@@ -10,7 +10,7 @@ on:
       target_branch:
         description: Branch to tag and release
         required: true
-        default: main
+        default: development
         type: string
       release_notes:
         description: Release notes (leave blank to use GitHub-generated notes)

@@ -96,12 +96,27 @@ try {
         Where-Object Thumbprint -eq $signingCertificateThumbprint |
         Select-Object -First 1
     if (-not $trustedCertificate) {
-        Write-Host "[installer] Trusting the public signing certificate temporarily for package signature verification..."
-        $null = Import-Certificate `
-            -FilePath $repositoryCertificatePath `
-            -CertStoreLocation $rootStorePath `
-            -ErrorAction Stop
-        $trustedSigningCertificate = $true
+        Write-Host "[installer] Opening the current-user root certificate store..."
+        $rootStore = [System.Security.Cryptography.X509Certificates.X509Store]::new(
+            [System.Security.Cryptography.X509Certificates.StoreName]::Root,
+            [System.Security.Cryptography.X509Certificates.StoreLocation]::CurrentUser)
+        try {
+            $rootStore.Open([System.Security.Cryptography.X509Certificates.OpenFlags]::ReadWrite)
+            Write-Host "[installer] Checking the current-user root certificate store..."
+            $rootCertificates = $rootStore.Certificates.Find(
+                [System.Security.Cryptography.X509Certificates.X509FindType]::FindByThumbprint,
+                $signingCertificateThumbprint,
+                $false)
+            if ($rootCertificates.Count -eq 0) {
+                Write-Host "[installer] Adding the CodeBadger certificate to the current-user root store..."
+                $rootStore.Add($repositoryCertificate)
+                $trustedSigningCertificate = $true
+            }
+        }
+        finally {
+            $rootStore.Close()
+            $rootStore.Dispose()
+        }
     }
     Write-Host "[installer] Signing certificate trust is ready."
     $packagePublisher = [xml](Get-Content -LiteralPath (Join-Path $projectDirectory "Platforms\Windows\Package.appxmanifest") -Raw)
@@ -248,9 +263,29 @@ try {
 finally {
     Write-Host "[installer] Cleaning up temporary certificate-store entries..."
     if ($trustedSigningCertificate -and $signingCertificateThumbprint) {
-        Get-ChildItem -Path "Cert:\CurrentUser\Root" |
-            Where-Object Thumbprint -eq $signingCertificateThumbprint |
-            Remove-Item -Force -ErrorAction SilentlyContinue
+        $rootStore = [System.Security.Cryptography.X509Certificates.X509Store]::new(
+            [System.Security.Cryptography.X509Certificates.StoreName]::Root,
+            [System.Security.Cryptography.X509Certificates.StoreLocation]::CurrentUser)
+        try {
+            $rootStore.Open([System.Security.Cryptography.X509Certificates.OpenFlags]::ReadWrite)
+            $rootCertificates = $rootStore.Certificates.Find(
+                [System.Security.Cryptography.X509Certificates.X509FindType]::FindByThumbprint,
+                $signingCertificateThumbprint,
+                $false)
+            foreach ($rootCertificate in $rootCertificates) {
+                $rootStore.Remove($rootCertificate)
+                $rootCertificate.Dispose()
+            }
+        }
+        catch {
+            Write-Warning "Could not remove the temporary CodeBadger root certificate: $($_.Exception.Message)"
+        }
+        finally {
+            if ($rootStore) {
+                $rootStore.Close()
+                $rootStore.Dispose()
+            }
+        }
     }
     if ($importedSigningCertificate -and $signingCertificateThumbprint) {
         Get-ChildItem -Path "Cert:\CurrentUser\My" |

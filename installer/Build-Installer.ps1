@@ -35,7 +35,6 @@ $outputDirectory = Join-Path $projectDirectory "artifacts\installer\$Version"
 $appPackagesDirectory = Join-Path $projectDirectory "artifacts\installer\.packages\$Version"
 $appPackagesDirectoryRelative = "artifacts/installer/.packages/$Version/"
 $importedSigningCertificate = $false
-$trustedSigningCertificate = $false
 $signingCertificateThumbprint = $null
 New-Item -ItemType Directory -Path $outputDirectory -Force | Out-Null
 
@@ -91,34 +90,7 @@ try {
     if ($repositoryCertificate.Thumbprint -ne $signingCertificate.Thumbprint) {
         throw "The PFX signing key does not match Platforms/Windows/CodeBadger.cer."
     }
-    $rootStorePath = "Cert:\CurrentUser\Root"
-    $trustedCertificate = Get-ChildItem -Path $rootStorePath |
-        Where-Object Thumbprint -eq $signingCertificateThumbprint |
-        Select-Object -First 1
-    if (-not $trustedCertificate) {
-        Write-Host "[installer] Opening the current-user root certificate store..."
-        $rootStore = [System.Security.Cryptography.X509Certificates.X509Store]::new(
-            [System.Security.Cryptography.X509Certificates.StoreName]::Root,
-            [System.Security.Cryptography.X509Certificates.StoreLocation]::CurrentUser)
-        try {
-            $rootStore.Open([System.Security.Cryptography.X509Certificates.OpenFlags]::ReadWrite)
-            Write-Host "[installer] Checking the current-user root certificate store..."
-            $rootCertificates = $rootStore.Certificates.Find(
-                [System.Security.Cryptography.X509Certificates.X509FindType]::FindByThumbprint,
-                $signingCertificateThumbprint,
-                $false)
-            if ($rootCertificates.Count -eq 0) {
-                Write-Host "[installer] Adding the CodeBadger certificate to the current-user root store..."
-                $rootStore.Add($repositoryCertificate)
-                $trustedSigningCertificate = $true
-            }
-        }
-        finally {
-            $rootStore.Close()
-            $rootStore.Dispose()
-        }
-    }
-    Write-Host "[installer] Signing certificate trust is ready."
+    Write-Host "[installer] PFX matches the committed public certificate. No machine trust-store changes are needed."
     $packagePublisher = [xml](Get-Content -LiteralPath (Join-Path $projectDirectory "Platforms\Windows\Package.appxmanifest") -Raw)
     $packagePublisherName = $packagePublisher.Package.Identity.Publisher
     if ($packagePublisherName -ne $signingCertificate.Subject) {
@@ -172,11 +144,13 @@ try {
 
     Write-Host "[installer] Validating MSIX signature..."
     $packageSignature = Get-AuthenticodeSignature -FilePath $generatedPackage.FullName
-    if ($packageSignature.Status -notin @("Valid", "NotTrusted") -or
+    $actualThumbprint = if ($packageSignature.SignerCertificate) { $packageSignature.SignerCertificate.Thumbprint } else { "<none>" }
+    $statusMessage = if ($packageSignature.StatusMessage) { $packageSignature.StatusMessage } else { "<no status message>" }
+    $expectedSelfSignedRootWarning = $packageSignature.Status -eq "UnknownError" -and
+        $statusMessage -like "A certificate chain processed, but terminated in a root certificate which is not trusted by the trust provider.*"
+    if (($packageSignature.Status -notin @("Valid", "NotTrusted") -and -not $expectedSelfSignedRootWarning) -or
         -not $packageSignature.SignerCertificate -or
-        $packageSignature.SignerCertificate.Thumbprint -ne $signingCertificate.Thumbprint) {
-        $actualThumbprint = if ($packageSignature.SignerCertificate) { $packageSignature.SignerCertificate.Thumbprint } else { "<none>" }
-        $statusMessage = if ($packageSignature.StatusMessage) { $packageSignature.StatusMessage } else { "<no status message>" }
+        $actualThumbprint -ne $signingCertificate.Thumbprint) {
         throw "The generated MSIX signature failed validation. Status='$($packageSignature.Status)'; signer='$actualThumbprint'; expected='$($signingCertificate.Thumbprint)'; details='$statusMessage'."
     }
     Write-Host "[installer] MSIX signature validated."
@@ -262,31 +236,6 @@ try {
 }
 finally {
     Write-Host "[installer] Cleaning up temporary certificate-store entries..."
-    if ($trustedSigningCertificate -and $signingCertificateThumbprint) {
-        $rootStore = [System.Security.Cryptography.X509Certificates.X509Store]::new(
-            [System.Security.Cryptography.X509Certificates.StoreName]::Root,
-            [System.Security.Cryptography.X509Certificates.StoreLocation]::CurrentUser)
-        try {
-            $rootStore.Open([System.Security.Cryptography.X509Certificates.OpenFlags]::ReadWrite)
-            $rootCertificates = $rootStore.Certificates.Find(
-                [System.Security.Cryptography.X509Certificates.X509FindType]::FindByThumbprint,
-                $signingCertificateThumbprint,
-                $false)
-            foreach ($rootCertificate in $rootCertificates) {
-                $rootStore.Remove($rootCertificate)
-                $rootCertificate.Dispose()
-            }
-        }
-        catch {
-            Write-Warning "Could not remove the temporary CodeBadger root certificate: $($_.Exception.Message)"
-        }
-        finally {
-            if ($rootStore) {
-                $rootStore.Close()
-                $rootStore.Dispose()
-            }
-        }
-    }
     if ($importedSigningCertificate -and $signingCertificateThumbprint) {
         Get-ChildItem -Path "Cert:\CurrentUser\My" |
             Where-Object Thumbprint -eq $signingCertificateThumbprint |

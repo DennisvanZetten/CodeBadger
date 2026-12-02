@@ -610,10 +610,10 @@
                                              @oncontextmenu:preventDefault="true"
                                              @oncontextmenu="@(args => OpenCommitContextMenuAsync(commit, args))"
                                              @onkeydown="@(args => HandleCommitRowKeyDown(args, commit))">
-                                             @if (_showCommitBranchLabels)
+                                             @if (_showCommitBranchLabels || commit.Tags is { Count: > 0 })
                                              {
                                              <div class="git-commit-branch-labels">
-                                                 @if (commit.BranchLabels is { Count: > 0 })
+                                                 @if (_showCommitBranchLabels && commit.BranchLabels is { Count: > 0 })
                                                 {
                                                     @foreach (var label in commit.BranchLabels)
                                                     {
@@ -632,7 +632,7 @@
                                                         </span>
                                                     }
                                                 }
-                                                else if (IsSelectedCommit(commit) && GetPathBranchLabel(commit) is { } pathLabel)
+                                                else if (_showCommitBranchLabels && IsSelectedCommit(commit) && GetPathBranchLabel(commit) is { } pathLabel)
                                                 {
                                                     <span class="git-commit-branch-label git-commit-branch-label-context @(IsSoloDimmedBranchLabel(pathLabel) ? "git-solo-dimmed" : "")"
                                                           style="--branch-color: @GraphColor(pathLabel.Color)" title="@pathLabel.Name">
@@ -646,6 +646,16 @@
                                                         }
                                                         <span class="git-commit-branch-name">@pathLabel.Name</span>
                                                     </span>
+                                                }
+                                                @if (commit.Tags is { Count: > 0 })
+                                                {
+                                                    @foreach (var tag in commit.Tags)
+                                                    {
+                                                        <span @key="tag.Name" class="git-commit-tag-label" title="@($"Tag: {tag.Name}")">
+                                                            <MudIcon Icon="@Icons.Material.Filled.LocalOffer" Size="Size.Small" Class="git-commit-tag-icon" />
+                                                            <span class="git-commit-tag-name">@tag.Name</span>
+                                                        </span>
+                                                    }
                                                 }
                                              </div>
                                              }

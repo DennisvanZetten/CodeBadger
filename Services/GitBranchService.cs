@@ -48,6 +48,7 @@ public sealed class GitBranchService
         var statusResult = await RunGitAsync(path, "status", "--porcelain=v1", "-uall");
         await ReportProgressAsync(progress, "Loading branches...");
         var branchesResult = await RunGitAsync(path, "for-each-ref", "--format=%(refname)%09%(HEAD)%09%(objectname)", "refs/heads", "refs/remotes");
+        var tagsResult = await RunGitAsync(path, "for-each-ref", "--format=%(refname:strip=2)%09%(objectname)%09%(*objectname)", "refs/tags");
         var branchCount = branchesResult.Success
             ? branchesResult.Output.Split('\n', StringSplitOptions.RemoveEmptyEntries)
                 .Count(line => !line.TrimEnd('\r').Split('\t')[0].EndsWith("/HEAD", StringComparison.Ordinal))
@@ -80,6 +81,15 @@ public sealed class GitBranchService
                 parts[2]))
             .ToList();
 
+        var tagsByTip = tagsResult.Success
+            ? tagsResult.Output.Split('\n', StringSplitOptions.RemoveEmptyEntries)
+                .Select(line => line.TrimEnd('\r').Split('\t'))
+                .Where(parts => parts.Length == 3)
+                .Select(parts => (Name: parts[0], TipHash: string.IsNullOrWhiteSpace(parts[2]) ? parts[1] : parts[2]))
+                .GroupBy(tag => tag.TipHash, StringComparer.Ordinal)
+                .ToDictionary(group => group.Key, group => (IReadOnlyList<GitCommitTagLabel>)group.Select(tag => new GitCommitTagLabel(tag.Name)).ToList(), StringComparer.Ordinal)
+            : new Dictionary<string, IReadOnlyList<GitCommitTagLabel>>(StringComparer.Ordinal);
+
         var defaultBranchResult = await RunGitAsync(path, "symbolic-ref", "--short", "refs/remotes/origin/HEAD");
         var defaultBranch = defaultBranchResult.Success ? defaultBranchResult.Output.Trim() : null;
 
@@ -93,7 +103,7 @@ public sealed class GitBranchService
 
         await ReportProgressAsync(progress, "Building commit graph...", branches.Count);
         var graphStartedAt = Stopwatch.GetTimestamp();
-        var laidOutCommits = AssignGraphLayout(commits, branches, defaultBranch);
+        var laidOutCommits = AssignGraphLayout(commits, branches, defaultBranch, tagsByTip);
         _logger.LogInformation("Built commit graph for {CommitCount} commits and {BranchCount} branches in {ElapsedMilliseconds} ms",
             commits.Count, branches.Count, Stopwatch.GetElapsedTime(graphStartedAt).TotalMilliseconds);
         return new GitRepositorySnapshot(
@@ -598,7 +608,8 @@ public sealed class GitBranchService
     private static IReadOnlyList<GitCommitEntry> AssignGraphLayout(
         IReadOnlyList<GitCommitEntry> commits,
         IReadOnlyList<GitBranchEntry> branches,
-        string? defaultBranch)
+        string? defaultBranch,
+        IReadOnlyDictionary<string, IReadOnlyList<GitCommitTagLabel>> tagsByTip)
     {
         var colors = new[] { 0xB38CFF, 0x55A6FF, 0xFFB454, 0x42D6B5, 0xFF6B81, 0xD6D95A, 0x53C7D9, 0xF080D0 };
         var branchColors = branches
@@ -722,7 +733,8 @@ public sealed class GitBranchService
                         branchColors.TryGetValue(group.First().TipHash, out var labelColor) ? labelColor : currentLane.Color,
                         group.First().TipHash))
                     .ToList()
-                    : []
+                    : [],
+                Tags = tagsByTip.TryGetValue(commit.Hash, out var commitTags) ? commitTags : []
             });
         }
 
@@ -1938,9 +1950,11 @@ public sealed record GitCommitEntry(
     int GraphColor = 0,
     IReadOnlyList<GitGraphEdge>? GraphEdges = null,
     int GraphWidth = 1,
-    IReadOnlyList<GitCommitBranchLabel>? BranchLabels = null);
+    IReadOnlyList<GitCommitBranchLabel>? BranchLabels = null,
+    IReadOnlyList<GitCommitTagLabel>? Tags = null);
 public sealed record GitGraphEdge(int FromColumn, double FromY, int ToColumn, double ToY, int Color, string PathHash = "");
 public sealed record GitCommitBranchLabel(string Name, bool IsLocal, bool IsRemote, int Color, string TipHash = "");
+public sealed record GitCommitTagLabel(string Name);
 public sealed record GitRepositorySnapshot(
     string? Branch,
     int ChangedFiles,

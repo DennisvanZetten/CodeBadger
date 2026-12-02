@@ -4124,6 +4124,32 @@ body.repository-terminal-resizing * {
     line-height: 1.4;
 }
 
+.git-commit-tag-label {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.2rem;
+    min-width: 0;
+    max-width: 100%;
+    padding: 0.1rem 0.45rem;
+    overflow: hidden;
+    border: 1px solid color-mix(in srgb, #f6c453 72%, transparent);
+    border-radius: 0.3rem;
+    background: color-mix(in srgb, #f6c453 18%, transparent);
+    color: #f6c453;
+    line-height: 1.4;
+}
+
+.git-commit-tag-icon,
+.git-commit-tag-name {
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    color: #f6c453 !important;
+    font-size: 0.72rem;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
 .git-branch-label-icon {
     flex: 0 0 auto;
     color: var(--branch-color) !important;

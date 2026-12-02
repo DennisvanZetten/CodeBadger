@@ -28,7 +28,9 @@ if (@($versionParts | Where-Object { $_ -gt 65535 }).Count -gt 0) {
 
 $projectDirectory = Split-Path -Parent $PSScriptRoot
 $projectFile = Join-Path $projectDirectory "CodeBadger.csproj"
+Write-Host "[installer] Preparing bundled sandbox SDK..."
 & (Join-Path $PSScriptRoot 'Build-SandboxSdk.ps1')
+Write-Host "[installer] Sandbox SDK preparation complete."
 $outputDirectory = Join-Path $projectDirectory "artifacts\installer\$Version"
 $appPackagesDirectory = Join-Path $projectDirectory "artifacts\installer\.packages\$Version"
 $appPackagesDirectoryRelative = "artifacts/installer/.packages/$Version/"
@@ -38,6 +40,7 @@ $signingCertificateThumbprint = $null
 New-Item -ItemType Directory -Path $outputDirectory -Force | Out-Null
 
 try {
+    Write-Host "[installer] Loading signing certificate..."
     $certificateFile = (Resolve-Path -LiteralPath $CertificatePath).Path
     $signingCertificate = [System.Security.Cryptography.X509Certificates.X509CertificateLoader]::LoadPkcs12FromFile(
         $certificateFile,
@@ -77,6 +80,7 @@ try {
     if (-not $storedCertificate -or -not $storedCertificate.HasPrivateKey) {
         throw "The signing certificate could not be imported into the current user's personal certificate store."
     }
+    Write-Host "[installer] Signing certificate is available in CurrentUser\My."
 
     $repositoryCertificatePath = Join-Path $projectDirectory "Platforms\Windows\CodeBadger.cer"
     if (-not (Test-Path -LiteralPath $repositoryCertificatePath)) {
@@ -92,12 +96,14 @@ try {
         Where-Object Thumbprint -eq $signingCertificateThumbprint |
         Select-Object -First 1
     if (-not $trustedCertificate) {
+        Write-Host "[installer] Trusting the public signing certificate temporarily for package signature verification..."
         $null = Import-Certificate `
             -FilePath $repositoryCertificatePath `
             -CertStoreLocation $rootStorePath `
             -ErrorAction Stop
         $trustedSigningCertificate = $true
     }
+    Write-Host "[installer] Signing certificate trust is ready."
     $packagePublisher = [xml](Get-Content -LiteralPath (Join-Path $projectDirectory "Platforms\Windows\Package.appxmanifest") -Raw)
     $packagePublisherName = $packagePublisher.Package.Identity.Publisher
     if ($packagePublisherName -ne $signingCertificate.Subject) {
@@ -127,11 +133,13 @@ try {
         "-p:PackageLocation=$appPackagesDirectoryRelative"
     )
 
-    & dotnet publish @publishArguments
+    Write-Host "[installer] Starting dotnet publish and MSIX signing for version $Version..."
+    & dotnet publish @publishArguments --verbosity normal
 
     if ($LASTEXITCODE -ne 0) {
         throw "MSIX build failed (exit code $LASTEXITCODE)."
     }
+    Write-Host "[installer] dotnet publish and MSIX signing completed."
 
     $packageDirectory = Join-Path $appPackagesDirectory "CodeBadger_${Version}.0_x64_Test"
 
@@ -147,6 +155,7 @@ try {
         throw "The generated application MSIX was not found in $packageDirectory."
     }
 
+    Write-Host "[installer] Validating MSIX signature..."
     $packageSignature = Get-AuthenticodeSignature -FilePath $generatedPackage.FullName
     if ($packageSignature.Status -notin @("Valid", "NotTrusted") -or
         -not $packageSignature.SignerCertificate -or
@@ -155,6 +164,7 @@ try {
         $statusMessage = if ($packageSignature.StatusMessage) { $packageSignature.StatusMessage } else { "<no status message>" }
         throw "The generated MSIX signature failed validation. Status='$($packageSignature.Status)'; signer='$actualThumbprint'; expected='$($signingCertificate.Thumbprint)'; details='$statusMessage'."
     }
+    Write-Host "[installer] MSIX signature validated."
 
     Copy-Item -LiteralPath $generatedPackage.FullName -Destination (Join-Path $outputDirectory "CodeBadger.msix") -Force
     [IO.File]::WriteAllBytes(
@@ -236,6 +246,7 @@ try {
     Write-Host "Signed CodeBadger $Version installer created in: $outputDirectory" -ForegroundColor Green
 }
 finally {
+    Write-Host "[installer] Cleaning up temporary certificate-store entries..."
     if ($trustedSigningCertificate -and $signingCertificateThumbprint) {
         Get-ChildItem -Path "Cert:\CurrentUser\Root" |
             Where-Object Thumbprint -eq $signingCertificateThumbprint |

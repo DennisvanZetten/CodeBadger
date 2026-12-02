@@ -11,6 +11,7 @@
 @inject WindowTitleBarService WindowTitleBar
 @inject RepositoryDetachedWindowService DetachedWindows
 @inject NavigationManager Navigation
+@inject UpdateService AppUpdates
 @inject ILogger<MainLayout> Logger
 @using CodeBadger.Components.Pages
 
@@ -102,6 +103,24 @@ else
         }
         <MudMainContent Class="@(WindowTitleBar.UsesNativeTitleBar ? "native-titlebar-content" : null)"
                         Style="@(WindowTitleBar.UsesNativeTitleBar ? "padding-top: 0;" : null)">
+            @if (_applicationUpdate is not null && _dismissedApplicationUpdateVersion != _applicationUpdate.Version && IsMainWindowRoute())
+            {
+                <MudAlert Severity="Severity.Info" Variant="Variant.Filled" Dense="true"
+                          Class="ma-3 mb-0 app-update-banner" ShowCloseIcon="true" OnClose="DismissApplicationUpdateAsync">
+                    <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2" Class="flex-wrap">
+                        <MudText Typo="Typo.body2">@L.T("CodeBadger version {0} is available.", _applicationUpdate.Version)</MudText>
+                        <MudButton Variant="Variant.Text" Color="Color.Inherit" Size="Size.Small" OnClick="OpenUpdateDetailsAsync">
+                            @L.T("View update")
+                        </MudButton>
+                        @if (_applicationUpdate?.Update is not null || _applicationUpdate?.MacUpdate is not null)
+                        {
+                            <MudButton Variant="Variant.Outlined" Color="Color.Inherit" Size="Size.Small" OnClick="InstallApplicationUpdateAsync">
+                                @L.T("Install update")
+                            </MudButton>
+                        }
+                    </MudStack>
+                </MudAlert>
+            }
             <CascadingValue Value="_startupSettings" IsFixed="true">
                 @Body
             </CascadingValue>
@@ -124,6 +143,9 @@ else
     private string _startupStage = "Detecting OpenCode...";
     private double _startupProgress;
     private string? _startupWarning;
+    private AppRelease? _applicationUpdate;
+    private string? _dismissedApplicationUpdateVersion;
+    private bool _applicationUpdateCheckStarted;
     private IDialogReference? _activeDialog;
     private AppDialog? _activeDialogKind;
     private int _dialogGeneration;
@@ -224,6 +246,9 @@ else
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
+        if (firstRender && IsMainWindowRoute() && !_isStarting)
+            _ = CheckApplicationUpdateOnceAsync();
+
         if (firstRender && OperatingSystem.IsMacCatalyst())
         {
             try
@@ -382,6 +407,69 @@ else
             _startupWarning = StartupDetection.OpenCodeHealth.Warning;
             WindowTitleBar.SetSettingsState(true, L.T("Open settings"));
             await InvokeAsync(StateHasChanged);
+            if (IsMainWindowRoute())
+                _ = CheckApplicationUpdateOnceAsync();
+        }
+    }
+
+    private Task CheckApplicationUpdateOnceAsync()
+    {
+        if (_applicationUpdateCheckStarted)
+            return Task.CompletedTask;
+
+        _applicationUpdateCheckStarted = true;
+        return CheckApplicationUpdateAsync();
+    }
+
+    private async Task CheckApplicationUpdateAsync()
+    {
+        try
+        {
+            var release = await AppUpdates.GetLatestReleaseAsync();
+            var currentText = typeof(MainLayout).Assembly.GetName().Version?.ToString(4);
+            if (release is null || !Version.TryParse(currentText, out var current) ||
+                !Version.TryParse(release.Version, out var latest) || latest <= current)
+                return;
+
+            await InvokeAsync(() =>
+            {
+                _applicationUpdate = release;
+                StateHasChanged();
+            });
+        }
+        catch (Exception exception)
+        {
+            Logger.LogDebug(exception, "Could not check for a CodeBadger application update at startup.");
+        }
+    }
+
+    private Task DismissApplicationUpdateAsync()
+    {
+        _dismissedApplicationUpdateVersion = _applicationUpdate?.Version;
+        return InvokeAsync(StateHasChanged);
+    }
+
+    private async Task OpenUpdateDetailsAsync()
+    {
+        if (_applicationUpdate is null)
+            return;
+
+        await OpenHelpMenuAsync(showAboutInitially: true);
+    }
+
+    private async Task InstallApplicationUpdateAsync()
+    {
+        if (_applicationUpdate is not { } release || (release.Update is null && release.MacUpdate is null))
+            return;
+
+        try
+        {
+            await AppUpdates.DownloadAndStartInstallAsync(release.Update, release.MacUpdate);
+        }
+        catch (Exception exception)
+        {
+            Logger.LogWarning(exception, "Could not install CodeBadger update {Version}.", release.Version);
+            Snackbar.Add(L.T("Update check failed: {0}", exception.Message), Severity.Error);
         }
     }
 
@@ -426,9 +514,9 @@ else
         }
     }
 
-    private async Task OpenHelpMenuAsync()
+    private async Task OpenHelpMenuAsync(bool showAboutInitially = false)
     {
-        var showAbout = false;
+        var showAbout = showAboutInitially;
         while (true)
         {
             var generation = BeginDialog(AppDialog.Help);

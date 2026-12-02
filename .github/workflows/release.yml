@@ -158,7 +158,8 @@ jobs:
           ./installer/Build-Installer.ps1 `
             -Version $env:VERSION `
             -CertificatePath $env:SIGNING_CERTIFICATE_PATH `
-            -CertificatePassword $env:SIGNING_PFX_PASSWORD
+            -CertificatePassword $env:SIGNING_PFX_PASSWORD `
+            -IncludePrereleases
           $outputDirectory = Join-Path $PWD "artifacts/installer/$env:VERSION"
           $setupZip = Join-Path $env:RUNNER_TEMP 'CodeBadger-Setup.zip'
           Compress-Archive -Path (Join-Path $outputDirectory '*') -DestinationPath $setupZip -Force
@@ -214,6 +215,7 @@ jobs:
             -p:Version="$VERSION" \
             -p:ApplicationDisplayVersion="$VERSION" \
             -p:ApplicationVersion=1 \
+            -p:CodeBadgerIncludePrereleases=true \
             -p:EnableCodeSigning=false
           app="bin/Release/net11.0-maccatalyst/maccatalyst-arm64/CodeBadger.app"
           test -d "$app" || { echo "Expected app bundle not found: $app" >&2; find bin/Release/net11.0-maccatalyst -maxdepth 4 -print; exit 1; }

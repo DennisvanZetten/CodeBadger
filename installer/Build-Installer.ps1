@@ -9,7 +9,8 @@ param(
     [string]$CertificatePassword,
 
     [string]$Configuration = "Release",
-    [string]$RuntimeIdentifier = "win-x64"
+    [string]$RuntimeIdentifier = "win-x64",
+    [switch]$IncludePrereleases
 )
 
 $ErrorActionPreference = "Stop"
@@ -119,6 +120,9 @@ try {
         "-p:ApplicationVersion=0",
         "-p:PackageLocation=$appPackagesDirectoryRelative"
     )
+    if ($IncludePrereleases) {
+        $publishArguments += "-p:CodeBadgerIncludePrereleases=true"
+    }
 
     Write-Host "[installer] Starting dotnet publish and MSIX signing for version $Version..."
     & dotnet publish @publishArguments --verbosity normal

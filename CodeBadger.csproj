@@ -111,6 +111,10 @@
         <AssemblyMetadata Include="CodeBadgerSigningCertificateThumbprint" Value="$(CodeBadgerSigningCertificateThumbprint)" />
     </ItemGroup>
 
+    <ItemGroup Condition="'$(CodeBadgerIncludePrereleases)' == 'true'">
+        <AssemblyMetadata Include="CodeBadgerIncludePrereleases" Value="true" />
+    </ItemGroup>
+
     <Target Name="PrepareSandboxSdk" BeforeTargets="PrepareForBuild" Condition="$([MSBuild]::IsOSPlatform('windows')) and '$(DesignTimeBuild)' != 'true' and !Exists('Resources\Raw\sandbox-sdk\runtime.zip')">
         <Exec Command="pwsh -NoProfile -File &quot;$(MSBuildProjectDirectory)\installer\Build-SandboxSdk.ps1&quot;" />
         <ItemGroup>

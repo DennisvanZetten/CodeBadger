@@ -72,6 +72,11 @@ public sealed class LauncherSettingsService
             settings.TaskBranchPrefix = NormalizeBranchPrefix(settings.TaskBranchPrefix);
             settings.CodeBadgerAgentPreferences ??= CodeBadgerRoles.CreateAgentDefaults();
             CodeBadgerRoles.NormalizeAgentPreferences(settings.CodeBadgerAgentPreferences);
+            settings.RepositoryGroups ??= [];
+            foreach (var repository in settings.Repositories)
+                repository.GroupId = settings.RepositoryGroups.Any(group => group.Id == repository.GroupId) ? repository.GroupId : null;
+            foreach (var group in settings.RepositoryGroups)
+                group.AgentTool = AgentTools.Normalize(group.AgentTool);
             foreach (var repository in settings.Repositories)
             {
                 repository.AgentTool = AgentTools.Normalize(repository.AgentTool);

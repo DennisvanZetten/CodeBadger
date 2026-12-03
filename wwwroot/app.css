@@ -717,12 +717,26 @@ html[data-platform="macos"] .mud-tooltip {
 
 .repository-setting-row {
     display: grid;
-    grid-template-columns: 58px minmax(0, 1fr) 104px;
+    grid-template-columns: 58px minmax(0, 1fr) minmax(150px, 0.8fr) 104px;
     align-items: center;
     gap: 0.5rem;
     width: 100%;
     box-sizing: border-box;
     padding: 0.55rem 0.75rem !important;
+}
+
+.repository-group-chip {
+    max-width: 12rem;
+    overflow: hidden;
+}
+
+.repository-group-chip .mud-chip-content {
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.repository-terminal-group-notice {
+    margin-bottom: 0.75rem;
 }
 
 .repository-order-controls {
@@ -891,7 +905,7 @@ html[data-platform="macos"] .mud-tooltip {
 
 @media (max-width: 760px) {
     .repository-setting-row {
-        grid-template-columns: 54px minmax(0, 1fr) 104px;
+        grid-template-columns: 54px minmax(0, 1fr) minmax(115px, 0.8fr) 104px;
         gap: 0.45rem;
     }
 
@@ -905,9 +919,14 @@ html[data-platform="macos"] .mud-tooltip {
         grid-row: 1;
     }
 
+    .repository-group-control {
+        grid-column: 2;
+        grid-row: 2;
+    }
+
     .repository-order-controls {
-        grid-column: 3;
-        grid-row: 1;
+        grid-column: 4;
+        grid-row: 1 / span 2;
     }
 }
 

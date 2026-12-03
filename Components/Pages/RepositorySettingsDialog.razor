@@ -59,22 +59,31 @@
                 }
             </MudStack>
 
-            @if (!OperatingSystem.IsMacCatalyst() || AgentTools.Normalize(Repository.AgentTool) == AgentTools.OpenCode)
+            @if (!OperatingSystem.IsMacCatalyst() || AgentTools.Normalize(EffectiveAgentTool) == AgentTools.OpenCode)
             {
             <fieldset class="repository-dialog-section">
                 <legend>@L.T("Terminals")</legend>
-                <MudSwitch T="bool" @bind-Value="Repository.CodeBadgerTerminalEnabled" Color="Color.Primary"
-                            Label="@L.T(OperatingSystem.IsMacCatalyst() ? "Enable CodeBadger chat" : "Enable CodeBadger terminal")" />
-                <MudNumericField T="decimal?" @bind-Value="Repository.CodeBadgerSessionCostLimitUsd"
+                @if (Repository.GroupId is not null)
+                {
+                    <MudAlert Dense="true" Severity="Severity.Info" Variant="Variant.Outlined">
+                        @L.T("This repository is in the '{0}' group. Its CodeBadger terminal is managed by the group settings.", GroupName)
+                    </MudAlert>
+                }
+                else
+                {
+                    <MudSwitch T="bool" @bind-Value="Repository.CodeBadgerTerminalEnabled" Color="Color.Primary"
+                               Label="@L.T(OperatingSystem.IsMacCatalyst() ? "Enable CodeBadger chat" : "Enable CodeBadger terminal")" />
+                }
+                <MudNumericField T="decimal?" @bind-Value="Repository.CodeBadgerSessionCostLimitUsd" Disabled="@(Repository.GroupId is not null)"
                                  Label="@L.T("CodeBadger session cost limit (USD)")" Min="0" Step="1"
                                  Adornment="Adornment.Start" AdornmentText="$" Variant="Variant.Outlined" Margin="Margin.Dense" />
                 <MudText Typo="Typo.caption" Color="Color.Secondary">
                     @L.T("Limits reported OpenCode costs per CodeBadger session tab. Leave empty or set to zero to disable. Direct AI-terminal usage is not included. A running request may exceed the limit, and costs omitted by OpenCode cannot be counted.")
                 </MudText>
-                @if (Repository.CodeBadgerTerminalEnabled)
+                @if (EffectiveTerminalEnabled)
                 {
                     <MudSelect T="string" @bind-Value="Repository.CodeBadgerOrchestrationMode" Label="@L.T("AI team orchestration")"
-                               Variant="Variant.Outlined" Margin="Margin.Dense">
+                                Variant="Variant.Outlined" Margin="Margin.Dense" Disabled="@(Repository.GroupId is not null)">
                         <MudSelectItem T="string" Value="@CodeBadgerOrchestrationModes.SingleAgent">@L.T("One agent for everything")</MudSelectItem>
                         <MudSelectItem T="string" Value="@CodeBadgerOrchestrationModes.PlanBuild">@L.T("Plan and build")</MudSelectItem>
                         <MudSelectItem T="string" Value="@CodeBadgerOrchestrationModes.Full">@L.T("Full orchestration")</MudSelectItem>
@@ -89,8 +98,8 @@
             </fieldset>
             }
 
-            @if (Repository.CodeBadgerTerminalEnabled &&
-                 (!OperatingSystem.IsMacCatalyst() || AgentTools.Normalize(Repository.AgentTool) == AgentTools.OpenCode))
+            @if (EffectiveTerminalEnabled &&
+                 (!OperatingSystem.IsMacCatalyst() || AgentTools.Normalize(EffectiveAgentTool) == AgentTools.OpenCode))
             {
                 <fieldset class="repository-dialog-section">
                     <legend>@L.T("AI team roles")</legend>
@@ -216,6 +225,11 @@
     [CascadingParameter] private IMudDialogInstance MudDialog { get; set; } = null!;
     [Parameter, EditorRequired] public RepositoryEntry Repository { get; set; } = new();
     [Parameter, EditorRequired] public LauncherSettings Settings { get; set; } = new();
+
+    private RepositoryGroup? RepositoryGroup => Settings.RepositoryGroups.FirstOrDefault(group => group.Id == Repository.GroupId);
+    private string GroupName => string.IsNullOrWhiteSpace(RepositoryGroup?.Name) ? L.T("Repository group") : RepositoryGroup.Name;
+    private bool EffectiveTerminalEnabled => RepositoryGroup?.CodeBadgerTerminalEnabled ?? Repository.CodeBadgerTerminalEnabled;
+    private string EffectiveAgentTool => RepositoryGroup?.AgentTool ?? Repository.AgentTool;
 
     private IReadOnlyList<AgentMcpServer> _mcpServers = [];
     private bool _isLoadingMcpServers;

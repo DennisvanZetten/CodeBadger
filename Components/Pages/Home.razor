@@ -49,6 +49,11 @@
             <ChildContent>
             @foreach (var repository in DockedRepositories)
             {
+                var groupTerminalOwner = repository.GroupId is { } groupId
+                    ? DockedRepositories.FirstOrDefault(candidate => candidate.GroupId == groupId)
+                    : null;
+                var hasGroupTerminal = groupTerminalOwner is not null && _settings.RepositoryGroups
+                    .FirstOrDefault(group => group.Id == repository.GroupId)?.CodeBadgerTerminalEnabled == true;
                 @* Changing the tag ensures the kept-alive tab panel renders updated Git status. *@
                 <MudTabPanel @key="repository.Id" Tag="@(_gitSnapshots.TryGetValue(repository, out var panelSnapshot) ? panelSnapshot : null)">
                     <TabContent>
@@ -74,7 +79,14 @@
                             }
                             <img class="repository-agent-logo" src="@AgentLogo(repository)" alt="@AgentTools.GetDisplayName(repository.AgentTool)"
                                  title="@AgentTools.GetDisplayName(repository.AgentTool)" />
-                            <MudText>@RepositoryTitle(repository)</MudText>
+                             <MudText>@RepositoryTitle(repository)</MudText>
+                            @if (GetRepositoryGroup(repository) is { } repositoryGroup)
+                            {
+                                 <MudChip T="string" Size="Size.Small" Color="Color.Primary" Variant="Variant.Outlined"
+                                          Class="repository-group-chip" title="@repositoryGroup.Name">
+                                    <MudIcon Icon="@Icons.Material.Filled.FolderCopy" Size="Size.Small" /> @GroupTitle(repositoryGroup)
+                                </MudChip>
+                            }
                             @if (SessionShares.CurrentShare is { } currentShare && currentShare.RepositoryId == repository.Id)
                             {
                                 <MudTooltip Text="@($"{SessionShares.GetViewerCountForSession(currentShare.SessionId)} people viewing this session")">
@@ -119,8 +131,8 @@
                          <RepositoryWorkspace Repository="repository"
                                               RepositoryTitle="@RepositoryTitle(repository)"
                                                RepositoryExists="@Directory.Exists(repository.Path)"
-                                               AgentAvailable="@StartupDetection.IsAgentAvailable(repository.AgentTool)"
-                                               IsVisible="@(DockedRepositories.IndexOf(repository) == _activeTabIndex)"
+                                               AgentAvailable="@StartupDetection.IsAgentAvailable(hasGroupTerminal && groupTerminalOwner is not null ? groupTerminalOwner.AgentTool : repository.AgentTool)"
+                                                IsVisible="@(DockedRepositories.IndexOf(repository) == _activeTabIndex && (!hasGroupTerminal || groupTerminalOwner?.Id == repository.Id))"
                                                OpenCodeSessionId="@SelectedOpenCodeSession(repository)"
                                                GitBranchLabel="@BranchLabel(repository)"
                                                GitSnapshot="@(_gitSnapshots.TryGetValue(repository, out var workspaceSnapshot) ? workspaceSnapshot : null)"
@@ -536,7 +548,17 @@
                 repository.Id = Guid.NewGuid();
             repository.AgentTool = AgentTools.Normalize(repository.AgentTool);
         }
-        _activeRepositories = _settings.Repositories.Where(repository => repository.IsActive).ToList();
+        var active = _settings.Repositories.Where(repository => repository.IsActive).ToList();
+        var groupOrder = _settings.RepositoryGroups.Select((group, index) => (group.Id, index))
+            .ToDictionary(item => item.Id, item => item.index);
+        _activeRepositories = active
+            .Select((repository, index) => (repository, index))
+            .OrderBy(item => item.repository.GroupId is { } groupId && groupOrder.TryGetValue(groupId, out var order) ? order : int.MaxValue)
+            .ThenBy(item => item.repository.GroupId is null ? item.index :
+                active.FindIndex(candidate => candidate.GroupId == item.repository.GroupId))
+            .ThenBy(item => item.index)
+            .Select(item => item.repository)
+            .ToList();
         _activeTabIndex = Math.Clamp(_activeTabIndex, 0, Math.Max(0, DockedRepositories.Count - 1));
         foreach (var repository in _branches.Keys.Where(repository => !_settings.Repositories.Contains(repository)).ToList())
             _branches.Remove(repository);
@@ -551,6 +573,12 @@
     private static string RepositoryTitle(RepositoryEntry repository) => string.IsNullOrWhiteSpace(repository.Name)
         ? Path.GetFileName(Path.TrimEndingDirectorySeparator(repository.Path))
         : repository.Name;
+
+    private RepositoryGroup? GetRepositoryGroup(RepositoryEntry repository) =>
+        _settings.RepositoryGroups.FirstOrDefault(group => group.Id == repository.GroupId);
+
+    private static string GroupTitle(RepositoryGroup group) =>
+        string.IsNullOrWhiteSpace(group.Name) ? "Repository group" : group.Name;
 
     private static string AgentLogo(RepositoryEntry repository) => AgentTools.Normalize(repository.AgentTool) switch
     {

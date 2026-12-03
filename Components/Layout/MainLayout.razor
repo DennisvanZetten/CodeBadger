@@ -97,7 +97,7 @@ else
                 </MudTooltip>
                 <MudTooltip Text="@L.T("Help menu")">
                     <MudIconButton Class="appbar-action-button help-menu-trigger" Icon="@Icons.Material.Filled.HelpOutline" Color="Color.Default" Size="Size.Small"
-                                   aria-label="@L.T("Help menu")" OnClick="OpenHelpMenuAsync" />
+                                    aria-label="@L.T("Help menu")" OnClick="@(() => OpenHelpMenuAsync())" />
                 </MudTooltip>
             </MudAppBar>
         }
@@ -168,7 +168,7 @@ else
     }
 
     private void HandleSettingsRequested() => _ = InvokeAsync(OpenSettingsAsync);
-    private void HandleHelpRequested() => _ = InvokeAsync(OpenHelpMenuAsync);
+    private void HandleHelpRequested() => _ = InvokeAsync(() => OpenHelpMenuAsync());
     private void HandleIdeasRequested() => _ = InvokeAsync(OpenIdeasAsync);
     private void HandleAgentUpdatesChanged() => _ = InvokeAsync(() =>
     {
@@ -466,7 +466,7 @@ else
         {
             if (release.MacUpdate is not null)
             {
-                var confirm = await DialogService.ShowMessageBox(
+                var confirm = await DialogService.ShowMessageBoxAsync(
                     L.T("Install internal Mac update"),
                     (MarkupString)L.T("CodeBadger will download the update, quit, replace the app in your user Applications folder, and restart. Mac builds are unsigned internal test builds."),
                     yesText: L.T("Install update"), cancelText: L.T("Cancel"));

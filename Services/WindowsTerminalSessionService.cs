@@ -168,25 +168,56 @@ public sealed class WindowsTerminalSessionService : IAsyncDisposable
         TerminalSession? session;
         lock (_sessionsLock)
             _sessions.TryGetValue(id, out session);
-        if (session is not null)
+        if (session is null)
+            return;
+
+        var gate = _terminalWriteGates.GetOrAdd(id, _ => new SemaphoreSlim(1, 1));
+        await gate.WaitAsync();
+        var terminalClosed = false;
+        try
         {
-            var gate = _terminalWriteGates.GetOrAdd(id, _ => new SemaphoreSlim(1, 1));
-            await gate.WaitAsync();
+            if (!IsActiveSession(id, session))
+                return;
+
+            if (session.HasExited)
+            {
+                terminalClosed = true;
+                _logger.LogInformation("Terminal process has exited for session {SessionId}; cleaning up the stale terminal.", id);
+            }
+
             try
             {
-            var bytes = Encoding.UTF8.GetBytes(input);
-            await session.Input.WriteAsync(bytes);
-            await session.Input.FlushAsync();
-            if (_interactiveAgentSessions.ContainsKey(id) && input.IndexOfAny(['\r', '\n']) >= 0)
+                if (!terminalClosed)
+                {
+                    var bytes = Encoding.UTF8.GetBytes(input);
+                    await session.Input.WriteAsync(bytes);
+                    await session.Input.FlushAsync();
+                }
+            }
+            catch (ObjectDisposedException exception)
+            {
+                terminalClosed = true;
+                _logger.LogInformation(exception, "Terminal input stream is closed for session {SessionId}; stopping the stale terminal.", id);
+            }
+            catch (IOException exception)
+            {
+                terminalClosed = true;
+                _logger.LogInformation(exception, "Terminal input stream is unavailable for session {SessionId}; stopping the stale terminal.", id);
+            }
+
+            if (!terminalClosed && _interactiveAgentSessions.ContainsKey(id) && input.IndexOfAny(['\r', '\n']) >= 0)
             {
                 var now = DateTime.UtcNow;
                 _interactiveAgentLastInput[id] = now;
                 _interactiveAgentLastActivity.TryRemove(id, out _);
             }
-            _logger.LogInformation("Forwarded terminal input to agent for repository {RepositoryId}.", id);
-            }
-            finally { gate.Release(); }
+            if (!terminalClosed)
+                _logger.LogInformation("Forwarded terminal input to agent for repository {RepositoryId}.", id);
         }
+        finally { gate.Release(); }
+
+        if (terminalClosed)
+            await StopAsync(id);
     }
 
     public void Resize(Guid id, int columns, int rows)
@@ -194,46 +225,73 @@ public sealed class WindowsTerminalSessionService : IAsyncDisposable
         TerminalSession? session;
         lock (_sessionsLock)
             _sessions.TryGetValue(id, out session);
+        if (session is null)
+            return;
+        var gate = _terminalWriteGates.GetOrAdd(id, _ => new SemaphoreSlim(1, 1));
+        if (!gate.Wait(0))
+            return;
+        var terminalClosed = false;
+        try
+        {
+            if (!IsActiveSession(id, session))
+                return;
+
+            if (session.HasExited)
+                terminalClosed = true;
+            else
+            {
 #if MACCATALYST
-        if (session?.Pty is { } pty)
-        {
-            pty.Resize(columns, rows);
-        }
-        else
+                if (session.Pty is { } pty)
+                    pty.Resize(columns, rows);
+                else
 #endif
-        if (session is not null && session.ConsoleHandle != IntPtr.Zero)
-        {
-            var result = ResizePseudoConsole(session.ConsoleHandle, new Coord((short)Math.Clamp(columns, 1, short.MaxValue), (short)Math.Clamp(rows, 1, short.MaxValue)));
-            if (result != 0)
-                throw new Win32Exception(result);
+                if (session.ConsoleHandle != IntPtr.Zero)
+                {
+                    var result = ResizePseudoConsole(session.ConsoleHandle, new Coord((short)Math.Clamp(columns, 1, short.MaxValue), (short)Math.Clamp(rows, 1, short.MaxValue)));
+                    if (result != 0)
+                        throw new Win32Exception(result);
+                }
+            }
         }
+        finally { gate.Release(); }
+        if (terminalClosed)
+            _ = StopAsync(id);
     }
 
     public async Task StopAsync(Guid id, bool requireTermination = false)
     {
-        TerminalSession? session;
-        lock (_sessionsLock)
-            _sessions.TryGetValue(id, out session);
-        if (session is null) return;
-        _logger.LogInformation("Stopping agent terminal for repository {RepositoryId}.", id);
+        var gate = _terminalWriteGates.GetOrAdd(id, _ => new SemaphoreSlim(1, 1));
         try
         {
-            if (!session.HasExited)
-                await session.KillAsync();
-        }
-        catch (InvalidOperationException) { }
-        catch (System.ComponentModel.Win32Exception) when (!requireTermination) { }
+            await gate.WaitAsync();
+            TerminalSession? session;
+            lock (_sessionsLock)
+                _sessions.TryGetValue(id, out session);
+            if (session is null) return;
+            _logger.LogInformation("Stopping agent terminal for repository {RepositoryId}.", id);
+            try
+            {
+                if (!session.HasExited)
+                    await session.KillAsync();
+            }
+            catch (InvalidOperationException) { }
+            catch (System.ComponentModel.Win32Exception) when (!requireTermination) { }
 
-        try { await session.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(3)); }
-        catch (TimeoutException) when (!requireTermination) { }
-        lock (_sessionsLock)
-            _sessions.Remove(id);
-        _openCodeSessionIds.TryRemove(id, out _);
-        _openCodeTerminalLines.TryRemove(id, out _);
-        ClearInteractiveAgentActivity(id);
-        _recentOutput.TryRemove(id, out _);
-        session.Dispose();
-        _logger.LogInformation("Agent terminal stopped for repository {RepositoryId}.", id);
+            try { await session.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(3)); }
+            catch (TimeoutException) when (!requireTermination) { }
+            lock (_sessionsLock)
+            {
+                if (_sessions.TryGetValue(id, out var active) && ReferenceEquals(active, session))
+                    _sessions.Remove(id);
+            }
+            _openCodeSessionIds.TryRemove(id, out _);
+            _openCodeTerminalLines.TryRemove(id, out _);
+            ClearInteractiveAgentActivity(id);
+            _recentOutput.TryRemove(id, out _);
+            session.Dispose();
+            _logger.LogInformation("Agent terminal stopped for repository {RepositoryId}.", id);
+        }
+        finally { gate.Release(); }
     }
 
     public async ValueTask DisposeAsync()
@@ -281,6 +339,11 @@ public sealed class WindowsTerminalSessionService : IAsyncDisposable
             _logger.LogInformation(exception, "macOS PTY output stream closed for session {SessionId}.", id);
         }
 #endif
+        finally
+        {
+            if (IsActiveSession(id, session))
+                await StopAsync(id);
+        }
     }
 
     private void PublishOutput(Guid id, string text)
@@ -315,6 +378,11 @@ public sealed class WindowsTerminalSessionService : IAsyncDisposable
         catch (Exception exception)
         {
             _logger.LogWarning(exception, "Could not observe agent terminal exit for repository {RepositoryId}.", id);
+        }
+        finally
+        {
+            if (IsActiveSession(id, session))
+                await StopAsync(id);
         }
     }
 

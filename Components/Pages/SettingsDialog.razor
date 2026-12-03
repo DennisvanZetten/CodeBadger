@@ -86,42 +86,6 @@
                         </div>
                          <MudButton Size="Size.Small" Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Add" OnClick="AddRepositoryAsync">@L.T("Add")</MudButton>
                     </MudStack>
-                    <MudPaper Outlined="true" Elevation="0" Class="pa-3">
-                        <MudStack Spacing="2">
-                            <MudStack Row="true" AlignItems="AlignItems.Center" Justify="Justify.SpaceBetween">
-                                <div>
-                                    <MudText Typo="Typo.subtitle1">@L.T("Repository groups")</MudText>
-                                    <MudText Typo="Typo.caption" Color="Color.Secondary">@L.T("Group repositories under a common folder. Git remains separate for each repository.")</MudText>
-                                    <MudText Typo="Typo.caption" Color="Color.Secondary">@L.T("The shared agent uses one parent workspace. AI chat is shown on the first active repository tab in the group.")</MudText>
-                                </div>
-                                <MudButton Size="Size.Small" Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.CreateNewFolder" OnClick="AddRepositoryGroup">@L.T("Add group")</MudButton>
-                            </MudStack>
-                            @foreach (var group in Settings.RepositoryGroups.ToList())
-                            {
-                                <MudPaper @key="group.Id" Outlined="true" Elevation="0" Class="pa-2">
-                                    <MudStack Spacing="1">
-                                        <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="1">
-                                            <MudTextField @bind-Value="group.Name" Label="@L.T("Group name")" Variant="Variant.Outlined" Margin="Margin.Dense" />
-                                            <MudChip T="string" Size="Size.Small" Variant="Variant.Outlined">@Settings.Repositories.Count(repository => repository.GroupId == group.Id) @L.T("repositories")</MudChip>
-                                            <MudIconButton Size="Size.Small" Icon="@Icons.Material.Filled.DeleteOutline" Color="Color.Error"
-                                                           aria-label="@L.T("Remove group")" OnClick="@(() => RemoveRepositoryGroup(group))" />
-                                        </MudStack>
-                                        <MudStack Spacing="1">
-                                            <MudSwitch T="bool" Value="group.CodeBadgerTerminalEnabled" ValueChanged="@(value => SetGroupTerminalEnabled(group, value))"
-                                                       Color="Color.Primary" Label="@L.T("Enable group CodeBadger terminal")" />
-                                            <MudSelect T="string" Value="@group.AgentTool" ValueChanged="@(value => SetGroupAgent(group, value))" Label="@L.T("Group agent")"
-                                                       Variant="Variant.Outlined" Margin="Margin.Dense" Disabled="@(!group.CodeBadgerTerminalEnabled)">
-                                                <MudSelectItem T="string" Value="@AgentTools.OpenCode">OpenCode</MudSelectItem>
-                                                <MudSelectItem T="string" Value="@AgentTools.ClaudeCode">Claude Code</MudSelectItem>
-                                                <MudSelectItem T="string" Value="@AgentTools.Codex">Codex</MudSelectItem>
-                                                <MudSelectItem T="string" Value="@AgentTools.Hermes">Hermes</MudSelectItem>
-                                            </MudSelect>
-                                        </MudStack>
-                                    </MudStack>
-                                </MudPaper>
-                            }
-                        </MudStack>
-                    </MudPaper>
                     @if (Settings.Repositories.Count == 0)
                     {
                         <MudAlert Severity="Severity.Info" Variant="Variant.Outlined">@L.T("Add a repository folder to get started.")</MudAlert>
@@ -178,6 +142,46 @@
                                 <MudIconButton Size="Size.Small" Icon="@Icons.Material.Filled.DeleteOutline" Color="Color.Error" aria-label="@L.T("Remove repository")"
                                                OnClick="@(() => RemoveRepositoryAsync(repository))" />
                             </div>
+                        </MudPaper>
+                    }
+                </MudStack>
+            </MudTabPanel>
+            <MudTabPanel Text="@L.T("Repository groups")" Icon="@Icons.Material.Filled.FolderCopy">
+                <MudStack Spacing="3" Class="settings-content-stack">
+                    <MudStack Row="true" AlignItems="AlignItems.Center" Justify="Justify.SpaceBetween">
+                        <div>
+                            <MudText Typo="Typo.h6">@L.T("Repository groups")</MudText>
+                            <MudText Typo="Typo.body2" Color="Color.Secondary">@L.T("Group repositories under a common folder. Git remains separate for each repository.")</MudText>
+                            <MudText Typo="Typo.caption" Color="Color.Secondary">@L.T("The shared agent uses one parent workspace. AI chat is shown on the first active repository tab in the group.")</MudText>
+                        </div>
+                        <MudButton Size="Size.Small" Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.CreateNewFolder" OnClick="AddRepositoryGroup">@L.T("Add group")</MudButton>
+                    </MudStack>
+                    @if (Settings.RepositoryGroups.Count == 0)
+                    {
+                        <MudAlert Severity="Severity.Info" Variant="Variant.Outlined">@L.T("No repository groups yet. Add a group, then assign repositories to it in the Repositories tab.")</MudAlert>
+                    }
+                    @foreach (var group in Settings.RepositoryGroups.ToList())
+                    {
+                        <MudPaper @key="group.Id" Outlined="true" Elevation="0" Class="pa-3">
+                            <MudStack Spacing="2">
+                                <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="1">
+                                    <MudTextField @bind-Value="group.Name" Label="@L.T("Group name")" Variant="Variant.Outlined" Margin="Margin.Dense" />
+                                    <MudChip T="string" Size="Size.Small" Variant="Variant.Outlined">@Settings.Repositories.Count(repository => repository.GroupId == group.Id) @L.T("repositories")</MudChip>
+                                    <MudIconButton Size="Size.Small" Icon="@Icons.Material.Filled.DeleteOutline" Color="Color.Error"
+                                                   aria-label="@L.T("Remove group")" OnClick="@(() => RemoveRepositoryGroup(group))" />
+                                </MudStack>
+                                <MudStack Spacing="1">
+                                    <MudSwitch T="bool" Value="group.CodeBadgerTerminalEnabled" ValueChanged="@(value => SetGroupTerminalEnabled(group, value))"
+                                               Color="Color.Primary" Label="@L.T("Enable group CodeBadger terminal")" />
+                                    <MudSelect T="string" Value="@group.AgentTool" ValueChanged="@(value => SetGroupAgent(group, value))" Label="@L.T("Group agent")"
+                                               Variant="Variant.Outlined" Margin="Margin.Dense" Disabled="@(!group.CodeBadgerTerminalEnabled)">
+                                        <MudSelectItem T="string" Value="@AgentTools.OpenCode">OpenCode</MudSelectItem>
+                                        <MudSelectItem T="string" Value="@AgentTools.ClaudeCode">Claude Code</MudSelectItem>
+                                        <MudSelectItem T="string" Value="@AgentTools.Codex">Codex</MudSelectItem>
+                                        <MudSelectItem T="string" Value="@AgentTools.Hermes">Hermes</MudSelectItem>
+                                    </MudSelect>
+                                </MudStack>
+                            </MudStack>
                         </MudPaper>
                     }
                 </MudStack>

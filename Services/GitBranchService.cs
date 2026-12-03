@@ -55,7 +55,7 @@ public sealed class GitBranchService
             : 0;
         if (branchesResult.Success)
         await ReportProgressAsync(progress, "Loading recent commits...", branchCount);
-        var historyResult = await RunGitAsync(path, "log", "--all", "--date-order", "-n", "100", "--date=iso-strict", "--format=%H%x1f%P%x1f%h%x1f%s%x1f%an%x1f%ad");
+        var historyResult = await RunGitAsync(path, "log", "--all", "--author-date-order", "-n", "100", "--date=iso-strict", "--format=%H%x1f%P%x1f%h%x1f%s%x1f%an%x1f%ad");
 
         if (!statusResult.Success || !branchesResult.Success || !historyResult.Success)
             return GitRepositorySnapshot.Invalid(_localization.T("Git status unavailable."));

@@ -1,6 +1,6 @@
 # CodeBadger
 
-CodeBadger is a Windows app for managing repositories, coding agents, MCP servers, skills, and Git workflows. It is built with .NET MAUI Blazor Hybrid and MudBlazor. Windows releases are packaged as MSIX and signed with a stable self-signed certificate.
+CodeBadger is an app for managing repositories, coding agents, MCP servers, skills, and Git workflows. It is built with .NET MAUI Blazor Hybrid and MudBlazor. Windows releases are packaged as MSIX and signed with a stable self-signed certificate. An Apple Silicon Mac Catalyst build is also available for internal testing.
 
 ## Publishing an internal test release
 
@@ -28,9 +28,13 @@ When the workflow succeeds, open **Releases** to review the prerelease assets an
 
 **Migration note:** previous local builds used temporary certificates. Install the first GitHub release manually from its setup ZIP. That release pins the permanent signing certificate; future versions can then be offered in-app.
 
-## Local Mac Catalyst debugging
+## Mac Catalyst internal test build
 
-The Mac Catalyst target supports local Debug builds on macOS with Xcode and the .NET MAUI workload. Debug builds do not enable the App Sandbox, so CodeBadger can access selected repositories, user agent configuration, and installed command-line tools (`git`, `gh`, `az`, and AI agents). Release builds keep the sandboxed entitlements for Mac App Store compatibility; repository access and external tool launching need a separate design before distributing such builds.
+Download the Apple Silicon Mac artifact from the Assets section of an internal GitHub prerelease. On first install, move `CodeBadger.app` into `~/Applications` (the Applications folder in your home directory) and open it. The internal release build is unsandboxed so repository access, installed command-line tools, and its in-app updater can work. It therefore has broad access to your files and processes. It is unsigned and not notarized; macOS may require you to approve opening it. Use it only for internal testing, not public distribution.
+
+When CodeBadger finds a newer internal prerelease, the main window shows an update banner. Choose **Install update** to download the Mac artifact, quit CodeBadger, replace it in `~/Applications`, and relaunch. The updater supports the app installed in that folder; if an update fails, install the downloaded artifact manually. Mac Release behavior is still being validated, so keep important work backed up.
+
+For local development, the Mac Catalyst target also supports Debug builds with Xcode and the .NET MAUI workload. Debug builds do not enable the App Sandbox, so CodeBadger can access selected repositories, user agent configuration, and installed command-line tools (`git`, `gh`, `az`, and AI agents). Normal Release builds retain sandboxed entitlements for Mac App Store compatibility; the internal CI release explicitly uses the unsandboxed Debug entitlements and must not be treated as a public release.
 
 Select the repository folder with the native folder picker when opening a repository or choosing a clone/create destination. The app adds common Homebrew, npm, Node, and agent install folders to its process `PATH`; if a tool is installed elsewhere, launch CodeBadger from a shell whose `PATH` includes it.
 
@@ -43,7 +47,7 @@ dotnet workload install maui
 dotnet build CodeBadger.csproj -f net10.0-maccatalyst -c Debug
 ```
 
-The Windows AppContainer sandbox, Windows Terminal, and application updater remain Windows-only.
+The Windows AppContainer sandbox and Windows Terminal remain Windows-only. Automatic updates are supported for Windows releases and internal Mac test builds; Mac updates are not enabled for public/distribution builds.
 
 ## Local Windows build
 

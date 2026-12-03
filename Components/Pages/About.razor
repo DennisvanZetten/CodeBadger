@@ -182,10 +182,16 @@
         {
             _release = await Updates.GetLatestReleaseAsync();
             var update = _release?.Update;
-            if (update is not null)
+            if (update is not null || _release?.MacUpdate is not null)
             {
                 _updateStatus = "Update {0} is available.";
-                _updateVersion = update.Version;
+                _updateVersion = update?.Version ?? _release!.MacUpdate!.Version;
+                _updateSeverity = Severity.Success;
+            }
+            else if (_release?.MacUpdate is { } macUpdate)
+            {
+                _updateStatus = "Update {0} is available.";
+                _updateVersion = macUpdate.Version;
                 _updateSeverity = Severity.Success;
             }
             else if (_release is not null && Version.TryParse(_appVersion, out var installed) &&

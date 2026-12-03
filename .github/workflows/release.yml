@@ -216,6 +216,7 @@ jobs:
             -p:ApplicationDisplayVersion="$VERSION" \
             -p:ApplicationVersion=1 \
             -p:CodeBadgerIncludePrereleases=true \
+            -p:CodesignEntitlements=Platforms/MacCatalyst/Entitlements.Debug.plist \
             -p:EnableCodeSigning=false
           app="bin/Release/net11.0-maccatalyst/maccatalyst-arm64/CodeBadger.app"
           test -d "$app" || { echo "Expected app bundle not found: $app" >&2; find bin/Release/net11.0-maccatalyst -maxdepth 4 -print; exit 1; }

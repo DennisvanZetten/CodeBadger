@@ -4,6 +4,9 @@ using System.Security.Cryptography.X509Certificates;
 using System.Text.Json;
 using Microsoft.Extensions.Logging;
 using System.Net.Http;
+#if MACCATALYST
+using Foundation;
+#endif
 
 namespace CodeBadger.Services;
 
@@ -103,7 +106,11 @@ public sealed class UpdateService
             "true", StringComparison.OrdinalIgnoreCase);
 
     private static bool SupportsInternalMacUpdates =>
-        OperatingSystem.IsMacCatalyst() && IncludesPrereleases;
+        OperatingSystem.IsMacCatalyst() && IncludesPrereleases &&
+        string.Equals(typeof(UpdateService).Assembly
+            .GetCustomAttributes<AssemblyMetadataAttribute>()
+            .FirstOrDefault(attribute => attribute.Key == "CodeBadgerMacInternalUpdater")?.Value,
+            "true", StringComparison.OrdinalIgnoreCase);
 
     private MacAppUpdate? TryCreateMacAppUpdate(JsonElement release, string versionText)
     {
@@ -122,8 +129,11 @@ public sealed class UpdateService
             var assets = releaseAssets.EnumerateArray()
                 .Where(asset => asset.TryGetProperty("name", out _))
                 .ToDictionary(asset => asset.GetProperty("name").GetString() ?? string.Empty, StringComparer.Ordinal);
-            var assetName = $"CodeBadger-Mac-{versionText}-internal.zip";
-            return TryGetGitHubAsset(assets, assetName, out var packageUri)
+            var assetPrefix = $"CodeBadger-Mac-{versionText}-internal";
+        var asset = assets.FirstOrDefault(pair => pair.Key.StartsWith(assetPrefix, StringComparison.Ordinal) &&
+            pair.Key.EndsWith(".zip", StringComparison.OrdinalIgnoreCase));
+        return !string.IsNullOrEmpty(asset.Key) &&
+            TryGetGitHubAsset(assets, asset.Key, out var packageUri)
                 ? new MacAppUpdate(versionText, packageUri)
                 : null;
         }
@@ -170,12 +180,10 @@ public sealed class UpdateService
 #endif
     }
 
-    public async Task DownloadAndStartInstallAsync(
-        AppUpdate? update,
-        MacAppUpdate? macUpdate = null,
-        CancellationToken cancellationToken = default)
+    public async Task DownloadAndStartInstallAsync(AppRelease release, CancellationToken cancellationToken = default)
     {
 #if WINDOWS
+        var update = release.Update;
         if (update is null)
             throw new InvalidOperationException("This release does not include Windows update assets.");
         _logger.LogInformation("Starting application update download for version {Version}.", update.Version);
@@ -251,8 +259,12 @@ public sealed class UpdateService
             throw new InvalidOperationException("The Windows installer could not be started.");
         _logger.LogInformation("Started the Windows installer for application version {Version}.", update.Version);
 #elif MACCATALYST
+        var macUpdate = release.MacUpdate;
         if (macUpdate is null)
-            throw new InvalidOperationException("This release does not include a Mac update artifact.");
+            throw new InvalidOperationException("This release does not include update assets for this platform.");
+        if (!Version.TryParse(typeof(UpdateService).Assembly.GetName().Version?.ToString(4), out var installedMacVersion) ||
+            !Version.TryParse(macUpdate.Version, out var offeredMacVersion) || offeredMacVersion <= installedMacVersion)
+            throw new InvalidOperationException("The Mac update version is not newer than the installed version.");
         await DownloadAndInstallMacUpdateAsync(macUpdate, cancellationToken);
 #else
         await Task.CompletedTask;
@@ -264,7 +276,10 @@ public sealed class UpdateService
     {
 #if MACCATALYST
         if (!SupportsInternalMacUpdates)
-            throw new PlatformNotSupportedException("Mac in-app updates are enabled only in internal test builds.");
+            throw new PlatformNotSupportedException("Mac in-app updates are enabled only in supported internal test builds.");
+        if (!Version.TryParse(typeof(UpdateService).Assembly.GetName().Version?.ToString(4), out var installedVersion) ||
+            !Version.TryParse(update.Version, out var offeredVersion) || offeredVersion <= installedVersion)
+            throw new InvalidOperationException("The Mac update version is not newer than the installed version.");
         if (update.PackageUri.Scheme != Uri.UriSchemeHttps || update.PackageUri.Host != "github.com")
             throw new InvalidOperationException("The Mac update download URL is not a GitHub HTTPS URL.");
 
@@ -272,27 +287,65 @@ public sealed class UpdateService
         Directory.CreateDirectory(stagingDirectory);
         var archivePath = Path.Combine(stagingDirectory, "update.zip");
         await DownloadAssetAsync(update.PackageUri, archivePath, cancellationToken);
+        using (var archive = System.IO.Compression.ZipFile.OpenRead(archivePath))
+        {
+            const int maximumEntries = 100_000;
+            const long maximumExpandedBytes = 2L * 1024 * 1024 * 1024;
+            if (archive.Entries.Count > maximumEntries || archive.Entries.Sum(entry => entry.Length) > maximumExpandedBytes)
+                throw new InvalidOperationException("The Mac update archive exceeds the allowed extraction limits.");
+            foreach (var entry in archive.Entries)
+            {
+                var normalized = entry.FullName.Replace('\\', '/');
+                if (normalized.StartsWith('/', StringComparison.Ordinal) ||
+                    normalized.Split('/').Any(part => part is "." or "..") ||
+                    normalized.Contains(':') ||
+                    ((entry.ExternalAttributes >> 16) & 0xF000) == 0xA000)
+                    throw new InvalidOperationException("The Mac update archive contains an unsafe file path.");
+            }
+        }
 
         var installedBundlePath = NSBundle.MainBundle.BundlePath;
         var applicationsDirectory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Applications");
-        var targetBundlePath = Path.Combine(applicationsDirectory, "CodeBadger.app");
+        var bundleName = Path.GetFileName(installedBundlePath);
+        if (!bundleName.EndsWith(".app", StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("The running CodeBadger bundle path is invalid.");
+        var bundleIdentifier = NSBundle.MainBundle.BundleIdentifier;
+        if (string.IsNullOrWhiteSpace(bundleIdentifier))
+            throw new InvalidOperationException("Could not identify the running CodeBadger app bundle.");
+        var targetBundlePath = Path.Combine(applicationsDirectory, bundleName);
         if (!Directory.Exists(applicationsDirectory))
             Directory.CreateDirectory(applicationsDirectory);
+        if (string.Equals(installedBundlePath, targetBundlePath, StringComparison.Ordinal))
+            throw new InvalidOperationException("This first internal Mac updater supports apps installed in ~/Applications. Install the current build there manually first.");
+        if (!Directory.Exists(installedBundlePath) || !File.Exists(Path.Combine(installedBundlePath, "Contents", "Info.plist")))
+            throw new InvalidOperationException("The running app bundle could not be verified.");
 
         var helperPath = Path.Combine(stagingDirectory, "install-update.sh");
+        var helperLogPath = Path.Combine(stagingDirectory, "install.log");
+        var helperStartErrorPath = Path.Combine(stagingDirectory, "helper-start-error.log");
+        await File.WriteAllTextAsync(helperLogPath, string.Empty, cancellationToken);
         var script = "#!/bin/sh\n" +
             "set -eu\n" +
-            "parent_pid=\"$1\"\nsource_bundle=\"$2\"\ntarget_bundle=\"$3\"\nstaging=\"$4\"\n\n" +
+            "parent_pid=\"$1\"\narchive=\"$2\"\ntarget_bundle=\"$3\"\nstaging=\"$4\"\nbundle_id=\"$5\"\ninstalled_bundle=\"$6\"\nexpected_version=\"$7\"\n" +
+            "exec >>\"$staging/install.log\" 2>&1\n" +
+            "log(){ printf '[mac-updater] %s\\n' \"$*\"; }\n" +
             "i=0\nwhile kill -0 \"$parent_pid\" 2>/dev/null; do\n  i=$((i + 1))\n  if [ \"$i\" -gt 120 ]; then exit 1; fi\n  sleep 1\ndone\n" +
-            "ditto -x -k \"$source_bundle\" \"$staging/extracted\"\n" +
+            "log 'Application exited; extracting update archive.'\n" +
+            "ditto -x -k \"$archive\" \"$staging/extracted\"\n" +
             "new_bundle=\"$(find \"$staging/extracted\" -maxdepth 3 -type d -name 'CodeBadger.app' -print -quit)\"\n" +
             "if [ -z \"$new_bundle\" ]; then echo 'CodeBadger.app not found in update archive' >&2; exit 1; fi\n" +
+            "new_identifier=\"$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' \"$new_bundle/Contents/Info.plist\")\"\n" +
+            "if [ \"$new_identifier\" != \"$bundle_id\" ]; then echo 'Update bundle identifier does not match this app' >&2; exit 1; fi\n" +
+            "new_version=\"$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' \"$new_bundle/Contents/Info.plist\")\"\n" +
+            "if [ \"$new_version\" != \"$expected_version\" ]; then echo 'Update app version does not match the requested release' >&2; exit 1; fi\n" +
             "mkdir -p \"$(dirname \"$target_bundle\")\"\n" +
             "backup=\"${target_bundle}.old.$$\"\n" +
             "if [ -d \"$target_bundle\" ]; then mv \"$target_bundle\" \"$backup\"; fi\n" +
+            "log 'Replacing application bundle.'\n" +
             "if ! ditto \"$new_bundle\" \"$target_bundle\"; then\n  rm -rf \"$target_bundle\"\n  if [ -d \"$backup\" ]; then mv \"$backup\" \"$target_bundle\"; fi\n  exit 1\nfi\n" +
+            "if ! open \"$target_bundle\"; then\n  echo 'Could not launch the installed update; opening the downloaded copy as a fallback.' >&2\n  open \"$new_bundle\" || true\n  exit 1\nfi\n" +
+            "log 'Update launched successfully.'\n" +
             "rm -rf \"$backup\"\n" +
-            "open \"$target_bundle\"\n" +
             "rm -rf \"$staging\"\n";
         await File.WriteAllTextAsync(helperPath, script, cancellationToken);
 
@@ -302,19 +355,38 @@ public sealed class UpdateService
             UseShellExecute = false,
             CreateNoWindow = true
         };
+        startInfo.ArgumentList.Add("-c");
+        startInfo.ArgumentList.Add("nohup /bin/sh \"$1\" \"$2\" \"$3\" \"$4\" \"$5\" \"$6\" \"$7\" \"$8\" >\"$9\" 2>&1 </dev/null &");
+        startInfo.ArgumentList.Add("codebadger-updater");
         startInfo.ArgumentList.Add(helperPath);
         startInfo.ArgumentList.Add(Environment.ProcessId.ToString(System.Globalization.CultureInfo.InvariantCulture));
         startInfo.ArgumentList.Add(archivePath);
         startInfo.ArgumentList.Add(targetBundlePath);
         startInfo.ArgumentList.Add(stagingDirectory);
+        startInfo.ArgumentList.Add(bundleIdentifier);
         startInfo.ArgumentList.Add(installedBundlePath);
+        startInfo.ArgumentList.Add(update.Version);
+        startInfo.ArgumentList.Add(helperStartErrorPath);
 
-        if (Process.Start(startInfo) is null)
+        using var updater = Process.Start(startInfo);
+        if (updater is null)
             throw new InvalidOperationException("The Mac update installer could not be started.");
+        await Task.Delay(500, cancellationToken);
+        var launchError = File.Exists(helperStartErrorPath)
+            ? await File.ReadAllTextAsync(helperStartErrorPath, cancellationToken)
+            : string.Empty;
+        if (!string.IsNullOrWhiteSpace(launchError))
+            throw new InvalidOperationException($"Could not start the Mac update helper: {launchError}");
+        if (updater.HasExited && updater.ExitCode != 0)
+        {
+            var helperOutput = File.Exists(helperLogPath) ? await File.ReadAllTextAsync(helperLogPath, cancellationToken) : string.Empty;
+            throw new InvalidOperationException($"The Mac update helper exited immediately with code {updater.ExitCode}. {helperOutput}");
+        }
+        updater.Dispose();
 
         _logger.LogInformation("Downloaded Mac update {Version}; installer will replace {InstalledBundle} with {TargetBundle} after this app exits.",
             update.Version, installedBundlePath, targetBundlePath);
-        Environment.Exit(0);
+        Application.Current?.Quit();
 #else
         await Task.CompletedTask;
         throw new PlatformNotSupportedException("Mac in-app updates are only supported on macOS.");

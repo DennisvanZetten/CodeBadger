@@ -113,7 +113,12 @@
 
     <ItemGroup Condition="'$(CodeBadgerIncludePrereleases)' == 'true'">
         <AssemblyMetadata Include="CodeBadgerIncludePrereleases" Value="true" />
+        <AssemblyMetadata Include="CodeBadgerMacInternalUpdater" Value="true" Condition="'$(TargetFramework)' == 'net11.0-maccatalyst'" />
     </ItemGroup>
+
+    <PropertyGroup Condition="'$(TargetFramework)' == 'net11.0-maccatalyst' and '$(CodeBadgerIncludePrereleases)' == 'true'">
+        <ApplicationId>com.local.codebadger.debug</ApplicationId>
+    </PropertyGroup>
 
     <Target Name="PrepareSandboxSdk" BeforeTargets="PrepareForBuild" Condition="$([MSBuild]::IsOSPlatform('windows')) and '$(DesignTimeBuild)' != 'true' and !Exists('Resources\Raw\sandbox-sdk\runtime.zip')">
         <Exec Command="pwsh -NoProfile -File &quot;$(MSBuildProjectDirectory)\installer\Build-SandboxSdk.ps1&quot;" />

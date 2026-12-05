@@ -125,5 +125,27 @@
             <MauiAsset Include="Resources\Raw\sandbox-sdk\*" LogicalName="sandbox-sdk/%(Filename)%(Extension)" />
         </ItemGroup>
     </Target>
+
+    <Target Name="SetLocalDebugVersionFromGitTag" BeforeTargets="PrepareForBuild"
+            Condition="'$(Configuration)' == 'Debug' and '$(DesignTimeBuild)' != 'true'">
+        <Exec Command="git describe --tags --abbrev=0"
+              WorkingDirectory="$(MSBuildProjectDirectory)"
+              ConsoleToMSBuild="true"
+              IgnoreExitCode="true"
+              StandardOutputImportance="Low">
+            <Output TaskParameter="ConsoleOutput" ItemName="_LocalGitTagVersion" />
+        </Exec>
+        <PropertyGroup>
+            <_LocalGitTagVersionText>@(_LocalGitTagVersion->'%(Identity)')</_LocalGitTagVersionText>
+            <_LocalGitTagVersionText>$([System.Text.RegularExpressions.Regex]::Replace('$(_LocalGitTagVersionText)', '^[vV]', ''))</_LocalGitTagVersionText>
+            <_LocalGitTagVersionIsValid>$([System.Text.RegularExpressions.Regex]::IsMatch('$(_LocalGitTagVersionText)', '^\d+\.\d+\.\d+$'))</_LocalGitTagVersionIsValid>
+            <Version Condition="'$(_LocalGitTagVersionIsValid)' == 'True'">$(_LocalGitTagVersionText)</Version>
+            <AssemblyVersion Condition="'$(_LocalGitTagVersionIsValid)' == 'True'">$(Version)</AssemblyVersion>
+            <FileVersion Condition="'$(_LocalGitTagVersionIsValid)' == 'True'">$(Version)</FileVersion>
+            <InformationalVersion Condition="'$(_LocalGitTagVersionIsValid)' == 'True'">$(Version)</InformationalVersion>
+            <ApplicationDisplayVersion Condition="'$(_LocalGitTagVersionIsValid)' == 'True'">$(Version)</ApplicationDisplayVersion>
+        </PropertyGroup>
+    </Target>
+
     <Import Project="Platforms/MacCatalyst/SandboxHelper/Packaging.targets" />
 </Project>

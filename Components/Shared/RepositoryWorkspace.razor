@@ -28,7 +28,16 @@
     }
     else
     {
-        @if (ShowCodeBadgerTerminal)
+        @if (!_workspaceSettingsLoaded)
+        {
+            <div class="repository-terminal-panel">
+                <MudStack Row="true" AlignItems="AlignItems.Center" Justify="Justify.Center" Class="pa-4">
+                    <MudProgressCircular Indeterminate="true" Size="Size.Small" />
+                    <MudText Typo="Typo.body2">@L.T("Loading workspace settings...")</MudText>
+                </MudStack>
+            </div>
+        }
+        else if (ShowCodeBadgerTerminal)
         {
                 <div class="repository-terminal-stack @AiPaneModeClass" @ref="_terminalStack"
                      style="--ai-terminal-ratio: @((_aiPanelHeight / 100).ToString(System.Globalization.CultureInfo.InvariantCulture))fr; --chat-terminal-ratio: @((1 - _aiPanelHeight / 100).ToString(System.Globalization.CultureInfo.InvariantCulture))fr">
@@ -784,6 +793,7 @@
     [Parameter] public EventCallback OnGitStatusRefresh { get; set; }
 
     private RepositoryGroup? RepositoryGroup => _settings.RepositoryGroups.FirstOrDefault(group => group.Id == Repository.GroupId);
+    private bool _workspaceSettingsLoaded;
     private bool EffectiveTerminalEnabled => RepositoryGroup?.CodeBadgerTerminalEnabled ?? Repository.CodeBadgerTerminalEnabled;
     private RepositoryEntry GroupTerminalOwner => RepositoryGroup is { } group
         ? _settings.Repositories.FirstOrDefault(repository => repository.GroupId == group.Id && repository.IsActive) ?? Repository
@@ -1314,6 +1324,7 @@
     private void HandleSettingsSaved() => _ = InvokeAsync(async () =>
     {
         _settings = await SettingsService.LoadAsync();
+        _workspaceSettingsLoaded = true;
         _agentCommand = AgentTools.GetCommand(AgentRepository.AgentTool);
         _agentModelLookupKey = string.Empty;
         if (ShowCodeBadgerTerminal && _terminalState.RepositoryId != TerminalOwnerId)
@@ -1329,6 +1340,7 @@
         // OnAfterRenderAsync while the remaining asynchronous initialization is pending.
         _agentCommand = AgentTools.GetCommand(AgentRepository.AgentTool);
         _settings = await SettingsService.LoadAsync();
+        _workspaceSettingsLoaded = true;
 
         if (ShowCodeBadgerTerminal && !_wasCodeBadgerTerminalEnabled)
             _aiPanelMode = AiPanelMode.Collapsed;

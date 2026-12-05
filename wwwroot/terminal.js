@@ -17,6 +17,8 @@ window.addEventListener('repo-launcher-theme-changed', event => {
 });
 
 export function create(id, element, dotnet) {
+    if (!(element instanceof HTMLElement) || !element.isConnected || !element.parentElement) return false;
+
     const terminal = new Terminal({
         cursorBlink: true,
         fontFamily: 'Consolas, "Cascadia Mono", monospace',
@@ -49,6 +51,7 @@ export function create(id, element, dotnet) {
     observer.observe(element);
     terminals.set(id, { terminal, fitAddon, observer, dotnet, element, fitWhenVisible, focusOnPointerDown, focusOnClick, get resizeFrame() { return resizeFrame; } });
     fitWhenVisible();
+    return true;
 }
 
 export function write(id, text) {

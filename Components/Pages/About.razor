@@ -223,7 +223,13 @@
     }
 
     private static string GetAppVersion()
-        => typeof(About).Assembly.GetName().Version?.ToString(4) ?? "—";
+    {
+        var version = typeof(About).Assembly.GetName().Version;
+        if (version is null)
+            return "—";
+
+        return version.Revision <= 0 ? version.ToString(3) : version.ToString(4);
+    }
 
     private static async Task<string> GetCommandVersionAsync(string command, string argument)
     {

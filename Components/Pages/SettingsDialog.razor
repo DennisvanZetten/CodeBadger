@@ -101,31 +101,6 @@
                                     @(string.IsNullOrWhiteSpace(repository.Name) ? repository.Path : repository.Name)
                                 </MudText>
                             </div>
-                            <div class="repository-group-control">
-                                @if (repository.GroupId is { } assignedGroupId && Settings.RepositoryGroups.FirstOrDefault(group => group.Id == assignedGroupId) is { CodeBadgerTerminalEnabled: true })
-                                {
-                                    <MudTooltip Text="@L.T("The group controls this repository's CodeBadger terminal and agent.")">
-                                        <MudSelect T="Guid?" Value="repository.GroupId" Label="@L.T("Group")" ToStringFunc="GroupSelectText"
-                                                   Variant="Variant.Outlined" Margin="Margin.Dense" Disabled="true">
-                                            @foreach (var group in Settings.RepositoryGroups)
-                                            {
-                                                <MudSelectItem T="Guid?" Value="@((Guid?)group.Id)">@RepositoryGroupName(group)</MudSelectItem>
-                                            }
-                                        </MudSelect>
-                                    </MudTooltip>
-                                }
-                                else
-                                {
-                                <MudSelect T="Guid?" Value="repository.GroupId" ValueChanged="@(value => SetRepositoryGroup(repository, value))"
-                                           Label="@L.T("Group")" Placeholder="@L.T("No group")" ToStringFunc="GroupSelectText"
-                                           Variant="Variant.Outlined" Margin="Margin.Dense">
-                                    @foreach (var group in Settings.RepositoryGroups)
-                                    {
-                                        <MudSelectItem T="Guid?" Value="@((Guid?)group.Id)">@RepositoryGroupName(group)</MudSelectItem>
-                                    }
-                                </MudSelect>
-                                }
-                            </div>
                             <div class="repository-order-controls">
                                 <MudTooltip Text="@L.T("Move up")">
                                     <MudIconButton Size="Size.Small" Icon="@Icons.Material.Filled.KeyboardArrowUp" aria-label="@L.T("Move up")"
@@ -1250,13 +1225,6 @@
             previousGroup.CodeBadgerTerminalEnabled = false;
     }
 
-    private string RepositoryGroupName(RepositoryGroup group) =>
-        string.IsNullOrWhiteSpace(group.Name) ? L.T("Repository group") : group.Name;
-
-    private string GroupSelectText(Guid? groupId) => groupId is { } id
-        ? Settings.RepositoryGroups.FirstOrDefault(group => group.Id == id) is { } group ? RepositoryGroupName(group) : string.Empty
-        : string.Empty;
-
     private async Task<bool> EditRepositoryAsync(RepositoryEntry repository)
     {
         var editedRepository = System.Text.Json.JsonSerializer.Deserialize<RepositoryEntry>(
@@ -1276,10 +1244,19 @@
         if (savedRepository.GroupId is { } groupId)
         {
             var originalGroupId = repository.GroupId;
+            var originalAgentTool = repository.AgentTool;
+            var originalPath = repository.Path;
+            var originalSandboxEnabled = repository.OpenCodeSandboxEnabled;
             repository.GroupId = null;
+            repository.AgentTool = savedRepository.AgentTool;
+            repository.Path = savedRepository.Path;
+            repository.OpenCodeSandboxEnabled = savedRepository.OpenCodeSandboxEnabled;
             SetRepositoryGroup(repository, groupId);
             var validatedGroupId = repository.GroupId;
             repository.GroupId = originalGroupId;
+            repository.AgentTool = originalAgentTool;
+            repository.Path = originalPath;
+            repository.OpenCodeSandboxEnabled = originalSandboxEnabled;
             if (validatedGroupId != groupId)
                 return false;
         }
@@ -1287,7 +1264,11 @@
         var index = Settings.Repositories.FindIndex(candidate => candidate.Id == repository.Id);
         if (index >= 0)
         {
+            var previousGroup = Settings.RepositoryGroups.FirstOrDefault(group => group.Id == repository.GroupId);
             CopyRepositorySettings(savedRepository, repository);
+            if (previousGroup is not null && previousGroup.Id != repository.GroupId &&
+                !Settings.Repositories.Any(candidate => candidate.Id != repository.Id && candidate.GroupId == previousGroup.Id))
+                previousGroup.CodeBadgerTerminalEnabled = false;
             if (repository.GroupId is { } currentGroupId && Settings.RepositoryGroups.FirstOrDefault(group => group.Id == currentGroupId) is { CodeBadgerTerminalEnabled: true } group)
                 repository.AgentTool = group.AgentTool;
         }

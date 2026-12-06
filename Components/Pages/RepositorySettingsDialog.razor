@@ -17,6 +17,29 @@
         <MudStack Spacing="3">
             <MudTextField @bind-Value="Repository.Name" Label="@L.T("Name")" Placeholder="@L.T("New repository")"
                           Variant="Variant.Outlined" Margin="Margin.Dense" />
+            @if (Repository.GroupId is { } assignedGroupId && Settings.RepositoryGroups.FirstOrDefault(group => group.Id == assignedGroupId) is { CodeBadgerTerminalEnabled: true })
+            {
+                <MudTooltip Text="@L.T("The group controls this repository's CodeBadger terminal and agent.")">
+                    <MudSelect T="Guid?" @bind-Value="Repository.GroupId" Label="@L.T("Group")" ToStringFunc="GroupSelectText"
+                               Variant="Variant.Outlined" Margin="Margin.Dense" Disabled="true">
+                        @foreach (var group in Settings.RepositoryGroups)
+                        {
+                            <MudSelectItem T="Guid?" Value="@((Guid?)group.Id)">@RepositoryGroupName(group)</MudSelectItem>
+                        }
+                    </MudSelect>
+                </MudTooltip>
+            }
+            else
+            {
+                <MudSelect T="Guid?" @bind-Value="Repository.GroupId" Label="@L.T("Group")" Placeholder="@L.T("No group")" ToStringFunc="GroupSelectText"
+                           Variant="Variant.Outlined" Margin="Margin.Dense">
+                    <MudSelectItem T="Guid?" Value="@((Guid?)null)">@L.T("No group")</MudSelectItem>
+                    @foreach (var group in Settings.RepositoryGroups)
+                    {
+                        <MudSelectItem T="Guid?" Value="@((Guid?)group.Id)">@RepositoryGroupName(group)</MudSelectItem>
+                    }
+                </MudSelect>
+            }
             <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="1">
                 <MudTextField @bind-Value="Repository.Path" Label="@L.T("Path")" Variant="Variant.Outlined"
                               Margin="Margin.Dense" Class="flex-grow-1" />
@@ -227,6 +250,11 @@
     [Parameter, EditorRequired] public LauncherSettings Settings { get; set; } = new();
 
     private RepositoryGroup? RepositoryGroup => Settings.RepositoryGroups.FirstOrDefault(group => group.Id == Repository.GroupId);
+    private string RepositoryGroupName(RepositoryGroup group) =>
+        string.IsNullOrWhiteSpace(group.Name) ? L.T("Repository group") : group.Name;
+    private string GroupSelectText(Guid? groupId) => groupId is { } id
+        ? Settings.RepositoryGroups.FirstOrDefault(group => group.Id == id) is { } group ? RepositoryGroupName(group) : string.Empty
+        : string.Empty;
     private string GroupName => string.IsNullOrWhiteSpace(RepositoryGroup?.Name) ? L.T("Repository group") : RepositoryGroup.Name;
     private bool EffectiveTerminalEnabled => RepositoryGroup?.CodeBadgerTerminalEnabled ?? Repository.CodeBadgerTerminalEnabled;
     private string EffectiveAgentTool => RepositoryGroup?.AgentTool ?? Repository.AgentTool;

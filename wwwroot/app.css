@@ -530,7 +530,7 @@ html[data-platform="macos"] .mud-tooltip {
 
 .settings-tabs {
     display: grid;
-    grid-template-columns: 220px minmax(0, 1fr);
+    grid-template-columns: 280px minmax(0, 1fr);
     width: 100%;
     min-width: 0;
     min-height: 0;
@@ -539,7 +539,7 @@ html[data-platform="macos"] .mud-tooltip {
 
 .settings-tabs .mud-tabs-tabbar {
     grid-column: 1;
-    width: 220px;
+    width: 280px !important;
     border-right: 1px solid var(--mud-palette-divider);
     border-bottom: 0;
 }
@@ -717,7 +717,7 @@ html[data-platform="macos"] .mud-tooltip {
 
 .repository-setting-row {
     display: grid;
-    grid-template-columns: 58px minmax(0, 1fr) minmax(150px, 0.8fr) 104px;
+    grid-template-columns: 58px minmax(0, 1fr) 104px;
     align-items: center;
     gap: 0.5rem;
     width: 100%;
@@ -905,7 +905,7 @@ html[data-platform="macos"] .mud-tooltip {
 
 @media (max-width: 760px) {
     .repository-setting-row {
-        grid-template-columns: 54px minmax(0, 1fr) minmax(115px, 0.8fr) 104px;
+        grid-template-columns: 54px minmax(0, 1fr) 104px;
         gap: 0.45rem;
     }
 
@@ -919,13 +919,8 @@ html[data-platform="macos"] .mud-tooltip {
         grid-row: 1;
     }
 
-    .repository-group-control {
-        grid-column: 2;
-        grid-row: 2;
-    }
-
     .repository-order-controls {
-        grid-column: 4;
+        grid-column: 3;
         grid-row: 1 / span 2;
     }
 }
@@ -1008,7 +1003,7 @@ html[data-platform="macos"] .mud-tooltip {
 
     .settings-tabs .mud-tabs-tabbar {
         grid-column: 1;
-        width: 250px !important;
+        width: 280px !important;
     }
 
     .settings-tabs .mud-tabs-panels {
@@ -1017,7 +1012,7 @@ html[data-platform="macos"] .mud-tooltip {
     }
 
     .settings-tabs {
-        grid-template-columns: 250px minmax(0, 1fr);
+        grid-template-columns: 280px minmax(0, 1fr);
     }
 
     .settings-tabs .mud-tab {

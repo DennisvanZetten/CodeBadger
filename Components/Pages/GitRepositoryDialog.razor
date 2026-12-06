@@ -2326,15 +2326,15 @@
     </div>;
 
     private RenderFragment BranchButton(GitBranchEntry branch, bool remote) => @<MudButton @key="branch.Name" FullWidth="true"
-        Class="@(branch.IsCurrent ? "git-branch-current" : string.Empty)"
-        data-branch-name="@(!remote && branch.IsCurrent ? branch.Name : null)"
-        Variant="@(branch.IsCurrent ? Variant.Filled : Variant.Text)"
-        Color="@(branch.IsCurrent ? Color.Primary : Color.Default)" Size="Size.Small"
-        StartIcon="@(remote ? Icons.Material.Filled.Cloud : Icons.Material.Filled.CallSplit)"
-        EndIcon="@(branch.IsCurrent ? Icons.Material.Filled.CheckCircle : null)"
-        Disabled="@(_isOperating || (!remote && branch.IsCurrent))"
-        OnClick="@(() => CheckoutBranchAsync(branch.Name))">
-        <span class="git-branch-name">@BranchLeafName(branch.Name)</span>
+            Class="@(branch.IsCurrent ? "git-branch-current" : string.Equals(_selectedBranchName, branch.Name, StringComparison.Ordinal) && _selectedBranchIsRemote == remote ? "git-branch-selected" : string.Empty)"
+            data-branch-name="@(!remote && branch.IsCurrent ? branch.Name : null)"
+            Variant="@(branch.IsCurrent ? Variant.Filled : Variant.Text)"
+            Color="@(branch.IsCurrent ? Color.Primary : Color.Default)" Size="Size.Small"
+            StartIcon="@(remote ? Icons.Material.Filled.Cloud : Icons.Material.Filled.CallSplit)"
+            EndIcon="@(branch.IsCurrent ? Icons.Material.Filled.CheckCircle : null)"
+            Disabled="@_isOperating"
+            OnClick="@(args => HandleBranchClickAsync(args, branch, remote))">
+            <span class="git-branch-name">@BranchLeafName(branch.Name)</span>
     </MudButton>;
 
     private static IReadOnlyList<BranchFolder> GroupBranchesIntoFolders(IReadOnlyList<GitBranchEntry> branches) => branches
@@ -2431,19 +2431,20 @@
             .FirstOrDefault()
             ?? GetPathBranchLabel(commit);
         var branch = label is { IsLocal: true }
-            ? LocalBranches.FirstOrDefault(candidate => string.Equals(candidate.Name, label.Name, StringComparison.Ordinal))?.Name
+            ? LocalBranches.FirstOrDefault(candidate => string.Equals(candidate.Name, label.Name, StringComparison.Ordinal))
             : label is { IsRemote: true }
-                ? RemoteBranches.FirstOrDefault(candidate => candidate.Name == label.Name)?.Name
+                ? RemoteBranches.FirstOrDefault(candidate => candidate.TipHash == label.TipHash &&
+                    string.Equals(candidate.Name[(candidate.Name.IndexOf('/') + 1)..], label.Name, StringComparison.Ordinal))
                 : null;
 
-        branch ??= RemoteBranches.FirstOrDefault(candidate => candidate.TipHash == commit.Hash)?.Name;
+        branch ??= RemoteBranches.FirstOrDefault(candidate => candidate.TipHash == commit.Hash);
         if (branch is null)
         {
             Snackbar.Add(L.T("No branch is attached to this commit."), Severity.Warning);
             return;
         }
 
-        await CheckoutBranchAsync(branch);
+        await CheckoutBranchAsync(branch.Name, branch.IsRemote);
     }
 
     private async Task SelectCommit(GitCommitEntry commit)
@@ -3195,14 +3196,40 @@
         }
     }
 
-    private async Task CheckoutBranchAsync(string branch)
+    private string? _selectedBranchName;
+    private bool _selectedBranchIsRemote;
+    private DateTime _lastBranchClickUtc;
+
+    private void SelectBranch(GitBranchEntry branch, bool remote)
+    {
+        _selectedBranchName = branch.Name;
+        _selectedBranchIsRemote = remote;
+    }
+
+    private Task HandleBranchClickAsync(MouseEventArgs args, GitBranchEntry branch, bool remote)
+    {
+        var now = DateTime.UtcNow;
+        var isSecondClick = string.Equals(_selectedBranchName, branch.Name, StringComparison.Ordinal) &&
+                            _selectedBranchIsRemote == remote &&
+                            now - _lastBranchClickUtc <= TimeSpan.FromMilliseconds(600);
+        SelectBranch(branch, remote);
+        _lastBranchClickUtc = now;
+        return isSecondClick ? CheckoutBranchAsync(branch.Name, remote) : Task.CompletedTask;
+    }
+
+    private async Task CheckoutBranchAsync(string branch, bool remote)
     {
         _isOperating = true;
         try
         {
-            var result = await CheckoutBranchWithSafetyAsync(branch);
+            var result = remote
+                ? await GitBranchService.CheckoutRemoteBranchAndPullAsync(RepositoryPath, branch,
+                    autoSyncSubmodules: _repositorySettings?.AutoSyncSubmodules == true)
+                : await CheckoutBranchWithSafetyAsync(branch);
             Snackbar.Add(!result.Success ? result.Message
-                : string.IsNullOrWhiteSpace(result.Message) ? L.T("Branch '{0}' checked out.", branch) : result.Message,
+                : string.IsNullOrWhiteSpace(result.Message)
+                    ? remote ? L.T("Branch '{0}' checked out and pulled.", branch) : L.T("Branch '{0}' checked out.", branch)
+                    : result.Message,
                 !result.Success ? Severity.Error : string.IsNullOrWhiteSpace(result.Message) ? Severity.Success : Severity.Warning);
             await RefreshAsync();
             if (_view != GitView.History)

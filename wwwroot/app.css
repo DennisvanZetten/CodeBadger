@@ -1299,6 +1299,10 @@ html[data-platform="macos"] .mud-tooltip {
     font-weight: 700;
 }
 
+.git-branch-list .git-branch-selected:not(.git-branch-current) {
+    background: color-mix(in srgb, var(--mud-palette-primary) 14%, var(--mud-palette-surface));
+}
+
 .git-branch-list .mud-button-root.git-branch-current:disabled {
     opacity: 1;
     background: color-mix(in srgb, var(--mud-palette-primary) 30%, var(--mud-palette-surface));

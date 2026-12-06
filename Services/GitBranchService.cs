@@ -1274,7 +1274,9 @@ public sealed class GitBranchService
             branch = branch[13..];
 
         var localBranchResult = await RunGitAllowExitOneAsync(path, "show-ref", "--verify", "--quiet", $"refs/heads/{branch}");
-        var operation = localBranchResult.Success
+        if (localBranchResult.ExitCode is not (0 or 1))
+            return localBranchResult;
+        var operation = localBranchResult.ExitCode == 0
             ? await RunGitAsync(path, "-c", "submodule.recurse=false", "switch", branch)
             : await RunGitAsync(path, "-c", "submodule.recurse=false", "switch", "--track", branch);
         if (!operation.Success || !autoSyncSubmodules) return operation;
@@ -1283,6 +1285,60 @@ public sealed class GitBranchService
             return new GitOperationResult(true, _localization.T("Branch switched, but submodules were not updated to preserve local changes: {0}", postCheckoutSafety.Message), operation.Output);
         var update = await UpdateSubmodulesWithoutPreflightAsync(path);
         return update.Success ? operation : new GitOperationResult(true, _localization.T("Branch switched, but submodules were not fully updated: {0}", update.Message), update.Output, update.ExitCode);
+    }
+
+    public async Task<GitOperationResult> CheckoutRemoteBranchAndPullAsync(string path, string remoteBranch, bool autoSyncSubmodules = false)
+    {
+        if (remoteBranch.StartsWith("refs/remotes/", StringComparison.Ordinal))
+            remoteBranch = remoteBranch[13..];
+
+        var separator = remoteBranch.IndexOf('/');
+        if (separator <= 0 || separator == remoteBranch.Length - 1)
+            return new GitOperationResult(false, _localization.T("Unable to determine the remote and branch name for '{0}'.", remoteBranch), string.Empty);
+
+        var fetch = await FetchAsync(path);
+        if (!fetch.Success)
+            return fetch;
+
+        var remoteRef = $"refs/remotes/{remoteBranch}";
+        var remoteRefResult = await RunGitAsync(path, "show-ref", "--verify", "--quiet", remoteRef);
+        if (!remoteRefResult.Success)
+            return new GitOperationResult(false,
+                _localization.T("Remote branch '{0}' was not found after fetching.", remoteBranch), remoteRefResult.Output, remoteRefResult.ExitCode);
+
+        var localBranch = remoteBranch[(separator + 1)..];
+        var localBranchResult = await RunGitAllowExitOneAsync(path, "show-ref", "--verify", "--quiet", $"refs/heads/{localBranch}");
+        if (localBranchResult.ExitCode is not (0 or 1))
+            return localBranchResult;
+
+        var checkout = localBranchResult.ExitCode == 0
+            ? await RunGitAsync(path, "-c", "submodule.recurse=false", "switch", localBranch)
+            : await RunGitAsync(path, "-c", "submodule.recurse=false", "switch", "--track", "-c", localBranch, remoteRef);
+        if (!checkout.Success)
+            return checkout;
+
+        var currentBranch = await RunGitAsync(path, "rev-parse", "--abbrev-ref", "HEAD");
+        if (!currentBranch.Success || !string.Equals(currentBranch.Output.Trim(), localBranch, StringComparison.Ordinal))
+            return new GitOperationResult(false,
+                _localization.T("Could not switch to branch '{0}'. Current branch is '{1}'.", localBranch, currentBranch.Output.Trim()),
+                checkout.Output);
+
+        if (autoSyncSubmodules)
+        {
+            var beforePull = await CheckSubmoduleTreesCleanAsync(path);
+            if (!beforePull.Success)
+                return beforePull;
+        }
+
+        var pull = await RunGitAsync(path, "-c", "submodule.recurse=false", "pull", "--no-rebase", remoteBranch[..separator], remoteBranch[(separator + 1)..]);
+        if (!pull.Success || !autoSyncSubmodules)
+            return pull;
+
+        var postPullSafety = await CheckSubmoduleTreesCleanAsync(path);
+        if (!postPullSafety.Success)
+            return new GitOperationResult(false, _localization.T("Pull completed, but submodules were not updated to preserve local changes: {0}", postPullSafety.Message), pull.Output);
+        var update = await UpdateSubmodulesWithoutPreflightAsync(path);
+        return update.Success ? pull : new GitOperationResult(false, _localization.T("Pull completed, but submodules were not fully updated: {0}", update.Message), update.Output, update.ExitCode);
     }
 
     private async Task<GitOperationResult> UpdateSubmodulesWithoutPreflightAsync(string path) =>

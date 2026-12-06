@@ -21,8 +21,8 @@
         <ImplicitUsings>enable</ImplicitUsings>
         <EnableDefaultCssItems>false</EnableDefaultCssItems>
         <Nullable>enable</Nullable>
-        <!-- The standalone regression project has its own generated source and build outputs. -->
-        <DefaultItemExcludes>$(DefaultItemExcludes);tests/GitSubmoduleUrls/**;tests/MacSandboxHelper/**</DefaultItemExcludes>
+        <!-- Standalone regression projects have their own generated source and build outputs. -->
+        <DefaultItemExcludes>$(DefaultItemExcludes);tests/GitSubmoduleUrls/**;tests/GitBranchCheckout/**;tests/MacSandboxHelper/**</DefaultItemExcludes>
 
         <!-- Enable XAML source generation for faster build times and improved performance.
              This generates C# code from XAML at compile time instead of runtime inflation.

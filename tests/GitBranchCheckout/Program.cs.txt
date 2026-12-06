@@ -1,0 +1,91 @@
+using System.Diagnostics;
+using CodeBadger.Services;
+using Microsoft.Extensions.Logging.Abstractions;
+
+namespace CodeBadger.Models { }
+
+namespace GitBranchCheckout
+{
+    internal static class Program
+    {
+        private static async Task Main()
+        {
+            var root = Path.Combine(Path.GetTempPath(), "CodeBadgerBranchCheckout-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(root);
+            try
+            {
+                var remote = Path.Combine(root, "remote.git");
+                var source = Path.Combine(root, "source");
+                var work = Path.Combine(root, "work");
+                await Git(root, "init", "--bare", remote);
+                await Git(root, "clone", remote, source);
+                await Git(source, "config", "user.name", "Test");
+                await Git(source, "config", "user.email", "test@example.com");
+                await Git(source, "switch", "-c", "main");
+                await Git(source, "commit", "--allow-empty", "-m", "initial");
+                await Git(source, "push", "-u", "origin", "main");
+                await Git(source, "switch", "-c", "feature/remote-only");
+                await Git(source, "commit", "--allow-empty", "-m", "feature");
+                await Git(source, "push", "-u", "origin", "feature/remote-only");
+                await Git(source, "switch", "main");
+                await Git(root, "clone", "--branch", "main", remote, work);
+
+                var service = new GitBranchService(new LocalizationService(), NullLogger<GitBranchService>.Instance);
+                var result = await service.CheckoutRemoteBranchAndPullAsync(work, "origin/feature/remote-only");
+                AssertSuccess(result);
+                await AssertGit(work, "feature/remote-only", "branch", "--show-current");
+                await AssertGit(work, "origin/feature/remote-only", "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}");
+
+                await Git(work, "switch", "main");
+                result = await service.CheckoutRemoteBranchAndPullAsync(work, "origin/feature/remote-only");
+                AssertSuccess(result);
+                await AssertGit(work, "feature/remote-only", "branch", "--show-current");
+
+                await Git(source, "switch", "feature/remote-only");
+                await Git(source, "commit", "--allow-empty", "-m", "remote update");
+                await Git(source, "push", "origin", "feature/remote-only");
+                var remoteTip = (await Git(source, "rev-parse", "HEAD")).Trim();
+                await Git(work, "switch", "main");
+                result = await service.CheckoutRemoteBranchAndPullAsync(work, "origin/feature/remote-only");
+                AssertSuccess(result);
+                await AssertGit(work, remoteTip, "rev-parse", "HEAD");
+
+                await Git(work, "switch", "main");
+                await Git(work, "branch", "-D", "feature/remote-only");
+                result = await service.CheckoutBranchAsync(work, "origin/feature/remote-only");
+                AssertSuccess(result);
+                await AssertGit(work, "feature/remote-only", "branch", "--show-current");
+                Console.WriteLine("Git branch checkout tests passed.");
+            }
+            finally
+            {
+                Directory.Delete(root, recursive: true);
+            }
+        }
+
+        private static void AssertSuccess(GitOperationResult result)
+        {
+            if (!result.Success)
+                throw new InvalidOperationException($"Checkout failed: {result.Message}");
+        }
+
+        private static async Task AssertGit(string directory, string expected, params string[] arguments)
+        {
+            var actual = await Git(directory, arguments);
+            if (actual.Trim() != expected)
+                throw new InvalidOperationException($"Expected '{expected}', got '{actual.Trim()}'.");
+        }
+
+        private static async Task<string> Git(string directory, params string[] arguments)
+        {
+            var start = new ProcessStartInfo("git") { WorkingDirectory = directory, UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true };
+            foreach (var argument in arguments) start.ArgumentList.Add(argument);
+            using var process = Process.Start(start) ?? throw new InvalidOperationException("Could not start Git.");
+            var output = process.StandardOutput.ReadToEndAsync();
+            var error = process.StandardError.ReadToEndAsync();
+            await process.WaitForExitAsync();
+            if (process.ExitCode != 0) throw new InvalidOperationException($"Git failed: {await error}");
+            return await output;
+        }
+    }
+}

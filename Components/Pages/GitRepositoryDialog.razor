@@ -132,11 +132,22 @@
                                     <MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="@(_isOperating || _submodules.Entries.Count == 0)" OnClick="UpdateSubmodulesAsync">@L.T("Synchronize all")</MudButton>
                                 </MudStack>
                             </MudStack>
-            @if (!_isLoadingSubmodules && _submodules.Entries.Count == 0)
+            @if (!_isLoadingSubmodules && _submodules.ScanErrors is { Count: > 0 })
+            {
+                @foreach (var error in _submodules.ScanErrors)
+                {
+                    <MudAlert Severity="Severity.Error" Variant="Variant.Outlined">
+                        @if (!string.IsNullOrEmpty(error.ParentPath)) { <MudText Typo="Typo.subtitle2">@error.ParentPath</MudText> }
+                        <MudText Typo="Typo.body2">@L.T("Could not read submodule status: {0}", error.Message)</MudText>
+                        <MudText Typo="Typo.body2">@L.T("Check the submodule's Git metadata and local files before repairing it. No files were changed.")</MudText>
+                    </MudAlert>
+                }
+            }
+            @if (!_isLoadingSubmodules && _submodules.Entries.Count == 0 && _submodules.ScanErrors is not { Count: > 0 })
             {
                 <MudText Typo="Typo.body2" Color="Color.Secondary">@L.T("No submodules in this repository.")</MudText>
             }
-            else if (!_isLoadingSubmodules)
+                            else if (!_isLoadingSubmodules && _submodules.Entries.Count > 0)
                             {
                                 <MudText Typo="Typo.body2" Color="Color.Secondary">@L.T("Submodules: {0} in sync · {1} out of sync · {2} not initialized", _submodules.InSyncCount, _submodules.OutOfSyncCount, _submodules.UninitializedCount)</MudText>
                                 <div class="git-submodule-tree">@SubmoduleTree(string.Empty)</div>
@@ -2961,7 +2972,7 @@
     }
 
     private RenderFragment SubmoduleTree(string parentPath) => @<div class="git-submodule-tree-level">
-        @foreach (var module in _submodules.Entries.Where(item => item.ParentPath == parentPath))
+        @foreach (var module in _submodules.Entries.Where(item => item.ParentPath == parentPath && item.Path != parentPath))
         {
             <details @key="module.Path" class="git-submodule-item">
                 <summary>

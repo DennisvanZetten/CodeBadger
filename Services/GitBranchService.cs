@@ -45,7 +45,9 @@ public sealed class GitBranchService
         }
 
         await ReportProgressAsync(progress, "Loading working tree...");
-        var statusResult = await RunGitAsync(path, "status", "--porcelain=v1", "-uall");
+        var (statusResult, statusWarning) = await GetStatusWithSubmoduleFallbackAsync(path);
+        if (statusWarning is not null)
+            warning = string.IsNullOrWhiteSpace(warning) ? statusWarning : $"{warning}\n{statusWarning}";
         await ReportProgressAsync(progress, "Loading branches...");
         var branchesResult = await RunGitAsync(path, "for-each-ref", "--format=%(refname)%09%(HEAD)%09%(objectname)", "refs/heads", "refs/remotes");
         var tagsResult = await RunGitAsync(path, "for-each-ref", "--format=%(refname:strip=2)%09%(objectname)%09%(*objectname)", "refs/tags");
@@ -190,7 +192,7 @@ public sealed class GitBranchService
 
     public async Task<IReadOnlyList<GitFileChange>> GetFileChangesAsync(string path)
     {
-        var result = await RunGitAsync(path, "status", "--porcelain=v1", "-uall");
+        var (result, _) = await GetStatusWithSubmoduleFallbackAsync(path);
         if (!result.Success)
             return [];
 
@@ -199,6 +201,23 @@ public sealed class GitBranchService
 
     public Task<GitOperationResult> GetWorkingTreeStatusAsync(string path) =>
         RunGitAsync(path, "status", "--porcelain=v1", "-uall");
+
+    private async Task<(GitOperationResult Status, string? Warning)> GetStatusWithSubmoduleFallbackAsync(string path)
+    {
+        var status = await RunGitAsync(path, "status", "--porcelain=v1", "-uall");
+        if (status.Success)
+            return (status, null);
+
+        var original = status;
+        status = await RunGitAsync(path, "status", "--porcelain=v1", "-uall", "--ignore-submodules=dirty");
+        if (status.Success)
+            return (status, _localization.T("Some submodule changes could not be checked. Git details: {0}", GitFailureDetail(original)));
+
+        status = await RunGitAsync(path, "status", "--porcelain=v1", "-uall", "--ignore-submodules=all");
+        return status.Success
+            ? (status, _localization.T("Submodule changes are hidden because their status could not be checked. Git details: {0}", GitFailureDetail(original)))
+            : (original, null);
+    }
 
     private static IReadOnlyList<GitFileChange> ParseFileChanges(string output) =>
         output.Split('\n', StringSplitOptions.RemoveEmptyEntries)
@@ -1392,10 +1411,11 @@ public sealed class GitBranchService
     {
         var startedAt = Stopwatch.GetTimestamp();
         using var concurrency = new SemaphoreSlim(4);
-        var entries = await ReadSubmodulesRecursiveAsync(repositoryPath, string.Empty, concurrency);
+        var errors = new System.Collections.Concurrent.ConcurrentQueue<GitSubmoduleScanError>();
+        var entries = await ReadSubmodulesRecursiveAsync(repositoryPath, string.Empty, concurrency, errors);
         _logger.LogInformation("Loaded {SubmoduleCount} submodules in {ElapsedMilliseconds} ms", entries.Count,
             Stopwatch.GetElapsedTime(startedAt).TotalMilliseconds);
-        return new GitSubmoduleSnapshot(entries);
+        return new GitSubmoduleSnapshot(entries, errors.ToArray());
     }
 
     public async Task<GitOperationResult> SyncSubmoduleUrlsAsync(string repositoryPath) =>
@@ -1448,7 +1468,10 @@ public sealed class GitBranchService
     {
         var dirty = new List<string>();
         var conflicts = new List<string>();
-        await InspectSubmoduleTreeAsync(repositoryPath, string.Empty, dirty, conflicts);
+        var errors = new List<string>();
+        await InspectSubmoduleTreeAsync(repositoryPath, string.Empty, dirty, conflicts, errors);
+        if (errors.Count > 0)
+            return new GitOperationResult(false, _localization.T("Submodule synchronization was blocked because submodule status could not be checked: {0}", string.Join("; ", errors)), string.Empty);
         if (conflicts.Count > 0)
             return new GitOperationResult(false, _localization.T("Submodule synchronization was blocked by conflicts: {0}", string.Join(", ", conflicts)), string.Empty);
         if (dirty.Count > 0)
@@ -1456,7 +1479,8 @@ public sealed class GitBranchService
         return new GitOperationResult(true, string.Empty, string.Empty);
     }
 
-    private async Task<List<GitSubmoduleEntry>> ReadSubmodulesRecursiveAsync(string repositoryPath, string prefix, SemaphoreSlim concurrency)
+    private async Task<List<GitSubmoduleEntry>> ReadSubmodulesRecursiveAsync(string repositoryPath, string prefix, SemaphoreSlim concurrency,
+        System.Collections.Concurrent.ConcurrentQueue<GitSubmoduleScanError> errors)
     {
         GitOperationResult status;
         GitOperationResult? configuredPaths = null;
@@ -1473,8 +1497,10 @@ public sealed class GitBranchService
         }
 
         if (!status.Success)
-            return string.IsNullOrWhiteSpace(status.Message) ? [] :
-                [new GitSubmoduleEntry(prefix, prefix, string.Empty, string.Empty, null, null, false, false, false, false, false, status.Message)];
+        {
+            errors.Enqueue(new GitSubmoduleScanError(prefix, GitFailureDetail(status)));
+            return [];
+        }
         if (string.IsNullOrWhiteSpace(status.Output))
             return [];
 
@@ -1487,13 +1513,14 @@ public sealed class GitBranchService
             : new Dictionary<string, string>(StringComparer.Ordinal);
 
         var tasks = status.Output.Split('\n', StringSplitOptions.RemoveEmptyEntries)
-            .Select(line => ReadSubmoduleAsync(repositoryPath, prefix, line, namesByPath, concurrency));
+            .Select(line => ReadSubmoduleAsync(repositoryPath, prefix, line, namesByPath, concurrency, errors));
         var children = await Task.WhenAll(tasks);
         return children.SelectMany(child => child).ToList();
     }
 
     private async Task<List<GitSubmoduleEntry>> ReadSubmoduleAsync(
-        string repositoryPath, string prefix, string line, IReadOnlyDictionary<string, string> namesByPath, SemaphoreSlim concurrency)
+        string repositoryPath, string prefix, string line, IReadOnlyDictionary<string, string> namesByPath, SemaphoreSlim concurrency,
+        System.Collections.Concurrent.ConcurrentQueue<GitSubmoduleScanError> errors)
     {
         var trimmed = line.TrimEnd('\r');
         if (trimmed.Length < 42)
@@ -1547,15 +1574,18 @@ public sealed class GitBranchService
         }
         var entries = new List<GitSubmoduleEntry> { entry };
         if (initialized)
-            entries.AddRange(await ReadSubmodulesRecursiveAsync(absolutePath, fullPath, concurrency));
+            entries.AddRange(await ReadSubmodulesRecursiveAsync(absolutePath, fullPath, concurrency, errors));
         return entries;
     }
 
-    private async Task InspectSubmoduleTreeAsync(string repositoryPath, string prefix, List<string> dirty, List<string> conflicts)
+    private async Task InspectSubmoduleTreeAsync(string repositoryPath, string prefix, List<string> dirty, List<string> conflicts, List<string> errors)
     {
         var status = await RunGitAsync(repositoryPath, "submodule", "status");
         if (!status.Success)
+        {
+            errors.Add(string.IsNullOrEmpty(prefix) ? GitFailureDetail(status) : $"{prefix}: {GitFailureDetail(status)}");
             return;
+        }
         if (string.IsNullOrWhiteSpace(status.Output))
             return;
         var configured = await RunGitAllowExitOneAsync(repositoryPath, "config", "--file", ".gitmodules", "--get-regexp", "^submodule\\..*\\.path$");
@@ -1590,7 +1620,7 @@ public sealed class GitBranchService
                 if (working.Output.Split('\n').Any(item => item.Length >= 2 && (item[0] == 'U' || item[1] == 'U' || item.StartsWith("AA", StringComparison.Ordinal) || item.StartsWith("DD", StringComparison.Ordinal)))) conflicts.Add(displayPath);
                 else dirty.Add(displayPath);
             }
-            await InspectSubmoduleTreeAsync(fullPath, displayPath, dirty, conflicts);
+            await InspectSubmoduleTreeAsync(fullPath, displayPath, dirty, conflicts, errors);
         }
     }
 
@@ -1988,13 +2018,14 @@ public sealed record GitRemoteMaintenanceSnapshot(bool Success, string Message, 
 public sealed record GitRemoteMaintenanceBranch(string Name, int AgeDays, string Author, string AuthorEmail, string TipHash);
 public sealed record GitConflictVersions(string Ours, string Theirs, string WorkingContent, string Fingerprint, string LineEnding, bool HasUtf8Bom);
 public sealed record GitCommitBranchCheck(bool? IsOnCurrentBranch, string? Error);
-public sealed record GitSubmoduleSnapshot(IReadOnlyList<GitSubmoduleEntry> Entries)
+public sealed record GitSubmoduleSnapshot(IReadOnlyList<GitSubmoduleEntry> Entries, IReadOnlyList<GitSubmoduleScanError>? ScanErrors = null)
 {
     public int InSyncCount => Entries.Count(entry => entry.IsInitialized && entry.InSync);
     public int OutOfSyncCount => Entries.Count(entry => entry.IsInitialized && !entry.InSync);
     public int UninitializedCount => Entries.Count(entry => !entry.IsInitialized && entry.Error is null);
-    public bool HasErrors => Entries.Any(entry => entry.Error is not null || entry.HasConflicts);
+    public bool HasErrors => ScanErrors is { Count: > 0 } || Entries.Any(entry => entry.Error is not null || entry.HasConflicts);
 }
+public sealed record GitSubmoduleScanError(string ParentPath, string Message);
 public sealed record GitSubmoduleEntry(
     string Path,
     string ParentPath,

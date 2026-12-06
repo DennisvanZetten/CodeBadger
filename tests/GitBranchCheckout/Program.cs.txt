@@ -82,6 +82,42 @@ namespace GitBranchCheckout
                 var emptyDetail = service.GitFailureDetail(new GitOperationResult(false, string.Empty, string.Empty, 7));
                 if (!emptyDetail.Contains("7", StringComparison.Ordinal))
                     throw new InvalidOperationException($"Expected exit code in diagnostic: {emptyDetail}");
+
+                var brokenSubmoduleRepo = Path.Combine(root, "broken-submodule");
+                await Git(root, "clone", "--branch", "main", remote, brokenSubmoduleRepo);
+                await Git(brokenSubmoduleRepo, "config", "user.name", "Test");
+                await Git(brokenSubmoduleRepo, "config", "user.email", "test@example.com");
+                await Git(brokenSubmoduleRepo, "-c", "protocol.file.allow=always", "submodule", "add", remote, "submodule");
+                await Git(brokenSubmoduleRepo, "commit", "-m", "add submodule");
+                var submoduleGitFile = Path.Combine(brokenSubmoduleRepo, "submodule", ".git");
+                await File.WriteAllTextAsync(submoduleGitFile, "gitdir: ../.git/modules/missing-submodule\n");
+                await File.WriteAllTextAsync(Path.Combine(brokenSubmoduleRepo, "local-change.txt"), "local change");
+                var brokenSnapshot = await service.GetRepositorySnapshotAsync(brokenSubmoduleRepo);
+                if (!brokenSnapshot.IsValid || brokenSnapshot.Warning is null || !brokenSnapshot.Warning.Contains("submodule", StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidOperationException($"Expected valid snapshot with submodule warning: {brokenSnapshot.Error} {brokenSnapshot.Warning}");
+                var brokenStatus = await service.GetRepositoryStatusAsync(brokenSubmoduleRepo);
+                if (!brokenStatus.IsValid)
+                    throw new InvalidOperationException($"Expected valid repository status: {brokenStatus.Error}");
+                var changedFiles = await service.GetFileChangesAsync(brokenSubmoduleRepo);
+                if (!changedFiles.Any(file => file.Path == "local-change.txt"))
+                    throw new InvalidOperationException("Fallback status omitted local changes.");
+                var submodules = await service.GetSubmoduleSnapshotAsync(brokenSubmoduleRepo);
+                if (submodules.ScanErrors is not { Count: > 0 } || !submodules.HasErrors ||
+                    !submodules.ScanErrors.Any(error => error.Message.Contains("not a git repository", StringComparison.OrdinalIgnoreCase)) ||
+                    submodules.Entries.Any(entry => entry.Path == entry.ParentPath))
+                    throw new InvalidOperationException("Unreadable submodules must report a scan error without self-referencing tree entries.");
+                var safety = await service.CheckSubmoduleTreesCleanAsync(brokenSubmoduleRepo);
+                if (safety.Success)
+                    throw new InvalidOperationException("An unreadable submodule must block synchronization.");
+                var update = await service.UpdateSubmodulesAsync(brokenSubmoduleRepo);
+                if (update.Success || await File.ReadAllTextAsync(submoduleGitFile) != "gitdir: ../.git/modules/missing-submodule\n")
+                    throw new InvalidOperationException("Unsafe synchronization should not modify the submodule.");
+                await Git(brokenSubmoduleRepo, "branch", "without-submodule", "HEAD~1");
+                var switchBranch = await service.CheckoutBranchAsync(brokenSubmoduleRepo, "without-submodule");
+                AssertSuccess(switchBranch);
+                if (await File.ReadAllTextAsync(submoduleGitFile) != "gitdir: ../.git/modules/missing-submodule\n")
+                    throw new InvalidOperationException("Branch switching should not modify the submodule.");
+                await AssertGit(brokenSubmoduleRepo, "without-submodule", "branch", "--show-current");
                 Console.WriteLine("Git branch checkout tests passed.");
             }
             finally

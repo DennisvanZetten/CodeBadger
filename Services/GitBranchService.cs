@@ -286,7 +286,9 @@ public sealed class GitBranchService
                 ? _localization.T("Not a Git repository")
                 : branchResult.Message);
 
-        var statusResult = await RunGitAsync(path, "status", "--porcelain=v1", "--untracked-files=normal");
+        var statusResult = await RunGitAsync(path, "status", "--porcelain=v1", "--untracked-files=normal", "--ignore-submodules=dirty");
+        if (!statusResult.Success)
+            statusResult = await RunGitAsync(path, "status", "--porcelain=v1", "--untracked-files=normal", "--ignore-submodules=all");
         if (!statusResult.Success)
             return GitRepositoryStatus.Invalid(_localization.T("Git status unavailable."));
 
@@ -451,18 +453,13 @@ public sealed class GitBranchService
         if (!startPointResult.Success)
             return new GitOperationResult(false, _localization.T("The selected starting point is no longer available."), string.Empty);
 
-        if (autoSyncSubmodules)
-        {
-            var safety = await CheckSubmoduleTreesCleanAsync(path);
-            if (!safety.Success) return safety;
-        }
         var checkout = await RunGitAsync(path, "-c", "submodule.recurse=false", "switch", "--create", branchName, startPointResult.Output.Trim());
         if (!checkout.Success || !autoSyncSubmodules) return checkout;
         var postCheckoutSafety = await CheckSubmoduleTreesCleanAsync(path);
         if (!postCheckoutSafety.Success)
-            return new GitOperationResult(false, _localization.T("Branch switched, but submodules were not updated to preserve local changes: {0}", postCheckoutSafety.Message), checkout.Output);
+            return new GitOperationResult(true, _localization.T("Branch switched, but submodules were not updated to preserve local changes: {0}", postCheckoutSafety.Message), checkout.Output);
         var update = await UpdateSubmodulesWithoutPreflightAsync(path);
-        return update.Success ? checkout : new GitOperationResult(false, _localization.T("Branch switched, but submodules were not fully updated: {0}", update.Message), update.Output, update.ExitCode);
+        return update.Success ? checkout : new GitOperationResult(true, _localization.T("Branch switched, but submodules were not fully updated: {0}", update.Message), update.Output, update.ExitCode);
     }
 
     public async Task<IReadOnlyList<string>> GetLocalBranchNamesAsync(string path)
@@ -1271,27 +1268,21 @@ public sealed class GitBranchService
 
     public async Task<GitOperationResult> CheckoutBranchAsync(string path, string branch, bool autoSyncSubmodules = false)
     {
-        if (autoSyncSubmodules)
-        {
-            var safety = await CheckSubmoduleTreesCleanAsync(path);
-            if (!safety.Success)
-                return safety;
-        }
         if (branch.StartsWith("refs/heads/", StringComparison.Ordinal))
             branch = branch[11..];
         else if (branch.StartsWith("refs/remotes/", StringComparison.Ordinal))
             branch = branch[13..];
 
-            var localBranchResult = await RunGitAllowExitOneAsync(path, "show-ref", "--verify", "--quiet", $"refs/heads/{branch}");
+        var localBranchResult = await RunGitAllowExitOneAsync(path, "show-ref", "--verify", "--quiet", $"refs/heads/{branch}");
         var operation = localBranchResult.Success
             ? await RunGitAsync(path, "-c", "submodule.recurse=false", "switch", branch)
             : await RunGitAsync(path, "-c", "submodule.recurse=false", "switch", "--track", branch);
         if (!operation.Success || !autoSyncSubmodules) return operation;
         var postCheckoutSafety = await CheckSubmoduleTreesCleanAsync(path);
         if (!postCheckoutSafety.Success)
-            return new GitOperationResult(false, _localization.T("Branch switched, but submodules were not updated to preserve local changes: {0}", postCheckoutSafety.Message), operation.Output);
+            return new GitOperationResult(true, _localization.T("Branch switched, but submodules were not updated to preserve local changes: {0}", postCheckoutSafety.Message), operation.Output);
         var update = await UpdateSubmodulesWithoutPreflightAsync(path);
-        return update.Success ? operation : new GitOperationResult(false, _localization.T("Branch switched, but submodules were not fully updated: {0}", update.Message), update.Output, update.ExitCode);
+        return update.Success ? operation : new GitOperationResult(true, _localization.T("Branch switched, but submodules were not fully updated: {0}", update.Message), update.Output, update.ExitCode);
     }
 
     private async Task<GitOperationResult> UpdateSubmodulesWithoutPreflightAsync(string path) =>

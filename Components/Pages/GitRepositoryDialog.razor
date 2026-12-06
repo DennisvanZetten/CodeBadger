@@ -2640,18 +2640,6 @@
         try
         {
             var autoSync = _repositorySettings?.AutoSyncSubmodules == true;
-            if (autoSync)
-            {
-                var safety = await GitBranchService.CheckSubmoduleTreesCleanAsync(RepositoryPath);
-                if (!safety.Success)
-                {
-                    var proceed = await DialogService.ShowMessageBoxAsync(L.T("Submodule changes detected"),
-                        L.T("The branch can be switched, but submodules will not be synchronized to preserve local changes. Continue?\n\n{0}", safety.Message),
-                        yesText: L.T("Continue without syncing"), cancelText: L.T("Cancel"));
-                    if (proceed != true) return;
-                    autoSync = false;
-                }
-            }
             var result = await GitBranchService.CreateAndCheckoutBranchAsync(RepositoryPath, _newBranchName, _createBranchStartPoint, autoSync);
             if (!result.Success)
             {
@@ -2660,7 +2648,9 @@
             }
 
             _isCreateBranchDialogOpen = false;
-            Snackbar.Add(L.T("Branch '{0}' created and checked out.", _newBranchName.Trim()), Severity.Success);
+            Snackbar.Add(string.IsNullOrWhiteSpace(result.Message)
+                ? L.T("Branch '{0}' created and checked out.", _newBranchName.Trim())
+                : result.Message, string.IsNullOrWhiteSpace(result.Message) ? Severity.Success : Severity.Warning);
             await RefreshAsync();
         }
         finally
@@ -3026,21 +3016,8 @@
 
     private async Task<GitOperationResult> CheckoutBranchWithSafetyAsync(string branch)
     {
-        if (_repositorySettings?.AutoSyncSubmodules != true)
-            return await GitBranchService.CheckoutBranchAsync(RepositoryPath, branch);
-        var safety = await GitBranchService.CheckSubmoduleTreesCleanAsync(RepositoryPath);
-        if (!safety.Success)
-        {
-            var proceed = await DialogService.ShowMessageBoxAsync(L.T("Submodule changes detected"),
-                L.T("The branch can be switched, but submodules will not be synchronized to preserve local changes. Continue?\n\n{0}", safety.Message),
-                yesText: L.T("Continue without syncing"), cancelText: L.T("Cancel"), options: new DialogOptions { CloseOnEscapeKey = true });
-            if (proceed != true)
-                return new GitOperationResult(false, L.T("Branch switch cancelled."), string.Empty);
-        }
-        var result = await GitBranchService.CheckoutBranchAsync(RepositoryPath, branch);
-        if (!result.Success || !safety.Success) return result;
-        var update = await GitBranchService.UpdateSubmodulesAsync(RepositoryPath);
-        return update.Success ? result : new GitOperationResult(false, L.T("Branch switched, but submodules were not fully updated: {0}", update.Message), update.Output, update.ExitCode);
+        return await GitBranchService.CheckoutBranchAsync(RepositoryPath, branch,
+            autoSyncSubmodules: _repositorySettings?.AutoSyncSubmodules == true);
     }
 
     private bool IsCommitReachableFromTip(string targetHash, string tipHash)
@@ -3224,8 +3201,9 @@
         try
         {
             var result = await CheckoutBranchWithSafetyAsync(branch);
-            Snackbar.Add(result.Success ? L.T("Branch '{0}' checked out.", branch) : result.Message,
-                result.Success ? Severity.Success : Severity.Error);
+            Snackbar.Add(!result.Success ? result.Message
+                : string.IsNullOrWhiteSpace(result.Message) ? L.T("Branch '{0}' checked out.", branch) : result.Message,
+                !result.Success ? Severity.Error : string.IsNullOrWhiteSpace(result.Message) ? Severity.Success : Severity.Warning);
             await RefreshAsync();
             if (_view != GitView.History)
             {

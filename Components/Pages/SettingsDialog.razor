@@ -1205,7 +1205,7 @@
             var commonRoot = RepositoryGroup.GetCommonRoot(paths);
             var comparison = OperatingSystem.IsWindows() || OperatingSystem.IsMacOS() || OperatingSystem.IsMacCatalyst()
                 ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
-            if (paths.Length > 0 && (string.IsNullOrWhiteSpace(commonRoot) || paths.Any(path =>
+            if (paths.Length > 1 && (string.IsNullOrWhiteSpace(commonRoot) || paths.Any(path =>
                     string.Equals(Path.TrimEndingDirectorySeparator(path), commonRoot, comparison))))
             {
                 Snackbar.Add(L.T("Every grouped repository must be inside a shared parent folder, not the parent folder itself."), Severity.Warning);

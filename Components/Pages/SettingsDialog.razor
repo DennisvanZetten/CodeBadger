@@ -154,7 +154,7 @@
                             <MudText Typo="Typo.body2" Color="Color.Secondary">@L.T("Group repositories under a common folder. Git remains separate for each repository.")</MudText>
                             <MudText Typo="Typo.caption" Color="Color.Secondary">@L.T("The shared agent uses one parent workspace. AI chat is shown on the first active repository tab in the group.")</MudText>
                         </div>
-                        <MudButton Size="Size.Small" Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.CreateNewFolder" OnClick="AddRepositoryGroup">@L.T("Add group")</MudButton>
+                        <MudButton Class="repository-groups-add-button" Size="Size.Small" Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Add" OnClick="AddRepositoryGroup">@L.T("Add")</MudButton>
                     </MudStack>
                     @if (Settings.RepositoryGroups.Count == 0)
                     {

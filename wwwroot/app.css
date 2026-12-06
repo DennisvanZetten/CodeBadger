@@ -1008,7 +1008,7 @@ html[data-platform="macos"] .mud-tooltip {
 
     .settings-tabs .mud-tabs-tabbar {
         grid-column: 1;
-        width: 148px;
+        width: 250px !important;
     }
 
     .settings-tabs .mud-tabs-panels {
@@ -1017,12 +1017,17 @@ html[data-platform="macos"] .mud-tooltip {
     }
 
     .settings-tabs {
-        grid-template-columns: 148px minmax(0, 1fr);
+        grid-template-columns: 250px minmax(0, 1fr);
     }
 
     .settings-tabs .mud-tab {
         padding-left: 10px;
         padding-right: 10px;
+    }
+
+    .repository-groups-add-button {
+        flex: 0 0 auto;
+        white-space: nowrap;
     }
 }
 

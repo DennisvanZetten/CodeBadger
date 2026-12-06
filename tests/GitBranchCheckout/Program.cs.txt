@@ -55,6 +55,33 @@ namespace GitBranchCheckout
                 result = await service.CheckoutBranchAsync(work, "origin/feature/remote-only");
                 AssertSuccess(result);
                 await AssertGit(work, "feature/remote-only", "branch", "--show-current");
+
+                var beforeFailure = await service.GetRepositorySnapshotAsync(work);
+                if (!beforeFailure.IsValid)
+                    throw new InvalidOperationException($"Unexpected invalid snapshot: {beforeFailure.Error}");
+                await File.WriteAllTextAsync(Path.Combine(work, ".git", "refs", "heads", "broken"), "1111111111111111111111111111111111111111\n");
+                var snapshot = await service.GetRepositorySnapshotAsync(work);
+                if (snapshot.IsValid || snapshot.Error is null || !snapshot.Error.Contains("Could not load Git history:", StringComparison.Ordinal))
+                    throw new InvalidOperationException($"Expected a specific Git history error, got: {snapshot.Error}");
+                if (!snapshot.Error.Contains("git fsck", StringComparison.Ordinal) || !snapshot.Error.Contains("bad object", StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidOperationException($"Expected a history hint and original Git error, got: {snapshot.Error}");
+
+                var diagnostics = new (string Error, string Expected)[]
+                {
+                    ("fatal: detected dubious ownership in repository", "safe.directory"),
+                    ("fatal: Unable to create '.git/index.lock': File exists.", "Another Git process"),
+                    ("fatal: cannot open file: Permission denied", "permissions"),
+                    ("fatal: unusual error", "fatal: unusual error")
+                };
+                foreach (var (error, expected) in diagnostics)
+                {
+                    var detail = service.GitFailureDetail(new GitOperationResult(false, error, string.Empty, 1));
+                    if (!detail.Contains(expected, StringComparison.Ordinal) || !detail.Contains(error, StringComparison.Ordinal))
+                        throw new InvalidOperationException($"Unexpected diagnostic for '{error}': {detail}");
+                }
+                var emptyDetail = service.GitFailureDetail(new GitOperationResult(false, string.Empty, string.Empty, 7));
+                if (!emptyDetail.Contains("7", StringComparison.Ordinal))
+                    throw new InvalidOperationException($"Expected exit code in diagnostic: {emptyDetail}");
                 Console.WriteLine("Git branch checkout tests passed.");
             }
             finally

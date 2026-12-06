@@ -34,7 +34,7 @@ public sealed class GitBranchService
         if (!branchResult.Success)
             return GitRepositorySnapshot.Invalid(branchResult.Message.Contains("not a git repository", StringComparison.OrdinalIgnoreCase)
                 ? _localization.T("Not a Git repository")
-                : branchResult.Message);
+                : _localization.T("Could not determine the current Git branch: {0}", GitFailureDetail(branchResult)));
 
         string? warning = null;
         if (fetch)
@@ -57,8 +57,12 @@ public sealed class GitBranchService
         await ReportProgressAsync(progress, "Loading recent commits...", branchCount);
         var historyResult = await RunGitAsync(path, "log", "--all", "--author-date-order", "-n", "100", "--date=iso-strict", "--format=%H%x1f%P%x1f%h%x1f%s%x1f%an%x1f%ad");
 
-        if (!statusResult.Success || !branchesResult.Success || !historyResult.Success)
-            return GitRepositorySnapshot.Invalid(_localization.T("Git status unavailable."));
+        if (!statusResult.Success)
+            return GitRepositorySnapshot.Invalid(_localization.T("Could not load the Git working tree: {0}", GitFailureDetail(statusResult)));
+        if (!branchesResult.Success)
+            return GitRepositorySnapshot.Invalid(_localization.T("Could not load Git branches: {0}", GitFailureDetail(branchesResult)));
+        if (!historyResult.Success)
+            return GitRepositorySnapshot.Invalid(_localization.T("Could not load Git history: {0}", GitFailureDetail(historyResult)));
 
         await ReportProgressAsync(progress, "Checking branch status...", branchCount);
         var (ahead, behind) = await GetAheadBehindAsync(path, branchResult.Output.Trim());
@@ -284,13 +288,13 @@ public sealed class GitBranchService
         if (!branchResult.Success)
             return GitRepositoryStatus.Invalid(branchResult.Message.Contains("not a git repository", StringComparison.OrdinalIgnoreCase)
                 ? _localization.T("Not a Git repository")
-                : branchResult.Message);
+                : _localization.T("Could not determine the current Git branch: {0}", GitFailureDetail(branchResult)));
 
         var statusResult = await RunGitAsync(path, "status", "--porcelain=v1", "--untracked-files=normal", "--ignore-submodules=dirty");
         if (!statusResult.Success)
             statusResult = await RunGitAsync(path, "status", "--porcelain=v1", "--untracked-files=normal", "--ignore-submodules=all");
         if (!statusResult.Success)
-            return GitRepositoryStatus.Invalid(_localization.T("Git status unavailable."));
+            return GitRepositoryStatus.Invalid(_localization.T("Could not load the Git working tree: {0}", GitFailureDetail(statusResult)));
 
         var statusLines = statusResult.Output.Split('\n', StringSplitOptions.RemoveEmptyEntries)
             .Select(line => line.TrimEnd('\r'))
@@ -1767,6 +1771,27 @@ public sealed class GitBranchService
 
     private async Task<GitOperationResult> RunGitAsync(string path, params string[] arguments) =>
         await RunGitCoreAsync(path, false, arguments);
+
+    internal string GitFailureDetail(GitOperationResult result)
+    {
+        if (string.IsNullOrWhiteSpace(result.Message))
+            return _localization.T("Git exited with code {0} without an error message.", result.ExitCode);
+
+        var error = result.Message.Trim();
+        var hint = error.Contains("detected dubious ownership", StringComparison.OrdinalIgnoreCase)
+            ? _localization.T("Git does not trust the repository owner. Check the owner and Git's safe.directory setting before trusting this repository.")
+            : error.Contains("index.lock", StringComparison.OrdinalIgnoreCase) &&
+              (error.Contains("file exists", StringComparison.OrdinalIgnoreCase) || error.Contains("another git process", StringComparison.OrdinalIgnoreCase))
+                ? _localization.T("Another Git process may be running, or a lock may have been left behind. Check for running Git processes before dealing with the lock file.")
+                : error.Contains("permission denied", StringComparison.OrdinalIgnoreCase) || error.Contains("operation not permitted", StringComparison.OrdinalIgnoreCase)
+                    ? _localization.T("Git could not access a file. Check the repository permissions and application access.")
+                    : error.Contains("bad object", StringComparison.OrdinalIgnoreCase) || error.Contains("bad revision", StringComparison.OrdinalIgnoreCase) ||
+                      error.Contains("object file", StringComparison.OrdinalIgnoreCase) || error.Contains("unable to read tree", StringComparison.OrdinalIgnoreCase)
+                        ? _localization.T("Git could not read part of the repository history. Check the repository with git fsck and consult a backup or administrator before repairing it.")
+                        : null;
+
+        return hint is null ? error : _localization.T("{0} Git details: {1}", hint, error);
+    }
 
     private async Task<GitOperationResult> RunGitAllowExitOneAsync(string path, params string[] arguments) =>
         await RunGitCoreAsync(path, true, arguments);

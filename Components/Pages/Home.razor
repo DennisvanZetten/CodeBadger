@@ -553,15 +553,10 @@
             repository.AgentTool = AgentTools.Normalize(repository.AgentTool);
         }
         var active = _settings.Repositories.Where(repository => repository.IsActive).ToList();
-        var groupOrder = _settings.RepositoryGroups.Select((group, index) => (group.Id, index))
-            .ToDictionary(item => item.Id, item => item.index);
-        _activeRepositories = active
-            .Select((repository, index) => (repository, index))
-            .OrderBy(item => item.repository.GroupId is { } groupId && groupOrder.TryGetValue(groupId, out var order) ? order : int.MaxValue)
-            .ThenBy(item => item.repository.GroupId is null ? item.index :
-                active.FindIndex(candidate => candidate.GroupId == item.repository.GroupId))
-            .ThenBy(item => item.index)
-            .Select(item => item.repository)
+        var knownGroupIds = _settings.RepositoryGroups.Select(group => group.Id).ToHashSet();
+        _activeRepositories = _settings.RepositoryGroups
+            .SelectMany(group => active.Where(repository => repository.GroupId == group.Id))
+            .Concat(active.Where(repository => repository.GroupId is null || !knownGroupIds.Contains(repository.GroupId.Value)))
             .ToList();
         _activeTabIndex = Math.Clamp(_activeTabIndex, 0, Math.Max(0, DockedRepositories.Count - 1));
         foreach (var repository in _branches.Keys.Where(repository => !_settings.Repositories.Contains(repository)).ToList())

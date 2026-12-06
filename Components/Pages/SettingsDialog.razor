@@ -1266,6 +1266,8 @@
         {
             var previousGroup = Settings.RepositoryGroups.FirstOrDefault(group => group.Id == repository.GroupId);
             CopyRepositorySettings(savedRepository, repository);
+            if (repository.GroupId is not null)
+                MoveRepositoryAfterGroupMembers(repository);
             if (previousGroup is not null && previousGroup.Id != repository.GroupId &&
                 !Settings.Repositories.Any(candidate => candidate.Id != repository.Id && candidate.GroupId == previousGroup.Id))
                 previousGroup.CodeBadgerTerminalEnabled = false;
@@ -1273,6 +1275,20 @@
                 repository.AgentTool = group.AgentTool;
         }
         return true;
+    }
+
+    private void MoveRepositoryAfterGroupMembers(RepositoryEntry repository)
+    {
+        if (repository.GroupId is not { } groupId)
+            return;
+
+        var currentIndex = Settings.Repositories.IndexOf(repository);
+        if (currentIndex < 0)
+            return;
+
+        Settings.Repositories.RemoveAt(currentIndex);
+        var lastGroupMemberIndex = Settings.Repositories.FindLastIndex(candidate => candidate.GroupId == groupId);
+        Settings.Repositories.Insert(lastGroupMemberIndex + 1, repository);
     }
 
     private async Task RemoveRepositoryAsync(RepositoryEntry repository)

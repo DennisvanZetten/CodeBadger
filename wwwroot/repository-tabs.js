@@ -15,10 +15,27 @@ function repositoryIdFromTab(tab) {
 
 function syncTabIds() {
     const tabs = document.querySelectorAll('.repository-tabs .mud-tab');
-    const panels = document.querySelectorAll('.repository-tabs .mud-tabs-panels .mud-tab-panel');
-    tabs.forEach((tab, index) => {
-        const id = panels[index]?.querySelector('[data-repository-id]')?.dataset.repositoryId;
+    const tabGroups = Array.from(tabs, (tab, index) => {
+        const label = tab.querySelector('.repository-tab-label[data-repository-id]');
+        const id = label?.dataset.repositoryId;
         if (id) tab.dataset.repositoryId = id;
+        return label?.dataset.groupId || null;
+    });
+    tabs.forEach((tab, index) => {
+        const groupId = tabGroups[index];
+        if (groupId) {
+            tab.dataset.groupId = groupId;
+        } else {
+            delete tab.dataset.groupId;
+        }
+        if (groupId && groupId !== tabGroups[index - 1])
+            tab.dataset.groupStart = 'true';
+        else
+            delete tab.dataset.groupStart;
+        if (groupId && groupId !== tabGroups[index + 1])
+            tab.dataset.groupEnd = 'true';
+        else
+            delete tab.dataset.groupEnd;
     });
 }
 

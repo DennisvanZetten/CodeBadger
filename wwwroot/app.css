@@ -2074,6 +2074,48 @@ html[data-platform="macos"] .git-commit-splitter::before {
     border-left: 1px solid color-mix(in srgb, var(--mud-palette-divider) 80%, transparent);
 }
 
+.repository-tabs .mud-tab[data-group-start="true"] {
+    margin-left: 0.4rem;
+    border-left: 2px solid var(--mud-palette-primary);
+    border-top-left-radius: var(--mud-default-borderradius);
+}
+
+.repository-tabs .mud-tab[data-group-id] {
+    margin-left: 0;
+    background-color: color-mix(in srgb, var(--mud-palette-primary) 32%, var(--mud-palette-background)) !important;
+    border-top: 2px solid color-mix(in srgb, var(--mud-palette-primary) 82%, var(--mud-palette-divider));
+    border-bottom: 2px solid color-mix(in srgb, var(--mud-palette-primary) 82%, var(--mud-palette-divider));
+}
+
+.repository-tabs .mud-tab[data-group-start="true"] {
+    margin-left: 0.4rem;
+    border-left: 2px solid color-mix(in srgb, var(--mud-palette-primary) 72%, var(--mud-palette-divider));
+    border-top-left-radius: var(--mud-default-borderradius);
+    border-bottom-left-radius: var(--mud-default-borderradius);
+}
+
+.repository-tabs .mud-tab[data-group-end="true"] {
+    border-right: 2px solid color-mix(in srgb, var(--mud-palette-primary) 72%, var(--mud-palette-divider));
+    border-top-right-radius: var(--mud-default-borderradius);
+    border-bottom-right-radius: var(--mud-default-borderradius);
+}
+
+.repository-tabs .mud-tab[data-group-id] + .mud-tab[data-group-id] {
+    border-left: 1px solid color-mix(in srgb, var(--mud-palette-primary) 25%, var(--mud-palette-divider));
+}
+
+.repository-tabs .repository-group-chip {
+    font-weight: 600;
+}
+
+.repository-tabs .mud-tab[data-group-id] .repository-tab-header-content {
+    padding-right: 0.5rem;
+}
+
+.repository-tabs .mud-tab[data-group-id] .repository-undock-button {
+    display: none;
+}
+
 .repository-dock-drop-hint {
     position: absolute;
     z-index: 5;

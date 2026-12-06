@@ -58,7 +58,8 @@
                 <MudTabPanel @key="repository.Id" Tag="@(_gitSnapshots.TryGetValue(repository, out var panelSnapshot) ? panelSnapshot : null)">
                     <TabContent>
                         <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="1" Class="repository-tab-header-content">
-                            <span class="repository-tab-label" data-repository-id="@repository.Id">
+                            <span class="repository-tab-label" data-repository-id="@repository.Id"
+                                  data-group-id="@(repository.GroupId?.ToString() ?? string.Empty)">
                             @if (OperatingSystem.IsMacCatalyst() && AgentTools.Normalize(repository.AgentTool) == AgentTools.OpenCode &&
                                  repository.OpenCodeSandboxEnabled && MacSandboxSessions.IsRunning(repository.Id, repository.Path))
                             {
@@ -79,12 +80,12 @@
                             }
                             <img class="repository-agent-logo" src="@AgentLogo(repository)" alt="@AgentTools.GetDisplayName(repository.AgentTool)"
                                  title="@AgentTools.GetDisplayName(repository.AgentTool)" />
-                             <MudText>@RepositoryTitle(repository)</MudText>
-                            @if (GetRepositoryGroup(repository) is { } repositoryGroup)
+                              <MudText>@RepositoryTitle(repository)</MudText>
+                            @if (IsLastRepositoryInGroup(repository) && GetRepositoryGroup(repository) is { } tabGroup)
                             {
-                                 <MudChip T="string" Size="Size.Small" Color="Color.Primary" Variant="Variant.Outlined"
-                                          Class="repository-group-chip" title="@repositoryGroup.Name">
-                                    <MudIcon Icon="@Icons.Material.Filled.FolderCopy" Size="Size.Small" /> @GroupTitle(repositoryGroup)
+                                <MudChip T="string" Size="Size.Small" Color="Color.Primary" Variant="Variant.Filled"
+                                         Class="repository-group-chip" title="@tabGroup.Name">
+                                    <MudIcon Icon="@Icons.Material.Filled.FolderCopy" Size="Size.Small" /> @GroupTitle(tabGroup)
                                 </MudChip>
                             }
                             @if (SessionShares.CurrentShare is { } currentShare && currentShare.RepositoryId == repository.Id)
@@ -122,9 +123,12 @@
                                                    aria-label="@L.T("Completed reviews")" OnClick="@(() => OpenMacRecoveryAsync(repository))" />
                                 </MudTooltip>
                             }
-                            <MudIconButton Icon="@Icons.Material.Filled.OpenInNew" Size="Size.Small"
-                                           Class="repository-undock-button" aria-label="@L.T("Undock tab")"
-                                           title="@L.T("Undock tab")" OnClick="@(() => UndockRepository(repository))" />
+                             @if (repository.GroupId is null)
+                             {
+                                 <MudIconButton Icon="@Icons.Material.Filled.OpenInNew" Size="Size.Small"
+                                                Class="repository-undock-button" aria-label="@L.T("Undock tab")"
+                                                title="@L.T("Undock tab")" OnClick="@(() => UndockRepository(repository))" />
+                             }
                         </MudStack>
                     </TabContent>
                     <ChildContent>
@@ -139,7 +143,7 @@
                                                OnGitStatusRefresh="@(() => LoadRepositoryStatusAsync(repository))"
                                                OnOpenGitOverview="@(() => OpenGitDialogAsync(repository))" />
                     </ChildContent>
-                </MudTabPanel>
+                 </MudTabPanel>
             }
             </ChildContent>
         </MudTabs>
@@ -576,6 +580,11 @@
 
     private RepositoryGroup? GetRepositoryGroup(RepositoryEntry repository) =>
         _settings.RepositoryGroups.FirstOrDefault(group => group.Id == repository.GroupId);
+
+    private bool IsLastRepositoryInGroup(RepositoryEntry repository) =>
+        repository.GroupId is { } groupId &&
+        !DockedRepositories.SkipWhile(candidate => candidate.Id != repository.Id).Skip(1)
+            .Any(candidate => candidate.GroupId == groupId);
 
     private static string GroupTitle(RepositoryGroup group) =>
         string.IsNullOrWhiteSpace(group.Name) ? "Repository group" : group.Name;

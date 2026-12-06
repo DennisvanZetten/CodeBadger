@@ -137,12 +137,7 @@ export function attach(reference) {
     syncTabIds();
     detachedIndicatorsObserver = new MutationObserver(syncTabIds);
     const root = document.querySelector('.repository-tabs');
-    if (root) detachedIndicatorsObserver.observe(root, {
-        childList: true,
-        subtree: true,
-        attributes: true,
-        attributeFilter: ['data-group-id', 'data-repository-id']
-    });
+    if (root) detachedIndicatorsObserver.observe(root, { childList: true, subtree: true });
 }
 
 export function detach() {

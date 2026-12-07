@@ -1296,6 +1296,13 @@ public sealed class GitBranchService
         else if (branch.StartsWith("refs/remotes/", StringComparison.Ordinal))
             branch = branch[13..];
 
+        if (autoSyncSubmodules)
+        {
+            var beforeCheckoutPreparation = await PrepareEmptyBrokenSubmodulesAsync(path);
+            if (!beforeCheckoutPreparation.Success)
+                return beforeCheckoutPreparation;
+        }
+
         var localBranchResult = await RunGitAllowExitOneAsync(path, "show-ref", "--verify", "--quiet", $"refs/heads/{branch}");
         if (localBranchResult.ExitCode is not (0 or 1))
             return localBranchResult;
@@ -1303,6 +1310,9 @@ public sealed class GitBranchService
             ? await RunGitAsync(path, "-c", "submodule.recurse=false", "switch", branch)
             : await RunGitAsync(path, "-c", "submodule.recurse=false", "switch", "--track", branch);
         if (!operation.Success || !autoSyncSubmodules) return operation;
+        var preparation = await PrepareEmptyBrokenSubmodulesAsync(path);
+        if (!preparation.Success)
+            return new GitOperationResult(true, _localization.T("Branch switched, but submodules were not fully updated: {0}", preparation.Message), operation.Output);
         var postCheckoutSafety = await CheckSubmoduleTreesCleanAsync(path);
         if (!postCheckoutSafety.Success)
             return new GitOperationResult(true, _localization.T("Branch switched, but submodules were not updated to preserve local changes: {0}", postCheckoutSafety.Message), operation.Output);
@@ -1329,6 +1339,13 @@ public sealed class GitBranchService
             return new GitOperationResult(false,
                 _localization.T("Remote branch '{0}' was not found after fetching.", remoteBranch), remoteRefResult.Output, remoteRefResult.ExitCode);
 
+        if (autoSyncSubmodules)
+        {
+            var beforeCheckoutPreparation = await PrepareEmptyBrokenSubmodulesAsync(path);
+            if (!beforeCheckoutPreparation.Success)
+                return beforeCheckoutPreparation;
+        }
+
         var localBranch = remoteBranch[(separator + 1)..];
         var localBranchResult = await RunGitAllowExitOneAsync(path, "show-ref", "--verify", "--quiet", $"refs/heads/{localBranch}");
         if (localBranchResult.ExitCode is not (0 or 1))
@@ -1346,17 +1363,15 @@ public sealed class GitBranchService
                 _localization.T("Could not switch to branch '{0}'. Current branch is '{1}'.", localBranch, currentBranch.Output.Trim()),
                 checkout.Output);
 
-        if (autoSyncSubmodules)
-        {
-            var beforePull = await CheckSubmoduleTreesCleanAsync(path);
-            if (!beforePull.Success)
-                return beforePull;
-        }
-
         var pull = await RunGitAsync(path, "-c", "submodule.recurse=false", "pull", "--no-rebase", remoteBranch[..separator], remoteBranch[(separator + 1)..]);
-        if (!pull.Success || !autoSyncSubmodules)
+        if (!pull.Success)
+            return new GitOperationResult(false, _localization.T("Branch '{0}' was checked out, but pulling failed: {1}", localBranch, pull.Message), pull.Output, pull.ExitCode);
+        if (!autoSyncSubmodules)
             return pull;
 
+        var preparation = await PrepareEmptyBrokenSubmodulesAsync(path);
+        if (!preparation.Success)
+            return new GitOperationResult(true, _localization.T("Pull completed, but submodules were not fully updated: {0}", preparation.Message), pull.Output);
         var postPullSafety = await CheckSubmoduleTreesCleanAsync(path);
         if (!postPullSafety.Success)
             return new GitOperationResult(false, _localization.T("Pull completed, but submodules were not updated to preserve local changes: {0}", postPullSafety.Message), pull.Output);
@@ -1366,6 +1381,128 @@ public sealed class GitBranchService
 
     private async Task<GitOperationResult> UpdateSubmodulesWithoutPreflightAsync(string path) =>
         await RunGitWithHttpsSubmoduleUrlsAsync(path, "-c", "submodule.recurse=false", "submodule", "update", "--checkout", "--init", "--recursive");
+
+    // Only quarantine the exact empty, incomplete layout produced by an interrupted
+    // initialization. Never infer that an unreadable worktree or object store is disposable.
+    private async Task<GitOperationResult> PrepareEmptyBrokenSubmodulesAsync(string repositoryPath)
+    {
+        var configured = await RunGitAllowExitOneAsync(repositoryPath, "config", "--null", "--file", ".gitmodules", "--get-regexp", "^submodule\\..*\\.path$");
+        if (configured.ExitCode == 1)
+            return new GitOperationResult(true, string.Empty, string.Empty);
+        if (configured.ExitCode != 0)
+            return new GitOperationResult(false, _localization.T("Could not inspect configured submodules: {0}", GitFailureDetail(configured)), string.Empty);
+
+        var gitDirResult = await RunGitAsync(repositoryPath, "rev-parse", "--absolute-git-dir");
+        if (!gitDirResult.Success)
+            return gitDirResult;
+        var rootResult = await RunGitAsync(repositoryPath, "rev-parse", "--show-toplevel");
+        if (!rootResult.Success)
+            return rootResult;
+
+        var root = Path.GetFullPath(rootResult.Output.Trim());
+        var gitDir = Path.GetFullPath(gitDirResult.Output.Trim());
+        try
+        {
+            if (Directory.Exists(gitDir) && HasLink(gitDir))
+                return new GitOperationResult(false, _localization.T("Could not safely prepare submodules for synchronization: {0}", "Git directory is a symbolic link."), string.Empty);
+            foreach (var entry in configured.Output.Split('\0', StringSplitOptions.RemoveEmptyEntries))
+            {
+                var separator = entry.IndexOf('\n');
+                if (separator < 0)
+                    return new GitOperationResult(false, _localization.T("Could not inspect configured submodules: {0}", "Invalid Git configuration output."), string.Empty);
+                var name = entry[..separator];
+                var submodulePath = entry[(separator + 1)..];
+                if (!name.StartsWith("submodule.", StringComparison.Ordinal) || !name.EndsWith(".path", StringComparison.Ordinal))
+                    continue;
+                name = name[10..^5];
+                if (Path.IsPathRooted(submodulePath) || Path.IsPathRooted(name))
+                    continue;
+
+                var worktree = Path.GetFullPath(Path.Combine(root, submodulePath.Replace('/', Path.DirectorySeparatorChar)));
+                var metadataRoot = Path.Combine(gitDir, "modules");
+                var metadata = Path.GetFullPath(Path.Combine(metadataRoot, name.Replace('/', Path.DirectorySeparatorChar)));
+                if (!IsPathInside(root, worktree) || !IsPathInside(metadataRoot, metadata) ||
+                    !HasNoLinks(root, worktree) || !HasNoLinks(gitDir, metadata) || !Directory.Exists(worktree))
+                    continue;
+
+                var dotGit = Path.Combine(worktree, ".git");
+                if (!File.Exists(dotGit) || Directory.Exists(dotGit) || HasLink(dotGit) ||
+                    Directory.EnumerateFileSystemEntries(worktree).Any(item => !string.Equals(item, dotGit, StringComparison.Ordinal)))
+                    continue;
+                var pointer = (await File.ReadAllTextAsync(dotGit)).Trim();
+                if (!pointer.StartsWith("gitdir: ", StringComparison.Ordinal))
+                    continue;
+                var target = Path.GetFullPath(Path.Combine(worktree, pointer[8..]));
+                if (!PathsEqual(target, metadata))
+                    continue;
+                if (Directory.Exists(metadata))
+                {
+                    var items = Directory.EnumerateFileSystemEntries(metadata).ToArray();
+                    if (items.Any(item => Path.GetFileName(item) != "config" || Directory.Exists(item) || HasLink(item)))
+                        continue;
+                }
+                else if (File.Exists(metadata))
+                    continue;
+
+                var gitlink = await RunGitAsync(root, "ls-files", "--stage", "-z", "--", submodulePath);
+                if (!gitlink.Success || !gitlink.Output.Split('\0', StringSplitOptions.RemoveEmptyEntries)
+                    .Any(item => item.StartsWith("160000 ", StringComparison.Ordinal) && item.Contains($"\t{submodulePath}", StringComparison.Ordinal)))
+                    continue;
+
+                var backupRoot = Path.Combine(gitDir, "codebadger-submodule-backups");
+                if ((Directory.Exists(backupRoot) || File.Exists(backupRoot)) && HasLink(backupRoot))
+                    throw new IOException("The submodule backup directory is a symbolic link.");
+                var backup = Path.Combine(backupRoot, Guid.NewGuid().ToString("N"));
+                Directory.CreateDirectory(backup);
+                var savedMetadata = Path.Combine(backup, "metadata");
+                var savedPointer = Path.Combine(backup, "gitfile");
+                var movedMetadata = false;
+                try
+                {
+                    await File.WriteAllTextAsync(Path.Combine(backup, "submodule-path.txt"), submodulePath);
+                    if (Directory.Exists(metadata))
+                    {
+                        Directory.Move(metadata, savedMetadata);
+                        movedMetadata = true;
+                    }
+                    File.Move(dotGit, savedPointer);
+                    _logger.LogWarning("Preserved incomplete submodule metadata for {SubmodulePath} at {PointerBackup} and {MetadataBackup}",
+                        submodulePath, savedPointer, movedMetadata ? savedMetadata : "(none)");
+                }
+                catch
+                {
+                    if (movedMetadata && !Directory.Exists(metadata))
+                        Directory.Move(savedMetadata, metadata);
+                    throw;
+                }
+            }
+            return new GitOperationResult(true, string.Empty, string.Empty);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            return new GitOperationResult(false, _localization.T("Could not safely prepare submodules for synchronization: {0}", exception.Message), string.Empty);
+        }
+    }
+
+    private static bool PathsEqual(string a, string b) => string.Equals(Path.TrimEndingDirectorySeparator(a), Path.TrimEndingDirectorySeparator(b),
+        OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
+
+    private static bool IsPathInside(string root, string path) => path.StartsWith(Path.TrimEndingDirectorySeparator(root) + Path.DirectorySeparatorChar,
+        OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
+
+    private static bool HasLink(string path) => (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0;
+
+    private static bool HasNoLinks(string root, string path)
+    {
+        var current = root;
+        foreach (var part in Path.GetRelativePath(root, path).Split(Path.DirectorySeparatorChar, StringSplitOptions.RemoveEmptyEntries))
+        {
+            current = Path.Combine(current, part);
+            if ((File.Exists(current) || Directory.Exists(current)) && HasLink(current))
+                return false;
+        }
+        return true;
+    }
 
     private async Task<GitOperationResult> RunGitWithHttpsSubmoduleUrlsAsync(string path, params string[] arguments)
     {
@@ -1583,6 +1720,13 @@ public sealed class GitBranchService
         var status = await RunGitAsync(repositoryPath, "submodule", "status");
         if (!status.Success)
         {
+            if (!File.Exists(Path.Combine(repositoryPath, ".gitmodules")))
+            {
+                var indexed = await RunGitAsync(repositoryPath, "ls-files", "--stage", "-z");
+                if (indexed.Success && !indexed.Output.Split('\0', StringSplitOptions.RemoveEmptyEntries)
+                    .Any(item => item.StartsWith("160000 ", StringComparison.Ordinal)))
+                    return;
+            }
             errors.Add(string.IsNullOrEmpty(prefix) ? GitFailureDetail(status) : $"{prefix}: {GitFailureDetail(status)}");
             return;
         }

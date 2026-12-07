@@ -118,6 +118,73 @@ namespace GitBranchCheckout
                 if (await File.ReadAllTextAsync(submoduleGitFile) != "gitdir: ../.git/modules/missing-submodule\n")
                     throw new InvalidOperationException("Branch switching should not modify the submodule.");
                 await AssertGit(brokenSubmoduleRepo, "without-submodule", "branch", "--show-current");
+
+                var repairSource = Path.Combine(root, "repair-source");
+                var repairWork = Path.Combine(root, "repair-work");
+                await Git(root, "clone", "--branch", "main", remote, repairSource);
+                await Git(repairSource, "config", "user.name", "Test");
+                await Git(repairSource, "config", "user.email", "test@example.com");
+                await Git(repairSource, "-c", "protocol.file.allow=always", "submodule", "add", remote, "components");
+                await Git(repairSource, "commit", "-m", "submodule branch");
+                await Git(root, "clone", "--branch", "main", repairSource, repairWork);
+                await Git(repairWork, "config", "protocol.file.allow", "always");
+                Environment.SetEnvironmentVariable("GIT_ALLOW_PROTOCOL", "file");
+                await Git(repairWork, "switch", "--detach", "HEAD");
+                var emptyWorktree = Path.Combine(repairWork, "components");
+                Directory.CreateDirectory(emptyWorktree);
+                var emptyGitFile = Path.Combine(emptyWorktree, ".git");
+                await File.WriteAllTextAsync(emptyGitFile, "gitdir: ../.git/modules/components\n");
+                var emptyMetadata = Path.Combine(repairWork, ".git", "modules", "components");
+                Directory.CreateDirectory(emptyMetadata);
+                await File.WriteAllTextAsync(Path.Combine(emptyMetadata, "config"), "[core]\n\trepositoryformatversion = 0\n");
+                var repair = await service.CheckoutBranchAsync(repairWork, "main", autoSyncSubmodules: true);
+                AssertSuccess(repair);
+                if (repair.Message.Contains("not fully updated", StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidOperationException($"Empty submodule should be rebuilt: {repair.Message}");
+                await AssertGit(emptyWorktree, "true", "rev-parse", "--is-inside-work-tree");
+                var backups = Path.Combine(repairWork, ".git", "codebadger-submodule-backups");
+                var backup = Directory.GetDirectories(backups).Single();
+                if (!File.Exists(Path.Combine(backup, "gitfile")) || !File.Exists(Path.Combine(backup, "metadata", "config")))
+                    throw new InvalidOperationException("Incomplete submodule metadata must be preserved.");
+
+                var untracked = Path.Combine(emptyWorktree, "untracked.txt");
+                await File.WriteAllTextAsync(untracked, "keep changes");
+                await Git(repairWork, "branch", "other");
+                var dirtyResult = await service.CheckoutBranchAsync(repairWork, "other", autoSyncSubmodules: true);
+                AssertSuccess(dirtyResult);
+                if (string.IsNullOrWhiteSpace(dirtyResult.Message) || await File.ReadAllTextAsync(untracked) != "keep changes")
+                    throw new InvalidOperationException("Dirty submodules must be preserved and reported.");
+
+                var safeWork = Path.Combine(root, "safe-work");
+                await Git(root, "clone", "--branch", "main", repairSource, safeWork);
+                await Git(safeWork, "switch", "--detach", "HEAD");
+                var unsafeDir = Path.Combine(safeWork, "components");
+                Directory.CreateDirectory(unsafeDir);
+                var unsafeGitFile = Path.Combine(unsafeDir, ".git");
+                await File.WriteAllTextAsync(unsafeGitFile, "gitdir: ../.git/modules/components\n");
+                await File.WriteAllTextAsync(Path.Combine(unsafeDir, "local-work.txt"), "keep me");
+                var unsafeMetadata = Path.Combine(safeWork, ".git", "modules", "components");
+                Directory.CreateDirectory(unsafeMetadata);
+                await File.WriteAllTextAsync(Path.Combine(unsafeMetadata, "config"), "[core]\n\trepositoryformatversion = 0\n");
+                var unsafeResult = await service.CheckoutBranchAsync(safeWork, "main", autoSyncSubmodules: true);
+                if (string.IsNullOrWhiteSpace(unsafeResult.Message) || !File.Exists(unsafeGitFile) ||
+                    await File.ReadAllTextAsync(Path.Combine(unsafeDir, "local-work.txt")) != "keep me")
+                    throw new InvalidOperationException("Submodule with local files must remain untouched and report a warning.");
+
+                var metadataWork = Path.Combine(root, "metadata-work");
+                await Git(root, "clone", "--branch", "main", repairSource, metadataWork);
+                await Git(metadataWork, "switch", "--detach", "HEAD");
+                var metadataDir = Path.Combine(metadataWork, "components");
+                Directory.CreateDirectory(metadataDir);
+                var metadataGitFile = Path.Combine(metadataDir, ".git");
+                await File.WriteAllTextAsync(metadataGitFile, "gitdir: ../.git/modules/components\n");
+                var metadataObjects = Path.Combine(metadataWork, ".git", "modules", "components", "objects");
+                Directory.CreateDirectory(metadataObjects);
+                await File.WriteAllTextAsync(Path.Combine(metadataObjects, "preserve"), "possibly valuable");
+                var metadataResult = await service.CheckoutBranchAsync(metadataWork, "main", autoSyncSubmodules: true);
+                if (string.IsNullOrWhiteSpace(metadataResult.Message) || !File.Exists(metadataGitFile) ||
+                    await File.ReadAllTextAsync(Path.Combine(metadataObjects, "preserve")) != "possibly valuable")
+                    throw new InvalidOperationException("Submodule metadata with objects must not be moved.");
                 Console.WriteLine("Git branch checkout tests passed.");
             }
             finally

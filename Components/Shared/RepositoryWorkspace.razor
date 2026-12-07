@@ -916,28 +916,32 @@
 
     private IEnumerable<string> GetTrackedAgentRoles(CodeBadgerTerminalSession session)
     {
-        if (CodeBadgerOrchestrationModes.Normalize(Repository.CodeBadgerOrchestrationMode) == CodeBadgerOrchestrationModes.SingleAgent)
-        {
-            if (session.State.AgentSessionIds.ContainsKey("SingleAgent"))
-                return new[] { session.Mode == TerminalMode.Plan ? CodeBadgerRoles.Planner : CodeBadgerRoles.Worker };
-            return Array.Empty<string>();
-        }
-        return session.State.AgentSessionIds.Keys
-        .Where(role => !role.StartsWith("ModelSelector:", StringComparison.Ordinal) &&
-            !role.StartsWith("Model:", StringComparison.Ordinal) && role != "SingleAgent")
-        .OrderBy(role => role, StringComparer.Ordinal)
-        .Concat(session.IsBusy && !string.IsNullOrWhiteSpace(session.State.ActiveAgentRole)
-            ? new[] { session.State.ActiveAgentRole } : Array.Empty<string>())
-        .Distinct(StringComparer.Ordinal);
+        IEnumerable<string> roles = CodeBadgerOrchestrationModes.Normalize(Repository.CodeBadgerOrchestrationMode) == CodeBadgerOrchestrationModes.SingleAgent
+            ? session.State.AgentSessionIds.ContainsKey("SingleAgent")
+                ? new[] { session.Mode == TerminalMode.Plan ? CodeBadgerRoles.Planner : CodeBadgerRoles.Worker }
+                : Array.Empty<string>()
+            : session.State.AgentSessionIds.Keys
+                .Where(role => !role.StartsWith("ModelSelector:", StringComparison.Ordinal) &&
+                    !role.StartsWith("Model:", StringComparison.Ordinal) && role != "SingleAgent")
+                .OrderBy(role => role, StringComparer.Ordinal);
+
+        return roles.Concat(session.IsBusy && !string.IsNullOrWhiteSpace(session.State.ActiveAgentRole)
+                ? new[] { session.State.ActiveAgentRole } : Array.Empty<string>())
+            .Distinct(StringComparer.Ordinal);
     }
 
-    private IEnumerable<string> GetSessionAgentRoles(CodeBadgerTerminalSession session) =>
-        CodeBadgerOrchestrationModes.Normalize(Repository.CodeBadgerOrchestrationMode) switch
+    private IEnumerable<string> GetSessionAgentRoles(CodeBadgerTerminalSession session)
+    {
+        var roles = CodeBadgerOrchestrationModes.Normalize(Repository.CodeBadgerOrchestrationMode) switch
         {
             CodeBadgerOrchestrationModes.Full => CodeBadgerRoles.All,
             CodeBadgerOrchestrationModes.PlanBuild => [CodeBadgerRoles.Planner, CodeBadgerRoles.Worker],
             _ => [session.Mode == TerminalMode.Plan ? CodeBadgerRoles.Planner : CodeBadgerRoles.Worker]
         };
+        return roles.Concat(session.IsBusy && !string.IsNullOrWhiteSpace(session.State.ActiveAgentRole)
+                ? new[] { session.State.ActiveAgentRole } : Array.Empty<string>())
+            .Distinct(StringComparer.Ordinal);
+    }
 
     private string GetInitialAgentRole(CodeBadgerTerminalSession session, string? forcedRole) =>
         forcedRole ?? (CodeBadgerOrchestrationModes.Normalize(Repository.CodeBadgerOrchestrationMode) switch
@@ -1196,11 +1200,8 @@
     private bool IsAgentRoleBusy(CodeBadgerTerminalSession session, string role)
     {
         var activeRole = session.State.ActiveAgentRole;
-        if (!session.IsBusy || string.IsNullOrWhiteSpace(activeRole))
-            return false;
-        return CodeBadgerOrchestrationModes.Normalize(Repository.CodeBadgerOrchestrationMode) == CodeBadgerOrchestrationModes.SingleAgent
-            ? true
-            : string.Equals(activeRole, role, StringComparison.Ordinal);
+        return session.IsBusy && !string.IsNullOrWhiteSpace(activeRole) &&
+            string.Equals(activeRole, role, StringComparison.Ordinal);
     }
 
     private AgentContextSnapshot? GetContextUsage(CodeBadgerTerminalSession session, string sessionKey, string sessionId)

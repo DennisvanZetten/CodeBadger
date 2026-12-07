@@ -85,7 +85,22 @@
                             {
                                 <MudChip T="string" Size="Size.Small" Color="Color.Primary" Variant="Variant.Filled"
                                          Class="repository-group-chip" title="@tabGroup.Name">
-                                    <MudIcon Icon="@Icons.Material.Filled.FolderCopy" Size="Size.Small" /> @GroupTitle(tabGroup)
+                                    @if (_questionGroups.Contains(tabGroup.Id))
+                                    {
+                                        <MudIcon Icon="@Icons.Material.Filled.HelpOutline" Size="Size.Small" Color="Color.Warning"
+                                                 aria-label="@L.T("Agent is waiting for your answer")" />
+                                    }
+                                    else if (_runningGroups.Contains(tabGroup.Id))
+                                    {
+                                        <span class="repository-activity-spinner @AgentSpinnerClass(tabGroup.AgentTool)" role="status"
+                                              aria-label="@L.T("Agent session is working", AgentTools.GetDisplayName(tabGroup.AgentTool))"
+                                              title="@L.T("Agent session is working", AgentTools.GetDisplayName(tabGroup.AgentTool))"></span>
+                                    }
+                                    else
+                                    {
+                                        <MudIcon Icon="@Icons.Material.Filled.FolderCopy" Size="Size.Small" />
+                                    }
+                                    @GroupTitle(tabGroup)
                                 </MudChip>
                             }
                             @if (SessionShares.CurrentShare is { } currentShare && currentShare.RepositoryId == repository.Id)
@@ -188,6 +203,8 @@
     private readonly Dictionary<Guid, DateTime> _lastInvalidSnapshotRetry = [];
     private readonly HashSet<Guid> _runningSessions = [];
     private readonly HashSet<Guid> _questionSessions = [];
+    private readonly HashSet<Guid> _runningGroups = [];
+    private readonly HashSet<Guid> _questionGroups = [];
     private readonly HashSet<Guid> _workingInteractiveAgentSessions = [];
     private readonly Dictionary<string, OpenCodeActivityService.ActiveSession> _runningOpenCodeSessions = new(StringComparer.Ordinal);
     private readonly Dictionary<string, DateTime> _pendingSlackCompletions = new(StringComparer.Ordinal);
@@ -426,6 +443,8 @@
             SyncRepositories();
             _runningSessions.Clear();
             _questionSessions.Clear();
+            _runningGroups.Clear();
+            _questionGroups.Clear();
             _activityNeedsBaseline = true;
             var selectedIndex = activeRepositoryId is { } repositoryId
                 ? DockedRepositories.FindIndex(repository => repository.Id == repositoryId)
@@ -587,6 +606,18 @@
     private RepositoryGroup? GetRepositoryGroup(RepositoryEntry repository) =>
         _settings.RepositoryGroups.FirstOrDefault(group => group.Id == repository.GroupId);
 
+    private Dictionary<Guid, string> GetOpenCodeGroupRoots() => _settings.RepositoryGroups
+        .Where(group => group.CodeBadgerTerminalEnabled && AgentTools.Normalize(group.AgentTool) == AgentTools.OpenCode)
+        .Select(group => new
+        {
+            group.Id,
+            Root = RepositoryGroup.GetCommonRoot(_activeRepositories
+                .Where(repository => repository.GroupId == group.Id && repository.IsActive)
+                .Select(repository => repository.Path))
+        })
+        .Where(group => group.Root is not null)
+        .ToDictionary(group => group.Id, group => OpenCodeActivityService.NormalizePath(group.Root!) ?? group.Root!);
+
     private bool IsLastRepositoryInGroup(RepositoryEntry repository) =>
         repository.GroupId is { } groupId &&
         !DockedRepositories.SkipWhile(candidate => candidate.Id != repository.Id).Skip(1)
@@ -603,7 +634,9 @@
         _ => "opencode.svg"
     };
 
-    private static string AgentSpinnerClass(RepositoryEntry repository) => AgentTools.Normalize(repository.AgentTool) switch
+    private static string AgentSpinnerClass(RepositoryEntry repository) => AgentSpinnerClass(repository.AgentTool);
+
+    private static string AgentSpinnerClass(string agentTool) => AgentTools.Normalize(agentTool) switch
     {
         AgentTools.ClaudeCode => "repository-activity-spinner-claude",
         AgentTools.Codex => "repository-activity-spinner-codex",
@@ -834,7 +867,9 @@
                 var monitoredDirectories = _activeRepositories
                     .Where(repository => AgentTools.Normalize(repository.AgentTool) == AgentTools.OpenCode)
                     .Select(repository => OpenCodeActivityService.NormalizePath(repository.Path))
-                    .Where(path => path is not null).Cast<string>().Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+                    .Where(path => path is not null).Cast<string>()
+                    .Concat(GetOpenCodeGroupRoots().Values)
+                    .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
                 var activity = supported && OpenCodeExecutableLocator.HealthCheckCompleted
                     ? await GetOpenCodeActivityAsync(monitoredDirectories, cancellationToken)
                     : null;
@@ -864,6 +899,13 @@
                         .Where(repository => !string.IsNullOrWhiteSpace(repository.Path) &&
                             OpenCodeActivityService.NormalizePath(repository.Path) is { } path && activity.QuestionDirectories.Contains(path))
                         .Select(repository => repository.Id).ToHashSet();
+                    var groupRoots = GetOpenCodeGroupRoots();
+                    var runningGroups = groupRoots
+                        .Where(path => activity.ActiveDirectories.Contains(path.Value))
+                        .Select(path => path.Key).ToHashSet();
+                    var questionGroups = groupRoots
+                        .Where(path => activity.QuestionDirectories.Contains(path.Value))
+                        .Select(path => path.Key).ToHashSet();
                     var activeOpenCodeSessions = activity.Sessions.Values
                         .Select(session =>
                         {
@@ -881,7 +923,8 @@
                         .Where(pair => !activeOpenCodeSessions.ContainsKey(pair.Key) &&
                             (!_activityNeedsBaseline || _slackStartedSessions.Contains(pair.Key)))
                         .Select(pair => pair.Value).ToArray();
-                    var asked = !_activityNeedsBaseline && questions.Except(_questionSessions).Any();
+                    var asked = !_activityNeedsBaseline &&
+                        (questions.Except(_questionSessions).Any() || questionGroups.Except(_questionGroups).Any());
                     _activityNeedsBaseline = false;
                     foreach (var pair in activeOpenCodeSessions)
                     {
@@ -892,11 +935,16 @@
                     var newlyCompletedSessions = completedSessions
                         .Where(session => _pendingSlackCompletions.TryAdd(session.Id, DateTime.UtcNow))
                         .ToArray();
-                    var changed = !_runningSessions.SetEquals(running) || !_questionSessions.SetEquals(questions);
+                    var changed = !_runningSessions.SetEquals(running) || !_questionSessions.SetEquals(questions) ||
+                        !_runningGroups.SetEquals(runningGroups) || !_questionGroups.SetEquals(questionGroups);
                     _runningSessions.Clear();
                     _runningSessions.UnionWith(running);
                     _questionSessions.Clear();
                     _questionSessions.UnionWith(questions);
+                    _runningGroups.Clear();
+                    _runningGroups.UnionWith(runningGroups);
+                    _questionGroups.Clear();
+                    _questionGroups.UnionWith(questionGroups);
                     if (changed)
                         StateHasChanged();
                     if (_settings.SlackNotificationsEnabled && SlackNotifications.CanSendNotifications)

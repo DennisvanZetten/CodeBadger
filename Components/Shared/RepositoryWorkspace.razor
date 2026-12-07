@@ -783,6 +783,7 @@
 @code {
     [Parameter, EditorRequired] public RepositoryEntry Repository { get; set; } = null!;
     [Parameter, EditorRequired] public string RepositoryTitle { get; set; } = string.Empty;
+    [Parameter] public RepositoryEntry? GroupTerminalOwnerRepository { get; set; }
     [Parameter] public bool RepositoryExists { get; set; }
     [Parameter] public bool AgentAvailable { get; set; }
     [Parameter] public bool IsVisible { get; set; }
@@ -795,12 +796,12 @@
     private RepositoryGroup? RepositoryGroup => _settings.RepositoryGroups.FirstOrDefault(group => group.Id == Repository.GroupId);
     private bool _workspaceSettingsLoaded;
     private bool EffectiveTerminalEnabled => RepositoryGroup?.CodeBadgerTerminalEnabled ?? Repository.CodeBadgerTerminalEnabled;
-    private RepositoryEntry GroupTerminalOwner => RepositoryGroup is { } group
-        ? _settings.Repositories.FirstOrDefault(repository => repository.GroupId == group.Id && repository.IsActive) ?? Repository
-        : Repository;
+    private RepositoryEntry GroupTerminalOwner => RepositoryGroup is null
+        ? Repository
+        : GroupTerminalOwnerRepository ?? Repository;
     private RepositoryEntry AgentRepository => GroupTerminalOwner;
     private Guid TerminalOwnerId => RepositoryGroup?.Id ?? Repository.Id;
-    private bool IsGroupTerminalOwner => RepositoryGroup is null || GroupTerminalOwner.Id == Repository.Id;
+    private bool IsGroupTerminalOwner => RepositoryGroup is null || GroupTerminalOwnerRepository?.Id == Repository.Id;
     private bool ShowCodeBadgerTerminal => EffectiveTerminalEnabled && IsGroupTerminalOwner;
     private string AgentWorkspaceInstructions => RepositoryGroup is not { } group ? string.Empty :
         $"Work in this grouped workspace. The current repository tab is '{RepositoryTitle}'. Each listed folder is a separate Git repository; keep changes and commits within the intended repository.\n" +

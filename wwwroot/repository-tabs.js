@@ -18,15 +18,15 @@ function syncTabIds() {
     const tabGroups = Array.from(tabs, (tab, index) => {
         const label = tab.querySelector('.repository-tab-label[data-repository-id]');
         const id = label?.dataset.repositoryId;
-        if (id) tab.dataset.repositoryId = id;
+        if (id && tab.dataset.repositoryId !== id) tab.dataset.repositoryId = id;
         return label?.dataset.groupId || null;
     });
     tabs.forEach((tab, index) => {
         const groupId = tabGroups[index];
         if (groupId) {
-            tab.dataset.groupId = groupId;
+            if (tab.dataset.groupId !== groupId) tab.dataset.groupId = groupId;
         } else {
-            delete tab.dataset.groupId;
+            if (tab.dataset.groupId) delete tab.dataset.groupId;
         }
         if (groupId && groupId !== tabGroups[index - 1])
             tab.dataset.groupStart = 'true';
@@ -137,7 +137,12 @@ export function attach(reference) {
     syncTabIds();
     detachedIndicatorsObserver = new MutationObserver(syncTabIds);
     const root = document.querySelector('.repository-tabs');
-    if (root) detachedIndicatorsObserver.observe(root, { childList: true, subtree: true });
+    if (root) detachedIndicatorsObserver.observe(root, {
+        childList: true,
+        subtree: true,
+        attributes: true,
+        attributeFilter: ['data-group-id']
+    });
 }
 
 export function detach() {

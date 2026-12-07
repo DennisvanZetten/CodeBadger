@@ -36,7 +36,7 @@
     }
     else
     {
-        <MudTabs ActivePanelIndex="_activeTabIndex" ActivePanelIndexChanged="HandleActiveTabChanged" KeepPanelsAlive="true" Rounded="true" Border="true" ApplyEffectsToContainer="true" Class="repository-tabs">
+        <MudTabs ActivePanelIndex="_activeTabIndex" ActivePanelIndexChanged="HandleActiveTabChanged" SortComparer="_repositoryTabComparer" KeepPanelsAlive="true" Rounded="true" Border="true" ApplyEffectsToContainer="true" Class="repository-tabs">
             <Header>
                 @foreach (var repository in _activeRepositories.Where(repository => DetachedWindows.IsDetached(repository.Id)))
                 {
@@ -55,7 +55,7 @@
                 var hasGroupTerminal = groupTerminalOwner is not null && _settings.RepositoryGroups
                     .FirstOrDefault(group => group.Id == repository.GroupId)?.CodeBadgerTerminalEnabled == true;
                 @* Changing the tag ensures the kept-alive tab panel renders updated Git status. *@
-                <MudTabPanel @key="repository.Id" Tag="@(_gitSnapshots.TryGetValue(repository, out var panelSnapshot) ? panelSnapshot : null)">
+                <MudTabPanel @key="repository.Id" ID="@repository.Id" Tag="@(_gitSnapshots.TryGetValue(repository, out var panelSnapshot) ? panelSnapshot : null)">
                     <TabContent>
                         <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="1" Class="repository-tab-header-content">
                             <span class="repository-tab-label" data-repository-id="@repository.Id"
@@ -134,7 +134,8 @@
                     <ChildContent>
                          <RepositoryWorkspace Repository="repository"
                                               RepositoryTitle="@RepositoryTitle(repository)"
-                                               RepositoryExists="@Directory.Exists(repository.Path)"
+                                              GroupTerminalOwnerRepository="@groupTerminalOwner"
+                                              RepositoryExists="@Directory.Exists(repository.Path)"
                                                AgentAvailable="@StartupDetection.IsAgentAvailable(hasGroupTerminal && groupTerminalOwner is not null ? groupTerminalOwner.AgentTool : repository.AgentTool)"
                                                 IsVisible="@(DockedRepositories.IndexOf(repository) == _activeTabIndex && (!hasGroupTerminal || groupTerminalOwner?.Id == repository.Id))"
                                                OpenCodeSessionId="@SelectedOpenCodeSession(repository)"
@@ -145,6 +146,10 @@
                     </ChildContent>
                  </MudTabPanel>
             }
+            @* MudTabs sorts its registered panels when a panel is added, not when keyed
+               children move. Re-register this hidden panel when the order changes so
+               existing repository workspaces and their terminal sessions stay alive. *@
+            <MudTabPanel @key="RepositoryTabOrderKey" Visible="false" ID="@RepositoryTabOrderSentinelId" />
             </ChildContent>
         </MudTabs>
         @if (_contextMenuRepository is not null && HasRepositoryContextMenu(_contextMenuRepository))
@@ -198,7 +203,10 @@
     private RepositoryEntry? _contextMenuRepository;
     private double _contextMenuX;
     private double _contextMenuY;
+    private const string RepositoryTabOrderSentinelId = "repository-tab-order-sentinel";
     private List<RepositoryEntry> DockedRepositories => _activeRepositories.Where(repository => !DetachedWindows.IsDetached(repository.Id)).ToList();
+    private string RepositoryTabOrderKey => string.Join(",", DockedRepositories.Select(repository => repository.Id));
+    private IComparer<MudTabPanel> _repositoryTabComparer = null!;
     private readonly CancellationTokenSource _statusMonitorCancellation = new();
     private IJSObjectReference? _tabsModule;
     private DotNetObjectReference<Home>? _selfReference;
@@ -207,6 +215,13 @@
 
     protected override async Task OnInitializedAsync()
     {
+        _repositoryTabComparer = Comparer<MudTabPanel>.Create((left, right) =>
+        {
+            var repositories = DockedRepositories;
+            var leftIndex = left.ID is Guid leftId ? repositories.FindIndex(repository => repository.Id == leftId) : -1;
+            var rightIndex = right.ID is Guid rightId ? repositories.FindIndex(repository => repository.Id == rightId) : -1;
+            return (leftIndex < 0 ? int.MaxValue : leftIndex).CompareTo(rightIndex < 0 ? int.MaxValue : rightIndex);
+        });
         _settings = StartupSettings ?? await SettingsService.LoadAsync();
         try { await WindowsRepositoryAccessGuardian.RecoverPendingAsync(FileSystem.AppDataDirectory, FileSystem.OpenAppPackageFileAsync); }
         catch (Exception error) { Snackbar.Add("Repository access recovery failed: " + error.Message, Severity.Error); }
@@ -552,12 +567,8 @@
                 repository.Id = Guid.NewGuid();
             repository.AgentTool = AgentTools.Normalize(repository.AgentTool);
         }
-        var active = _settings.Repositories.Where(repository => repository.IsActive).ToList();
-        var knownGroupIds = _settings.RepositoryGroups.Select(group => group.Id).ToHashSet();
-        _activeRepositories = _settings.RepositoryGroups
-            .SelectMany(group => active.Where(repository => repository.GroupId == group.Id))
-            .Concat(active.Where(repository => repository.GroupId is null || !knownGroupIds.Contains(repository.GroupId.Value)))
-            .ToList();
+        // The repository list in Settings is the canonical tab order, including for grouped repos.
+        _activeRepositories = _settings.Repositories.Where(repository => repository.IsActive).ToList();
         _activeTabIndex = Math.Clamp(_activeTabIndex, 0, Math.Max(0, DockedRepositories.Count - 1));
         foreach (var repository in _branches.Keys.Where(repository => !_settings.Repositories.Contains(repository)).ToList())
             _branches.Remove(repository);

@@ -628,8 +628,9 @@
                                                 {
                                                     @foreach (var label in commit.BranchLabels)
                                                     {
+                                                        <MudTooltip Text="@label.Name" Delay="200">
                                                         <span @key="label.Name" class="git-commit-branch-label @(IsSoloDimmedBranchLabel(label) ? "git-solo-dimmed" : "")"
-                                                               style="--branch-color: @GraphColor(label.Color)" title="@label.Name"
+                                                               style="--branch-color: @GraphColor(label.Color)"
                                                                @oncontextmenu:preventDefault="true" @oncontextmenu:stopPropagation="true">
                                                             @if (label.IsLocal)
                                                             {
@@ -641,12 +642,14 @@
                                                             }
                                                             <span class="git-commit-branch-name">@label.Name</span>
                                                         </span>
+                                                        </MudTooltip>
                                                     }
                                                 }
                                                 else if (_showCommitBranchLabels && IsSelectedCommit(commit) && GetPathBranchLabel(commit) is { } pathLabel)
                                                 {
+                                                    <MudTooltip Text="@pathLabel.Name" Delay="200">
                                                     <span class="git-commit-branch-label git-commit-branch-label-context @(IsSoloDimmedBranchLabel(pathLabel) ? "git-solo-dimmed" : "")"
-                                                          style="--branch-color: @GraphColor(pathLabel.Color)" title="@pathLabel.Name">
+                                                          style="--branch-color: @GraphColor(pathLabel.Color)">
                                                         @if (pathLabel.IsLocal)
                                                         {
                                                             <MudIcon Icon="@Icons.Material.Filled.CallSplit" Size="Size.Small" aria-label="@L.T("Local")" Class="git-branch-label-icon" />
@@ -657,6 +660,7 @@
                                                         }
                                                         <span class="git-commit-branch-name">@pathLabel.Name</span>
                                                     </span>
+                                                    </MudTooltip>
                                                 }
                                                 @if (commit.Tags is { Count: > 0 })
                                                 {

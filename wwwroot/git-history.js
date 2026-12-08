@@ -189,9 +189,9 @@ export function attachHistorySplitter(root = document) {
                     return;
                 dragging = false;
                 document.body.classList.remove("git-commit-file-resizing");
-                window.removeEventListener("pointermove", onPointerMove);
-                window.removeEventListener("pointerup", stopDragging);
-                window.removeEventListener("pointercancel", stopDragging);
+                document.removeEventListener("pointermove", onPointerMove, true);
+                document.removeEventListener("pointerup", stopDragging, true);
+                document.removeEventListener("pointercancel", stopDragging, true);
             };
             const startDragging = event => {
                 if (event.button !== 0)
@@ -202,9 +202,11 @@ export function attachHistorySplitter(root = document) {
                     try { splitter.setPointerCapture(event.pointerId); } catch { }
                 }
                 document.body.classList.add("git-commit-file-resizing");
-                window.addEventListener("pointermove", onPointerMove);
-                window.addEventListener("pointerup", stopDragging);
-                window.addEventListener("pointercancel", stopDragging);
+                // Capture-phase document listeners keep drag updates working in macOS WebViews
+                // when pointer capture retargets events to the splitter.
+                document.addEventListener("pointermove", onPointerMove, true);
+                document.addEventListener("pointerup", stopDragging, true);
+                document.addEventListener("pointercancel", stopDragging, true);
             };
             const onKeyDown = event => {
                 const decrease = event.key === "ArrowUp" || event.key === "ArrowLeft";

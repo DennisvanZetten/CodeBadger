@@ -2543,7 +2543,7 @@ html[data-platform="macos"] .repository-activity-spinner-opencode::before {
 }
 
 .repository-workspace.repository-workspace-no-terminal.repository-workspace-git-expanded {
-    grid-template-rows: 0 0 minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr);
 }
 
 .repository-no-terminal-space {
@@ -2564,6 +2564,10 @@ html[data-platform="macos"] .repository-activity-spinner-opencode::before {
 .repository-workspace-no-terminal > .repository-agent-workspace,
 .repository-workspace-no-terminal > .repository-workspace-git-splitter {
     display: none;
+}
+
+.repository-workspace-no-terminal > .repository-git-panel {
+    grid-row: 1;
 }
 
 .repository-workspace-git-expanded > .repository-git-panel {
@@ -2588,11 +2592,6 @@ html[data-platform="macos"] .repository-activity-spinner-opencode::before {
     flex-direction: column;
     min-height: 0;
     overflow: hidden;
-}
-
-.repository-workspace-no-terminal > .repository-agent-workspace,
-.repository-workspace-no-terminal > .repository-workspace-git-splitter {
-    display: none;
 }
 
 .repository-agent-workspace > .repository-terminal-panel,
@@ -4247,7 +4246,7 @@ body.repository-terminal-resizing * {
     }
 
     .repository-workspace.repository-workspace-no-terminal.repository-workspace-git-expanded {
-        grid-template-rows: 0 0 minmax(0, 1fr);
+        grid-template-rows: minmax(0, 1fr);
     }
 
     .repository-inline-commit-workspace {
@@ -4735,7 +4734,13 @@ html[data-platform="macos"] .git-branch-group-splitter::before {
 
 html[data-platform="macos"] .git-commit-file-detail-splitter,
 html[data-platform="macos"] .git-branch-group-splitter,
-html[data-platform="macos"] .repository-terminal-splitter-grip {
+html[data-platform="macos"] .repository-terminal-splitter-grip,
+html[data-platform="macos"] .repository-workspace-git-splitter {
+    cursor: row-resize !important;
+}
+
+html[data-platform="macos"] body.repository-git-workspace-resizing,
+html[data-platform="macos"] body.repository-git-workspace-resizing * {
     cursor: row-resize !important;
 }
 

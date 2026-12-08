@@ -313,6 +313,13 @@ jobs:
             -p:EnableCodeSigning=false
           app="bin/Release/net11.0-maccatalyst/maccatalyst-arm64/CodeBadger.app"
           test -d "$app" || { echo "Expected app bundle not found: $app" >&2; find bin/Release/net11.0-maccatalyst -maxdepth 4 -print; exit 1; }
+          # MAUI's unsigned publish leaves the main executable linker-signed,
+          # but that is not a complete app-bundle signature. Seal the bundle
+          # ad hoc so macOS can validate its executable pages and resources.
+          codesign --force --sign - \
+            --entitlements Platforms/MacCatalyst/Entitlements.Debug.plist \
+            "$app"
+          codesign --verify --deep --strict --verbose=2 "$app"
           ditto -c -k --sequesterRsrc --keepParent "$app" "$RUNNER_TEMP/CodeBadger-Mac-${VERSION}-internal.zip"
 
       - name: Upload Mac internal test artifact

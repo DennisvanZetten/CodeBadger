@@ -31,50 +31,69 @@
                 <MudStack Spacing="3" Class="settings-content-stack">
                     <MudText Typo="Typo.h6">@L.T("General settings")</MudText>
                     <MudText Typo="Typo.body2" Color="Color.Secondary">@L.T("Settings are stored locally. API keys are stored securely.")</MudText>
-                    <MudTextField @bind-Value="Settings.TaskBranchPrefix" Label="@L.T("Task branch prefix")"
-                                  HelperText="@L.T("New task branches use this prefix, for example feature/PROJ-123-task-title.")"
-                                  Margin="Margin.Dense" Variant="Variant.Outlined" />
-                    <MudSelect T="string" Label="@L.T("Language")" Margin="Margin.Dense" Variant="Variant.Outlined" @bind-Value="Settings.Language">
-                        <MudSelectItem T="string" Value="@("en")">@L.T("English")</MudSelectItem>
-                        <MudSelectItem T="string" Value="@("nl")">@L.T("Dutch")</MudSelectItem>
-                        <MudSelectItem T="string" Value="@("de")">@L.T("German")</MudSelectItem>
-                        <MudSelectItem T="string" Value="@("fr")">@L.T("French")</MudSelectItem>
-                    </MudSelect>
-                    <MudSelect T="string" Label="@L.T("Theme")" Margin="Margin.Dense" Variant="Variant.Outlined" @bind-Value="Settings.Theme">
-                        @foreach (var theme in LauncherThemes.All)
-                        {
-                            <MudSelectItem T="string" Value="@theme.Id">@theme.Name (@L.T(theme.IsDark ? "Dark" : "Light"))</MudSelectItem>
-                        }
-                    </MudSelect>
-                    @if (OperatingSystem.IsMacCatalyst())
-                    {
-                        <MudStack Spacing="1">
-                            <MudText Typo="Typo.body2">@L.T("macOS interface scale"): @Settings.MacOsScalePercent%</MudText>
-                            <MudSlider T="int" @bind-Value="Settings.MacOsScalePercent" Min="100" Max="160" Step="5" Color="Color.Primary" />
-                            <MudText Typo="Typo.caption" Color="Color.Secondary">@L.T("Adjust the size of the app interface on macOS. Windows is not affected.")</MudText>
+                    <fieldset class="repository-dialog-section general-settings-section">
+                        <legend>@L.T("Appearance")</legend>
+                        <MudSelect T="string" Label="@L.T("Theme")" Margin="Margin.Dense" Variant="Variant.Outlined" @bind-Value="Settings.Theme">
+                            @foreach (var theme in LauncherThemes.All)
+                            {
+                                <MudSelectItem T="string" Value="@theme.Id">@theme.Name (@L.T(theme.IsDark ? "Dark" : "Light"))</MudSelectItem>
+                            }
+                        </MudSelect>
+                        <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2" Class="codebadger-fire-portal-color-setting">
+                            <label for="codebadger-fire-portal-color">@L.T("Progress indicator color")</label>
+                            <input id="codebadger-fire-portal-color" type="color" @bind="Settings.CodeBadgerFirePortalColor"
+                                   aria-label="@L.T("Progress indicator color")" />
                         </MudStack>
-                    }
-                    <MudNumericField T="int" @bind-Value="Settings.ToastDurationSeconds" Label="@L.T("Toast duration (seconds)")"
-                                     Min="1" Max="10" Margin="Margin.Dense" Variant="Variant.Outlined" />
-                    <MudNumericField T="int" @bind-Value="Settings.CodeBadgerPasteCollapseThreshold"
-                                     Label="@L.T("Long pasted text collapse threshold (characters)")"
-                                     HelperText="@L.T("Long pasted text is collapsed after this many characters. Set to 0 to disable.")"
-                                     Min="0" Max="100000" Margin="Margin.Dense" Variant="Variant.Outlined" />
-                    <MudDivider Class="my-2" />
-                    <MudSelect T="string" Label="@L.T("Completion sound")" Margin="Margin.Dense" Variant="Variant.Outlined" @bind-Value="Settings.CompletionSound" @bind-Value:after="PreviewSoundAsync" Disabled="@(!Settings.CompletionSoundEnabled)">
-                        @foreach (var sound in CompletionSounds.All)
+                        @if (OperatingSystem.IsMacCatalyst())
                         {
-                            <MudSelectItem T="string" Value="@sound">@L.T($"Sound: {sound}")</MudSelectItem>
+                            <MudStack Spacing="1">
+                                <MudText Typo="Typo.body2">@L.T("macOS interface scale"): @Settings.MacOsScalePercent%</MudText>
+                                <MudSlider T="int" @bind-Value="Settings.MacOsScalePercent" Min="100" Max="160" Step="5" Color="Color.Primary" />
+                                <MudText Typo="Typo.caption" Color="Color.Secondary">@L.T("Adjust the size of the app interface on macOS. Windows is not affected.")</MudText>
+                            </MudStack>
                         }
-                    </MudSelect>
-                    <MudSwitch @bind-Value="Settings.CompletionSoundEnabled" Color="Color.Primary" Label="@L.T("Play a sound when a session finishes")" />
-                    <MudSelect T="string" Label="@L.T("Question sound")" Margin="Margin.Dense" Variant="Variant.Outlined" @bind-Value="Settings.QuestionSound" @bind-Value:after="PreviewQuestionSoundAsync" Disabled="@(!Settings.QuestionSoundEnabled)">
-                        @foreach (var sound in CompletionSounds.All)
-                        {
-                            <MudSelectItem T="string" Value="@sound">@L.T($"Sound: {sound}")</MudSelectItem>
-                        }
-                    </MudSelect>
-                    <MudSwitch @bind-Value="Settings.QuestionSoundEnabled" Color="Color.Primary" Label="@L.T("Play a sound when the agent asks a question")" />
+                    </fieldset>
+
+                    <fieldset class="repository-dialog-section general-settings-section">
+                        <legend>@L.T("Language and behavior")</legend>
+                        <MudSelect T="string" Label="@L.T("Language")" Margin="Margin.Dense" Variant="Variant.Outlined" @bind-Value="Settings.Language">
+                            <MudSelectItem T="string" Value="@("en")">@L.T("English")</MudSelectItem>
+                            <MudSelectItem T="string" Value="@("nl")">@L.T("Dutch")</MudSelectItem>
+                            <MudSelectItem T="string" Value="@("de")">@L.T("German")</MudSelectItem>
+                            <MudSelectItem T="string" Value="@("fr")">@L.T("French")</MudSelectItem>
+                        </MudSelect>
+                        <MudTextField @bind-Value="Settings.TaskBranchPrefix" Label="@L.T("Task branch prefix")"
+                                      HelperText="@L.T("New task branches use this prefix, for example feature/PROJ-123-task-title.")"
+                                      Margin="Margin.Dense" Variant="Variant.Outlined" />
+                        <MudNumericField T="int" @bind-Value="Settings.ToastDurationSeconds" Label="@L.T("Toast duration (seconds)")"
+                                         Min="1" Max="10" Margin="Margin.Dense" Variant="Variant.Outlined" />
+                        <MudNumericField T="int" @bind-Value="Settings.CodeBadgerPasteCollapseThreshold"
+                                         Label="@L.T("Long pasted text collapse threshold (characters)")"
+                                         HelperText="@L.T("Long pasted text is collapsed after this many characters. Set to 0 to disable.")"
+                                         Min="0" Max="100000" Margin="Margin.Dense" Variant="Variant.Outlined" />
+                    </fieldset>
+
+                    <fieldset class="repository-dialog-section general-settings-section general-settings-sounds">
+                        <legend>@L.T("Sound")</legend>
+                        <div class="general-settings-sound-row">
+                            <MudSwitch @bind-Value="Settings.CompletionSoundEnabled" Color="Color.Primary" Label="@L.T("Session finished")" />
+                            <MudSelect T="string" Label="@L.T("Completion sound")" Margin="Margin.Dense" Variant="Variant.Outlined" @bind-Value="Settings.CompletionSound" @bind-Value:after="PreviewSoundAsync" Disabled="@(!Settings.CompletionSoundEnabled)">
+                                @foreach (var sound in CompletionSounds.All)
+                                {
+                                    <MudSelectItem T="string" Value="@sound">@L.T($"Sound: {sound}")</MudSelectItem>
+                                }
+                            </MudSelect>
+                        </div>
+                        <div class="general-settings-sound-row">
+                            <MudSwitch @bind-Value="Settings.QuestionSoundEnabled" Color="Color.Primary" Label="@L.T("Agent asks a question")" />
+                            <MudSelect T="string" Label="@L.T("Question sound")" Margin="Margin.Dense" Variant="Variant.Outlined" @bind-Value="Settings.QuestionSound" @bind-Value:after="PreviewQuestionSoundAsync" Disabled="@(!Settings.QuestionSoundEnabled)">
+                                @foreach (var sound in CompletionSounds.All)
+                                {
+                                    <MudSelectItem T="string" Value="@sound">@L.T($"Sound: {sound}")</MudSelectItem>
+                                }
+                            </MudSelect>
+                        </div>
+                    </fieldset>
                 </MudStack>
             </MudTabPanel>
             <MudTabPanel Text="@L.T("Repositories")" Icon="@Icons.Material.Filled.Folder">
@@ -82,7 +101,7 @@
                         <MudStack Row="true" AlignItems="AlignItems.Center" Justify="Justify.SpaceBetween">
                         <div>
                             <MudText Typo="Typo.h6">@L.T("Manage repositories")</MudText>
-                            <MudText Typo="Typo.body2" Color="Color.Secondary">@L.T("Active repositories get their own tab on the home screen.")</MudText>
+            <MudText Typo="Typo.body2" Color="Color.Secondary">@L.T("Active repositories appear as tabs on the home screen; grouped tabs share a CodeBadger workspace when enabled.")</MudText>
                         </div>
                          <MudButton Size="Size.Small" Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Add" OnClick="AddRepositoryAsync">@L.T("Add")</MudButton>
                     </MudStack>
@@ -90,7 +109,7 @@
                     {
                         <MudAlert Severity="Severity.Info" Variant="Variant.Outlined">@L.T("Add a repository folder to get started.")</MudAlert>
                     }
-                    @foreach (var repository in Settings.Repositories)
+                    @foreach (var repository in Settings.Repositories.ToList())
                     {
                         <MudPaper @key="repository.Id" Class="pa-3 repository-setting-row" Outlined="true" Elevation="0">
                             <div class="repository-active-toggle">
@@ -117,6 +136,46 @@
                                 <MudIconButton Size="Size.Small" Icon="@Icons.Material.Filled.DeleteOutline" Color="Color.Error" aria-label="@L.T("Remove repository")"
                                                OnClick="@(() => RemoveRepositoryAsync(repository))" />
                             </div>
+                        </MudPaper>
+                    }
+                </MudStack>
+            </MudTabPanel>
+            <MudTabPanel Text="@L.T("Repository groups")" Icon="@Icons.Material.Filled.FolderCopy">
+                <MudStack Spacing="3" Class="settings-content-stack">
+                    <MudStack Row="true" AlignItems="AlignItems.Center" Justify="Justify.SpaceBetween">
+                        <div>
+                            <MudText Typo="Typo.h6">@L.T("Repository groups")</MudText>
+                            <MudText Typo="Typo.body2" Color="Color.Secondary">@L.T("Group repositories under a common folder. Git remains separate for each repository.")</MudText>
+                            <MudText Typo="Typo.caption" Color="Color.Secondary">@L.T("The shared agent uses one parent workspace. AI chat is shown on the first active repository tab in the group.")</MudText>
+                        </div>
+                        <MudButton Class="repository-groups-add-button" Size="Size.Small" Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Add" OnClick="AddRepositoryGroup">@L.T("Add")</MudButton>
+                    </MudStack>
+                    @if (Settings.RepositoryGroups.Count == 0)
+                    {
+                        <MudAlert Severity="Severity.Info" Variant="Variant.Outlined">@L.T("No repository groups yet. Add a group, then assign repositories to it in the Repositories tab.")</MudAlert>
+                    }
+                    @foreach (var group in Settings.RepositoryGroups.ToList())
+                    {
+                        <MudPaper @key="group.Id" Outlined="true" Elevation="0" Class="pa-3">
+                            <MudStack Spacing="2">
+                                <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="1">
+                                    <MudTextField @bind-Value="group.Name" Label="@L.T("Group name")" Variant="Variant.Outlined" Margin="Margin.Dense" />
+                                    <MudChip T="string" Size="Size.Small" Variant="Variant.Outlined">@Settings.Repositories.Count(repository => repository.GroupId == group.Id) @L.T("repositories")</MudChip>
+                                    <MudIconButton Size="Size.Small" Icon="@Icons.Material.Filled.DeleteOutline" Color="Color.Error"
+                                                   aria-label="@L.T("Remove group")" OnClick="@(() => RemoveRepositoryGroup(group))" />
+                                </MudStack>
+                                <MudStack Spacing="1">
+                                    <MudSwitch T="bool" Value="group.CodeBadgerTerminalEnabled" ValueChanged="@(value => SetGroupTerminalEnabled(group, value))"
+                                               Color="Color.Primary" Label="@L.T("Enable group CodeBadger terminal")" />
+                                    <MudSelect T="string" Value="@group.AgentTool" ValueChanged="@(value => SetGroupAgent(group, value))" Label="@L.T("Group agent")"
+                                               Variant="Variant.Outlined" Margin="Margin.Dense" Disabled="@(!group.CodeBadgerTerminalEnabled)">
+                                        <MudSelectItem T="string" Value="@AgentTools.OpenCode">OpenCode</MudSelectItem>
+                                        <MudSelectItem T="string" Value="@AgentTools.ClaudeCode">Claude Code</MudSelectItem>
+                                        <MudSelectItem T="string" Value="@AgentTools.Codex">Codex</MudSelectItem>
+                                        <MudSelectItem T="string" Value="@AgentTools.Hermes">Hermes</MudSelectItem>
+                                    </MudSelect>
+                                </MudStack>
+                            </MudStack>
                         </MudPaper>
                     }
                 </MudStack>
@@ -1069,6 +1128,122 @@
             Settings.Repositories.Remove(repository);
     }
 
+    private void AddRepositoryGroup()
+    {
+        var index = Settings.RepositoryGroups.Count + 1;
+        var group = new RepositoryGroup { Name = $"{L.T("Repository group")} {index}" };
+        Settings.RepositoryGroups.Add(group);
+        StateHasChanged();
+    }
+
+    private void SetGroupAgent(RepositoryGroup group, string agentTool)
+    {
+        group.AgentTool = AgentTools.Normalize(agentTool);
+        foreach (var repository in Settings.Repositories.Where(repository => repository.GroupId == group.Id))
+            repository.AgentTool = group.AgentTool;
+    }
+
+    private void SetGroupTerminalEnabled(RepositoryGroup group, bool enabled)
+    {
+        if (enabled && !Settings.Repositories.Any(repository => repository.GroupId == group.Id))
+        {
+            Snackbar.Add(L.T("Add repositories to this group before enabling its CodeBadger terminal."), Severity.Warning);
+            return;
+        }
+        if (enabled && Settings.Repositories.Any(repository => repository.GroupId == group.Id && repository.OpenCodeSandboxEnabled))
+        {
+            Snackbar.Add(L.T("Disable OpenCode sandbox for every repository in this group before enabling its shared terminal."), Severity.Warning);
+            return;
+        }
+        if (enabled && Settings.Repositories.Any(repository => repository.GroupId == group.Id &&
+            AgentTools.Normalize(repository.AgentTool) != AgentTools.Normalize(group.AgentTool)))
+        {
+            Snackbar.Add(L.T("All repositories in a group must use its selected agent tool before enabling the group terminal."), Severity.Warning);
+            return;
+        }
+        if (enabled && Settings.Repositories.Any(repository => repository.GroupId == group.Id && !repository.IsActive))
+        {
+            Snackbar.Add(L.T("Activate every repository in this group before enabling the shared terminal."), Severity.Warning);
+            return;
+        }
+        group.CodeBadgerTerminalEnabled = enabled;
+    }
+
+    private void RemoveRepositoryGroup(RepositoryGroup group)
+    {
+        group.CodeBadgerTerminalEnabled = false;
+        foreach (var repository in Settings.Repositories.Where(repository => repository.GroupId == group.Id))
+            repository.GroupId = null;
+        Settings.RepositoryGroups.Remove(group);
+    }
+
+    private void SetRepositoryGroup(RepositoryEntry repository, Guid? groupId)
+    {
+        if (groupId is null)
+        {
+            var oldGroup = Settings.RepositoryGroups.FirstOrDefault(group => group.Id == repository.GroupId);
+            repository.GroupId = null;
+            if (oldGroup is not null && !Settings.Repositories.Any(candidate => candidate.Id != repository.Id && candidate.GroupId == oldGroup.Id))
+                oldGroup.CodeBadgerTerminalEnabled = false;
+            return;
+        }
+
+        if (!Settings.RepositoryGroups.Any(candidate => candidate.Id == groupId))
+            return;
+
+        var targetGroup = Settings.RepositoryGroups.First(group => group.Id == groupId);
+        if (AgentTools.Normalize(repository.AgentTool) != AgentTools.Normalize(targetGroup.AgentTool))
+        {
+            if (targetGroup.CodeBadgerTerminalEnabled)
+                Snackbar.Add(L.T("This repository uses a different agent tool. Change it in repository settings before adding it to this group."), Severity.Warning);
+            else
+                SetGroupAgent(targetGroup, repository.AgentTool);
+            if (AgentTools.Normalize(repository.AgentTool) != AgentTools.Normalize(targetGroup.AgentTool))
+                return;
+        }
+        if (targetGroup.CodeBadgerTerminalEnabled && repository.OpenCodeSandboxEnabled)
+        {
+            Snackbar.Add(L.T("Disable the repository sandbox before adding it to a group with an enabled CodeBadger terminal."), Severity.Warning);
+            return;
+        }
+
+        try
+        {
+            var paths = Settings.Repositories
+                .Where(candidate => candidate.GroupId == groupId && candidate.Id != repository.Id)
+                .Select(candidate => candidate.Path)
+                .Append(repository.Path)
+                .Where(path => !string.IsNullOrWhiteSpace(path))
+                .Select(Path.GetFullPath)
+                .ToArray();
+            if (paths.Any(path => File.Exists(path)))
+            {
+                Snackbar.Add(L.T("A repository group can contain folders only."), Severity.Warning);
+                return;
+            }
+            var commonRoot = RepositoryGroup.GetCommonRoot(paths);
+            var comparison = OperatingSystem.IsWindows() || OperatingSystem.IsMacOS() || OperatingSystem.IsMacCatalyst()
+                ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+            if (paths.Length > 1 && (string.IsNullOrWhiteSpace(commonRoot) || paths.Any(path =>
+                    string.Equals(Path.TrimEndingDirectorySeparator(path), commonRoot, comparison))))
+            {
+                Snackbar.Add(L.T("Every grouped repository must be inside a shared parent folder, not the parent folder itself."), Severity.Warning);
+                return;
+            }
+        }
+        catch (Exception exception) when (exception is ArgumentException or IOException or UnauthorizedAccessException)
+        {
+            Snackbar.Add(L.T("Could not validate repository paths for this group."), Severity.Warning);
+            return;
+        }
+
+        var previousGroup = Settings.RepositoryGroups.FirstOrDefault(group => group.Id == repository.GroupId);
+        repository.GroupId = groupId;
+        if (previousGroup is not null && previousGroup.Id != groupId &&
+            !Settings.Repositories.Any(candidate => candidate.Id != repository.Id && candidate.GroupId == previousGroup.Id))
+            previousGroup.CodeBadgerTerminalEnabled = false;
+    }
+
     private async Task<bool> EditRepositoryAsync(RepositoryEntry repository)
     {
         var editedRepository = System.Text.Json.JsonSerializer.Deserialize<RepositoryEntry>(
@@ -1085,9 +1260,37 @@
         if (result is not { Canceled: false, Data: RepositoryEntry savedRepository })
             return false;
 
+        if (savedRepository.GroupId is { } groupId)
+        {
+            var originalGroupId = repository.GroupId;
+            var originalAgentTool = repository.AgentTool;
+            var originalPath = repository.Path;
+            var originalSandboxEnabled = repository.OpenCodeSandboxEnabled;
+            repository.GroupId = null;
+            repository.AgentTool = savedRepository.AgentTool;
+            repository.Path = savedRepository.Path;
+            repository.OpenCodeSandboxEnabled = savedRepository.OpenCodeSandboxEnabled;
+            SetRepositoryGroup(repository, groupId);
+            var validatedGroupId = repository.GroupId;
+            repository.GroupId = originalGroupId;
+            repository.AgentTool = originalAgentTool;
+            repository.Path = originalPath;
+            repository.OpenCodeSandboxEnabled = originalSandboxEnabled;
+            if (validatedGroupId != groupId)
+                return false;
+        }
+
         var index = Settings.Repositories.FindIndex(candidate => candidate.Id == repository.Id);
         if (index >= 0)
+        {
+            var previousGroup = Settings.RepositoryGroups.FirstOrDefault(group => group.Id == repository.GroupId);
             CopyRepositorySettings(savedRepository, repository);
+            if (previousGroup is not null && previousGroup.Id != repository.GroupId &&
+                !Settings.Repositories.Any(candidate => candidate.Id != repository.Id && candidate.GroupId == previousGroup.Id))
+                previousGroup.CodeBadgerTerminalEnabled = false;
+            if (repository.GroupId is { } currentGroupId && Settings.RepositoryGroups.FirstOrDefault(group => group.Id == currentGroupId) is { CodeBadgerTerminalEnabled: true } group)
+                repository.AgentTool = group.AgentTool;
+        }
         return true;
     }
 
@@ -1098,7 +1301,12 @@
             L.T("Remove repository"), L.T("Remove repository '{0}'? This cannot be undone.", repositoryName),
             yesText: L.T("Delete"), cancelText: L.T("Cancel"));
         if (confirmed == true)
+        {
+            if (Settings.RepositoryGroups.FirstOrDefault(group => group.Id == repository.GroupId) is { } group &&
+                !Settings.Repositories.Any(candidate => candidate.Id != repository.Id && candidate.GroupId == group.Id))
+                group.CodeBadgerTerminalEnabled = false;
             Settings.Repositories.Remove(repository);
+        }
     }
 
     private void MoveRepository(RepositoryEntry repository, int offset)
@@ -1115,6 +1323,7 @@
     private static void CopyRepositorySettings(RepositoryEntry source, RepositoryEntry target)
     {
         target.Name = source.Name;
+        target.GroupId = source.GroupId;
         target.Path = source.Path;
         target.IsActive = source.IsActive;
         target.AgentTool = source.AgentTool;

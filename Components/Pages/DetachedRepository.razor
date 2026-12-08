@@ -5,7 +5,6 @@
 @inject StartupDetectionService StartupDetection
 @inject RepositoryDetachedWindowService DetachedWindows
 @inject NavigationManager Navigation
-@inject IDialogService DialogService
 @inject IJSRuntime JS
 @implements IAsyncDisposable
 
@@ -27,10 +26,9 @@
         </div>
         <RepositoryWorkspace @key="_repository.Id" Repository="_repository" RepositoryTitle="@_title"
                              RepositoryExists="@Directory.Exists(_repository.Path)"
-                             AgentAvailable="@StartupDetection.IsAgentAvailable(_repository.AgentTool)"
-                             IsVisible="true" GitBranchLabel="@BranchLabel" GitSnapshot="@_snapshot"
-                             OnGitStatusRefresh="RefreshGitStatusAsync"
-                             OnOpenGitOverview="OpenGitOverviewAsync" />
+                              AgentAvailable="@StartupDetection.IsAgentAvailable(_repository.AgentTool)"
+                              IsVisible="true" IsWorkspaceActive="true" GitBranchLabel="@BranchLabel" GitSnapshot="@_snapshot"
+                              OnGitStatusRefresh="RefreshGitStatusAsync" />
     }
 </MudContainer>
 
@@ -152,29 +150,23 @@
         catch (ObjectDisposedException) { }
     }
 
-    private async Task OpenGitOverviewAsync()
-    {
-        if (_repository is null)
-            return;
-        var dialog = await DialogService.ShowAsync<GitRepositoryDialog>(L.T("Git overview"),
-            new DialogParameters<GitRepositoryDialog>
-            {
-                { component => component.RepositoryName, _repository.Name },
-                { component => component.RepositoryPath, _repository.Path },
-                { component => component.AiSettings, _settings },
-                { component => component.RepositorySettings, _repository }
-            }, new DialogOptions { FullWidth = true, MaxWidth = MaxWidth.False, CloseButton = true, NoHeader = true, CloseOnEscapeKey = true });
-        await dialog.Result;
-        if (Directory.Exists(_repository.Path))
-            _snapshot = await GitBranchService.GetRepositorySnapshotAsync(_repository.Path);
-        await InvokeAsync(StateHasChanged);
-    }
-
     private async Task RefreshGitStatusAsync()
     {
         if (_repository is null || !Directory.Exists(_repository.Path))
             return;
-        _snapshot = await GitBranchService.GetRepositorySnapshotAsync(_repository.Path);
+        var status = await GitBranchService.GetRepositoryStatusAsync(_repository.Path);
+        if (!status.IsValid)
+            _snapshot = GitRepositorySnapshot.Invalid(status.Error ?? L.T("Git status unavailable."));
+        else if (_snapshot is not null)
+            _snapshot = _snapshot with
+            {
+                Branch = status.Branch.Branch ?? _snapshot.Branch,
+                ChangedFiles = status.ChangedFiles,
+                StagedFiles = status.StagedFiles,
+                UnstagedFiles = status.UnstagedFiles,
+                Ahead = status.Ahead,
+                Behind = status.Behind
+            };
         await InvokeAsync(StateHasChanged);
     }
 

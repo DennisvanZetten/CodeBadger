@@ -62,6 +62,7 @@ public static class MauiProgram
 		builder.Services.AddSingleton<SlackNotificationService>();
 		builder.Services.AddSingleton<AgentSessionNotificationService>();
 		builder.Services.AddSingleton<GitBranchService>();
+		builder.Services.AddSingleton<GroupGitPreloadService>();
 		builder.Services.AddSingleton<GitHostService>();
 		builder.Services.AddSingleton<TicketMcpService>();
 		builder.Services.AddSingleton<RepositoryFolderPicker>();

@@ -4,9 +4,8 @@
     <Import Project="CodeBadger.MacSandbox.local.props" Condition="Exists('CodeBadger.MacSandbox.local.props')" />
 
     <PropertyGroup>
-        <TargetFrameworks>net10.0-android</TargetFrameworks>
-        <TargetFrameworks Condition="!$([MSBuild]::IsOSPlatform('linux'))">$(TargetFrameworks);net10.0-ios;net11.0-maccatalyst</TargetFrameworks>
-        <TargetFrameworks Condition="$([MSBuild]::IsOSPlatform('windows'))">$(TargetFrameworks);net10.0-windows10.0.19041.0</TargetFrameworks>
+        <TargetFrameworks Condition="$([MSBuild]::IsOSPlatform('macos'))">net11.0-maccatalyst</TargetFrameworks>
+        <TargetFrameworks Condition="$([MSBuild]::IsOSPlatform('windows'))">net10.0-windows10.0.19041.0</TargetFrameworks>
 
         <!-- Note for MacCatalyst:
             The default runtime is maccatalyst-x64, except in Release config, in which case the default is maccatalyst-x64;maccatalyst-arm64.
@@ -22,8 +21,8 @@
         <ImplicitUsings>enable</ImplicitUsings>
         <EnableDefaultCssItems>false</EnableDefaultCssItems>
         <Nullable>enable</Nullable>
-        <!-- The standalone regression project has its own generated source and build outputs. -->
-        <DefaultItemExcludes>$(DefaultItemExcludes);tests/GitSubmoduleUrls/**;tests/MacSandboxHelper/**</DefaultItemExcludes>
+        <!-- Standalone regression projects have their own generated source and build outputs. -->
+        <DefaultItemExcludes>$(DefaultItemExcludes);tests/GitSubmoduleUrls/**;tests/GitBranchCheckout/**;tests/MacSandboxHelper/**</DefaultItemExcludes>
 
         <!-- Enable XAML source generation for faster build times and improved performance.
              This generates C# code from XAML at compile time instead of runtime inflation.
@@ -111,11 +110,42 @@
         <AssemblyMetadata Include="CodeBadgerSigningCertificateThumbprint" Value="$(CodeBadgerSigningCertificateThumbprint)" />
     </ItemGroup>
 
+    <ItemGroup Condition="'$(CodeBadgerIncludePrereleases)' == 'true'">
+        <AssemblyMetadata Include="CodeBadgerIncludePrereleases" Value="true" />
+        <AssemblyMetadata Include="CodeBadgerMacInternalUpdater" Value="true" Condition="'$(TargetFramework)' == 'net11.0-maccatalyst'" />
+    </ItemGroup>
+
+    <PropertyGroup Condition="'$(TargetFramework)' == 'net11.0-maccatalyst' and '$(CodeBadgerIncludePrereleases)' == 'true'">
+        <ApplicationId>com.local.codebadger.debug</ApplicationId>
+    </PropertyGroup>
+
     <Target Name="PrepareSandboxSdk" BeforeTargets="PrepareForBuild" Condition="$([MSBuild]::IsOSPlatform('windows')) and '$(DesignTimeBuild)' != 'true' and !Exists('Resources\Raw\sandbox-sdk\runtime.zip')">
         <Exec Command="pwsh -NoProfile -File &quot;$(MSBuildProjectDirectory)\installer\Build-SandboxSdk.ps1&quot;" />
         <ItemGroup>
             <MauiAsset Include="Resources\Raw\sandbox-sdk\*" LogicalName="sandbox-sdk/%(Filename)%(Extension)" />
         </ItemGroup>
     </Target>
+
+    <Target Name="SetLocalDebugVersionFromGitTag" BeforeTargets="PrepareForBuild"
+            Condition="'$(Configuration)' == 'Debug' and '$(DesignTimeBuild)' != 'true'">
+        <Exec Command="git describe --tags --abbrev=0"
+              WorkingDirectory="$(MSBuildProjectDirectory)"
+              ConsoleToMSBuild="true"
+              IgnoreExitCode="true"
+              StandardOutputImportance="Low">
+            <Output TaskParameter="ConsoleOutput" ItemName="_LocalGitTagVersion" />
+        </Exec>
+        <PropertyGroup>
+            <_LocalGitTagVersionText>@(_LocalGitTagVersion->'%(Identity)')</_LocalGitTagVersionText>
+            <_LocalGitTagVersionText>$([System.Text.RegularExpressions.Regex]::Replace('$(_LocalGitTagVersionText)', '^[vV]', ''))</_LocalGitTagVersionText>
+            <_LocalGitTagVersionIsValid>$([System.Text.RegularExpressions.Regex]::IsMatch('$(_LocalGitTagVersionText)', '^\d+\.\d+\.\d+$'))</_LocalGitTagVersionIsValid>
+            <Version Condition="'$(_LocalGitTagVersionIsValid)' == 'True'">$(_LocalGitTagVersionText)</Version>
+            <AssemblyVersion Condition="'$(_LocalGitTagVersionIsValid)' == 'True'">$(Version)</AssemblyVersion>
+            <FileVersion Condition="'$(_LocalGitTagVersionIsValid)' == 'True'">$(Version)</FileVersion>
+            <InformationalVersion Condition="'$(_LocalGitTagVersionIsValid)' == 'True'">$(Version)</InformationalVersion>
+            <ApplicationDisplayVersion Condition="'$(_LocalGitTagVersionIsValid)' == 'True'">$(Version)</ApplicationDisplayVersion>
+        </PropertyGroup>
+    </Target>
+
     <Import Project="Platforms/MacCatalyst/SandboxHelper/Packaging.targets" />
 </Project>

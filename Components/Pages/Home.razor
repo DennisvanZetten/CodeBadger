@@ -2,6 +2,7 @@
 @inject LauncherSettingsService SettingsService
 @inject LocalizationService L
 @inject GitBranchService GitBranchService
+@inject GroupGitPreloadService GroupGitPreload
 @inject OpenCodeActivityService OpenCodeActivity
 @inject SlackNotificationService SlackNotifications
 @inject StartupDetectionService StartupDetection
@@ -36,7 +37,7 @@
     }
     else
     {
-        <MudTabs ActivePanelIndex="_activeTabIndex" ActivePanelIndexChanged="HandleActiveTabChanged" KeepPanelsAlive="true" Rounded="true" Border="true" ApplyEffectsToContainer="true" Class="repository-tabs">
+        <MudTabs ActivePanelIndex="_activeTabIndex" ActivePanelIndexChanged="HandleActiveTabChanged" SortComparer="_repositoryTabComparer" KeepPanelsAlive="true" Rounded="true" Border="true" ApplyEffectsToContainer="true" Class="repository-tabs">
             <Header>
                 @foreach (var repository in _activeRepositories.Where(repository => DetachedWindows.IsDetached(repository.Id)))
                 {
@@ -49,11 +50,17 @@
             <ChildContent>
             @foreach (var repository in DockedRepositories)
             {
+                var groupTerminalOwner = repository.GroupId is { } groupId
+                    ? DockedRepositories.FirstOrDefault(candidate => candidate.GroupId == groupId)
+                    : null;
+                var hasGroupTerminal = groupTerminalOwner is not null && _settings.RepositoryGroups
+                    .FirstOrDefault(group => group.Id == repository.GroupId)?.CodeBadgerTerminalEnabled == true;
                 @* Changing the tag ensures the kept-alive tab panel renders updated Git status. *@
-                <MudTabPanel @key="repository.Id" Tag="@(_gitSnapshots.TryGetValue(repository, out var panelSnapshot) ? panelSnapshot : null)">
+                    <MudTabPanel @key="repository.Id" ID="@repository.Id" Tag="@(_gitSnapshots.TryGetValue(repository, out var panelSnapshot) ? panelSnapshot : null)">
                     <TabContent>
                         <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="1" Class="repository-tab-header-content">
-                            <span class="repository-tab-label" data-repository-id="@repository.Id">
+                            <span class="repository-tab-label" data-repository-id="@repository.Id"
+                                  data-group-id="@(repository.GroupId?.ToString() ?? string.Empty)">
                             @if (OperatingSystem.IsMacCatalyst() && AgentTools.Normalize(repository.AgentTool) == AgentTools.OpenCode &&
                                  repository.OpenCodeSandboxEnabled && MacSandboxSessions.IsRunning(repository.Id, repository.Path))
                             {
@@ -74,7 +81,29 @@
                             }
                             <img class="repository-agent-logo" src="@AgentLogo(repository)" alt="@AgentTools.GetDisplayName(repository.AgentTool)"
                                  title="@AgentTools.GetDisplayName(repository.AgentTool)" />
-                            <MudText>@RepositoryTitle(repository)</MudText>
+                              <MudText>@RepositoryTitle(repository)</MudText>
+                            @if (IsLastRepositoryInGroup(repository) && GetRepositoryGroup(repository) is { } tabGroup)
+                            {
+                                <MudChip T="string" Size="Size.Small" Color="Color.Primary" Variant="Variant.Filled"
+                                         Class="repository-group-chip" title="@tabGroup.Name">
+                                    @if (_questionGroups.Contains(tabGroup.Id))
+                                    {
+                                        <MudIcon Icon="@Icons.Material.Filled.HelpOutline" Size="Size.Small" Color="Color.Warning"
+                                                 aria-label="@L.T("Agent is waiting for your answer")" />
+                                    }
+                                    else if (_runningGroups.Contains(tabGroup.Id))
+                                    {
+                                        <span class="repository-activity-spinner @AgentSpinnerClass(tabGroup.AgentTool)" role="status"
+                                              aria-label="@L.T("Agent session is working", AgentTools.GetDisplayName(tabGroup.AgentTool))"
+                                              title="@L.T("Agent session is working", AgentTools.GetDisplayName(tabGroup.AgentTool))"></span>
+                                    }
+                                    else
+                                    {
+                                        <MudIcon Icon="@Icons.Material.Filled.FolderCopy" Size="Size.Small" />
+                                    }
+                                    @GroupTitle(tabGroup)
+                                </MudChip>
+                            }
                             @if (SessionShares.CurrentShare is { } currentShare && currentShare.RepositoryId == repository.Id)
                             {
                                 <MudTooltip Text="@($"{SessionShares.GetViewerCountForSession(currentShare.SessionId)} people viewing this session")">
@@ -110,25 +139,33 @@
                                                    aria-label="@L.T("Completed reviews")" OnClick="@(() => OpenMacRecoveryAsync(repository))" />
                                 </MudTooltip>
                             }
-                            <MudIconButton Icon="@Icons.Material.Filled.OpenInNew" Size="Size.Small"
-                                           Class="repository-undock-button" aria-label="@L.T("Undock tab")"
-                                           title="@L.T("Undock tab")" OnClick="@(() => UndockRepository(repository))" />
+                             @if (repository.GroupId is null)
+                             {
+                                 <MudIconButton Icon="@Icons.Material.Filled.OpenInNew" Size="Size.Small"
+                                                Class="repository-undock-button" aria-label="@L.T("Undock tab")"
+                                                title="@L.T("Undock tab")" OnClick="@(() => UndockRepository(repository))" />
+                             }
                         </MudStack>
                     </TabContent>
                     <ChildContent>
                          <RepositoryWorkspace Repository="repository"
                                               RepositoryTitle="@RepositoryTitle(repository)"
-                                               RepositoryExists="@Directory.Exists(repository.Path)"
-                                               AgentAvailable="@StartupDetection.IsAgentAvailable(repository.AgentTool)"
-                                               IsVisible="@(DockedRepositories.IndexOf(repository) == _activeTabIndex)"
+                                              GroupTerminalOwnerRepository="@groupTerminalOwner"
+                                              RepositoryExists="@Directory.Exists(repository.Path)"
+                                               AgentAvailable="@StartupDetection.IsAgentAvailable(hasGroupTerminal && groupTerminalOwner is not null ? groupTerminalOwner.AgentTool : repository.AgentTool)"
+                                                IsVisible="@(DockedRepositories.IndexOf(repository) == _activeTabIndex && (!hasGroupTerminal || groupTerminalOwner?.Id == repository.Id))"
+                                                IsWorkspaceActive="@(DockedRepositories.IndexOf(repository) == _activeTabIndex)"
                                                OpenCodeSessionId="@SelectedOpenCodeSession(repository)"
                                                GitBranchLabel="@BranchLabel(repository)"
                                                GitSnapshot="@(_gitSnapshots.TryGetValue(repository, out var workspaceSnapshot) ? workspaceSnapshot : null)"
-                                               OnGitStatusRefresh="@(() => LoadRepositoryStatusAsync(repository))"
-                                               OnOpenGitOverview="@(() => OpenGitDialogAsync(repository))" />
+                                               OnGitStatusRefresh="@(() => LoadRepositoryStatusAsync(repository))" />
                     </ChildContent>
-                </MudTabPanel>
+                 </MudTabPanel>
             }
+            @* MudTabs sorts its registered panels when a panel is added, not when keyed
+               children move. Re-register this hidden panel when the order changes so
+               existing repository workspaces and their terminal sessions stay alive. *@
+            <MudTabPanel @key="RepositoryTabOrderKey" Visible="false" ID="@RepositoryTabOrderSentinelId" />
             </ChildContent>
         </MudTabs>
         @if (_contextMenuRepository is not null && HasRepositoryContextMenu(_contextMenuRepository))
@@ -167,6 +204,8 @@
     private readonly Dictionary<Guid, DateTime> _lastInvalidSnapshotRetry = [];
     private readonly HashSet<Guid> _runningSessions = [];
     private readonly HashSet<Guid> _questionSessions = [];
+    private readonly HashSet<Guid> _runningGroups = [];
+    private readonly HashSet<Guid> _questionGroups = [];
     private readonly HashSet<Guid> _workingInteractiveAgentSessions = [];
     private readonly Dictionary<string, OpenCodeActivityService.ActiveSession> _runningOpenCodeSessions = new(StringComparer.Ordinal);
     private readonly Dictionary<string, DateTime> _pendingSlackCompletions = new(StringComparer.Ordinal);
@@ -182,8 +221,14 @@
     private RepositoryEntry? _contextMenuRepository;
     private double _contextMenuX;
     private double _contextMenuY;
+    private const string RepositoryTabOrderSentinelId = "repository-tab-order-sentinel";
     private List<RepositoryEntry> DockedRepositories => _activeRepositories.Where(repository => !DetachedWindows.IsDetached(repository.Id)).ToList();
+    private string RepositoryTabOrderKey => string.Join(",", DockedRepositories.Select(repository => repository.Id));
+    private IComparer<MudTabPanel> _repositoryTabComparer = null!;
     private readonly CancellationTokenSource _statusMonitorCancellation = new();
+    private CancellationTokenSource? _groupPreloadCancellation;
+    private bool _groupPreloadReady;
+    private bool _homeInitializationComplete;
     private IJSObjectReference? _tabsModule;
     private DotNetObjectReference<Home>? _selfReference;
 
@@ -191,6 +236,13 @@
 
     protected override async Task OnInitializedAsync()
     {
+        _repositoryTabComparer = Comparer<MudTabPanel>.Create((left, right) =>
+        {
+            var repositories = DockedRepositories;
+            var leftIndex = left.ID is Guid leftId ? repositories.FindIndex(repository => repository.Id == leftId) : -1;
+            var rightIndex = right.ID is Guid rightId ? repositories.FindIndex(repository => repository.Id == rightId) : -1;
+            return (leftIndex < 0 ? int.MaxValue : leftIndex).CompareTo(rightIndex < 0 ? int.MaxValue : rightIndex);
+        });
         _settings = StartupSettings ?? await SettingsService.LoadAsync();
         try { await WindowsRepositoryAccessGuardian.RecoverPendingAsync(FileSystem.AppDataDirectory, FileSystem.OpenAppPackageFileAsync); }
         catch (Exception error) { Snackbar.Add("Repository access recovery failed: " + error.Message, Severity.Error); }
@@ -231,6 +283,7 @@
         _ = MonitorActiveRepositoryStatusAsync(_statusMonitorCancellation.Token);
         _ = MonitorOpenCodeActivityAsync(_statusMonitorCancellation.Token);
         _ = MonitorInteractiveAgentActivityAsync(_statusMonitorCancellation.Token);
+        _homeInitializationComplete = true;
     }
 
     protected override void OnParametersSet()
@@ -308,17 +361,23 @@
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
-        if (!firstRender)
-            return;
-        try
+        if (firstRender)
         {
-            _tabsModule = await JS.InvokeAsync<IJSObjectReference>("import", "./repository-tabs.js");
-            _selfReference = DotNetObjectReference.Create(this);
-            await _tabsModule.InvokeVoidAsync("attach", _selfReference);
+            try
+            {
+                _tabsModule = await JS.InvokeAsync<IJSObjectReference>("import", "./repository-tabs.js");
+                _selfReference = DotNetObjectReference.Create(this);
+                await _tabsModule.InvokeVoidAsync("attach", _selfReference);
+            }
+            catch (JSException exception)
+            {
+                Logger.LogWarning(exception, "Repository tab drag undocking could not be initialized.");
+            }
         }
-        catch (JSException exception)
+        if (!_groupPreloadReady && _homeInitializationComplete)
         {
-            Logger.LogWarning(exception, "Repository tab drag undocking could not be initialized.");
+            _groupPreloadReady = true;
+            ScheduleGroupPreload();
         }
     }
 
@@ -386,6 +445,7 @@
     {
         _ = InvokeAsync(async () =>
         {
+            _groupPreloadCancellation?.Cancel();
             var dockedRepositories = DockedRepositories;
             var activeRepositoryId = _activeTabIndex >= 0 && _activeTabIndex < dockedRepositories.Count
                 ? dockedRepositories[_activeTabIndex].Id
@@ -395,6 +455,8 @@
             SyncRepositories();
             _runningSessions.Clear();
             _questionSessions.Clear();
+            _runningGroups.Clear();
+            _questionGroups.Clear();
             _activityNeedsBaseline = true;
             var selectedIndex = activeRepositoryId is { } repositoryId
                 ? DockedRepositories.FindIndex(repository => repository.Id == repositoryId)
@@ -404,6 +466,7 @@
                 : Math.Clamp(_activeTabIndex, 0, Math.Max(0, DockedRepositories.Count - 1));
             await ReloadRepositoryStatusesAsync();
             StateHasChanged();
+            ScheduleGroupPreload();
         });
     }
 
@@ -417,6 +480,51 @@
         Preferences.Default.Set(LastRepositoryPreferenceKey, repository.Id.ToString());
         if (!_gitSnapshots.ContainsKey(repository))
             _ = LoadRepositoryStatusAsync(repository, _statusMonitorCancellation.Token);
+        ScheduleGroupPreload();
+    }
+
+    private void ScheduleGroupPreload()
+    {
+        if (!_groupPreloadReady)
+            return;
+
+        _groupPreloadCancellation?.Cancel();
+        _groupPreloadCancellation?.Dispose();
+        _groupPreloadCancellation = CancellationTokenSource.CreateLinkedTokenSource(_statusMonitorCancellation.Token);
+        var token = _groupPreloadCancellation.Token;
+        var repositories = DockedRepositories;
+        var selected = repositories.ElementAtOrDefault(_activeTabIndex);
+        var sharedGroups = _settings.RepositoryGroups.Where(group => group.CodeBadgerTerminalEnabled)
+            .Select(group => group.Id).ToHashSet();
+        var owners = repositories.Where(repository => repository.GroupId is { } id && sharedGroups.Contains(id))
+            .GroupBy(repository => repository.GroupId!.Value)
+            .ToDictionary(group => group.Key, group => group.First().Id);
+        var candidates = repositories
+            .Where(repository => repository.GroupId is { } groupId && owners.TryGetValue(groupId, out var ownerId) &&
+                                 repository.Id != ownerId && repository.Id != selected?.Id)
+            .OrderByDescending(repository => selected?.GroupId is { } selectedGroup && repository.GroupId == selectedGroup)
+            .Select(repository => (repository.Id, repository.Path))
+            .ToArray();
+        _ = PreloadGroupRepositoriesAsync(candidates, token);
+    }
+
+    private async Task PreloadGroupRepositoriesAsync((Guid Id, string Path)[] repositories, CancellationToken cancellationToken)
+    {
+        try
+        {
+            // Let the selected tab and its terminal finish rendering before using Git in the background.
+            await Task.Delay(TimeSpan.FromSeconds(3), cancellationToken);
+            while (repositories.Length > 0)
+            {
+                foreach (var repository in repositories)
+                {
+                    await GroupGitPreload.PreloadAsync(repository.Id, repository.Path, cancellationToken);
+                    await Task.Delay(TimeSpan.FromMilliseconds(750), cancellationToken);
+                }
+                await Task.Delay(TimeSpan.FromMinutes(2), cancellationToken);
+            }
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { }
     }
 
     private void HandleLanguageChanged() => _ = InvokeAsync(StateHasChanged);
@@ -536,6 +644,7 @@
                 repository.Id = Guid.NewGuid();
             repository.AgentTool = AgentTools.Normalize(repository.AgentTool);
         }
+        // The repository list in Settings is the canonical tab order, including for grouped repos.
         _activeRepositories = _settings.Repositories.Where(repository => repository.IsActive).ToList();
         _activeTabIndex = Math.Clamp(_activeTabIndex, 0, Math.Max(0, DockedRepositories.Count - 1));
         foreach (var repository in _branches.Keys.Where(repository => !_settings.Repositories.Contains(repository)).ToList())
@@ -552,6 +661,29 @@
         ? Path.GetFileName(Path.TrimEndingDirectorySeparator(repository.Path))
         : repository.Name;
 
+    private RepositoryGroup? GetRepositoryGroup(RepositoryEntry repository) =>
+        _settings.RepositoryGroups.FirstOrDefault(group => group.Id == repository.GroupId);
+
+    private Dictionary<Guid, string> GetOpenCodeGroupRoots() => _settings.RepositoryGroups
+        .Where(group => group.CodeBadgerTerminalEnabled && AgentTools.Normalize(group.AgentTool) == AgentTools.OpenCode)
+        .Select(group => new
+        {
+            group.Id,
+            Root = RepositoryGroup.GetCommonRoot(_activeRepositories
+                .Where(repository => repository.GroupId == group.Id && repository.IsActive)
+                .Select(repository => repository.Path))
+        })
+        .Where(group => group.Root is not null)
+        .ToDictionary(group => group.Id, group => OpenCodeActivityService.NormalizePath(group.Root!) ?? group.Root!);
+
+    private bool IsLastRepositoryInGroup(RepositoryEntry repository) =>
+        repository.GroupId is { } groupId &&
+        !DockedRepositories.SkipWhile(candidate => candidate.Id != repository.Id).Skip(1)
+            .Any(candidate => candidate.GroupId == groupId);
+
+    private static string GroupTitle(RepositoryGroup group) =>
+        string.IsNullOrWhiteSpace(group.Name) ? "Repository group" : group.Name;
+
     private static string AgentLogo(RepositoryEntry repository) => AgentTools.Normalize(repository.AgentTool) switch
     {
         AgentTools.ClaudeCode => "claude-code.svg",
@@ -560,7 +692,9 @@
         _ => "opencode.svg"
     };
 
-    private static string AgentSpinnerClass(RepositoryEntry repository) => AgentTools.Normalize(repository.AgentTool) switch
+    private static string AgentSpinnerClass(RepositoryEntry repository) => AgentSpinnerClass(repository.AgentTool);
+
+    private static string AgentSpinnerClass(string agentTool) => AgentTools.Normalize(agentTool) switch
     {
         AgentTools.ClaudeCode => "repository-activity-spinner-claude",
         AgentTools.Codex => "repository-activity-spinner-codex",
@@ -607,21 +741,6 @@
             _repositoriesLoading.Remove(repository.Id);
             await InvokeAsync(StateHasChanged);
         }
-    }
-
-    private async Task OpenGitDialogAsync(RepositoryEntry repository)
-    {
-        var parameters = new DialogParameters<GitRepositoryDialog>
-        {
-            { dialog => dialog.RepositoryName, repository.Name },
-            { dialog => dialog.RepositoryPath, repository.Path },
-            { dialog => dialog.AiSettings, _settings },
-            { dialog => dialog.RepositorySettings, _settings.Repositories.FirstOrDefault(entry => entry.Id == repository.Id) }
-        };
-        var options = new DialogOptions { FullWidth = true, MaxWidth = MaxWidth.False, CloseButton = true, NoHeader = true, CloseOnEscapeKey = true };
-        var dialog = await DialogService.ShowAsync<GitRepositoryDialog>(L.T("Git overview"), parameters, options);
-        await dialog.Result;
-        await RefreshBranches();
     }
 
     private async Task RefreshAllAsync()
@@ -791,7 +910,9 @@
                 var monitoredDirectories = _activeRepositories
                     .Where(repository => AgentTools.Normalize(repository.AgentTool) == AgentTools.OpenCode)
                     .Select(repository => OpenCodeActivityService.NormalizePath(repository.Path))
-                    .Where(path => path is not null).Cast<string>().Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+                    .Where(path => path is not null).Cast<string>()
+                    .Concat(GetOpenCodeGroupRoots().Values)
+                    .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
                 var activity = supported && OpenCodeExecutableLocator.HealthCheckCompleted
                     ? await GetOpenCodeActivityAsync(monitoredDirectories, cancellationToken)
                     : null;
@@ -821,6 +942,13 @@
                         .Where(repository => !string.IsNullOrWhiteSpace(repository.Path) &&
                             OpenCodeActivityService.NormalizePath(repository.Path) is { } path && activity.QuestionDirectories.Contains(path))
                         .Select(repository => repository.Id).ToHashSet();
+                    var groupRoots = GetOpenCodeGroupRoots();
+                    var runningGroups = groupRoots
+                        .Where(path => activity.ActiveDirectories.Contains(path.Value))
+                        .Select(path => path.Key).ToHashSet();
+                    var questionGroups = groupRoots
+                        .Where(path => activity.QuestionDirectories.Contains(path.Value))
+                        .Select(path => path.Key).ToHashSet();
                     var activeOpenCodeSessions = activity.Sessions.Values
                         .Select(session =>
                         {
@@ -838,7 +966,8 @@
                         .Where(pair => !activeOpenCodeSessions.ContainsKey(pair.Key) &&
                             (!_activityNeedsBaseline || _slackStartedSessions.Contains(pair.Key)))
                         .Select(pair => pair.Value).ToArray();
-                    var asked = !_activityNeedsBaseline && questions.Except(_questionSessions).Any();
+                    var asked = !_activityNeedsBaseline &&
+                        (questions.Except(_questionSessions).Any() || questionGroups.Except(_questionGroups).Any());
                     _activityNeedsBaseline = false;
                     foreach (var pair in activeOpenCodeSessions)
                     {
@@ -849,11 +978,16 @@
                     var newlyCompletedSessions = completedSessions
                         .Where(session => _pendingSlackCompletions.TryAdd(session.Id, DateTime.UtcNow))
                         .ToArray();
-                    var changed = !_runningSessions.SetEquals(running) || !_questionSessions.SetEquals(questions);
+                    var changed = !_runningSessions.SetEquals(running) || !_questionSessions.SetEquals(questions) ||
+                        !_runningGroups.SetEquals(runningGroups) || !_questionGroups.SetEquals(questionGroups);
                     _runningSessions.Clear();
                     _runningSessions.UnionWith(running);
                     _questionSessions.Clear();
                     _questionSessions.UnionWith(questions);
+                    _runningGroups.Clear();
+                    _runningGroups.UnionWith(runningGroups);
+                    _questionGroups.Clear();
+                    _questionGroups.UnionWith(questionGroups);
                     if (changed)
                         StateHasChanged();
                     if (_settings.SlackNotificationsEnabled && SlackNotifications.CanSendNotifications)
@@ -1148,6 +1282,8 @@
         DetachedWindows.DockRequested -= HandleDockRequested;
         DetachedWindows.DockDragChanged -= HandleDockDragChanged;
         _statusMonitorCancellation.Cancel();
+        _groupPreloadCancellation?.Cancel();
+        _groupPreloadCancellation?.Dispose();
         _statusMonitorCancellation.Dispose();
         SettingsService.SettingsSaved -= HandleSettingsSaved;
         SlackNotifications.ReplyReceived -= HandleSlackReplyReceived;

@@ -6,6 +6,7 @@ public sealed class LauncherSettings
 {
     public string Language { get; set; } = "en";
     public string Theme { get; set; } = "midnight";
+    public string CodeBadgerFirePortalColor { get; set; } = "#ff8a32";
     public int MacOsScalePercent { get; set; } = 130;
     public bool CompletionSoundEnabled { get; set; } = true;
     public string CompletionSound { get; set; } = "bell";
@@ -48,6 +49,7 @@ public sealed class LauncherSettings
     [System.Text.Json.Serialization.JsonIgnore]
     public string AiApiKey { get; set; } = string.Empty;
     public List<RepositoryEntry> Repositories { get; set; } = [];
+    public List<RepositoryGroup> RepositoryGroups { get; set; } = [];
 
     public LogLevel GetLogLevel(string category) => ParseLogLevel(category switch
     {
@@ -71,6 +73,7 @@ public sealed class RepositoryEntry
     public const string DefaultTaskStoryTemplate = "User story: As a [role], I want [goal], so that [value].\n\nContext\n- [Relevant context]\n\nAcceptance criteria\n- Given [context], when [action], then [outcome]\n\nTechnical notes\n- [Implementation considerations]\n\nOut of scope\n- [Explicit exclusions]";
 
     public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid? GroupId { get; set; }
     public string Name { get; set; } = string.Empty;
     public string Path { get; set; } = string.Empty;
     public bool IsActive { get; set; } = true;
@@ -95,6 +98,43 @@ public sealed class RepositoryEntry
     public bool ShowCommitDate { get; set; } = true;
     public bool ShowCommitSha { get; set; } = true;
     public bool AutoSyncSubmodules { get; set; }
+}
+
+public sealed class RepositoryGroup
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public string Name { get; set; } = string.Empty;
+    public bool CodeBadgerTerminalEnabled { get; set; }
+    public string AgentTool { get; set; } = AgentTools.OpenCode;
+
+    public static string? GetCommonRoot(IEnumerable<string> repositoryPaths)
+    {
+        var paths = repositoryPaths.Where(path => !string.IsNullOrWhiteSpace(path))
+            .Select(path => Path.TrimEndingDirectorySeparator(Path.GetFullPath(path)))
+            .ToArray();
+        if (paths.Length == 0)
+            return null;
+
+        var comparison = OperatingSystem.IsWindows() || OperatingSystem.IsMacOS()
+            ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        var root = paths[0];
+        while (paths.Any(path => !IsSameOrDescendant(path, root, comparison)))
+        {
+            var parent = Directory.GetParent(root)?.FullName;
+            if (parent is null || string.Equals(parent, root, comparison))
+                return null;
+            root = Path.TrimEndingDirectorySeparator(parent);
+        }
+
+        return root;
+    }
+
+    private static bool IsSameOrDescendant(string path, string root, StringComparison comparison) =>
+        string.Equals(path, root, comparison) ||
+        string.Equals(root, Path.GetPathRoot(root), comparison) && path.StartsWith(root, comparison) ||
+        path.StartsWith(root + Path.DirectorySeparatorChar, comparison) ||
+        Path.AltDirectorySeparatorChar != Path.DirectorySeparatorChar &&
+        path.StartsWith(root + Path.AltDirectorySeparatorChar, comparison);
 }
 
 public static class CodeBadgerOrchestrationModes

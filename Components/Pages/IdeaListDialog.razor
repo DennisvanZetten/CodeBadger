@@ -157,19 +157,6 @@
             if (dialogResult is not { Canceled: false, Data: StartTaskDialog.TaskStartPlan plan })
                 return;
             var syncSubmodules = repository.AutoSyncSubmodules;
-            if (syncSubmodules)
-            {
-                stage = "checking submodule changes";
-                var submoduleSafety = await Git.CheckSubmoduleTreesCleanAsync(repository.Path);
-                if (!submoduleSafety.Success)
-                {
-                    var proceed = await Dialogs.ShowMessageBoxAsync(L.T("Submodule changes detected"),
-                        L.T("The branch can be switched, but submodules will not be synchronized to preserve local changes. Continue?\n\n{0}", submoduleSafety.Message),
-                        yesText: L.T("Continue without syncing"), cancelText: L.T("Cancel"), options: new DialogOptions { CloseOnEscapeKey = true });
-                    if (proceed != true) return;
-                    syncSubmodules = false;
-                }
-            }
             item.TicketNumber = plan.TicketNumber;
             item.TicketUrl = plan.TicketUrl;
             await Ideas.SaveTicketAsync(item.Id, plan.TicketNumber, plan.TicketUrl);
@@ -181,6 +168,8 @@
                 var checkout = await Git.CheckoutBranchAsync(repository.Path, plan.ExistingBranch, syncSubmodules);
                 if (!checkout.Success)
                     throw new InvalidOperationException(checkout.Message);
+                if (!string.IsNullOrWhiteSpace(checkout.Message))
+                    Snackbar.Add(checkout.Message, Severity.Warning);
                 branchName = plan.ExistingBranch;
             }
             else if (plan.UseCurrentBranch)
@@ -193,6 +182,8 @@
                 var branchResult = await Git.CreateAndCheckoutBranchAsync(repository.Path, branchName, plan.StartPoint!, syncSubmodules);
                 if (!branchResult.Success)
                     throw new InvalidOperationException(branchResult.Message);
+                if (!string.IsNullOrWhiteSpace(branchResult.Message))
+                    Snackbar.Add(branchResult.Message, Severity.Warning);
             }
 
             stage = "creating the OpenCode session";

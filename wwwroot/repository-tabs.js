@@ -15,10 +15,27 @@ function repositoryIdFromTab(tab) {
 
 function syncTabIds() {
     const tabs = document.querySelectorAll('.repository-tabs .mud-tab');
-    const panels = document.querySelectorAll('.repository-tabs .mud-tabs-panels .mud-tab-panel');
+    const tabGroups = Array.from(tabs, (tab, index) => {
+        const label = tab.querySelector('.repository-tab-label[data-repository-id]');
+        const id = label?.dataset.repositoryId;
+        if (id && tab.dataset.repositoryId !== id) tab.dataset.repositoryId = id;
+        return label?.dataset.groupId || null;
+    });
     tabs.forEach((tab, index) => {
-        const id = panels[index]?.querySelector('[data-repository-id]')?.dataset.repositoryId;
-        if (id) tab.dataset.repositoryId = id;
+        const groupId = tabGroups[index];
+        if (groupId) {
+            if (tab.dataset.groupId !== groupId) tab.dataset.groupId = groupId;
+        } else {
+            if (tab.dataset.groupId) delete tab.dataset.groupId;
+        }
+        if (groupId && groupId !== tabGroups[index - 1])
+            tab.dataset.groupStart = 'true';
+        else
+            delete tab.dataset.groupStart;
+        if (groupId && groupId !== tabGroups[index + 1])
+            tab.dataset.groupEnd = 'true';
+        else
+            delete tab.dataset.groupEnd;
     });
 }
 
@@ -120,7 +137,12 @@ export function attach(reference) {
     syncTabIds();
     detachedIndicatorsObserver = new MutationObserver(syncTabIds);
     const root = document.querySelector('.repository-tabs');
-    if (root) detachedIndicatorsObserver.observe(root, { childList: true, subtree: true });
+    if (root) detachedIndicatorsObserver.observe(root, {
+        childList: true,
+        subtree: true,
+        attributes: true,
+        attributeFilter: ['data-group-id']
+    });
 }
 
 export function detach() {

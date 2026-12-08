@@ -19,7 +19,9 @@
 @inject ISnackbar Snackbar
 @inject IJSRuntime JS
 
-<MudPaper Outlined="true" Elevation="0" Class="repository-workspace" data-repository-id="@Repository.Id">
+<MudPaper Outlined="true" Elevation="0" Class="@($"repository-workspace {(_isGitExpanded ? "repository-workspace-git-expanded" : "repository-workspace-git-collapsed")} {(IsGroupNonOwner ? "repository-workspace-no-terminal" : string.Empty)}")"
+          Style="@($"--repository-git-height: {(_gitPanelHeight / 100).ToString(System.Globalization.CultureInfo.InvariantCulture)}fr; --repository-agent-height: {(1 - _gitPanelHeight / 100).ToString(System.Globalization.CultureInfo.InvariantCulture)}fr")"
+          data-repository-id="@Repository.Id">
     @if (!RepositoryExists)
     {
         <MudAlert Severity="Severity.Error" Variant="Variant.Outlined">
@@ -28,7 +30,17 @@
     }
     else
     {
-        @if (Repository.CodeBadgerTerminalEnabled)
+        <div class="repository-agent-workspace">
+        @if (!_workspaceSettingsLoaded)
+        {
+            <div class="repository-terminal-panel">
+                <MudStack Row="true" AlignItems="AlignItems.Center" Justify="Justify.Center" Class="pa-4">
+                    <MudProgressCircular Indeterminate="true" Size="Size.Small" />
+                    <MudText Typo="Typo.body2">@L.T("Loading workspace settings...")</MudText>
+                </MudStack>
+            </div>
+        }
+        else if (ShowCodeBadgerTerminal)
         {
                 <div class="repository-terminal-stack @AiPaneModeClass" @ref="_terminalStack"
                      style="--ai-terminal-ratio: @((_aiPanelHeight / 100).ToString(System.Globalization.CultureInfo.InvariantCulture))fr; --chat-terminal-ratio: @((1 - _aiPanelHeight / 100).ToString(System.Globalization.CultureInfo.InvariantCulture))fr">
@@ -40,39 +52,39 @@
                                 @L.T("Session notifications could not be configured: {0}", _notificationSetupError)
                             </MudAlert>
                         }
-                        @if (OperatingSystem.IsMacCatalyst() && AgentTools.Normalize(Repository.AgentTool) == AgentTools.OpenCode && Repository.OpenCodeSandboxEnabled)
+                        @if (OperatingSystem.IsMacCatalyst() && AgentTools.Normalize(AgentRepository.AgentTool) == AgentTools.OpenCode && AgentRepository.OpenCodeSandboxEnabled)
                         {
-                            <MacSandboxRepositorySession @key="TerminalKey" Repository="Repository" />
+                        <MacSandboxRepositorySession @key="TerminalKey" Repository="AgentRepository" />
                         }
-                        else if (!OperatingSystem.IsMacCatalyst() && AgentTools.Normalize(Repository.AgentTool) == AgentTools.OpenCode && Repository.OpenCodeSandboxEnabled)
+                        else if (!OperatingSystem.IsMacCatalyst() && AgentTools.Normalize(AgentRepository.AgentTool) == AgentTools.OpenCode && AgentRepository.OpenCodeSandboxEnabled)
                         {
-                            <SandboxRepositoryTerminal @key="TerminalKey" RepositoryId="Repository.Id"
-                                RepositoryPath="@Repository.Path" RepositoryName="@RepositoryTitle"
-                                ModelReference="@Repository.OpenCodeSandboxModel" ReviewedFiles="@Repository.OpenCodeSandboxFiles"
+                        <SandboxRepositoryTerminal @key="TerminalKey" RepositoryId="AgentRepository.Id"
+                            RepositoryPath="@AgentWorkingDirectory" RepositoryName="@RepositoryTitle"
+                            ModelReference="@AgentRepository.OpenCodeSandboxModel" ReviewedFiles="@AgentRepository.OpenCodeSandboxFiles"
                                 IsVisible="@IsVisible" />
                         }
                         else if (AgentAvailable)
                         {
-                            @if (AgentTools.Normalize(Repository.AgentTool) == AgentTools.OpenCode && OpenCodeSessions.Count > 0)
+                            @if (AgentTools.Normalize(AgentRepository.AgentTool) == AgentTools.OpenCode && OpenCodeSessions.Count > 0)
                             {
-                                <OpenCodeSessionTerminalGroup Sessions="@OpenCodeSessions"
+                                 <OpenCodeSessionTerminalGroup Sessions="@OpenCodeSessions"
                                     SelectedSessionId="@_terminalState.SelectedOpenCodeSessionId"
                                     SelectedSessionIdChanged="SelectOpenCodeSessionAsync"
-                                    RepositoryPath="@Repository.Path" Command="@_agentCommand" IsVisible="@IsVisible" />
+                                    RepositoryPath="@AgentWorkingDirectory" Command="@_agentCommand" IsVisible="@IsVisible" />
                             }
                             else
                             {
-                                <RepositoryTerminal @key="TerminalKey" SessionId="Repository.Id" RepositoryPath="@Repository.Path"
+                                <RepositoryTerminal @key="TerminalKey" SessionId="TerminalOwnerId" RepositoryPath="@AgentWorkingDirectory"
                                                     Command="@_agentCommand"
-                                                     OpenCodeSandboxEnabled="@(!OperatingSystem.IsMacCatalyst() && AgentTools.Normalize(Repository.AgentTool) == AgentTools.OpenCode && Repository.OpenCodeSandboxEnabled)"
+                                                      OpenCodeSandboxEnabled="@(!OperatingSystem.IsMacCatalyst() && AgentTools.Normalize(AgentRepository.AgentTool) == AgentTools.OpenCode && AgentRepository.OpenCodeSandboxEnabled)"
                                                     OpenCodeSessionId="@OpenCodeSessionId"
                                                     IsVisible="@IsVisible" />
                             }
                         }
                         else
                         {
-                            <MudAlert Severity="Severity.Warning" Variant="Variant.Outlined">
-                                @L.T("{0} was not detected. The agent cannot start; install it or choose another agent in Settings, then restart CodeBadger.", AgentTools.Normalize(Repository.AgentTool))
+                    <MudAlert Severity="Severity.Warning" Variant="Variant.Outlined">
+                        @L.T("{0} was not detected. The agent cannot start; install it or choose another agent in Settings, then restart CodeBadger.", AgentTools.Normalize(AgentRepository.AgentTool))
                             </MudAlert>
                         }
                     </div>
@@ -109,8 +121,7 @@
                                                     {
                                                         @ShortRoleDisplayName(role)
                                                         <span class="repository-codebadger-mascot-progress" aria-hidden="true">
-                                                            <img src="codebadger.svg" alt="" />
-                                                            <span>✦</span>
+                                                            <span class="codebadger-fire-portal"><span></span></span>
                                                         </span>
                                                     }
                                                     else if (status is AgentRoleProgress.Stopped or AgentRoleProgress.StoppedUnreviewed)
@@ -545,7 +556,7 @@
                                         {
                                             <div class="repository-codebadger-working">
                                                 <span>@L.T("Agents are working...")</span>
-                                                <img class="repository-codebadger-working-logo" src="codebadger.svg" alt="" aria-hidden="true" />
+                                                <span class="repository-codebadger-working-portal codebadger-fire-portal" aria-hidden="true"><span></span></span>
                                             </div>
                                         }
                                         @if (!string.IsNullOrWhiteSpace(session.Error))
@@ -700,6 +711,10 @@
                 </section>
             </div>
         }
+        else if (IsGroupNonOwner)
+        {
+            <div class="repository-no-terminal-space"></div>
+        }
         else
         {
         <div class="repository-terminal-panel">
@@ -709,33 +724,38 @@
                     @L.T("Session notifications could not be configured: {0}", _notificationSetupError)
                 </MudAlert>
             }
-            @if (OperatingSystem.IsMacCatalyst() && AgentTools.Normalize(Repository.AgentTool) == AgentTools.OpenCode && Repository.OpenCodeSandboxEnabled)
+            @if (OperatingSystem.IsMacCatalyst() && AgentTools.Normalize(AgentRepository.AgentTool) == AgentTools.OpenCode && AgentRepository.OpenCodeSandboxEnabled)
             {
-                <MacSandboxRepositorySession @key="TerminalKey" Repository="Repository" />
+                                <MacSandboxRepositorySession @key="TerminalKey" Repository="AgentRepository" />
             }
-            else if (!OperatingSystem.IsMacCatalyst() && AgentTools.Normalize(Repository.AgentTool) == AgentTools.OpenCode && Repository.OpenCodeSandboxEnabled)
+            else if (!OperatingSystem.IsMacCatalyst() && AgentTools.Normalize(AgentRepository.AgentTool) == AgentTools.OpenCode && AgentRepository.OpenCodeSandboxEnabled)
             {
-                <SandboxRepositoryTerminal @key="TerminalKey" RepositoryId="Repository.Id"
-                    RepositoryPath="@Repository.Path" RepositoryName="@RepositoryTitle"
-                    ModelReference="@Repository.OpenCodeSandboxModel" ReviewedFiles="@Repository.OpenCodeSandboxFiles"
+                                <SandboxRepositoryTerminal @key="TerminalKey" RepositoryId="AgentRepository.Id"
+                                    RepositoryPath="@AgentWorkingDirectory" RepositoryName="@RepositoryTitle"
+                                    ModelReference="@AgentRepository.OpenCodeSandboxModel" ReviewedFiles="@AgentRepository.OpenCodeSandboxFiles"
                     IsVisible="@IsVisible" />
             }
             else if (AgentAvailable)
             {
-                <RepositoryTerminal @key="TerminalKey" SessionId="Repository.Id" RepositoryPath="@Repository.Path"
+                                <RepositoryTerminal @key="TerminalKey" SessionId="TerminalOwnerId" RepositoryPath="@AgentWorkingDirectory"
                                     Command="@_agentCommand"
-                                     OpenCodeSandboxEnabled="@(!OperatingSystem.IsMacCatalyst() && AgentTools.Normalize(Repository.AgentTool) == AgentTools.OpenCode && Repository.OpenCodeSandboxEnabled)"
+                                      OpenCodeSandboxEnabled="@(!OperatingSystem.IsMacCatalyst() && AgentTools.Normalize(AgentRepository.AgentTool) == AgentTools.OpenCode && AgentRepository.OpenCodeSandboxEnabled)"
                                     OpenCodeSessionId="@OpenCodeSessionId"
                                     IsVisible="@IsVisible" />
             }
             else
             {
-                <MudAlert Severity="Severity.Warning" Variant="Variant.Outlined">
-                    @L.T("{0} was not detected. The agent cannot start; install it or choose another agent in Settings, then restart CodeBadger.", AgentTools.Normalize(Repository.AgentTool))
+                    <MudAlert Severity="Severity.Warning" Variant="Variant.Outlined">
+                        @L.T("{0} was not detected. The agent cannot start; install it or choose another agent in Settings, then restart CodeBadger.", AgentTools.Normalize(AgentRepository.AgentTool))
                 </MudAlert>
             }
         </div>
         }
+        </div>
+
+        <div class="repository-workspace-git-splitter" @ref="_workspaceSplitterGrip" role="separator" aria-orientation="horizontal"
+             aria-label="@L.T("Resize terminal and Git panels")" tabindex="0">
+        </div>
 
         <div class="repository-git-panel">
             <MudStack Row="true" AlignItems="AlignItems.Center" Justify="Justify.SpaceBetween" Class="flex-wrap" Spacing="1">
@@ -749,16 +769,24 @@
                         <MudChip T="string" Size="Size.Small" Color="Color.Info" Variant="Variant.Outlined">↓ @snapshot.Behind</MudChip>
                     }
                 </MudStack>
-                <MudButton Size="Size.Small" Variant="Variant.Outlined" Color="Color.Primary" StartIcon="@Icons.Material.Filled.AccountTree"
-                           Disabled="@(GitSnapshot is not { IsValid: true })" OnClick="OnOpenGitOverview">
-                    @L.T("Git overview")
-                </MudButton>
+                @if (!IsGroupNonOwner)
+                {
+                    <MudButton Size="Size.Small" Variant="Variant.Outlined" Color="Color.Primary" StartIcon="@Icons.Material.Filled.AccountTree"
+                               OnClick="ToggleGitPanel" Disabled="@(!_isGitExpanded && GitSnapshot is not { IsValid: true })">
+                        @L.T(_isGitExpanded ? "Hide Git view" : "Git overview")
+                    </MudButton>
+                }
             </MudStack>
             @if (GitSnapshot is { IsValid: false } status)
             {
                 <MudAlert Dense="true" Severity="Severity.Warning" Variant="Variant.Outlined" Class="mt-2">
                     @status.Error — controleer of Git is geïnstalleerd en het pad een repository is.
                 </MudAlert>
+            }
+            @if (_gitPanelWasOpened && IsWorkspaceActive)
+            {
+                <GitRepositoryPanel @key="Repository.Path" RepositoryName="@RepositoryTitle" RepositoryPath="@Repository.Path" AiSettings="@_settings"
+                                    RepositorySettings="@Repository" OnGitStatusRefresh="OnGitStatusRefresh" />
             }
         </div>
 
@@ -768,17 +796,43 @@
 @code {
     [Parameter, EditorRequired] public RepositoryEntry Repository { get; set; } = null!;
     [Parameter, EditorRequired] public string RepositoryTitle { get; set; } = string.Empty;
+    [Parameter] public RepositoryEntry? GroupTerminalOwnerRepository { get; set; }
     [Parameter] public bool RepositoryExists { get; set; }
     [Parameter] public bool AgentAvailable { get; set; }
     [Parameter] public bool IsVisible { get; set; }
+    [Parameter] public bool IsWorkspaceActive { get; set; }
     [Parameter] public string GitBranchLabel { get; set; } = string.Empty;
     [Parameter] public GitRepositorySnapshot? GitSnapshot { get; set; }
     [Parameter] public string? OpenCodeSessionId { get; set; }
-    [Parameter, EditorRequired] public EventCallback OnOpenGitOverview { get; set; }
     [Parameter] public EventCallback OnGitStatusRefresh { get; set; }
 
+    private RepositoryGroup? RepositoryGroup => _settings.RepositoryGroups.FirstOrDefault(group => group.Id == Repository.GroupId);
+    private bool _workspaceSettingsLoaded;
+    private bool _gitWorkspaceSplitterAttached;
+    private double _gitPanelHeight = 100;
+    private bool _isGitExpanded;
+    private bool _gitPanelWasOpened;
+    private bool _wasGroupNonOwner;
+    private bool EffectiveTerminalEnabled => RepositoryGroup?.CodeBadgerTerminalEnabled ?? Repository.CodeBadgerTerminalEnabled;
+    private RepositoryEntry GroupTerminalOwner => RepositoryGroup is null
+        ? Repository
+        : GroupTerminalOwnerRepository ?? Repository;
+    private RepositoryEntry AgentRepository => GroupTerminalOwner;
+    private Guid TerminalOwnerId => RepositoryGroup?.Id ?? Repository.Id;
+    private bool IsGroupTerminalOwner => RepositoryGroup is null || GroupTerminalOwnerRepository?.Id == Repository.Id;
+    private bool IsGroupNonOwner => EffectiveTerminalEnabled && RepositoryGroup is { CodeBadgerTerminalEnabled: true } && !IsGroupTerminalOwner;
+    private bool ShowCodeBadgerTerminal => EffectiveTerminalEnabled && IsGroupTerminalOwner;
+    private string AgentWorkspaceInstructions => RepositoryGroup is not { } group ? string.Empty :
+        $"Work in this grouped workspace. The current repository tab is '{RepositoryTitle}'. Each listed folder is a separate Git repository; keep changes and commits within the intended repository.\n" +
+        string.Join("\n", _settings.Repositories.Where(repository => repository.GroupId == group.Id && repository.IsActive)
+            .Select(repository => $"- {(string.IsNullOrWhiteSpace(repository.Name) ? Path.GetFileName(Path.TrimEndingDirectorySeparator(repository.Path)) : repository.Name)} at {Path.GetFullPath(repository.Path)}"));
+    private string AgentWorkingDirectory => RepositoryGroup is { } group
+        ? RepositoryGroup.GetCommonRoot(_settings.Repositories.Where(repository => repository.GroupId == group.Id && repository.IsActive)
+            .Select(repository => repository.Path)) ?? Repository.Path
+        : Repository.Path;
+
     private string TerminalKey =>
-        $"{Repository.Id}:{Repository.Path}:{AgentTools.Normalize(Repository.AgentTool)}:{Repository.OpenCodeSandboxEnabled}:{Repository.OpenCodeSandboxModel}:{Repository.OpenCodeSandboxFiles}:{OpenCodeSessionId}";
+        $"{TerminalOwnerId}:{AgentWorkingDirectory}:{AgentTools.Normalize(AgentRepository.AgentTool)}:{AgentRepository.OpenCodeSandboxEnabled}:{AgentRepository.OpenCodeSandboxModel}:{AgentRepository.OpenCodeSandboxFiles}:{OpenCodeSessionId}";
 
     private IReadOnlyDictionary<string, string> OpenCodeSessions
     {
@@ -810,10 +864,13 @@
 
     private string _agentCommand = "opencode";
     private ElementReference _terminalStack;
+    private ElementReference _workspaceSplitterGrip;
     private IJSObjectReference? _splitterModule;
+    private IJSObjectReference? _gitWorkspaceSplitterModule;
     private IJSObjectReference? _conversationScrollModule;
     private IJSObjectReference? _composerModule;
     private DotNetObjectReference<RepositoryWorkspace>? _selfReference;
+    private DotNetObjectReference<RepositoryWorkspace>? _gitWorkspaceSplitterReference;
     private readonly List<CodeBadgerTerminalSession> _terminalSessions = [];
     private readonly Dictionary<string, HashSet<CodeBadgerAgentInteraction>> _pendingTerminalInteractions = new(StringComparer.Ordinal);
     private CodeBadgerTerminalState _terminalState = new();
@@ -881,28 +938,32 @@
 
     private IEnumerable<string> GetTrackedAgentRoles(CodeBadgerTerminalSession session)
     {
-        if (CodeBadgerOrchestrationModes.Normalize(Repository.CodeBadgerOrchestrationMode) == CodeBadgerOrchestrationModes.SingleAgent)
-        {
-            if (session.State.AgentSessionIds.ContainsKey("SingleAgent"))
-                return new[] { session.Mode == TerminalMode.Plan ? CodeBadgerRoles.Planner : CodeBadgerRoles.Worker };
-            return Array.Empty<string>();
-        }
-        return session.State.AgentSessionIds.Keys
-        .Where(role => !role.StartsWith("ModelSelector:", StringComparison.Ordinal) &&
-            !role.StartsWith("Model:", StringComparison.Ordinal) && role != "SingleAgent")
-        .OrderBy(role => role, StringComparer.Ordinal)
-        .Concat(session.IsBusy && !string.IsNullOrWhiteSpace(session.State.ActiveAgentRole)
-            ? new[] { session.State.ActiveAgentRole } : Array.Empty<string>())
-        .Distinct(StringComparer.Ordinal);
+        IEnumerable<string> roles = CodeBadgerOrchestrationModes.Normalize(Repository.CodeBadgerOrchestrationMode) == CodeBadgerOrchestrationModes.SingleAgent
+            ? session.State.AgentSessionIds.ContainsKey("SingleAgent")
+                ? new[] { session.Mode == TerminalMode.Plan ? CodeBadgerRoles.Planner : CodeBadgerRoles.Worker }
+                : Array.Empty<string>()
+            : session.State.AgentSessionIds.Keys
+                .Where(role => !role.StartsWith("ModelSelector:", StringComparison.Ordinal) &&
+                    !role.StartsWith("Model:", StringComparison.Ordinal) && role != "SingleAgent")
+                .OrderBy(role => role, StringComparer.Ordinal);
+
+        return roles.Concat(session.IsBusy && !string.IsNullOrWhiteSpace(session.State.ActiveAgentRole)
+                ? new[] { session.State.ActiveAgentRole } : Array.Empty<string>())
+            .Distinct(StringComparer.Ordinal);
     }
 
-    private IEnumerable<string> GetSessionAgentRoles(CodeBadgerTerminalSession session) =>
-        CodeBadgerOrchestrationModes.Normalize(Repository.CodeBadgerOrchestrationMode) switch
+    private IEnumerable<string> GetSessionAgentRoles(CodeBadgerTerminalSession session)
+    {
+        var roles = CodeBadgerOrchestrationModes.Normalize(Repository.CodeBadgerOrchestrationMode) switch
         {
             CodeBadgerOrchestrationModes.Full => CodeBadgerRoles.All,
             CodeBadgerOrchestrationModes.PlanBuild => [CodeBadgerRoles.Planner, CodeBadgerRoles.Worker],
             _ => [session.Mode == TerminalMode.Plan ? CodeBadgerRoles.Planner : CodeBadgerRoles.Worker]
         };
+        return roles.Concat(session.IsBusy && !string.IsNullOrWhiteSpace(session.State.ActiveAgentRole)
+                ? new[] { session.State.ActiveAgentRole } : Array.Empty<string>())
+            .Distinct(StringComparer.Ordinal);
+    }
 
     private string GetInitialAgentRole(CodeBadgerTerminalSession session, string? forcedRole) =>
         forcedRole ?? (CodeBadgerOrchestrationModes.Normalize(Repository.CodeBadgerOrchestrationMode) switch
@@ -919,7 +980,7 @@
 
     private void SynchronizeAgentStatusRotationTimer()
     {
-        var shouldRotate = Repository.CodeBadgerTerminalEnabled &&
+        var shouldRotate = ShowCodeBadgerTerminal &&
             _terminalSessions.Any(session => GetActiveSessionAgentRoles(session).Count > 1);
         if (shouldRotate && _agentStatusRotationTimer is null)
         {
@@ -1045,7 +1106,7 @@
         }
         try
         {
-            await provider.ReplyAsync(sessionId, Repository.Path, interaction, answer, CancellationToken.None);
+            await provider.ReplyAsync(sessionId, AgentWorkingDirectory, interaction, answer, CancellationToken.None);
             await InvokeAsync(StateHasChanged);
         }
         catch (Exception exception)
@@ -1161,11 +1222,8 @@
     private bool IsAgentRoleBusy(CodeBadgerTerminalSession session, string role)
     {
         var activeRole = session.State.ActiveAgentRole;
-        if (!session.IsBusy || string.IsNullOrWhiteSpace(activeRole))
-            return false;
-        return CodeBadgerOrchestrationModes.Normalize(Repository.CodeBadgerOrchestrationMode) == CodeBadgerOrchestrationModes.SingleAgent
-            ? true
-            : string.Equals(activeRole, role, StringComparison.Ordinal);
+        return session.IsBusy && !string.IsNullOrWhiteSpace(activeRole) &&
+            string.Equals(activeRole, role, StringComparison.Ordinal);
     }
 
     private AgentContextSnapshot? GetContextUsage(CodeBadgerTerminalSession session, string sessionKey, string sessionId)
@@ -1188,11 +1246,11 @@
     private async Task RefreshAgentContextAsync(CodeBadgerTerminalSession session, string role, string sessionKey,
         string sessionId, CancellationToken cancellationToken)
     {
-        if (AgentTools.Normalize(Repository.AgentTool) != AgentTools.OpenCode)
+        if (AgentTools.Normalize(AgentRepository.AgentTool) != AgentTools.OpenCode)
             return;
         try
         {
-            var usage = await OpenCodeActivity.GetLatestContextUsageAsync(sessionId, Repository.Path, cancellationToken);
+            var usage = await OpenCodeActivity.GetLatestContextUsageAsync(sessionId, AgentWorkingDirectory, cancellationToken);
             if (usage is null)
                 return;
             var model = string.IsNullOrWhiteSpace(usage.ModelReference) && session.State.AgentContextModels.TryGetValue(sessionKey, out var previousModel)
@@ -1234,16 +1292,16 @@
         try
         {
             using var cancellation = new CancellationTokenSource(TimeSpan.FromMinutes(2));
-            var summary = await OpenCodeActivity.GenerateSessionHandoffSummaryAsync(oldSessionId, Repository.Path, cancellation.Token);
+            var summary = await OpenCodeActivity.GenerateSessionHandoffSummaryAsync(oldSessionId, AgentWorkingDirectory, cancellation.Token);
             var agent = await ResolvePreferenceAgentAsync(preference, role, cancellation.Token);
             var modelKey = CodeBadgerOrchestrationModes.Normalize(Repository.CodeBadgerOrchestrationMode) == CodeBadgerOrchestrationModes.SingleAgent
                 ? "Model:SingleAgent" : "Model:" + role;
             var model = session.State.AgentSessionIds.TryGetValue(modelKey, out var storedModel) ? storedModel : null;
             var roleSessionKey = GetRoleSessionKey(session, role);
             var title = $"{session.Title} · {RoleDisplayName(role)} · {L.T("Session {0}", session.State.AgentSessionGenerations.GetValueOrDefault(roleSessionKey) + 2)}";
-            var created = await OpenCodeActivity.CreateOrchestrationSessionAsync(Repository.Path, agent, title,
+            var created = await OpenCodeActivity.CreateOrchestrationSessionAsync(AgentWorkingDirectory, agent, title,
                 parentSessionId: null, modelReference: model, cancellationToken: cancellation.Token);
-            await OpenCodeActivity.AddSessionHandoffSummaryAsync(created.Id, Repository.Path, summary, cancellation.Token);
+            await OpenCodeActivity.AddSessionHandoffSummaryAsync(created.Id, AgentWorkingDirectory, summary, cancellation.Token);
             session.State.AgentSessionIds[roleSessionKey] = created.Id;
             session.State.AgentSessionGenerations[roleSessionKey] = session.State.AgentSessionGenerations.GetValueOrDefault(roleSessionKey) + 1;
             if (CodeBadgerOrchestrationModes.Normalize(Repository.CodeBadgerOrchestrationMode) == CodeBadgerOrchestrationModes.SingleAgent)
@@ -1290,6 +1348,14 @@
     private void HandleSettingsSaved() => _ = InvokeAsync(async () =>
     {
         _settings = await SettingsService.LoadAsync();
+        _workspaceSettingsLoaded = true;
+        SynchronizeGroupGitMode();
+        _agentCommand = AgentTools.GetCommand(AgentRepository.AgentTool);
+        _agentModelLookupKey = string.Empty;
+        if (ShowCodeBadgerTerminal && _terminalState.RepositoryId != TerminalOwnerId)
+            await LoadTerminalStateAsync();
+        if (ShowCodeBadgerTerminal && _terminalSessions.Count == 0)
+            await AddTerminalSessionAsync();
         StateHasChanged();
     });
 
@@ -1297,54 +1363,45 @@
     {
         // Set the terminal command before the first await. Blazor can render and run
         // OnAfterRenderAsync while the remaining asynchronous initialization is pending.
-        _agentCommand = AgentTools.GetCommand(Repository.AgentTool);
+        _agentCommand = AgentTools.GetCommand(AgentRepository.AgentTool);
+        _settings = await SettingsService.LoadAsync();
+        _workspaceSettingsLoaded = true;
+        SynchronizeGroupGitMode();
 
-        if (Repository.CodeBadgerTerminalEnabled && !_wasCodeBadgerTerminalEnabled)
+        if (ShowCodeBadgerTerminal && !_wasCodeBadgerTerminalEnabled)
             _aiPanelMode = AiPanelMode.Collapsed;
-        _wasCodeBadgerTerminalEnabled = Repository.CodeBadgerTerminalEnabled;
+        _wasCodeBadgerTerminalEnabled = ShowCodeBadgerTerminal;
 
-        if (_terminalState.RepositoryId != Repository.Id)
+        if (ShowCodeBadgerTerminal && _terminalState.RepositoryId != TerminalOwnerId)
         {
-            _settings = await SettingsService.LoadAsync();
-            _terminalState = await TerminalStateService.LoadAsync(Repository.Id);
-            _terminalSessions.Clear();
-            foreach (var storedSession in _terminalState.Sessions)
-            {
-                var terminalSession = new CodeBadgerTerminalSession(storedSession)
-                {
-                    Mode = storedSession.Mode == "Build" ? TerminalMode.Build : TerminalMode.Plan
-                };
-                _terminalSessions.Add(terminalSession);
-            }
-            if (_terminalSessions.Count > 0)
-                _selectedTerminalSessionId = _terminalState.SelectedSessionId != Guid.Empty &&
-                    _terminalSessions.Any(session => session.Id == _terminalState.SelectedSessionId)
-                        ? _terminalState.SelectedSessionId : _terminalSessions[0].Id;
+            await LoadTerminalStateAsync();
         }
 
-        if (Repository.CodeBadgerTerminalEnabled && _terminalSessions.Count == 0)
+        if (ShowCodeBadgerTerminal && _terminalSessions.Count == 0)
             await AddTerminalSessionAsync();
 
         var priorOpenCodeSessionId = _terminalState.SelectedOpenCodeSessionId;
-        SynchronizeOpenCodeSessionSelection();
-        if (!string.Equals(priorOpenCodeSessionId, _terminalState.SelectedOpenCodeSessionId, StringComparison.Ordinal))
-            await PersistTerminalStateAsync();
+        if (ShowCodeBadgerTerminal)
+        {
+            SynchronizeOpenCodeSessionSelection();
+            if (!string.Equals(priorOpenCodeSessionId, _terminalState.SelectedOpenCodeSessionId, StringComparison.Ordinal))
+                await PersistTerminalStateAsync();
+        }
 
-        var modelLookupKey = $"{Repository.Path}:{AgentTools.Normalize(Repository.AgentTool)}:{Repository.OpenCodeSandboxEnabled}:{Repository.OpenCodeSandboxModel}";
+        var modelLookupKey = $"{AgentWorkingDirectory}:{AgentTools.Normalize(AgentRepository.AgentTool)}:{AgentRepository.OpenCodeSandboxEnabled}:{AgentRepository.OpenCodeSandboxModel}";
         if (!string.Equals(modelLookupKey, _agentModelLookupKey, StringComparison.Ordinal))
         {
             _agentModelLookupKey = modelLookupKey;
-            _settings = await SettingsService.LoadAsync();
             _agentModelReference = _settings.CodeBadgerTerminalModel;
-            if (AgentTools.Normalize(Repository.AgentTool) == AgentTools.OpenCode)
+            if (AgentTools.Normalize(AgentRepository.AgentTool) == AgentTools.OpenCode)
             {
                 try
                 {
-                    _agentModelReference = !OperatingSystem.IsMacCatalyst() && Repository.OpenCodeSandboxEnabled
-                        ? Repository.OpenCodeSandboxModel
+                    _agentModelReference = !OperatingSystem.IsMacCatalyst() && AgentRepository.OpenCodeSandboxEnabled
+                        ? AgentRepository.OpenCodeSandboxModel
                         : !string.IsNullOrWhiteSpace(_settings.CodeBadgerTerminalModel)
                             ? _settings.CodeBadgerTerminalModel
-                            : await OpenCodeProviders.GetDefaultModelAsync(Repository.Path);
+                            : await OpenCodeProviders.GetDefaultModelAsync(AgentWorkingDirectory);
                 }
                 catch (Exception exception)
                 {
@@ -1353,13 +1410,13 @@
             }
         }
 
-        if (Repository.CodeBadgerTerminalEnabled && AgentTools.Normalize(Repository.AgentTool) == AgentTools.OpenCode &&
+        if (ShowCodeBadgerTerminal && AgentTools.Normalize(AgentRepository.AgentTool) == AgentTools.OpenCode &&
             !string.Equals(modelLookupKey, _contextModelLookupKey, StringComparison.Ordinal))
         {
             _contextModelLookupKey = modelLookupKey;
             try
             {
-                _availableOpenCodeModels = await OpenCodeActivity.GetAvailableModelsAsync(Repository.Path, CancellationToken.None);
+                _availableOpenCodeModels = await OpenCodeActivity.GetAvailableModelsAsync(AgentWorkingDirectory, CancellationToken.None);
             }
             catch (Exception exception)
             {
@@ -1367,17 +1424,17 @@
             }
         }
 
-        if (AgentTools.Normalize(Repository.AgentTool) is AgentTools.ClaudeCode or AgentTools.Hermes or AgentTools.Codex)
+        if (AgentTools.Normalize(AgentRepository.AgentTool) is AgentTools.ClaudeCode or AgentTools.Hermes or AgentTools.Codex)
         {
             try
             {
-                _agentCommand = await AgentSessionNotifications.GetRepositoryCommandAsync(Repository);
+                _agentCommand = await AgentSessionNotifications.GetRepositoryCommandAsync(AgentRepository);
             }
             catch (Exception exception)
             {
-                _agentCommand = AgentTools.GetCommand(Repository.AgentTool);
+                _agentCommand = AgentTools.GetCommand(AgentRepository.AgentTool);
                 Logger.LogError(exception, "Could not configure session notifications for {Agent} in {RepositoryPath}.",
-                    AgentTools.GetDisplayName(Repository.AgentTool), Repository.Path);
+                    AgentTools.GetDisplayName(AgentRepository.AgentTool), AgentWorkingDirectory);
                 _notificationSetupError = exception.Message;
             }
         }
@@ -1387,16 +1444,68 @@
         }
     }
 
+    private void ToggleGitPanel()
+    {
+        _isGitExpanded = !_isGitExpanded;
+        if (_isGitExpanded)
+        {
+            _gitPanelWasOpened = true;
+            _gitPanelHeight = 100;
+        }
+    }
+
+    private void SynchronizeGroupGitMode()
+    {
+        if (_wasGroupNonOwner == IsGroupNonOwner)
+            return;
+        _wasGroupNonOwner = IsGroupNonOwner;
+        _isGitExpanded = IsGroupNonOwner;
+        if (IsGroupNonOwner)
+            _gitPanelWasOpened = true;
+    }
+
+    private async Task LoadTerminalStateAsync()
+    {
+        _terminalState = await TerminalStateService.LoadAsync(TerminalOwnerId);
+        _terminalSessions.Clear();
+        foreach (var storedSession in _terminalState.Sessions)
+        {
+            var terminalSession = new CodeBadgerTerminalSession(storedSession)
+            {
+                Mode = storedSession.Mode == "Build" ? TerminalMode.Build : TerminalMode.Plan
+            };
+            _terminalSessions.Add(terminalSession);
+        }
+        _selectedTerminalSessionId = _terminalSessions.Count == 0 ? Guid.Empty :
+            _terminalState.SelectedSessionId != Guid.Empty && _terminalSessions.Any(session => session.Id == _terminalState.SelectedSessionId)
+                ? _terminalState.SelectedSessionId : _terminalSessions[0].Id;
+    }
+
     private string? _notificationSetupError;
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
         SynchronizeAgentStatusRotationTimer();
 
+        if (!_gitWorkspaceSplitterAttached && _workspaceSplitterGrip.Id is not null)
+        {
+            try
+            {
+                _gitWorkspaceSplitterModule ??= await JS.InvokeAsync<IJSObjectReference>("import", "./repository-workspace-git-splitter.js");
+                _gitWorkspaceSplitterReference ??= DotNetObjectReference.Create(this);
+                await _gitWorkspaceSplitterModule.InvokeVoidAsync("attach", _workspaceSplitterGrip, _gitWorkspaceSplitterReference);
+                _gitWorkspaceSplitterAttached = true;
+            }
+            catch (JSException exception)
+            {
+                Logger.LogWarning(exception, "Repository Git workspace splitter could not be initialized.");
+            }
+        }
+
         if (firstRender && DetachedWindows.IsDocking(Repository.Id))
             DetachedWindows.MarkWorkspaceAttached(Repository.Id);
 
-        if (!Repository.CodeBadgerTerminalEnabled)
+        if (!ShowCodeBadgerTerminal)
         {
             if (_splitterAttached && _splitterModule is not null)
             {
@@ -1543,8 +1652,8 @@
     ];
 
     private IReadOnlyList<(string Command, string Description)> GetAvailableTerminalCommands() =>
-        AgentTools.Normalize(Repository.AgentTool) == AgentTools.OpenCode
-            ? TerminalCommands.Where(command => command.Command != "/commit" || OperatingSystem.IsMacCatalyst() || !Repository.OpenCodeSandboxEnabled).ToArray()
+        AgentTools.Normalize(AgentRepository.AgentTool) == AgentTools.OpenCode
+            ? TerminalCommands.Where(command => command.Command != "/commit" || OperatingSystem.IsMacCatalyst() || !AgentRepository.OpenCodeSandboxEnabled).ToArray()
             : TerminalCommands.Where(command => command.Command is not ("/model" or "/commit")).ToArray();
 
     private IReadOnlyList<(string Command, string Description)> GetTerminalCommandSuggestions(CodeBadgerTerminalSession session)
@@ -1567,7 +1676,7 @@
             return [];
 
         var query = input.Length == "/model".Length ? string.Empty : input["/model".Length..].TrimStart();
-        if (AgentTools.Normalize(Repository.AgentTool) == AgentTools.OpenCode)
+        if (AgentTools.Normalize(AgentRepository.AgentTool) == AgentTools.OpenCode)
         {
             return GetTerminalModelOptions(session, query)
                 .Select(model => new TerminalModelSuggestion(model.Name, model.Reference,
@@ -1589,7 +1698,7 @@
             return;
 
         if (session.IsLoadingAgentModels ||
-            (AgentTools.Normalize(Repository.AgentTool) == AgentTools.OpenCode
+            (AgentTools.Normalize(AgentRepository.AgentTool) == AgentTools.OpenCode
                 ? _availableOpenCodeModels.Count > 0
                 : session.AvailableAgentModels.Count > 0))
             return;
@@ -1598,22 +1707,22 @@
         await InvokeAsync(StateHasChanged);
         try
         {
-            if (AgentTools.Normalize(Repository.AgentTool) == AgentTools.OpenCode)
+            if (AgentTools.Normalize(AgentRepository.AgentTool) == AgentTools.OpenCode)
             {
-                _availableOpenCodeModels = await OpenCodeActivity.GetAvailableModelsAsync(Repository.Path, CancellationToken.None);
+                _availableOpenCodeModels = await OpenCodeActivity.GetAvailableModelsAsync(AgentWorkingDirectory, CancellationToken.None);
             }
             else
             {
-                var connector = AgentConnectors.FirstOrDefault(candidate => candidate.Supports(Repository.AgentTool))
-                    ?? throw new NotSupportedException(L.T("No CodeBadger connector is registered for {0}.", AgentTools.GetDisplayName(Repository.AgentTool)));
-                session.AvailableAgentModels = await connector.GetAvailableModelsAsync(Repository.Path, CancellationToken.None);
+                var connector = AgentConnectors.FirstOrDefault(candidate => candidate.Supports(AgentRepository.AgentTool))
+                    ?? throw new NotSupportedException(L.T("No CodeBadger connector is registered for {0}.", AgentTools.GetDisplayName(AgentRepository.AgentTool)));
+                session.AvailableAgentModels = await connector.GetAvailableModelsAsync(AgentWorkingDirectory, CancellationToken.None);
             }
         }
         catch (Exception exception)
         {
             Logger.LogWarning(exception, "Could not load model suggestions for {Agent} in {RepositoryPath}.",
-                AgentTools.GetDisplayName(Repository.AgentTool), Repository.Path);
-            Snackbar.Add(L.T("Could not load {0} models: {1}", AgentTools.GetDisplayName(Repository.AgentTool), exception.Message), Severity.Warning);
+                AgentTools.GetDisplayName(AgentRepository.AgentTool), AgentWorkingDirectory);
+            Snackbar.Add(L.T("Could not load {0} models: {1}", AgentTools.GetDisplayName(AgentRepository.AgentTool), exception.Message), Severity.Warning);
         }
         finally
         {
@@ -1733,16 +1842,16 @@
             await InvokeAsync(StateHasChanged);
             try
             {
-                var connector = AgentConnectors.FirstOrDefault(candidate => candidate.Supports(Repository.AgentTool))
-                    ?? throw new NotSupportedException(L.T("No CodeBadger connector is registered for {0}.", AgentTools.GetDisplayName(Repository.AgentTool)));
-                session.AvailableAgentModels = await connector.GetAvailableModelsAsync(Repository.Path, CancellationToken.None);
+                var connector = AgentConnectors.FirstOrDefault(candidate => candidate.Supports(AgentRepository.AgentTool))
+                    ?? throw new NotSupportedException(L.T("No CodeBadger connector is registered for {0}.", AgentTools.GetDisplayName(AgentRepository.AgentTool)));
+                session.AvailableAgentModels = await connector.GetAvailableModelsAsync(AgentWorkingDirectory, CancellationToken.None);
             }
             catch (Exception exception)
             {
                 session.AvailableAgentModels = [];
                 Logger.LogWarning(exception, "Could not load {Agent} model catalog for {RepositoryPath}.",
-                    AgentTools.GetDisplayName(Repository.AgentTool), Repository.Path);
-                Snackbar.Add(L.T("Could not load {0} models: {1}", AgentTools.GetDisplayName(Repository.AgentTool), exception.Message), Severity.Warning);
+                    AgentTools.GetDisplayName(AgentRepository.AgentTool), AgentWorkingDirectory);
+                Snackbar.Add(L.T("Could not load {0} models: {1}", AgentTools.GetDisplayName(AgentRepository.AgentTool), exception.Message), Severity.Warning);
             }
             finally
             {
@@ -1761,7 +1870,7 @@
 
         try
         {
-            _availableOpenCodeModels = await OpenCodeActivity.GetAvailableModelsAsync(Repository.Path, CancellationToken.None);
+            _availableOpenCodeModels = await OpenCodeActivity.GetAvailableModelsAsync(AgentWorkingDirectory, CancellationToken.None);
             if (!_availableOpenCodeModels.Any(model => model.Enabled && model.Status == "active"))
             {
                 Snackbar.Add(L.T("No active OpenCode models are available."), Severity.Warning);
@@ -1833,7 +1942,7 @@
             return;
 
         if (_availableOpenCodeModels.Count == 0)
-            _availableOpenCodeModels = await OpenCodeActivity.GetAvailableModelsAsync(Repository.Path, CancellationToken.None);
+            _availableOpenCodeModels = await OpenCodeActivity.GetAvailableModelsAsync(AgentWorkingDirectory, CancellationToken.None);
 
         var model = _availableOpenCodeModels.FirstOrDefault(candidate => candidate.Enabled && candidate.Status == "active" &&
             string.Equals(candidate.Reference, modelReference, StringComparison.OrdinalIgnoreCase));
@@ -1852,7 +1961,7 @@
         {
             if (session.State.AgentSessionIds.TryGetValue(sessionKey, out var agentSessionId))
             {
-                await OpenCodeActivity.SwitchModelAsync(agentSessionId, Repository.Path, model.Reference, CancellationToken.None);
+                await OpenCodeActivity.SwitchModelAsync(agentSessionId, AgentWorkingDirectory, model.Reference, CancellationToken.None);
                 session.State.AgentSessionIds[modelStateKey] = model.Reference;
                 session.State.AgentContextModels[sessionKey] = model.Reference;
             }
@@ -1961,7 +2070,7 @@
         {
             var connector = AgentConnectors.FirstOrDefault(candidate => candidate.Supports(Repository.AgentTool))
                 ?? throw new NotSupportedException(L.T("No CodeBadger connector is registered for {0}.", AgentTools.GetDisplayName(Repository.AgentTool)));
-            session.AvailableAgentModels = await connector.GetAvailableModelsAsync(Repository.Path, CancellationToken.None);
+            session.AvailableAgentModels = await connector.GetAvailableModelsAsync(AgentWorkingDirectory, CancellationToken.None);
         }
         catch (Exception exception)
         {
@@ -2000,6 +2109,8 @@
 
     private async Task AddTerminalSessionAsync()
     {
+        if (!ShowCodeBadgerTerminal)
+            return;
         var sessionState = new CodeBadgerTerminalSessionState
         {
             Id = Guid.NewGuid(),
@@ -2289,7 +2400,7 @@
                     return;
                 }
                 if (_availableOpenCodeModels.Count == 0)
-                    _availableOpenCodeModels = await OpenCodeActivity.GetAvailableModelsAsync(Repository.Path, CancellationToken.None);
+                    _availableOpenCodeModels = await OpenCodeActivity.GetAvailableModelsAsync(AgentWorkingDirectory, CancellationToken.None);
                 var match = _availableOpenCodeModels.FirstOrDefault(model => model.Enabled && model.Status == "active" &&
                     string.Equals(model.Reference, modelReference, StringComparison.OrdinalIgnoreCase));
                 if (match is null)
@@ -2853,7 +2964,7 @@
     private async Task RecordPromptCostsAsync(CodeBadgerTerminalSession session, string agentSessionId,
         string promptMessageId, IReadOnlySet<string> previousMessageIds, CancellationToken cancellationToken)
     {
-        var costs = await OpenCodeActivity.GetCompletedPromptCostsAsync(agentSessionId, Repository.Path,
+        var costs = await OpenCodeActivity.GetCompletedPromptCostsAsync(agentSessionId, AgentWorkingDirectory,
             promptMessageId, previousMessageIds, cancellationToken);
         var knownIds = session.State.CostMessageIds.ToHashSet(StringComparer.Ordinal);
         var added = false;
@@ -2893,7 +3004,7 @@
                 await RefreshAgentModelOptionsAsync(session);
             if (AgentTools.Normalize(Repository.AgentTool) == AgentTools.OpenCode)
             {
-                _availableOpenCodeModels = await OpenCodeActivity.GetAvailableModelsAsync(Repository.Path, cancellationToken);
+                _availableOpenCodeModels = await OpenCodeActivity.GetAvailableModelsAsync(AgentWorkingDirectory, cancellationToken);
                 if (_availableOpenCodeModels.Count == 0)
                     throw new InvalidOperationException(L.T("OpenCode did not return any available models for this repository."));
             }
@@ -3024,7 +3135,7 @@
         {
             try
             {
-                await provider.InterruptAsync(sessionId, Repository.Path, CancellationToken.None);
+                await provider.InterruptAsync(sessionId, AgentWorkingDirectory, CancellationToken.None);
             }
             catch (Exception exception)
             {
@@ -3053,10 +3164,12 @@
         if (session.Id == _selectedTerminalSessionId)
             SynchronizeOpenCodeSessionSelection();
         await InvokeAsync(StateHasChanged);
-        if (AgentTools.Normalize(Repository.AgentTool) != AgentTools.OpenCode)
+        if (AgentTools.Normalize(AgentRepository.AgentTool) != AgentTools.OpenCode)
         {
             var handoff = TakeAgentSessionHandoff(session, role);
-            await RunCliAgentRoleAsync(session, role, AddAgentSessionHandoff(handoff, prompt), cancellationToken, images ?? []);
+            var workspacePrompt = string.IsNullOrWhiteSpace(AgentWorkspaceInstructions)
+                ? prompt : AgentWorkspaceInstructions + "\n\n" + prompt;
+            await RunCliAgentRoleAsync(session, role, AddAgentSessionHandoff(handoff, workspacePrompt), cancellationToken, images ?? []);
             return session.State.Messages.LastOrDefault(message =>
                 message.Role == "assistant" && message.AgentRole == role)?.Text ?? string.Empty;
         }
@@ -3074,7 +3187,7 @@
         var isNewAgentSession = !session.State.AgentSessionIds.TryGetValue(sessionKey, out var agentSessionId);
         if (isNewAgentSession)
         {
-            var created = await OpenCodeActivity.CreateOrchestrationSessionAsync(Repository.Path, preferenceAgent,
+            var created = await OpenCodeActivity.CreateOrchestrationSessionAsync(AgentWorkingDirectory, preferenceAgent,
                 string.Empty, parentId, model, cancellationToken);
             agentSessionId = created.Id;
             session.State.AgentSessionIds[sessionKey] = agentSessionId;
@@ -3083,14 +3196,14 @@
         else
         {
             if (!string.IsNullOrWhiteSpace(model))
-                await OpenCodeActivity.SwitchModelAsync(agentSessionId!, Repository.Path, model, cancellationToken);
-            await OpenCodeActivity.SwitchAgentAsync(agentSessionId!, Repository.Path, preferenceAgent, cancellationToken);
+                await OpenCodeActivity.SwitchModelAsync(agentSessionId!, AgentWorkingDirectory, model, cancellationToken);
+            await OpenCodeActivity.SwitchAgentAsync(agentSessionId!, AgentWorkingDirectory, preferenceAgent, cancellationToken);
         }
         if (string.IsNullOrWhiteSpace(agentSessionId))
             throw new InvalidOperationException("OpenCode did not return an agent session ID.");
         cancellationToken.ThrowIfCancellationRequested();
         session.ActiveAgentSessionId = agentSessionId;
-        session.ActiveAgentTool = Repository.AgentTool;
+        session.ActiveAgentTool = AgentRepository.AgentTool;
         session.State.ActiveAgentRole = role;
         var modelStateKey = orchestrationMode == CodeBadgerOrchestrationModes.SingleAgent
             ? "Model:SingleAgent" : "Model:" + role;
@@ -3112,16 +3225,18 @@
         string response;
         try
         {
-            var previousMessageIds = await OpenCodeActivity.GetSessionMessageIdsAsync(agentSessionId, Repository.Path, cancellationToken)
+            var previousMessageIds = await OpenCodeActivity.GetSessionMessageIdsAsync(agentSessionId, AgentWorkingDirectory, cancellationToken)
                 ?? throw new InvalidOperationException(L.T("Could not read the existing OpenCode session messages before sending the request."));
-            var promptMessageId = await OpenCodeActivity.SendPromptAsync(agentSessionId, Repository.Path, prompt,
+            var groupPrompt = string.IsNullOrWhiteSpace(AgentWorkspaceInstructions)
+                ? prompt : AgentWorkspaceInstructions + "\n\n" + prompt;
+            var promptMessageId = await OpenCodeActivity.SendPromptAsync(agentSessionId, AgentWorkingDirectory, groupPrompt,
                 cancellationToken, preferenceAgent, images);
             if (string.IsNullOrWhiteSpace(promptMessageId))
                 throw new InvalidOperationException(L.T("OpenCode accepted the request but did not return a message ID, so its reply cannot be matched safely."));
             var interimMessages = new Dictionary<string, CodeBadgerTerminalMessage>(StringComparer.Ordinal);
             async Task RefreshPromptMessagesAsync()
             {
-                var messages = await OpenCodeActivity.GetPromptTextMessagesAsync(agentSessionId, Repository.Path,
+                var messages = await OpenCodeActivity.GetPromptTextMessagesAsync(agentSessionId, AgentWorkingDirectory,
                     promptMessageId, previousMessageIds, cancellationToken);
                 await InvokeAsync(() =>
                 {
@@ -3164,7 +3279,7 @@
                         StateHasChanged();
                 });
             }
-            await WaitForAgentCompletionAsync(session, role, Repository.AgentTool, agentSessionId, cancellationToken,
+            await WaitForAgentCompletionAsync(session, role, AgentRepository.AgentTool, agentSessionId, cancellationToken,
                 RefreshPromptMessagesAsync);
             var completedResponse = await WaitForPromptAnswerAsync(agentSessionId, promptMessageId, previousMessageIds, cancellationToken);
             await RecordPromptCostsAsync(session, agentSessionId, promptMessageId, previousMessageIds, cancellationToken);
@@ -3177,7 +3292,7 @@
                 try
                 {
                     var generatedTitle = await OpenCodeActivity.GenerateSessionTitleAsync(agentSessionId,
-                        Repository.Path, cancellationToken);
+                        AgentWorkingDirectory, cancellationToken);
                     if (!string.IsNullOrWhiteSpace(generatedTitle) && !IsGenericTerminalSessionTitle(generatedTitle))
                     {
                         // The first role session names the CodeBadger terminal; all
@@ -3226,11 +3341,11 @@
     private async Task RunCliAgentRoleAsync(CodeBadgerTerminalSession session, string role, string prompt,
         CancellationToken cancellationToken, IReadOnlyList<string> images)
     {
-        var connector = AgentConnectors.FirstOrDefault(candidate => candidate.Supports(Repository.AgentTool));
+        var connector = AgentConnectors.FirstOrDefault(candidate => candidate.Supports(AgentRepository.AgentTool));
         if (connector is null)
-            throw new NotSupportedException(L.T("No CodeBadger connector is registered for {0}.", AgentTools.GetDisplayName(Repository.AgentTool)));
+            throw new NotSupportedException(L.T("No CodeBadger connector is registered for {0}.", AgentTools.GetDisplayName(AgentRepository.AgentTool)));
 
-        session.ActiveAgentTool = Repository.AgentTool;
+        session.ActiveAgentTool = AgentRepository.AgentTool;
         await InvokeAsync(StateHasChanged);
         var mode = CodeBadgerOrchestrationModes.Normalize(Repository.CodeBadgerOrchestrationMode);
         var key = mode == CodeBadgerOrchestrationModes.SingleAgent ? "SingleAgent" : role;
@@ -3240,7 +3355,7 @@
             session.State.RoleModelOverrides.GetValueOrDefault(mode == CodeBadgerOrchestrationModes.SingleAgent ? "SingleAgent" : role);
         if (string.IsNullOrWhiteSpace(model))
         {
-            var preferences = GetAgentPreferences(Repository.AgentTool);
+            var preferences = GetAgentPreferences(AgentRepository.AgentTool);
             var configured = mode switch
             {
                 CodeBadgerOrchestrationModes.SingleAgent => preferences.SingleAgentPreferredModels,
@@ -3251,17 +3366,17 @@
             model = configured.FirstOrDefault(value => !string.IsNullOrWhiteSpace(value));
         }
         if (string.IsNullOrWhiteSpace(model))
-            model = (await connector.GetDefaultModelAsync(Repository.Path, cancellationToken))?.Reference;
+            model = (await connector.GetDefaultModelAsync(AgentWorkingDirectory, cancellationToken))?.Reference;
         if (!string.IsNullOrWhiteSpace(model) && session.AvailableAgentModels.Count > 0)
         {
             var availableModel = session.AvailableAgentModels.FirstOrDefault(candidate =>
                 string.Equals(candidate.Reference, model, StringComparison.OrdinalIgnoreCase));
             if (availableModel is null)
                 throw new InvalidOperationException(L.T("The selected {0} model is no longer available: {1}",
-                    AgentTools.GetDisplayName(Repository.AgentTool), model));
+                    AgentTools.GetDisplayName(AgentRepository.AgentTool), model));
             model = availableModel.Reference;
         }
-        if (string.IsNullOrWhiteSpace(model) && AgentTools.Normalize(Repository.AgentTool) == AgentTools.OpenCode)
+        if (string.IsNullOrWhiteSpace(model) && AgentTools.Normalize(AgentRepository.AgentTool) == AgentTools.OpenCode)
             model = _settings.CodeBadgerTerminalModel;
 
         var pending = new CodeBadgerTerminalMessage
@@ -3274,7 +3389,7 @@
         await InvokeAsync(StateHasChanged);
         try
         {
-            var reply = await connector.SendPromptAsync(Repository.Path, agentSessionId, role, prompt, images, model,
+            var reply = await connector.SendPromptAsync(AgentWorkingDirectory, agentSessionId, role, prompt, images, model,
                 async delta =>
                 {
                     pending.Text = pending.Text == L.T("Sending to {0}...", RoleDisplayName(role))
@@ -3313,7 +3428,7 @@
         if (GetInteractionProvider(agentTool) is not { } provider)
             throw new NotSupportedException(L.T("No interaction provider is registered for {0}.", AgentTools.GetDisplayName(agentTool)));
 
-        await provider.WaitForCompletionAsync(agentSessionId, Repository.Path,
+        await provider.WaitForCompletionAsync(agentSessionId, AgentWorkingDirectory,
             async interactions =>
             {
                 if (onProgress is not null)
@@ -3359,7 +3474,7 @@
         {
             cancellationToken.ThrowIfCancellationRequested();
             var answer = await OpenCodeActivity.GetCompletedAnswerForPromptAsync(
-                sessionId, Repository.Path, promptMessageId, previousMessageIds, cancellationToken);
+                sessionId, AgentWorkingDirectory, promptMessageId, previousMessageIds, cancellationToken);
             if (!string.IsNullOrWhiteSpace(answer))
                 return answer;
             if (attempt < 9)
@@ -3373,13 +3488,13 @@
     {
         if (AgentTools.Normalize(Repository.AgentTool) != AgentTools.OpenCode)
             return preference.CustomAgentId;
-        var agents = await OpenCodeActivity.GetAvailableAgentOptionsAsync(Repository.Path, cancellationToken);
+        var agents = await OpenCodeActivity.GetAvailableAgentOptionsAsync(AgentWorkingDirectory, cancellationToken);
         string? requestedId = preference.AgentType switch
         {
             "Plan" => "plan",
             "Build" => "build",
             "Custom" => preference.CustomAgentId,
-            _ => await OpenCodeActivity.GetDefaultAgentIdAsync(Repository.Path, CancellationToken.None)
+            _ => await OpenCodeActivity.GetDefaultAgentIdAsync(AgentWorkingDirectory, CancellationToken.None)
         };
 
         if (!string.IsNullOrWhiteSpace(requestedId))
@@ -3553,7 +3668,7 @@
                         !string.IsNullOrWhiteSpace(_agentModelReference) && available.Any(model => model.Reference == _agentModelReference)
                             ? _agentModelReference
                             : available.OrderBy(model => EstimatedCost(model, CodeBadgerRoles.Router)).First().Reference;
-                    var selector = await OpenCodeActivity.CreateOrchestrationSessionAsync(Repository.Path,
+                    var selector = await OpenCodeActivity.CreateOrchestrationSessionAsync(AgentWorkingDirectory,
                         routerAgent, $"{session.Title} · Model selector · {role}", null, seedModel, cancellationToken);
                     selectorSessionId = selector.Id;
                     session.State.AgentSessionIds[selectorKey] = selectorSessionId;
@@ -3563,7 +3678,7 @@
                 session.ActiveAgentTool = Repository.AgentTool;
 
                 var previousMessageIds = await OpenCodeActivity.GetSessionMessageIdsAsync(
-                    selectorSessionId, Repository.Path, cancellationToken);
+                    selectorSessionId, AgentWorkingDirectory, cancellationToken);
                 if (previousMessageIds is null)
                     throw new InvalidOperationException("Could not read the existing OpenCode model selector messages.");
 
@@ -3574,11 +3689,11 @@
                 });
                 var request = $"Choose the best model for the AI role '{RoleDisplayName(role)}' and the task below. Infer task suitability from model name/family and context/output limits. Treat price as a cost tradeoff, never assume an unpriced model is free. Prefer a priced model when quality looks comparable; choose an unpriced model only when its likely task quality is materially better. Choose exactly one Reference from the candidate JSON; if metadata cannot establish a quality advantage, choose the cheapest capable model with a published price. Return only JSON {{\"model\":\"provider/model\"}}.\nTask:\n{taskDescription}\nCandidates (prices USD per million tokens):\n{System.Text.Json.JsonSerializer.Serialize(candidates)}";
                 EnsureSessionBudgetAvailable(session);
-                var selectorPromptId = await OpenCodeActivity.SendPromptAsync(selectorSessionId, Repository.Path,
+                var selectorPromptId = await OpenCodeActivity.SendPromptAsync(selectorSessionId, AgentWorkingDirectory,
                     request, cancellationToken, routerAgent);
                 if (string.IsNullOrWhiteSpace(selectorPromptId))
                     throw new InvalidOperationException("OpenCode did not return a message ID for model selection.");
-                await OpenCodeActivity.WaitForSessionAsync(selectorSessionId, Repository.Path, cancellationToken);
+                await OpenCodeActivity.WaitForSessionAsync(selectorSessionId, AgentWorkingDirectory, cancellationToken);
                 var result = await WaitForPromptAnswerAsync(selectorSessionId, selectorPromptId, previousMessageIds, cancellationToken);
                 await RecordPromptCostsAsync(session, selectorSessionId, selectorPromptId, previousMessageIds, cancellationToken);
                 var selected = ReadStringField(result ?? string.Empty, "model");
@@ -3699,7 +3814,7 @@
             SynchronizeOpenCodeSessionSelection();
         if (_terminalState.RepositoryId == Guid.Empty) return;
         try { await TerminalStateService.SaveAsync(_terminalState); }
-        catch (Exception exception) { Logger.LogWarning(exception, "Could not persist CodeBadger terminal state for repository {RepositoryId}.", Repository.Id); }
+        catch (Exception exception) { Logger.LogWarning(exception, "Could not persist CodeBadger terminal state for workspace {WorkspaceId}.", TerminalOwnerId); }
     }
 
     [JSInvokable]
@@ -3711,12 +3826,33 @@
         StateHasChanged();
     });
 
+    [JSInvokable]
+    public Task SetGitPanelSize(double percent) => InvokeAsync(() =>
+    {
+        _gitPanelHeight = Math.Clamp(percent, 0, 100);
+        _isGitExpanded = _gitPanelHeight > 0;
+        if (_isGitExpanded)
+            _gitPanelWasOpened = true;
+        StateHasChanged();
+    });
+
     public async ValueTask DisposeAsync()
     {
         SettingsService.SettingsSaved -= HandleSettingsSaved;
         _isDisposed = true;
         _agentStatusRotationTimer?.Dispose();
         _agentStatusRotationTimer = null;
+
+        if (_gitWorkspaceSplitterModule is not null)
+        {
+            try
+            {
+                await _gitWorkspaceSplitterModule.InvokeVoidAsync("detach", _workspaceSplitterGrip);
+                await _gitWorkspaceSplitterModule.DisposeAsync();
+            }
+            catch (JSDisconnectedException) { }
+        }
+        _gitWorkspaceSplitterReference?.Dispose();
 
         if (_splitterModule is not null)
         {

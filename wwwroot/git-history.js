@@ -54,7 +54,7 @@ export function scrollToCurrentBranch() {
     });
 }
 
-export function attachHistorySplitter() {
+export function attachHistorySplitter(root = document) {
     for (const splitter of activeSplitters) {
         if (splitter.isConnected)
             continue;
@@ -63,7 +63,7 @@ export function attachHistorySplitter() {
         activeSplitters.delete(splitter);
     }
 
-    for (const splitter of document.querySelectorAll(".git-history-workspace .git-history-splitter, .git-history-workspace .git-commit-file-detail-splitter, .git-commit-workspace .git-commit-splitter")) {
+    for (const splitter of root.querySelectorAll(".git-history-workspace .git-history-splitter, .git-history-workspace .git-commit-file-detail-splitter, .git-commit-workspace .git-commit-splitter")) {
         const branchGroupSplitter = splitter.classList.contains("git-branch-group-splitter");
         if (branchGroupSplitter) {
             const groups = splitter.closest(".git-branch-groups");
@@ -189,9 +189,9 @@ export function attachHistorySplitter() {
                     return;
                 dragging = false;
                 document.body.classList.remove("git-commit-file-resizing");
-                window.removeEventListener("pointermove", onPointerMove);
-                window.removeEventListener("pointerup", stopDragging);
-                window.removeEventListener("pointercancel", stopDragging);
+                document.removeEventListener("pointermove", onPointerMove, true);
+                document.removeEventListener("pointerup", stopDragging, true);
+                document.removeEventListener("pointercancel", stopDragging, true);
             };
             const startDragging = event => {
                 if (event.button !== 0)
@@ -202,9 +202,11 @@ export function attachHistorySplitter() {
                     try { splitter.setPointerCapture(event.pointerId); } catch { }
                 }
                 document.body.classList.add("git-commit-file-resizing");
-                window.addEventListener("pointermove", onPointerMove);
-                window.addEventListener("pointerup", stopDragging);
-                window.addEventListener("pointercancel", stopDragging);
+                // Capture-phase document listeners keep drag updates working in macOS WebViews
+                // when pointer capture retargets events to the splitter.
+                document.addEventListener("pointermove", onPointerMove, true);
+                document.addEventListener("pointerup", stopDragging, true);
+                document.addEventListener("pointercancel", stopDragging, true);
             };
             const onKeyDown = event => {
                 const decrease = event.key === "ArrowUp" || event.key === "ArrowLeft";
@@ -338,11 +340,16 @@ export function attachHistorySplitter() {
     }
 }
 
-export function detachHistorySplitter() {
+export function detachHistorySplitter(root = document) {
+    const detached = [];
     for (const splitter of activeSplitters) {
+        if (root !== document && !root.contains(splitter))
+            continue;
         const detach = attachedSplitters.get(splitter);
         detach?.();
         attachedSplitters.delete(splitter);
+        detached.push(splitter);
     }
-    activeSplitters.clear();
+    for (const splitter of detached)
+        activeSplitters.delete(splitter);
 }

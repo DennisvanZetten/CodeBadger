@@ -11,6 +11,7 @@
 @inject WindowTitleBarService WindowTitleBar
 @inject RepositoryDetachedWindowService DetachedWindows
 @inject NavigationManager Navigation
+@inject UpdateService AppUpdates
 @inject ILogger<MainLayout> Logger
 @using CodeBadger.Components.Pages
 
@@ -75,7 +76,8 @@
 }
 else
 {
-    <MudLayout Class="@(OperatingSystem.IsMacCatalyst() && (IsDetachedRepositoryRoute() || Navigation.ToBaseRelativePath(Navigation.Uri).TrimEnd('/').Equals("logs", StringComparison.OrdinalIgnoreCase)) ? "macos-secondary-window-layout" : null)">
+        <MudLayout Class="@(OperatingSystem.IsMacCatalyst() && (IsDetachedRepositoryRoute() || Navigation.ToBaseRelativePath(Navigation.Uri).TrimEnd('/').Equals("logs", StringComparison.OrdinalIgnoreCase)) ? "macos-secondary-window-layout" : null)"
+               Style="@FirePortalStyle">
         @if (!WindowTitleBar.UsesNativeTitleBar)
         {
             <MudAppBar Elevation="0" Color="Color.Surface" Dense="true">
@@ -96,12 +98,30 @@ else
                 </MudTooltip>
                 <MudTooltip Text="@L.T("Help menu")">
                     <MudIconButton Class="appbar-action-button help-menu-trigger" Icon="@Icons.Material.Filled.HelpOutline" Color="Color.Default" Size="Size.Small"
-                                   aria-label="@L.T("Help menu")" OnClick="OpenHelpMenuAsync" />
+                                    aria-label="@L.T("Help menu")" OnClick="@(() => OpenHelpMenuAsync())" />
                 </MudTooltip>
             </MudAppBar>
         }
         <MudMainContent Class="@(WindowTitleBar.UsesNativeTitleBar ? "native-titlebar-content" : null)"
                         Style="@(WindowTitleBar.UsesNativeTitleBar ? "padding-top: 0;" : null)">
+            @if (_applicationUpdate is not null && _dismissedApplicationUpdateVersion != _applicationUpdate.Version && IsMainWindowRoute())
+            {
+                <MudAlert Severity="Severity.Info" Variant="Variant.Filled" Dense="true"
+                          Class="ma-3 mb-0 app-update-banner" ShowCloseIcon="true" CloseIconClicked="DismissApplicationUpdate">
+                    <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2" Class="flex-wrap">
+                        <MudText Typo="Typo.body2">@L.T("CodeBadger version {0} is available.", _applicationUpdate.Version)</MudText>
+                        <MudButton Variant="Variant.Text" Color="Color.Inherit" Size="Size.Small" OnClick="OpenUpdateDetailsAsync">
+                            @L.T("View update")
+                        </MudButton>
+                        @if (_applicationUpdate?.Update is not null || _applicationUpdate?.MacUpdate is not null)
+                        {
+                            <MudButton Variant="Variant.Outlined" Color="Color.Inherit" Size="Size.Small" OnClick="InstallApplicationUpdateAsync">
+                                @L.T("Install update")
+                            </MudButton>
+                        }
+                    </MudStack>
+                </MudAlert>
+            }
             <CascadingValue Value="_startupSettings" IsFixed="true">
                 @Body
             </CascadingValue>
@@ -120,10 +140,14 @@ else
     private string? _appliedTheme;
     private LauncherTheme _theme = LauncherThemes.Get(null);
     private LauncherSettings? _startupSettings;
+    private string FirePortalStyle => $"--codebadger-fire-portal-color: {_startupSettings?.CodeBadgerFirePortalColor ?? "#ff8a32"}";
     private bool _isStarting = true;
     private string _startupStage = "Detecting OpenCode...";
     private double _startupProgress;
     private string? _startupWarning;
+    private AppRelease? _applicationUpdate;
+    private string? _dismissedApplicationUpdateVersion;
+    private bool _applicationUpdateCheckStarted;
     private IDialogReference? _activeDialog;
     private AppDialog? _activeDialogKind;
     private int _dialogGeneration;
@@ -146,7 +170,7 @@ else
     }
 
     private void HandleSettingsRequested() => _ = InvokeAsync(OpenSettingsAsync);
-    private void HandleHelpRequested() => _ = InvokeAsync(OpenHelpMenuAsync);
+    private void HandleHelpRequested() => _ = InvokeAsync(() => OpenHelpMenuAsync());
     private void HandleIdeasRequested() => _ = InvokeAsync(OpenIdeasAsync);
     private void HandleAgentUpdatesChanged() => _ = InvokeAsync(() =>
     {
@@ -200,6 +224,7 @@ else
     private void HandleSettingsSaved() => _ = InvokeAsync(async () =>
     {
         var settings = await SettingsService.LoadAsync();
+        _startupSettings = settings;
         _theme = LauncherThemes.Get(settings.Theme);
         WindowTitleBar.ApplyTheme(_theme);
         Snackbar.Configuration.VisibleStateDuration = settings.ToastDurationSeconds * 1000;
@@ -224,6 +249,9 @@ else
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
+        if (firstRender && IsMainWindowRoute() && !_isStarting)
+            _ = CheckApplicationUpdateOnceAsync();
+
         if (firstRender && OperatingSystem.IsMacCatalyst())
         {
             try
@@ -382,6 +410,78 @@ else
             _startupWarning = StartupDetection.OpenCodeHealth.Warning;
             WindowTitleBar.SetSettingsState(true, L.T("Open settings"));
             await InvokeAsync(StateHasChanged);
+            if (IsMainWindowRoute())
+                _ = CheckApplicationUpdateOnceAsync();
+        }
+    }
+
+    private Task CheckApplicationUpdateOnceAsync()
+    {
+        if (_applicationUpdateCheckStarted)
+            return Task.CompletedTask;
+
+        _applicationUpdateCheckStarted = true;
+        return CheckApplicationUpdateAsync();
+    }
+
+    private async Task CheckApplicationUpdateAsync()
+    {
+        try
+        {
+            var release = await AppUpdates.GetLatestReleaseAsync();
+            var currentText = typeof(MainLayout).Assembly.GetName().Version?.ToString(4);
+            if (release is null || !Version.TryParse(currentText, out var current) ||
+                !Version.TryParse(release.Version, out var latest) || latest <= current)
+                return;
+
+            await InvokeAsync(() =>
+            {
+                _applicationUpdate = release;
+                StateHasChanged();
+            });
+        }
+        catch (Exception exception)
+        {
+            Logger.LogDebug(exception, "Could not check for a CodeBadger application update at startup.");
+        }
+    }
+
+    private void DismissApplicationUpdate()
+    {
+        _dismissedApplicationUpdateVersion = _applicationUpdate?.Version;
+        StateHasChanged();
+    }
+
+    private async Task OpenUpdateDetailsAsync()
+    {
+        if (_applicationUpdate is null)
+            return;
+
+        await OpenHelpMenuAsync(showAboutInitially: true);
+    }
+
+    private async Task InstallApplicationUpdateAsync()
+    {
+        if (_applicationUpdate is not { } release || (release.Update is null && release.MacUpdate is null))
+            return;
+
+        try
+        {
+            if (release.MacUpdate is not null)
+            {
+                var confirm = await DialogService.ShowMessageBoxAsync(
+                    L.T("Install internal Mac update"),
+                    (MarkupString)L.T("CodeBadger will download the update, quit, replace the app in your user Applications folder, and restart. Mac builds are unsigned internal test builds."),
+                    yesText: L.T("Install update"), cancelText: L.T("Cancel"));
+                if (confirm != true)
+                    return;
+            }
+            await AppUpdates.DownloadAndStartInstallAsync(release);
+        }
+        catch (Exception exception)
+        {
+            Logger.LogWarning(exception, "Could not install CodeBadger update {Version}.", release.Version);
+            Snackbar.Add(L.T("Update check failed: {0}", exception.Message), Severity.Error);
         }
     }
 
@@ -426,9 +526,9 @@ else
         }
     }
 
-    private async Task OpenHelpMenuAsync()
+    private async Task OpenHelpMenuAsync(bool showAboutInitially = false)
     {
-        var showAbout = false;
+        var showAbout = showAboutInitially;
         while (true)
         {
             var generation = BeginDialog(AppDialog.Help);

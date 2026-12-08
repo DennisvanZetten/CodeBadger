@@ -35,8 +35,16 @@
             try
             {
                 _module = await JS.InvokeAsync<IJSObjectReference>("import", "./terminal.js");
+                if (_disposed)
+                {
+                    await _module.DisposeAsync();
+                    _module = null;
+                    return;
+                }
                 _selfReference = DotNetObjectReference.Create(this);
-                await _module.InvokeVoidAsync("create", SessionId.ToString(), _terminalElement, _selfReference);
+                var created = await _module.InvokeAsync<bool>("create", SessionId.ToString(), _terminalElement, _selfReference);
+                if (_disposed || !created)
+                    return;
                 foreach (var output in TerminalService.GetRecentOutput(SessionId))
                     await _module.InvokeVoidAsync("write", SessionId.ToString(), output);
             }
@@ -47,7 +55,7 @@
             }
         }
 
-        if (_module is not null && (!StartWhenVisible || IsVisible) && !TerminalService.IsRunning(SessionId))
+        if (!_disposed && _module is not null && (!StartWhenVisible || IsVisible) && !TerminalService.IsRunning(SessionId))
         {
             try
             {
@@ -64,7 +72,7 @@
             }
         }
 
-        if (_module is not null)
+        if (!_disposed && _module is not null)
         {
             await _module.InvokeVoidAsync("setVisible", SessionId.ToString(), IsVisible);
         }

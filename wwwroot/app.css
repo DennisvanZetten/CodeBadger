@@ -4210,15 +4210,15 @@ body.repository-terminal-resizing * {
 
 .git-commit-branch-labels {
     display: flex;
-    flex: 0 1 clamp(9rem, 22vw, 18rem);
+    flex: 0 1 clamp(9rem, 26vw, 28rem);
     min-width: 0;
     align-items: center;
     align-content: center;
     justify-content: flex-end;
     gap: 0.25rem;
     flex-wrap: wrap;
-    width: clamp(9rem, 22vw, 18rem);
-    max-width: 30%;
+    width: clamp(9rem, 26vw, 28rem);
+    max-width: 40%;
     min-height: 52px;
     padding: 0.3rem 0.5rem 0.3rem 0;
 }

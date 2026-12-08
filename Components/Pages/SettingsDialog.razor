@@ -40,9 +40,9 @@
                             }
                         </MudSelect>
                         <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2" Class="codebadger-fire-portal-color-setting">
-                            <label for="codebadger-fire-portal-color">@L.T("Fire portal color")</label>
+                            <label for="codebadger-fire-portal-color">@L.T("Progress indicator color")</label>
                             <input id="codebadger-fire-portal-color" type="color" @bind="Settings.CodeBadgerFirePortalColor"
-                                   aria-label="@L.T("Fire portal color")" />
+                                   aria-label="@L.T("Progress indicator color")" />
                         </MudStack>
                         @if (OperatingSystem.IsMacCatalyst())
                         {
@@ -76,7 +76,7 @@
                     <fieldset class="repository-dialog-section general-settings-section general-settings-sounds">
                         <legend>@L.T("Sound")</legend>
                         <div class="general-settings-sound-row">
-                            <MudSwitch @bind-Value="Settings.CompletionSoundEnabled" Color="Color.Primary" Label="@L.T("Play a sound when a session finishes")" />
+                            <MudSwitch @bind-Value="Settings.CompletionSoundEnabled" Color="Color.Primary" Label="@L.T("Session finished")" />
                             <MudSelect T="string" Label="@L.T("Completion sound")" Margin="Margin.Dense" Variant="Variant.Outlined" @bind-Value="Settings.CompletionSound" @bind-Value:after="PreviewSoundAsync" Disabled="@(!Settings.CompletionSoundEnabled)">
                                 @foreach (var sound in CompletionSounds.All)
                                 {
@@ -85,7 +85,7 @@
                             </MudSelect>
                         </div>
                         <div class="general-settings-sound-row">
-                            <MudSwitch @bind-Value="Settings.QuestionSoundEnabled" Color="Color.Primary" Label="@L.T("Play a sound when the agent asks a question")" />
+                            <MudSwitch @bind-Value="Settings.QuestionSoundEnabled" Color="Color.Primary" Label="@L.T("Agent asks a question")" />
                             <MudSelect T="string" Label="@L.T("Question sound")" Margin="Margin.Dense" Variant="Variant.Outlined" @bind-Value="Settings.QuestionSound" @bind-Value:after="PreviewQuestionSoundAsync" Disabled="@(!Settings.QuestionSoundEnabled)">
                                 @foreach (var sound in CompletionSounds.All)
                                 {

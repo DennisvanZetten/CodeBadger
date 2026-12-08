@@ -975,6 +975,14 @@ html[data-platform="macos"] .mud-tooltip {
     gap: 0.75rem;
 }
 
+.general-settings-sound-row > .mud-switch {
+    width: 100%;
+}
+
+.general-settings-sound-row .mud-switch .mud-switch-label {
+    white-space: normal;
+}
+
 .general-settings-sound-row .mud-input-control {
     min-width: 0;
 }

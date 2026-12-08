@@ -961,6 +961,31 @@ html[data-platform="macos"] .mud-tooltip {
     color: var(--mud-palette-text-secondary);
 }
 
+.general-settings-section {
+    display: flex;
+    flex-direction: column;
+    gap: 0.85rem;
+    padding: 0.55rem 0.85rem 0.9rem;
+}
+
+.general-settings-sound-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(12rem, 0.8fr);
+    align-items: center;
+    gap: 0.75rem;
+}
+
+.general-settings-sound-row .mud-input-control {
+    min-width: 0;
+}
+
+@media (max-width: 640px) {
+    .general-settings-sound-row {
+        grid-template-columns: minmax(0, 1fr);
+        gap: 0.25rem;
+    }
+}
+
 .repository-sandbox-indicator,
 .repository-sandbox-indicator > .mud-tooltip-root {
     display: inline-flex;

@@ -31,55 +31,69 @@
                 <MudStack Spacing="3" Class="settings-content-stack">
                     <MudText Typo="Typo.h6">@L.T("General settings")</MudText>
                     <MudText Typo="Typo.body2" Color="Color.Secondary">@L.T("Settings are stored locally. API keys are stored securely.")</MudText>
-                    <MudTextField @bind-Value="Settings.TaskBranchPrefix" Label="@L.T("Task branch prefix")"
-                                  HelperText="@L.T("New task branches use this prefix, for example feature/PROJ-123-task-title.")"
-                                  Margin="Margin.Dense" Variant="Variant.Outlined" />
-                    <MudSelect T="string" Label="@L.T("Language")" Margin="Margin.Dense" Variant="Variant.Outlined" @bind-Value="Settings.Language">
-                        <MudSelectItem T="string" Value="@("en")">@L.T("English")</MudSelectItem>
-                        <MudSelectItem T="string" Value="@("nl")">@L.T("Dutch")</MudSelectItem>
-                        <MudSelectItem T="string" Value="@("de")">@L.T("German")</MudSelectItem>
-                        <MudSelectItem T="string" Value="@("fr")">@L.T("French")</MudSelectItem>
-                    </MudSelect>
-                    <MudSelect T="string" Label="@L.T("Theme")" Margin="Margin.Dense" Variant="Variant.Outlined" @bind-Value="Settings.Theme">
-                        @foreach (var theme in LauncherThemes.All)
-                        {
-                            <MudSelectItem T="string" Value="@theme.Id">@theme.Name (@L.T(theme.IsDark ? "Dark" : "Light"))</MudSelectItem>
-                        }
-                    </MudSelect>
-                    <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2" Class="codebadger-fire-portal-color-setting">
-                        <label for="codebadger-fire-portal-color">@L.T("Fire portal color")</label>
-                        <input id="codebadger-fire-portal-color" type="color" @bind="Settings.CodeBadgerFirePortalColor"
-                               aria-label="@L.T("Fire portal color")" />
-                    </MudStack>
-                    @if (OperatingSystem.IsMacCatalyst())
-                    {
-                        <MudStack Spacing="1">
-                            <MudText Typo="Typo.body2">@L.T("macOS interface scale"): @Settings.MacOsScalePercent%</MudText>
-                            <MudSlider T="int" @bind-Value="Settings.MacOsScalePercent" Min="100" Max="160" Step="5" Color="Color.Primary" />
-                            <MudText Typo="Typo.caption" Color="Color.Secondary">@L.T("Adjust the size of the app interface on macOS. Windows is not affected.")</MudText>
+                    <fieldset class="repository-dialog-section general-settings-section">
+                        <legend>@L.T("Appearance")</legend>
+                        <MudSelect T="string" Label="@L.T("Theme")" Margin="Margin.Dense" Variant="Variant.Outlined" @bind-Value="Settings.Theme">
+                            @foreach (var theme in LauncherThemes.All)
+                            {
+                                <MudSelectItem T="string" Value="@theme.Id">@theme.Name (@L.T(theme.IsDark ? "Dark" : "Light"))</MudSelectItem>
+                            }
+                        </MudSelect>
+                        <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2" Class="codebadger-fire-portal-color-setting">
+                            <label for="codebadger-fire-portal-color">@L.T("Fire portal color")</label>
+                            <input id="codebadger-fire-portal-color" type="color" @bind="Settings.CodeBadgerFirePortalColor"
+                                   aria-label="@L.T("Fire portal color")" />
                         </MudStack>
-                    }
-                    <MudNumericField T="int" @bind-Value="Settings.ToastDurationSeconds" Label="@L.T("Toast duration (seconds)")"
-                                     Min="1" Max="10" Margin="Margin.Dense" Variant="Variant.Outlined" />
-                    <MudNumericField T="int" @bind-Value="Settings.CodeBadgerPasteCollapseThreshold"
-                                     Label="@L.T("Long pasted text collapse threshold (characters)")"
-                                     HelperText="@L.T("Long pasted text is collapsed after this many characters. Set to 0 to disable.")"
-                                     Min="0" Max="100000" Margin="Margin.Dense" Variant="Variant.Outlined" />
-                    <MudDivider Class="my-2" />
-                    <MudSelect T="string" Label="@L.T("Completion sound")" Margin="Margin.Dense" Variant="Variant.Outlined" @bind-Value="Settings.CompletionSound" @bind-Value:after="PreviewSoundAsync" Disabled="@(!Settings.CompletionSoundEnabled)">
-                        @foreach (var sound in CompletionSounds.All)
+                        @if (OperatingSystem.IsMacCatalyst())
                         {
-                            <MudSelectItem T="string" Value="@sound">@L.T($"Sound: {sound}")</MudSelectItem>
+                            <MudStack Spacing="1">
+                                <MudText Typo="Typo.body2">@L.T("macOS interface scale"): @Settings.MacOsScalePercent%</MudText>
+                                <MudSlider T="int" @bind-Value="Settings.MacOsScalePercent" Min="100" Max="160" Step="5" Color="Color.Primary" />
+                                <MudText Typo="Typo.caption" Color="Color.Secondary">@L.T("Adjust the size of the app interface on macOS. Windows is not affected.")</MudText>
+                            </MudStack>
                         }
-                    </MudSelect>
-                    <MudSwitch @bind-Value="Settings.CompletionSoundEnabled" Color="Color.Primary" Label="@L.T("Play a sound when a session finishes")" />
-                    <MudSelect T="string" Label="@L.T("Question sound")" Margin="Margin.Dense" Variant="Variant.Outlined" @bind-Value="Settings.QuestionSound" @bind-Value:after="PreviewQuestionSoundAsync" Disabled="@(!Settings.QuestionSoundEnabled)">
-                        @foreach (var sound in CompletionSounds.All)
-                        {
-                            <MudSelectItem T="string" Value="@sound">@L.T($"Sound: {sound}")</MudSelectItem>
-                        }
-                    </MudSelect>
-                    <MudSwitch @bind-Value="Settings.QuestionSoundEnabled" Color="Color.Primary" Label="@L.T("Play a sound when the agent asks a question")" />
+                    </fieldset>
+
+                    <fieldset class="repository-dialog-section general-settings-section">
+                        <legend>@L.T("Language and behavior")</legend>
+                        <MudSelect T="string" Label="@L.T("Language")" Margin="Margin.Dense" Variant="Variant.Outlined" @bind-Value="Settings.Language">
+                            <MudSelectItem T="string" Value="@("en")">@L.T("English")</MudSelectItem>
+                            <MudSelectItem T="string" Value="@("nl")">@L.T("Dutch")</MudSelectItem>
+                            <MudSelectItem T="string" Value="@("de")">@L.T("German")</MudSelectItem>
+                            <MudSelectItem T="string" Value="@("fr")">@L.T("French")</MudSelectItem>
+                        </MudSelect>
+                        <MudTextField @bind-Value="Settings.TaskBranchPrefix" Label="@L.T("Task branch prefix")"
+                                      HelperText="@L.T("New task branches use this prefix, for example feature/PROJ-123-task-title.")"
+                                      Margin="Margin.Dense" Variant="Variant.Outlined" />
+                        <MudNumericField T="int" @bind-Value="Settings.ToastDurationSeconds" Label="@L.T("Toast duration (seconds)")"
+                                         Min="1" Max="10" Margin="Margin.Dense" Variant="Variant.Outlined" />
+                        <MudNumericField T="int" @bind-Value="Settings.CodeBadgerPasteCollapseThreshold"
+                                         Label="@L.T("Long pasted text collapse threshold (characters)")"
+                                         HelperText="@L.T("Long pasted text is collapsed after this many characters. Set to 0 to disable.")"
+                                         Min="0" Max="100000" Margin="Margin.Dense" Variant="Variant.Outlined" />
+                    </fieldset>
+
+                    <fieldset class="repository-dialog-section general-settings-section general-settings-sounds">
+                        <legend>@L.T("Sound")</legend>
+                        <div class="general-settings-sound-row">
+                            <MudSwitch @bind-Value="Settings.CompletionSoundEnabled" Color="Color.Primary" Label="@L.T("Play a sound when a session finishes")" />
+                            <MudSelect T="string" Label="@L.T("Completion sound")" Margin="Margin.Dense" Variant="Variant.Outlined" @bind-Value="Settings.CompletionSound" @bind-Value:after="PreviewSoundAsync" Disabled="@(!Settings.CompletionSoundEnabled)">
+                                @foreach (var sound in CompletionSounds.All)
+                                {
+                                    <MudSelectItem T="string" Value="@sound">@L.T($"Sound: {sound}")</MudSelectItem>
+                                }
+                            </MudSelect>
+                        </div>
+                        <div class="general-settings-sound-row">
+                            <MudSwitch @bind-Value="Settings.QuestionSoundEnabled" Color="Color.Primary" Label="@L.T("Play a sound when the agent asks a question")" />
+                            <MudSelect T="string" Label="@L.T("Question sound")" Margin="Margin.Dense" Variant="Variant.Outlined" @bind-Value="Settings.QuestionSound" @bind-Value:after="PreviewQuestionSoundAsync" Disabled="@(!Settings.QuestionSoundEnabled)">
+                                @foreach (var sound in CompletionSounds.All)
+                                {
+                                    <MudSelectItem T="string" Value="@sound">@L.T($"Sound: {sound}")</MudSelectItem>
+                                }
+                            </MudSelect>
+                        </div>
+                    </fieldset>
                 </MudStack>
             </MudTabPanel>
             <MudTabPanel Text="@L.T("Repositories")" Icon="@Icons.Material.Filled.Folder">

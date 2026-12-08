@@ -24,12 +24,14 @@ public sealed class GitBranchService
     public async Task<GitRepositorySnapshot> GetRepositorySnapshotAsync(
         string path,
         bool fetch = false,
-        Func<GitSnapshotProgress, Task>? progress = null)
+        Func<GitSnapshotProgress, Task>? progress = null,
+        CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(path) || !Directory.Exists(path))
             return GitRepositorySnapshot.Invalid(_localization.T("Path does not exist"));
 
         await ReportProgressAsync(progress, fetch ? "Fetching remotes..." : "Checking repository...");
+        cancellationToken.ThrowIfCancellationRequested();
         var branchResult = await RunGitAsync(path, "rev-parse", "--abbrev-ref", "HEAD");
         if (!branchResult.Success)
             return GitRepositorySnapshot.Invalid(branchResult.Message.Contains("not a git repository", StringComparison.OrdinalIgnoreCase)
@@ -45,11 +47,14 @@ public sealed class GitBranchService
         }
 
         await ReportProgressAsync(progress, "Loading working tree...");
+        cancellationToken.ThrowIfCancellationRequested();
         var (statusResult, statusWarning) = await GetStatusWithSubmoduleFallbackAsync(path);
         if (statusWarning is not null)
             warning = string.IsNullOrWhiteSpace(warning) ? statusWarning : $"{warning}\n{statusWarning}";
         await ReportProgressAsync(progress, "Loading branches...");
+        cancellationToken.ThrowIfCancellationRequested();
         var branchesResult = await RunGitAsync(path, "for-each-ref", "--format=%(refname)%09%(HEAD)%09%(objectname)", "refs/heads", "refs/remotes");
+        cancellationToken.ThrowIfCancellationRequested();
         var tagsResult = await RunGitAsync(path, "for-each-ref", "--format=%(refname:strip=2)%09%(objectname)%09%(*objectname)", "refs/tags");
         var branchCount = branchesResult.Success
             ? branchesResult.Output.Split('\n', StringSplitOptions.RemoveEmptyEntries)
@@ -57,6 +62,7 @@ public sealed class GitBranchService
             : 0;
         if (branchesResult.Success)
         await ReportProgressAsync(progress, "Loading recent commits...", branchCount);
+        cancellationToken.ThrowIfCancellationRequested();
         var historyResult = await RunGitAsync(path, "log", "--exclude=refs/stash", "--all", "--author-date-order", "-n", "100", "--date=iso-strict", "--format=%H%x1f%P%x1f%h%x1f%s%x1f%an%x1f%ad");
 
         if (!statusResult.Success)
@@ -67,6 +73,7 @@ public sealed class GitBranchService
             return GitRepositorySnapshot.Invalid(_localization.T("Could not load Git history: {0}", GitFailureDetail(historyResult)));
 
         await ReportProgressAsync(progress, "Checking branch status...", branchCount);
+        cancellationToken.ThrowIfCancellationRequested();
         var (ahead, behind) = await GetAheadBehindAsync(path, branchResult.Output.Trim());
 
         var statusLines = statusResult.Output.Split('\n', StringSplitOptions.RemoveEmptyEntries)
@@ -96,6 +103,7 @@ public sealed class GitBranchService
                 .ToDictionary(group => group.Key, group => (IReadOnlyList<GitCommitTagLabel>)group.Select(tag => new GitCommitTagLabel(tag.Name)).ToList(), StringComparer.Ordinal)
             : new Dictionary<string, IReadOnlyList<GitCommitTagLabel>>(StringComparer.Ordinal);
 
+        cancellationToken.ThrowIfCancellationRequested();
         var defaultBranchResult = await RunGitAsync(path, "symbolic-ref", "--short", "refs/remotes/origin/HEAD");
         var defaultBranch = defaultBranchResult.Success ? defaultBranchResult.Output.Trim() : null;
 
@@ -108,6 +116,7 @@ public sealed class GitBranchService
             .ToList();
 
         await ReportProgressAsync(progress, "Building commit graph...", branches.Count);
+        cancellationToken.ThrowIfCancellationRequested();
         var graphStartedAt = Stopwatch.GetTimestamp();
         var laidOutCommits = AssignGraphLayout(commits, branches, defaultBranch, tagsByTip);
         _logger.LogInformation("Built commit graph for {CommitCount} commits and {BranchCount} branches in {ElapsedMilliseconds} ms",

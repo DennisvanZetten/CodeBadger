@@ -6,7 +6,7 @@
 @inject IDialogService DialogService
 @inject ISnackbar Snackbar
 
-<div class="git-commit-workspace repository-inline-commit-workspace">
+<div class="git-commit-workspace repository-inline-commit-workspace" inert="@IsRefreshing" aria-busy="@(IsRefreshing ? "true" : "false")">
     <MudPaper Class="pa-3 git-dialog-panel git-diff-panel" Outlined="true" Elevation="0">
         <MudStack Spacing="2" Class="git-diff-section">
             <MudText Typo="Typo.subtitle1">@L.T("Diff {0}", _selectedFile is null ? "" : $"— {_selectedFile.Path}")</MudText>
@@ -108,6 +108,8 @@
     [Parameter, EditorRequired] public string RepositoryPath { get; set; } = string.Empty;
     [Parameter, EditorRequired] public LauncherSettings AiSettings { get; set; } = new();
     [Parameter] public RepositoryEntry? RepositorySettings { get; set; }
+    [Parameter] public IReadOnlyList<GitFileChange>? InitialFiles { get; set; }
+    [Parameter] public bool IsRefreshing { get; set; }
     [Parameter] public EventCallback OnGitStatusRefresh { get; set; }
 
     private IReadOnlyList<GitFileChange> _files = [];
@@ -124,6 +126,7 @@
     private int _aiConnectionCheckGeneration;
     private readonly HashSet<string> _selectedUnstagedFilePaths = new(StringComparer.Ordinal);
     private string? _loadedRepositoryPath;
+    private bool _wasRefreshing;
 
     private IReadOnlyList<GitFileChange> StagedFiles => _files.Where(file => file.IsStaged && !file.IsConflicted).ToList();
     private IReadOnlyList<GitFileChange> UnstagedFiles => _files.Where(file => file.IsUnstaged || file.IsUntracked).ToList();
@@ -135,16 +138,25 @@
     protected override async Task OnParametersSetAsync()
     {
         if (string.Equals(_loadedRepositoryPath, RepositoryPath, StringComparison.Ordinal))
+        {
+            if (_wasRefreshing && !IsRefreshing && InitialFiles is not null)
+                _files = InitialFiles;
+            _wasRefreshing = IsRefreshing;
             return;
+        }
 
         _loadedRepositoryPath = RepositoryPath;
+        _wasRefreshing = IsRefreshing;
         _selectedFile = null;
         _selectedDiff = string.Empty;
         _selectedUnstagedFilePaths.Clear();
         _commitTitle = string.Empty;
         _commitDescription = string.Empty;
         _isCheckingAiConnection = true;
-        await RefreshAsync();
+        if (InitialFiles is not null)
+            _files = InitialFiles;
+        else
+            await RefreshAsync();
         _ = CheckAiConnectionAsync(AiSettings, ++_aiConnectionCheckGeneration);
     }
 

@@ -5,6 +5,7 @@
 @using CodeBadger.Components.Pages
 @inject LocalizationService L
 @inject GitBranchService GitBranchService
+@inject GroupGitPreloadService GroupGitPreload
 @inject LauncherSettingsService LauncherSettingsService
 @inject AiCommitMessageService AiCommitMessageService
 @inject IDialogService DialogService
@@ -39,7 +40,7 @@
             else
             {
                 <MudStack Spacing="2" Class="git-overview-main">
-                    <MudStack Row="true" AlignItems="AlignItems.Center" Justify="Justify.SpaceBetween" Class="flex-wrap git-overview-toolbar">
+                <MudStack Row="true" AlignItems="AlignItems.Center" Justify="Justify.SpaceBetween" Class="flex-wrap git-overview-toolbar" inert="@(_isLoading ? "" : null)">
                     <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2">
                          <MudText Typo="Typo.subtitle1">@RepositoryName</MudText>
                          <MudChip T="string" Color="Color.Primary" Variant="Variant.Outlined" Icon="@Icons.Material.Filled.CallSplit">@_snapshot.Branch</MudChip>
@@ -72,7 +73,7 @@
                     <MudAlert Severity="Severity.Warning" Variant="Variant.Outlined">@_snapshot.Warning</MudAlert>
                 }
 
-                 <MudButtonGroup Color="Color.Primary" Variant="Variant.Outlined" Class="git-view-switch">
+                 <MudButtonGroup Color="Color.Primary" Variant="Variant.Outlined" Class="git-view-switch" Disabled="@_isLoading">
                     <MudButton Class="@(_view == GitView.History ? "git-view-active" : "git-view-inactive")"
                                StartIcon="@Icons.Material.Filled.AccountTree" Color="@(_view == GitView.History ? Color.Primary : Color.Default)" Variant="@(_view == GitView.History ? Variant.Filled : Variant.Outlined)"
                                  OnClick="@(() => _view = GitView.History)">@L.T("Branches & commits")</MudButton>
@@ -92,7 +93,7 @@
 
                 @if (_snapshot.Conflicts.Count > 0)
                 {
-                    <MudAlert Severity="Severity.Error" Variant="Variant.Outlined" Icon="@Icons.Material.Filled.Warning">
+                    <MudAlert Severity="Severity.Error" Variant="Variant.Outlined" Icon="@Icons.Material.Filled.Warning" inert="@(_isLoading ? "" : null)">
                         <MudText Typo="Typo.subtitle2">@L.T("Conflicts found ({0})", _snapshot.Conflicts.Count)</MudText>
                         <MudStack Spacing="1" Class="mt-2">
                             @foreach (var conflict in _snapshot.Conflicts)
@@ -425,7 +426,7 @@
                 }
                 else if (_view == GitView.History)
                 {
-                    <div class="git-history-workspace @(_isBranchPanelCollapsed ? "git-history-workspace-collapsed" : "") @(_isCommitFilesPanelCollapsed ? "git-history-commit-files-collapsed" : "")">
+                    <div class="git-history-workspace @(_isBranchPanelCollapsed ? "git-history-workspace-collapsed" : "") @(_isCommitFilesPanelCollapsed ? "git-history-commit-files-collapsed" : "")" inert="@(_isLoading ? "" : null)">
                         <MudPaper Class="pa-3 git-dialog-panel git-branch-panel" Outlined="true" Elevation="0">
                             <div class="git-branch-header">
                                 <MudIconButton Class="git-branch-collapse-button" Icon="@Icons.Material.Filled.ChevronLeft"
@@ -872,7 +873,7 @@
                 else if (_view == GitView.Commit)
                 {
                     <GitCommitPanel @key="RepositoryPath" RepositoryPath="@RepositoryPath" AiSettings="@AiSettings" RepositorySettings="@RepositorySettings"
-                                    OnGitStatusRefresh="RefreshCommitStatusAsync" />
+                                    InitialFiles="@_files" IsRefreshing="@_isLoading" OnGitStatusRefresh="RefreshCommitStatusAsync" />
                 }
                 <MudText Typo="Typo.caption" Color="Color.Secondary" Class="git-overview-status">
                     @_snapshot.ChangedFiles @L.T("changed") · @_snapshot.StagedFiles @L.T("Staged changes") · @_snapshot.UnstagedFiles @L.T("Unstaged changes") · @_snapshot.Ahead @L.T("Ahead") / @_snapshot.Behind @L.T("Behind")
@@ -1112,7 +1113,26 @@
 
         if (!firstRender)
             return;
-        await RefreshAsync();
+        if (RepositorySettings is { GroupId: not null } repositorySettings &&
+            GroupGitPreload.TryTake(repositorySettings.Id, RepositoryPath, out var preloaded) && preloaded is not null)
+        {
+            _isOperating = true;
+            _snapshot = preloaded.Snapshot;
+            _files = preloaded.Files;
+            _stashes = preloaded.Stashes;
+            _view = _files.Count > 0 ? GitView.Commit : GitView.History;
+            _shouldScrollToCurrentBranch = _snapshot.Branch is not null;
+            _isLoading = true;
+            await InvokeAsync(StateHasChanged);
+        }
+        try
+        {
+            await RefreshAsync();
+        }
+        finally
+        {
+            _isOperating = false;
+        }
         await InvokeAsync(StateHasChanged);
     }
 
@@ -1120,6 +1140,8 @@
     {
         ++_submoduleRefreshVersion;
         _isLoading = true;
+        var operationInProgress = _isOperating;
+        _isOperating = true;
         _loadingStage = fetch ? "Fetching remotes..." : "Checking repository...";
         _loadedBranchCount = null;
         _isLoadingSubmodules = true;
@@ -1144,6 +1166,7 @@
         finally
         {
             _isLoading = false;
+            _isOperating = operationInProgress;
         }
     }
 

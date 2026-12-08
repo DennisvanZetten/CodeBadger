@@ -2,6 +2,7 @@
 @inject LauncherSettingsService SettingsService
 @inject LocalizationService L
 @inject GitBranchService GitBranchService
+@inject GroupGitPreloadService GroupGitPreload
 @inject OpenCodeActivityService OpenCodeActivity
 @inject SlackNotificationService SlackNotifications
 @inject StartupDetectionService StartupDetection
@@ -225,6 +226,9 @@
     private string RepositoryTabOrderKey => string.Join(",", DockedRepositories.Select(repository => repository.Id));
     private IComparer<MudTabPanel> _repositoryTabComparer = null!;
     private readonly CancellationTokenSource _statusMonitorCancellation = new();
+    private CancellationTokenSource? _groupPreloadCancellation;
+    private bool _groupPreloadReady;
+    private bool _homeInitializationComplete;
     private IJSObjectReference? _tabsModule;
     private DotNetObjectReference<Home>? _selfReference;
 
@@ -279,6 +283,7 @@
         _ = MonitorActiveRepositoryStatusAsync(_statusMonitorCancellation.Token);
         _ = MonitorOpenCodeActivityAsync(_statusMonitorCancellation.Token);
         _ = MonitorInteractiveAgentActivityAsync(_statusMonitorCancellation.Token);
+        _homeInitializationComplete = true;
     }
 
     protected override void OnParametersSet()
@@ -356,17 +361,23 @@
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
-        if (!firstRender)
-            return;
-        try
+        if (firstRender)
         {
-            _tabsModule = await JS.InvokeAsync<IJSObjectReference>("import", "./repository-tabs.js");
-            _selfReference = DotNetObjectReference.Create(this);
-            await _tabsModule.InvokeVoidAsync("attach", _selfReference);
+            try
+            {
+                _tabsModule = await JS.InvokeAsync<IJSObjectReference>("import", "./repository-tabs.js");
+                _selfReference = DotNetObjectReference.Create(this);
+                await _tabsModule.InvokeVoidAsync("attach", _selfReference);
+            }
+            catch (JSException exception)
+            {
+                Logger.LogWarning(exception, "Repository tab drag undocking could not be initialized.");
+            }
         }
-        catch (JSException exception)
+        if (!_groupPreloadReady && _homeInitializationComplete)
         {
-            Logger.LogWarning(exception, "Repository tab drag undocking could not be initialized.");
+            _groupPreloadReady = true;
+            ScheduleGroupPreload();
         }
     }
 
@@ -434,6 +445,8 @@
     {
         _ = InvokeAsync(async () =>
         {
+            _groupPreloadCancellation?.Cancel();
+            GroupGitPreload.Clear();
             var dockedRepositories = DockedRepositories;
             var activeRepositoryId = _activeTabIndex >= 0 && _activeTabIndex < dockedRepositories.Count
                 ? dockedRepositories[_activeTabIndex].Id
@@ -454,6 +467,7 @@
                 : Math.Clamp(_activeTabIndex, 0, Math.Max(0, DockedRepositories.Count - 1));
             await ReloadRepositoryStatusesAsync();
             StateHasChanged();
+            ScheduleGroupPreload();
         });
     }
 
@@ -467,6 +481,47 @@
         Preferences.Default.Set(LastRepositoryPreferenceKey, repository.Id.ToString());
         if (!_gitSnapshots.ContainsKey(repository))
             _ = LoadRepositoryStatusAsync(repository, _statusMonitorCancellation.Token);
+        ScheduleGroupPreload();
+    }
+
+    private void ScheduleGroupPreload()
+    {
+        if (!_groupPreloadReady)
+            return;
+
+        _groupPreloadCancellation?.Cancel();
+        _groupPreloadCancellation?.Dispose();
+        _groupPreloadCancellation = CancellationTokenSource.CreateLinkedTokenSource(_statusMonitorCancellation.Token);
+        var token = _groupPreloadCancellation.Token;
+        var repositories = DockedRepositories;
+        var selected = repositories.ElementAtOrDefault(_activeTabIndex);
+        var sharedGroups = _settings.RepositoryGroups.Where(group => group.CodeBadgerTerminalEnabled)
+            .Select(group => group.Id).ToHashSet();
+        var owners = repositories.Where(repository => repository.GroupId is { } id && sharedGroups.Contains(id))
+            .GroupBy(repository => repository.GroupId!.Value)
+            .ToDictionary(group => group.Key, group => group.First().Id);
+        var candidates = repositories
+            .Where(repository => repository.GroupId is { } groupId && owners.TryGetValue(groupId, out var ownerId) &&
+                                 repository.Id != ownerId && repository.Id != selected?.Id)
+            .OrderByDescending(repository => selected?.GroupId is { } selectedGroup && repository.GroupId == selectedGroup)
+            .Select(repository => (repository.Id, repository.Path))
+            .ToArray();
+        _ = PreloadGroupRepositoriesAsync(candidates, token);
+    }
+
+    private async Task PreloadGroupRepositoriesAsync((Guid Id, string Path)[] repositories, CancellationToken cancellationToken)
+    {
+        try
+        {
+            // Let the selected tab and its terminal finish rendering before using Git in the background.
+            await Task.Delay(TimeSpan.FromSeconds(3), cancellationToken);
+            foreach (var repository in repositories)
+            {
+                await GroupGitPreload.PreloadAsync(repository.Id, repository.Path, cancellationToken);
+                await Task.Delay(TimeSpan.FromMilliseconds(750), cancellationToken);
+            }
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { }
     }
 
     private void HandleLanguageChanged() => _ = InvokeAsync(StateHasChanged);
@@ -1224,6 +1279,8 @@
         DetachedWindows.DockRequested -= HandleDockRequested;
         DetachedWindows.DockDragChanged -= HandleDockDragChanged;
         _statusMonitorCancellation.Cancel();
+        _groupPreloadCancellation?.Cancel();
+        _groupPreloadCancellation?.Dispose();
         _statusMonitorCancellation.Dispose();
         SettingsService.SettingsSaved -= HandleSettingsSaved;
         SlackNotifications.ReplyReceived -= HandleSlackReplyReceived;

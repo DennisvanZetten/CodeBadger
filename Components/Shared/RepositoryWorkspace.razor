@@ -118,8 +118,7 @@
                                                     {
                                                         @ShortRoleDisplayName(role)
                                                         <span class="repository-codebadger-mascot-progress" aria-hidden="true">
-                                                            <img src="codebadger.svg" alt="" />
-                                                            <span>✦</span>
+                                                            <span class="codebadger-fire-portal"><span></span></span>
                                                         </span>
                                                     }
                                                     else if (status is AgentRoleProgress.Stopped or AgentRoleProgress.StoppedUnreviewed)
@@ -554,7 +553,7 @@
                                         {
                                             <div class="repository-codebadger-working">
                                                 <span>@L.T("Agents are working...")</span>
-                                                <img class="repository-codebadger-working-logo" src="codebadger.svg" alt="" aria-hidden="true" />
+                                                <span class="repository-codebadger-working-portal codebadger-fire-portal" aria-hidden="true"><span></span></span>
                                             </div>
                                         }
                                         @if (!string.IsNullOrWhiteSpace(session.Error))

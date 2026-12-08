@@ -2752,21 +2752,48 @@ body.repository-terminal-resizing * {
     justify-content: center;
 }
 
-.repository-codebadger-mascot-progress img {
-    width: 1rem;
-    height: 1rem;
-    object-fit: contain;
-    animation: codebadger-mascot-bounce 0.72s ease-in-out infinite alternate;
+.codebadger-fire-portal {
+    position: relative;
+    display: inline-block;
+    width: 1em;
+    height: 1em;
+    flex: 0 0 auto;
+    border-radius: 50%;
+    background: radial-gradient(circle, color-mix(in srgb, var(--codebadger-fire-portal-color, #ff8a32) 55%, white) 0 13%, color-mix(in srgb, var(--codebadger-fire-portal-color, #ff8a32) 48%, transparent) 30%, transparent 67%);
+    filter: drop-shadow(0 0 0.16em var(--codebadger-fire-portal-color, #ff8a32));
+    animation: codebadger-fire-portal-pulse 1.25s ease-in-out infinite alternate;
 }
 
-.repository-codebadger-mascot-progress > span {
+.codebadger-fire-portal::before,
+.codebadger-fire-portal::after {
     position: absolute;
-    top: -0.2rem;
-    right: -0.08rem;
-    color: var(--mud-palette-warning);
-    font-size: 0.62rem;
-    line-height: 1;
-    animation: codebadger-mascot-spark 0.9s ease-in-out infinite;
+    inset: 0;
+    border-radius: 50%;
+    content: "";
+}
+
+.codebadger-fire-portal::before {
+    background: conic-gradient(from 0deg, transparent 0 8%, color-mix(in srgb, var(--codebadger-fire-portal-color, #ff8a32) 35%, white) 12%, var(--codebadger-fire-portal-color, #ff8a32) 18%, transparent 25% 37%, color-mix(in srgb, var(--codebadger-fire-portal-color, #ff8a32) 76%, white) 43%, color-mix(in srgb, var(--codebadger-fire-portal-color, #ff8a32) 25%, white) 48%, transparent 54% 68%, var(--codebadger-fire-portal-color, #ff8a32) 75%, color-mix(in srgb, var(--codebadger-fire-portal-color, #ff8a32) 38%, white) 81%, transparent 88%);
+    -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 0.22em), #000 calc(100% - 0.17em));
+    mask: radial-gradient(farthest-side, transparent calc(100% - 0.22em), #000 calc(100% - 0.17em));
+    animation: codebadger-fire-portal-spin 1.5s linear infinite;
+}
+
+.codebadger-fire-portal::after {
+    inset: 0.14em;
+    border: 0.055em solid color-mix(in srgb, var(--codebadger-fire-portal-color, #ff8a32) 30%, white);
+    border-right-color: transparent;
+    border-bottom-color: var(--codebadger-fire-portal-color, #ff8a32);
+    box-shadow: 0 0 0.16em var(--codebadger-fire-portal-color, #ff8a32), inset 0 0 0.12em var(--codebadger-fire-portal-color, #ff8a32);
+    animation: codebadger-fire-portal-spin 1.05s linear infinite reverse;
+}
+
+.codebadger-fire-portal > span {
+    position: absolute;
+    inset: 0.34em;
+    border-radius: 50%;
+    background: radial-gradient(circle, color-mix(in srgb, var(--codebadger-fire-portal-color, #ff8a32) 18%, white), var(--codebadger-fire-portal-color, #ff8a32) 58%, transparent 76%);
+    box-shadow: 0 0 0.2em color-mix(in srgb, var(--codebadger-fire-portal-color, #ff8a32) 35%, white);
 }
 
 .repository-codebadger-role-status.waiting {
@@ -2818,14 +2845,13 @@ body.repository-terminal-resizing * {
     50% { opacity: 0.4; transform: scale(0.82); }
 }
 
-@keyframes codebadger-mascot-bounce {
-    from { transform: translateY(0) rotate(-7deg) scale(0.92); }
-    to { transform: translateY(-0.1rem) rotate(7deg) scale(1.04); }
+@keyframes codebadger-fire-portal-spin {
+    to { transform: rotate(1turn); }
 }
 
-@keyframes codebadger-mascot-spark {
-    0%, 100% { opacity: 0.35; transform: scale(0.65) rotate(0); }
-    50% { opacity: 1; transform: scale(1.15) rotate(35deg); }
+@keyframes codebadger-fire-portal-pulse {
+    from { transform: scale(0.88); filter: drop-shadow(0 0 0.1em rgb(255 125 35 / 68%)); }
+    to { transform: scale(1.08); filter: drop-shadow(0 0 0.25em rgb(255 190 75 / 100%)); }
 }
 
 .repository-codebadger-session-tab.selected .repository-codebadger-session-select {
@@ -3198,26 +3224,31 @@ body.repository-terminal-resizing * {
     font-size: 0.875rem;
 }
 
-.repository-codebadger-working-logo {
+.repository-codebadger-working-portal {
     width: 1.45rem;
     height: 1.45rem;
-    object-fit: contain;
-    animation: codebadger-working-pulse 1.8s ease-in-out infinite;
 }
 
-@keyframes codebadger-working-pulse {
-    0%, 100% {
-        transform: scale(0.92);
-        filter: drop-shadow(0 0 0 color-mix(in srgb, var(--mud-palette-primary) 0%, transparent));
-    }
-    50% {
-        transform: scale(1.08);
-        filter: drop-shadow(0 0 0.42rem color-mix(in srgb, var(--mud-palette-primary) 82%, transparent));
-    }
+.codebadger-fire-portal-color-setting label {
+    color: var(--mud-palette-text-primary);
+}
+
+.codebadger-fire-portal-color-setting input[type="color"] {
+    width: 2.75rem;
+    height: 2rem;
+    padding: 0.12rem;
+    border: 1px solid var(--mud-palette-divider);
+    border-radius: 0.35rem;
+    background: var(--mud-palette-surface);
+    cursor: pointer;
 }
 
 @media (prefers-reduced-motion: reduce) {
-    .repository-codebadger-working-logo { animation: none; }
+    .codebadger-fire-portal,
+    .codebadger-fire-portal::before,
+    .codebadger-fire-portal::after {
+        animation: none;
+    }
 }
 
 .repository-codebadger-message-content {

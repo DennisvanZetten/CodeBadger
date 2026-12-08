@@ -800,6 +800,7 @@ public sealed class LocalizationService
         ["Settings are stored locally. API keys are stored securely."] = ["Settings are stored locally. API keys are stored securely.", "Instellingen worden lokaal opgeslagen. API-sleutels worden beveiligd opgeslagen.", "Einstellungen werden lokal gespeichert. API-Schlüssel werden sicher gespeichert.", "Les paramètres sont stockés localement. Les clés API sont stockées de manière sécurisée."],
         ["Language"] = ["Language", "Taal", "Sprache", "Langue"],
         ["Theme"] = ["Theme", "Thema", "Design", "Thème"],
+        ["Fire portal color"] = ["Fire portal color", "Kleur vuurcirkel", "Farbton des Feuerportals", "Couleur du portail de feu"],
         ["Dark"] = ["Dark", "Donker", "Dunkel", "Sombre"],
         ["Light"] = ["Light", "Licht", "Hell", "Clair"],
         ["English"] = ["English", "Engels", "Englisch", "Anglais"],

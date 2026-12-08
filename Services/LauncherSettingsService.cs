@@ -57,6 +57,7 @@ public sealed class LauncherSettingsService
             _localization.SetLanguage(settings.Language);
             settings.Language = _localization.CurrentLanguage;
             settings.Theme = LauncherThemes.Get(settings.Theme).Id;
+            settings.CodeBadgerFirePortalColor = NormalizeFirePortalColor(settings.CodeBadgerFirePortalColor);
             settings.MacOsScalePercent = NormalizeMacOsScalePercent(settings.MacOsScalePercent);
             settings.CompletionSound = CompletionSounds.Normalize(settings.CompletionSound);
             settings.QuestionSound = CompletionSounds.Normalize(settings.QuestionSound);
@@ -126,6 +127,7 @@ public sealed class LauncherSettingsService
         {
             settings.Language = LocalizationService.NormalizeLanguage(settings.Language);
             settings.Theme = LauncherThemes.Get(settings.Theme).Id;
+            settings.CodeBadgerFirePortalColor = NormalizeFirePortalColor(settings.CodeBadgerFirePortalColor);
             settings.MacOsScalePercent = NormalizeMacOsScalePercent(settings.MacOsScalePercent);
             settings.CompletionSound = CompletionSounds.Normalize(settings.CompletionSound);
             settings.QuestionSound = CompletionSounds.Normalize(settings.QuestionSound);
@@ -335,6 +337,11 @@ public sealed class LauncherSettingsService
         settings.NotificationsLogLevel = LauncherSettings.NormalizeLogLevel(settings.NotificationsLogLevel, "Warning");
         settings.AiLogLevel = LauncherSettings.NormalizeLogLevel(settings.AiLogLevel, "Warning");
     }
+
+    private static string NormalizeFirePortalColor(string? color) =>
+        color is { Length: 7 } && color[0] == '#' && color.AsSpan(1).ToString().All(Uri.IsHexDigit)
+            ? color.ToLowerInvariant()
+            : "#ff8a32";
 
     private static void MigrateLoggingDefaults(JsonNode? root)
     {

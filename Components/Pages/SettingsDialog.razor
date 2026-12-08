@@ -46,6 +46,11 @@
                             <MudSelectItem T="string" Value="@theme.Id">@theme.Name (@L.T(theme.IsDark ? "Dark" : "Light"))</MudSelectItem>
                         }
                     </MudSelect>
+                    <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2" Class="codebadger-fire-portal-color-setting">
+                        <label for="codebadger-fire-portal-color">@L.T("Fire portal color")</label>
+                        <input id="codebadger-fire-portal-color" type="color" @bind="Settings.CodeBadgerFirePortalColor"
+                               aria-label="@L.T("Fire portal color")" />
+                    </MudStack>
                     @if (OperatingSystem.IsMacCatalyst())
                     {
                         <MudStack Spacing="1">

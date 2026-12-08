@@ -76,7 +76,8 @@
 }
 else
 {
-    <MudLayout Class="@(OperatingSystem.IsMacCatalyst() && (IsDetachedRepositoryRoute() || Navigation.ToBaseRelativePath(Navigation.Uri).TrimEnd('/').Equals("logs", StringComparison.OrdinalIgnoreCase)) ? "macos-secondary-window-layout" : null)">
+        <MudLayout Class="@(OperatingSystem.IsMacCatalyst() && (IsDetachedRepositoryRoute() || Navigation.ToBaseRelativePath(Navigation.Uri).TrimEnd('/').Equals("logs", StringComparison.OrdinalIgnoreCase)) ? "macos-secondary-window-layout" : null)"
+               Style="@FirePortalStyle">
         @if (!WindowTitleBar.UsesNativeTitleBar)
         {
             <MudAppBar Elevation="0" Color="Color.Surface" Dense="true">
@@ -139,6 +140,7 @@ else
     private string? _appliedTheme;
     private LauncherTheme _theme = LauncherThemes.Get(null);
     private LauncherSettings? _startupSettings;
+    private string FirePortalStyle => $"--codebadger-fire-portal-color: {_startupSettings?.CodeBadgerFirePortalColor ?? "#ff8a32"}";
     private bool _isStarting = true;
     private string _startupStage = "Detecting OpenCode...";
     private double _startupProgress;
@@ -222,6 +224,7 @@ else
     private void HandleSettingsSaved() => _ = InvokeAsync(async () =>
     {
         var settings = await SettingsService.LoadAsync();
+        _startupSettings = settings;
         _theme = LauncherThemes.Get(settings.Theme);
         WindowTitleBar.ApplyTheme(_theme);
         Snackbar.Configuration.VisibleStateDuration = settings.ToastDurationSeconds * 1000;

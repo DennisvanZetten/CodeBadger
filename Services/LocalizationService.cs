@@ -850,6 +850,8 @@ public sealed class LocalizationService
         ["changed"] = ["changed", "gewijzigd", "geändert", "modifiés"],
         ["Refresh Git status"] = ["Refresh Git status", "Git-status vernieuwen", "Git-Status aktualisieren", "Actualiser l’état Git"],
         ["Git overview"] = ["Git overview", "Git-overzicht", "Git-Übersicht", "Aperçu Git"],
+        ["Resize terminal and Git panels"] = ["Resize terminal and Git panels", "Terminal- en Git-panelen aanpassen", "Terminal- und Git-Bereiche ändern", "Redimensionner les panneaux du terminal et de Git"],
+        ["Hide Git view"] = ["Hide Git view", "Git-weergave verbergen", "Git-Ansicht ausblenden", "Masquer la vue Git"],
         ["Fetch failed for {0} repositories."] = ["Fetch failed for {0} repositories.", "Fetch mislukt voor {0} repository(s).", "Fetch für {0} Repositories fehlgeschlagen.", "Échec du fetch pour {0} dépôt(s)."],
         ["Git fetch failed: {0}"] = ["Git fetch failed: {0}", "Git fetch mislukt: {0}", "Git-Fetch fehlgeschlagen: {0}", "Échec du fetch Git : {0}"],
         ["Branch: loading..."] = ["Branch: loading...", "Branch: ophalen...", "Branch: wird geladen...", "Branche : chargement..."],

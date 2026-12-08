@@ -19,7 +19,9 @@
 @inject ISnackbar Snackbar
 @inject IJSRuntime JS
 
-<MudPaper Outlined="true" Elevation="0" Class="repository-workspace" data-repository-id="@Repository.Id">
+<MudPaper Outlined="true" Elevation="0" Class="@($"repository-workspace {(_isGitExpanded ? "repository-workspace-git-expanded" : "repository-workspace-git-collapsed")} {(IsGroupNonOwner ? "repository-workspace-no-terminal" : string.Empty)}")"
+          Style="@($"--repository-git-height: {(_gitPanelHeight / 100).ToString(System.Globalization.CultureInfo.InvariantCulture)}fr; --repository-agent-height: {(1 - _gitPanelHeight / 100).ToString(System.Globalization.CultureInfo.InvariantCulture)}fr")"
+          data-repository-id="@Repository.Id">
     @if (!RepositoryExists)
     {
         <MudAlert Severity="Severity.Error" Variant="Variant.Outlined">
@@ -28,6 +30,7 @@
     }
     else
     {
+        <div class="repository-agent-workspace">
         @if (!_workspaceSettingsLoaded)
         {
             <div class="repository-terminal-panel">
@@ -708,11 +711,9 @@
                 </section>
             </div>
         }
-        else if (EffectiveTerminalEnabled && RepositoryGroup is { CodeBadgerTerminalEnabled: true } && !IsGroupTerminalOwner)
+        else if (IsGroupNonOwner)
         {
-            <MudPaper Outlined="true" Elevation="0" Class="pa-4 repository-terminal-group-notice">
-                <MudText Typo="Typo.body2">@L.T("The shared group agent is available in the '{0}' repository tab. Git changes remain specific to this repository.", string.IsNullOrWhiteSpace(RepositoryGroup.Name) ? L.T("Repository group") : RepositoryGroup.Name)</MudText>
-            </MudPaper>
+            <div class="repository-no-terminal-space"></div>
         }
         else
         {
@@ -750,6 +751,11 @@
             }
         </div>
         }
+        </div>
+
+        <div class="repository-workspace-git-splitter" @ref="_workspaceSplitterGrip" role="separator" aria-orientation="horizontal"
+             aria-label="@L.T("Resize terminal and Git panels")" tabindex="0">
+        </div>
 
         <div class="repository-git-panel">
             <MudStack Row="true" AlignItems="AlignItems.Center" Justify="Justify.SpaceBetween" Class="flex-wrap" Spacing="1">
@@ -763,16 +769,24 @@
                         <MudChip T="string" Size="Size.Small" Color="Color.Info" Variant="Variant.Outlined">↓ @snapshot.Behind</MudChip>
                     }
                 </MudStack>
-                <MudButton Size="Size.Small" Variant="Variant.Outlined" Color="Color.Primary" StartIcon="@Icons.Material.Filled.AccountTree"
-                           Disabled="@(GitSnapshot is not { IsValid: true })" OnClick="OnOpenGitOverview">
-                    @L.T("Git overview")
-                </MudButton>
+                @if (!IsGroupNonOwner)
+                {
+                    <MudButton Size="Size.Small" Variant="Variant.Outlined" Color="Color.Primary" StartIcon="@Icons.Material.Filled.AccountTree"
+                               OnClick="ToggleGitPanel" Disabled="@(!_isGitExpanded && GitSnapshot is not { IsValid: true })">
+                        @L.T(_isGitExpanded ? "Hide Git view" : "Git overview")
+                    </MudButton>
+                }
             </MudStack>
             @if (GitSnapshot is { IsValid: false } status)
             {
                 <MudAlert Dense="true" Severity="Severity.Warning" Variant="Variant.Outlined" Class="mt-2">
                     @status.Error — controleer of Git is geïnstalleerd en het pad een repository is.
                 </MudAlert>
+            }
+            @if (_gitPanelWasOpened && IsWorkspaceActive)
+            {
+                <GitRepositoryPanel @key="Repository.Path" RepositoryName="@RepositoryTitle" RepositoryPath="@Repository.Path" AiSettings="@_settings"
+                                    RepositorySettings="@Repository" OnGitStatusRefresh="OnGitStatusRefresh" />
             }
         </div>
 
@@ -786,14 +800,19 @@
     [Parameter] public bool RepositoryExists { get; set; }
     [Parameter] public bool AgentAvailable { get; set; }
     [Parameter] public bool IsVisible { get; set; }
+    [Parameter] public bool IsWorkspaceActive { get; set; }
     [Parameter] public string GitBranchLabel { get; set; } = string.Empty;
     [Parameter] public GitRepositorySnapshot? GitSnapshot { get; set; }
     [Parameter] public string? OpenCodeSessionId { get; set; }
-    [Parameter, EditorRequired] public EventCallback OnOpenGitOverview { get; set; }
     [Parameter] public EventCallback OnGitStatusRefresh { get; set; }
 
     private RepositoryGroup? RepositoryGroup => _settings.RepositoryGroups.FirstOrDefault(group => group.Id == Repository.GroupId);
     private bool _workspaceSettingsLoaded;
+    private bool _gitWorkspaceSplitterAttached;
+    private double _gitPanelHeight = 100;
+    private bool _isGitExpanded;
+    private bool _gitPanelWasOpened;
+    private bool _wasGroupNonOwner;
     private bool EffectiveTerminalEnabled => RepositoryGroup?.CodeBadgerTerminalEnabled ?? Repository.CodeBadgerTerminalEnabled;
     private RepositoryEntry GroupTerminalOwner => RepositoryGroup is null
         ? Repository
@@ -801,6 +820,7 @@
     private RepositoryEntry AgentRepository => GroupTerminalOwner;
     private Guid TerminalOwnerId => RepositoryGroup?.Id ?? Repository.Id;
     private bool IsGroupTerminalOwner => RepositoryGroup is null || GroupTerminalOwnerRepository?.Id == Repository.Id;
+    private bool IsGroupNonOwner => EffectiveTerminalEnabled && RepositoryGroup is { CodeBadgerTerminalEnabled: true } && !IsGroupTerminalOwner;
     private bool ShowCodeBadgerTerminal => EffectiveTerminalEnabled && IsGroupTerminalOwner;
     private string AgentWorkspaceInstructions => RepositoryGroup is not { } group ? string.Empty :
         $"Work in this grouped workspace. The current repository tab is '{RepositoryTitle}'. Each listed folder is a separate Git repository; keep changes and commits within the intended repository.\n" +
@@ -844,10 +864,13 @@
 
     private string _agentCommand = "opencode";
     private ElementReference _terminalStack;
+    private ElementReference _workspaceSplitterGrip;
     private IJSObjectReference? _splitterModule;
+    private IJSObjectReference? _gitWorkspaceSplitterModule;
     private IJSObjectReference? _conversationScrollModule;
     private IJSObjectReference? _composerModule;
     private DotNetObjectReference<RepositoryWorkspace>? _selfReference;
+    private DotNetObjectReference<RepositoryWorkspace>? _gitWorkspaceSplitterReference;
     private readonly List<CodeBadgerTerminalSession> _terminalSessions = [];
     private readonly Dictionary<string, HashSet<CodeBadgerAgentInteraction>> _pendingTerminalInteractions = new(StringComparer.Ordinal);
     private CodeBadgerTerminalState _terminalState = new();
@@ -1326,6 +1349,7 @@
     {
         _settings = await SettingsService.LoadAsync();
         _workspaceSettingsLoaded = true;
+        SynchronizeGroupGitMode();
         _agentCommand = AgentTools.GetCommand(AgentRepository.AgentTool);
         _agentModelLookupKey = string.Empty;
         if (ShowCodeBadgerTerminal && _terminalState.RepositoryId != TerminalOwnerId)
@@ -1342,6 +1366,7 @@
         _agentCommand = AgentTools.GetCommand(AgentRepository.AgentTool);
         _settings = await SettingsService.LoadAsync();
         _workspaceSettingsLoaded = true;
+        SynchronizeGroupGitMode();
 
         if (ShowCodeBadgerTerminal && !_wasCodeBadgerTerminalEnabled)
             _aiPanelMode = AiPanelMode.Collapsed;
@@ -1419,6 +1444,26 @@
         }
     }
 
+    private void ToggleGitPanel()
+    {
+        _isGitExpanded = !_isGitExpanded;
+        if (_isGitExpanded)
+        {
+            _gitPanelWasOpened = true;
+            _gitPanelHeight = 100;
+        }
+    }
+
+    private void SynchronizeGroupGitMode()
+    {
+        if (_wasGroupNonOwner == IsGroupNonOwner)
+            return;
+        _wasGroupNonOwner = IsGroupNonOwner;
+        _isGitExpanded = IsGroupNonOwner;
+        if (IsGroupNonOwner)
+            _gitPanelWasOpened = true;
+    }
+
     private async Task LoadTerminalStateAsync()
     {
         _terminalState = await TerminalStateService.LoadAsync(TerminalOwnerId);
@@ -1441,6 +1486,21 @@
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
         SynchronizeAgentStatusRotationTimer();
+
+        if (!_gitWorkspaceSplitterAttached && _workspaceSplitterGrip.Id is not null)
+        {
+            try
+            {
+                _gitWorkspaceSplitterModule ??= await JS.InvokeAsync<IJSObjectReference>("import", "./repository-workspace-git-splitter.js");
+                _gitWorkspaceSplitterReference ??= DotNetObjectReference.Create(this);
+                await _gitWorkspaceSplitterModule.InvokeVoidAsync("attach", _workspaceSplitterGrip, _gitWorkspaceSplitterReference);
+                _gitWorkspaceSplitterAttached = true;
+            }
+            catch (JSException exception)
+            {
+                Logger.LogWarning(exception, "Repository Git workspace splitter could not be initialized.");
+            }
+        }
 
         if (firstRender && DetachedWindows.IsDocking(Repository.Id))
             DetachedWindows.MarkWorkspaceAttached(Repository.Id);
@@ -3766,12 +3826,33 @@
         StateHasChanged();
     });
 
+    [JSInvokable]
+    public Task SetGitPanelSize(double percent) => InvokeAsync(() =>
+    {
+        _gitPanelHeight = Math.Clamp(percent, 0, 100);
+        _isGitExpanded = _gitPanelHeight > 0;
+        if (_isGitExpanded)
+            _gitPanelWasOpened = true;
+        StateHasChanged();
+    });
+
     public async ValueTask DisposeAsync()
     {
         SettingsService.SettingsSaved -= HandleSettingsSaved;
         _isDisposed = true;
         _agentStatusRotationTimer?.Dispose();
         _agentStatusRotationTimer = null;
+
+        if (_gitWorkspaceSplitterModule is not null)
+        {
+            try
+            {
+                await _gitWorkspaceSplitterModule.InvokeVoidAsync("detach", _workspaceSplitterGrip);
+                await _gitWorkspaceSplitterModule.DisposeAsync();
+            }
+            catch (JSDisconnectedException) { }
+        }
+        _gitWorkspaceSplitterReference?.Dispose();
 
         if (_splitterModule is not null)
         {

@@ -54,7 +54,7 @@ export function scrollToCurrentBranch() {
     });
 }
 
-export function attachHistorySplitter() {
+export function attachHistorySplitter(root = document) {
     for (const splitter of activeSplitters) {
         if (splitter.isConnected)
             continue;
@@ -63,7 +63,7 @@ export function attachHistorySplitter() {
         activeSplitters.delete(splitter);
     }
 
-    for (const splitter of document.querySelectorAll(".git-history-workspace .git-history-splitter, .git-history-workspace .git-commit-file-detail-splitter, .git-commit-workspace .git-commit-splitter")) {
+    for (const splitter of root.querySelectorAll(".git-history-workspace .git-history-splitter, .git-history-workspace .git-commit-file-detail-splitter, .git-commit-workspace .git-commit-splitter")) {
         const branchGroupSplitter = splitter.classList.contains("git-branch-group-splitter");
         if (branchGroupSplitter) {
             const groups = splitter.closest(".git-branch-groups");
@@ -338,11 +338,16 @@ export function attachHistorySplitter() {
     }
 }
 
-export function detachHistorySplitter() {
+export function detachHistorySplitter(root = document) {
+    const detached = [];
     for (const splitter of activeSplitters) {
+        if (root !== document && !root.contains(splitter))
+            continue;
         const detach = attachedSplitters.get(splitter);
         detach?.();
         attachedSplitters.delete(splitter);
+        detached.push(splitter);
     }
-    activeSplitters.clear();
+    for (const splitter of detached)
+        activeSplitters.delete(splitter);
 }

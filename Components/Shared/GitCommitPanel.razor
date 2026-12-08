@@ -140,7 +140,18 @@
         if (string.Equals(_loadedRepositoryPath, RepositoryPath, StringComparison.Ordinal))
         {
             if (_wasRefreshing && !IsRefreshing && InitialFiles is not null)
+            {
                 _files = InitialFiles;
+                _selectedUnstagedFilePaths.IntersectWith(UnstagedFiles.Select(file => file.Path));
+                if (_selectedFile is not null)
+                {
+                    _selectedFile = _files.FirstOrDefault(file => file.Path == _selectedFile.Path);
+                    if (_selectedFile is not null)
+                        await LoadDiffAsync(_selectedFile, _selectedFileIsStaged);
+                    else
+                        _selectedDiff = string.Empty;
+                }
+            }
             _wasRefreshing = IsRefreshing;
             return;
         }

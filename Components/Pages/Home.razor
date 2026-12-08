@@ -446,7 +446,6 @@
         _ = InvokeAsync(async () =>
         {
             _groupPreloadCancellation?.Cancel();
-            GroupGitPreload.Clear();
             var dockedRepositories = DockedRepositories;
             var activeRepositoryId = _activeTabIndex >= 0 && _activeTabIndex < dockedRepositories.Count
                 ? dockedRepositories[_activeTabIndex].Id
@@ -515,10 +514,14 @@
         {
             // Let the selected tab and its terminal finish rendering before using Git in the background.
             await Task.Delay(TimeSpan.FromSeconds(3), cancellationToken);
-            foreach (var repository in repositories)
+            while (repositories.Length > 0)
             {
-                await GroupGitPreload.PreloadAsync(repository.Id, repository.Path, cancellationToken);
-                await Task.Delay(TimeSpan.FromMilliseconds(750), cancellationToken);
+                foreach (var repository in repositories)
+                {
+                    await GroupGitPreload.PreloadAsync(repository.Id, repository.Path, cancellationToken);
+                    await Task.Delay(TimeSpan.FromMilliseconds(750), cancellationToken);
+                }
+                await Task.Delay(TimeSpan.FromMinutes(2), cancellationToken);
             }
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { }

@@ -3,34 +3,42 @@ using Microsoft.Extensions.Logging;
 
 namespace CodeBadger.Services;
 
-/// <summary>Briefly caches read-only Git data for a grouped repository until its tab is opened.</summary>
+/// <summary>Caches read-only Git data for grouped repositories, bounded by entry count.</summary>
 public sealed class GroupGitPreloadService(GitBranchService git, ILogger<GroupGitPreloadService> logger)
 {
-    private static readonly TimeSpan Lifetime = TimeSpan.FromMinutes(2);
     private const int MaximumEntries = 20;
     private readonly SemaphoreSlim _backgroundGate = new(1, 1);
     private readonly ConcurrentDictionary<Guid, PreloadedGroupGit> _entries = new();
 
-    public bool TryTake(Guid repositoryId, string path, out PreloadedGroupGit? result)
+    public bool TryGet(Guid repositoryId, string path, out PreloadedGroupGit? result)
     {
         result = null;
-        if (!_entries.TryRemove(repositoryId, out var cached) ||
-            !string.Equals(cached.Path, path, StringComparison.Ordinal) ||
-            DateTimeOffset.UtcNow - cached.LoadedAt > Lifetime)
+        if (!_entries.TryGetValue(repositoryId, out var cached) ||
+            !string.Equals(cached.Path, path, StringComparison.Ordinal))
             return false;
         result = cached;
         return true;
     }
 
-    public void Clear() => _entries.Clear();
+    public void Store(Guid repositoryId, string path, GitRepositorySnapshot snapshot,
+        IReadOnlyList<GitFileChange> files, IReadOnlyList<GitStashEntry> stashes)
+    {
+        if (!snapshot.IsValid)
+            return;
+        if (_entries.Count >= MaximumEntries && !_entries.ContainsKey(repositoryId))
+        {
+            var oldest = _entries.OrderBy(entry => entry.Value.LoadedAt).FirstOrDefault();
+            _entries.TryRemove(oldest.Key, out _);
+        }
+        _entries[repositoryId] = new(path, DateTimeOffset.UtcNow, snapshot, files, stashes);
+    }
 
     public async Task PreloadAsync(Guid repositoryId, string path, CancellationToken cancellationToken)
     {
         if (string.IsNullOrWhiteSpace(path) || !Directory.Exists(path))
             return;
         if (_entries.TryGetValue(repositoryId, out var cached) &&
-            string.Equals(cached.Path, path, StringComparison.Ordinal) &&
-            DateTimeOffset.UtcNow - cached.LoadedAt <= Lifetime)
+            string.Equals(cached.Path, path, StringComparison.Ordinal))
             return;
 
         await _backgroundGate.WaitAsync(cancellationToken);
@@ -45,12 +53,7 @@ public sealed class GroupGitPreloadService(GitBranchService git, ILogger<GroupGi
             cancellationToken.ThrowIfCancellationRequested();
             var stashes = await Task.Run(() => git.GetStashesAsync(path), cancellationToken);
             cancellationToken.ThrowIfCancellationRequested();
-            if (_entries.Count >= MaximumEntries)
-            {
-                var oldest = _entries.OrderBy(entry => entry.Value.LoadedAt).FirstOrDefault();
-                _entries.TryRemove(oldest.Key, out _);
-            }
-            _entries[repositoryId] = new(path, DateTimeOffset.UtcNow, snapshot, files, stashes);
+            Store(repositoryId, path, snapshot, files, stashes);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { }
         catch (Exception exception)

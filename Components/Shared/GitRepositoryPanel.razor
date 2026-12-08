@@ -897,6 +897,8 @@
     private IReadOnlyList<GitFileChange> _files = [];
     private IReadOnlyList<GitStashEntry> _stashes = [];
     private bool _isLoading = true;
+    private bool _hasPreloadedData;
+    private bool _preloadChecked;
     private bool _isLoadingSubmodules = true;
     private int _submoduleRefreshVersion;
     private bool _isDisposed;
@@ -1080,6 +1082,23 @@
         _showCommitDate = RepositorySettings?.ShowCommitDate ?? true;
         _showCommitSha = RepositorySettings?.ShowCommitSha ?? true;
         _repositorySettings = RepositorySettings;
+
+        if (!_preloadChecked)
+        {
+            _preloadChecked = true;
+            if (RepositorySettings is { GroupId: not null } repository &&
+                GroupGitPreload.TryGet(repository.Id, RepositoryPath, out var preloaded) && preloaded is not null)
+            {
+                _hasPreloadedData = true;
+                _snapshot = preloaded.Snapshot;
+                _files = preloaded.Files;
+                _stashes = preloaded.Stashes;
+                _view = _files.Count > 0 ? GitView.Commit : GitView.History;
+                _shouldScrollToCurrentBranch = _snapshot.Branch is not null;
+                _isLoading = true;
+                _isOperating = true;
+            }
+        }
     }
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
@@ -1113,27 +1132,75 @@
 
         if (!firstRender)
             return;
-        if (RepositorySettings is { GroupId: not null } repositorySettings &&
-            GroupGitPreload.TryTake(repositorySettings.Id, RepositoryPath, out var preloaded) && preloaded is not null)
-        {
-            _isOperating = true;
-            _snapshot = preloaded.Snapshot;
-            _files = preloaded.Files;
-            _stashes = preloaded.Stashes;
-            _view = _files.Count > 0 ? GitView.Commit : GitView.History;
-            _shouldScrollToCurrentBranch = _snapshot.Branch is not null;
-            _isLoading = true;
-            await InvokeAsync(StateHasChanged);
-        }
         try
         {
-            await RefreshAsync();
+            if (_hasPreloadedData)
+                await ValidatePreloadedDataAsync();
+            else
+                await RefreshAsync();
         }
         finally
         {
             _isOperating = false;
         }
         await InvokeAsync(StateHasChanged);
+    }
+
+    private async Task ValidatePreloadedDataAsync()
+    {
+        var verified = false;
+        try
+        {
+            var status = await GitBranchService.GetRepositoryStatusAsync(RepositoryPath);
+            if (_isDisposed)
+                return;
+            if (!status.IsValid || _snapshot is null ||
+                !string.Equals(status.Branch.Branch ?? "HEAD", _snapshot.Branch, StringComparison.Ordinal))
+            {
+                await RefreshAsync();
+                verified = !_isDisposed && _snapshot?.IsValid == true;
+                return;
+            }
+
+            var files = await GitBranchService.GetFileChangesAsync(RepositoryPath);
+            var stashes = await GitBranchService.GetStashesAsync(RepositoryPath);
+            if (_isDisposed)
+                return;
+            _files = files;
+            _stashes = stashes;
+            _snapshot = _snapshot with
+            {
+                ChangedFiles = status.ChangedFiles,
+                StagedFiles = status.StagedFiles,
+                UnstagedFiles = status.UnstagedFiles,
+                Ahead = status.Ahead,
+                Behind = status.Behind,
+                Conflicts = files.Where(file => file.IsConflicted).Select(file => file.Path).ToList()
+            };
+            _view = files.Count > 0 ? GitView.Commit : GitView.History;
+            SavePreloadedData();
+            _ = LoadSubmodulesInBackgroundAsync();
+            await OnGitStatusRefresh.InvokeAsync();
+            verified = true;
+        }
+        catch (Exception exception)
+        {
+            Logger.LogWarning(exception, "Could not validate preloaded Git data for {RepositoryPath}.", RepositoryPath);
+            if (!_isDisposed)
+                _snapshot = GitRepositorySnapshot.Invalid(L.T("Git status unavailable."));
+        }
+        finally
+        {
+            _isLoading = false;
+            if (!verified && !_isDisposed && _snapshot?.IsValid == true)
+                _snapshot = GitRepositorySnapshot.Invalid(L.T("Git status unavailable."));
+        }
+    }
+
+    private void SavePreloadedData()
+    {
+        if (!_isDisposed && RepositorySettings is { GroupId: not null } repository && _snapshot is { IsValid: true } snapshot)
+            GroupGitPreload.Store(repository.Id, RepositoryPath, snapshot, _files, _stashes);
     }
 
     private async Task RefreshAsync(bool fetch = false)
@@ -1160,6 +1227,7 @@
                 _view = GitView.History;
             await ReportSnapshotProgressAsync(new GitSnapshotProgress("Loading stashes..."));
             _stashes = await GitBranchService.GetStashesAsync(RepositoryPath);
+            SavePreloadedData();
             await OnGitStatusRefresh.InvokeAsync();
             await ReportSnapshotProgressAsync(new GitSnapshotProgress("Ready"));
         }
@@ -1167,6 +1235,8 @@
         {
             _isLoading = false;
             _isOperating = operationInProgress;
+            if (!_isDisposed)
+                await InvokeAsync(StateHasChanged);
         }
     }
 
@@ -1185,6 +1255,7 @@
                 Behind = status.Behind
             };
             _files = await GitBranchService.GetFileChangesAsync(RepositoryPath);
+            SavePreloadedData();
         }
         await OnGitStatusRefresh.InvokeAsync();
     }

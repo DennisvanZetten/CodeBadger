@@ -2639,6 +2639,12 @@ html[data-platform="macos"] .repository-activity-spinner-opencode::before {
     padding: 0;
 }
 
+/* xterm's remaining fractional row shows its black viewport background on macOS.
+   Match it to the active terminal theme without changing the scroll behaviour. */
+.repository-build-test-terminal .xterm .xterm-viewport {
+    background-color: var(--terminal-background, #0b1220);
+}
+
 @media (max-width: 760px) {
     .repository-build-test-action {
         grid-template-columns: minmax(0, 1fr);

@@ -2545,6 +2545,91 @@ html[data-platform="macos"] .repository-activity-spinner-opencode::before {
     grid-template-rows: minmax(0, 1fr);
 }
 
+.repository-build-test-page {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    min-height: 0;
+    padding: 0.5rem;
+    box-sizing: border-box;
+}
+
+.repository-build-test-page-header {
+    display: flex;
+    align-items: center;
+    gap: 1rem;
+    min-height: 2.75rem;
+    margin-bottom: 0.5rem;
+}
+
+.repository-build-test-workspace {
+    display: flex;
+    flex: 1 1 0;
+    min-width: 0;
+    min-height: 0;
+    flex-direction: column;
+    gap: 0.75rem;
+    overflow: auto;
+    padding: 0.5rem;
+}
+
+.repository-build-test-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 0.75rem;
+}
+
+.repository-build-test-actions {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+}
+
+.repository-build-test-action {
+    display: grid;
+    grid-template-columns: minmax(10rem, 0.7fr) minmax(14rem, 2fr) auto;
+    align-items: center;
+    gap: 0.75rem;
+    padding: 0.75rem;
+}
+
+.repository-build-test-terminal-heading {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 0.5rem;
+    min-width: 0;
+}
+
+.repository-build-test-terminal-heading > *:last-child {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.repository-build-test-terminal {
+    flex: 1 1 0;
+    min-height: 220px;
+    overflow: hidden;
+    border-radius: var(--mud-default-borderradius);
+}
+
+.repository-build-test-terminal .repository-terminal {
+    height: 100%;
+}
+
+@media (max-width: 760px) {
+    .repository-build-test-action {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .repository-build-test-header {
+        align-items: flex-start;
+    }
+}
+
 .repository-no-terminal-space {
     display: none;
 }

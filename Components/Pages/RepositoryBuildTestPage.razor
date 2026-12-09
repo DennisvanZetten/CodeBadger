@@ -1,0 +1,50 @@
+@page "/repository/{RepositoryId:guid}/build-test"
+@page "/build-test/{RepositoryId:guid}"
+@inject LauncherSettingsService SettingsService
+@inject LocalizationService L
+@inject NavigationManager Navigation
+
+<PageTitle>@L.T("Build & Test") - @_title</PageTitle>
+
+<MudContainer MaxWidth="MaxWidth.False" Class="repository-build-test-page">
+    @if (_repository is null)
+    {
+        <MudAlert Severity="Severity.Error">@L.T("Repository is no longer available.")</MudAlert>
+    }
+    else
+    {
+        <div class="repository-build-test-page-header">
+            <MudButton Variant="Variant.Text" StartIcon="@Icons.Material.Filled.ArrowBack" OnClick="GoBack">
+                @L.T("Back to repository")
+            </MudButton>
+            <MudText Typo="Typo.subtitle1">@_title</MudText>
+        </div>
+        @if (!Directory.Exists(_repository.Path))
+        {
+            <MudAlert Severity="Severity.Error" Variant="Variant.Outlined">
+                @L.T("Repository path does not exist: {0}. Update it in Settings.", _repository.Path)
+            </MudAlert>
+        }
+        else
+        {
+            <RepositoryBuildTestWorkspace @key="_repository.Id" Repository="_repository" RepositoryPath="_repository.Path" OnClose="GoBack" />
+        }
+    }
+</MudContainer>
+
+@code {
+    [Parameter] public Guid RepositoryId { get; set; }
+
+    private RepositoryEntry? _repository;
+    private string _title = string.Empty;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        var settings = await SettingsService.LoadAsync();
+        _repository = settings.Repositories.FirstOrDefault(repository => repository.Id == RepositoryId);
+        _title = _repository is null ? string.Empty :
+            string.IsNullOrWhiteSpace(_repository.Name) ? Path.GetFileName(_repository.Path) : _repository.Name;
+    }
+
+    private void GoBack() => Navigation.NavigateTo("/");
+}

@@ -1,0 +1,154 @@
+@implements IAsyncDisposable
+@inject RepositoryProjectDetectionService ProjectDetection
+@inject LauncherSettingsService SettingsService
+@inject WindowsTerminalSessionService TerminalService
+@inject LocalizationService L
+@inject ISnackbar Snackbar
+
+<section class="repository-build-test-workspace" aria-label="@L.T("Build and test")">
+    <header class="repository-build-test-header">
+        <div>
+            <MudText Typo="Typo.h5">@L.T("Build & Test")</MudText>
+            <MudText Typo="Typo.body2" Color="Color.Secondary">
+                @L.T("Detected project types: {0}", DetectedProjectTypes)
+            </MudText>
+        </div>
+        <MudStack Row="true" Spacing="1">
+            <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Refresh" OnClick="RefreshDetectionAsync">
+                @L.T("Rescan project")
+            </MudButton>
+            <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Save" OnClick="SaveCommandsAsync">
+                @L.T("Save quick actions")
+            </MudButton>
+        </MudStack>
+    </header>
+
+    @if (_commands.Count == 0)
+    {
+        <MudAlert Severity="Severity.Info" Variant="Variant.Outlined">
+            @L.T("No supported project files were detected. Add a command below to create a quick action.")
+        </MudAlert>
+    }
+    <div class="repository-build-test-actions">
+        @foreach (var command in _commands)
+        {
+            <MudPaper Outlined="true" Class="repository-build-test-action" @key="command">
+                <MudTextField T="string" Label="@L.T("Action name")" @bind-Value="command.Name" Immediate="true" />
+                <MudTextField T="string" Label="@L.T("Command")" @bind-Value="command.Command" Immediate="true" />
+                <MudStack Row="true" Spacing="1" AlignItems="AlignItems.Center">
+                    <MudChip T="string" Size="Size.Small" Variant="Variant.Outlined">@command.ProjectType</MudChip>
+                    <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.PlayArrow"
+                               Disabled="@(_isDisposed || string.IsNullOrWhiteSpace(command.Command))"
+                               OnClick="() => RunCommandAsync(command)">
+                        @L.T("Run")
+                    </MudButton>
+                    <MudIconButton Icon="@Icons.Material.Filled.DeleteOutline" Color="Color.Error"
+                                   aria-label="@L.T("Remove quick action")" OnClick="() => RemoveCommand(command)" />
+                </MudStack>
+            </MudPaper>
+        }
+        <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Add" OnClick="AddCommand">
+            @L.T("Add quick action")
+        </MudButton>
+    </div>
+
+    <div class="repository-build-test-terminal-heading">
+        <MudText Typo="Typo.subtitle1">@L.T("Build terminal")</MudText>
+        <MudText Typo="Typo.caption" Color="Color.Secondary">@RepositoryPath</MudText>
+    </div>
+    <div class="repository-build-test-terminal">
+        <RepositoryTerminal @key="_terminalId" SessionId="_terminalId" RepositoryPath="RepositoryPath" Command="" IsVisible="true" PreserveSession="true" />
+    </div>
+</section>
+
+@code {
+    [Parameter, EditorRequired] public RepositoryEntry Repository { get; set; } = null!;
+    [Parameter, EditorRequired] public string RepositoryPath { get; set; } = string.Empty;
+    [Parameter] public EventCallback OnClose { get; set; }
+
+    private readonly Guid _terminalId = Guid.NewGuid();
+    private readonly List<RepositoryBuildCommand> _commands = [];
+    private bool _isDisposed;
+    private string DetectedProjectTypes => string.Join(", ", _commands.Select(command => command.ProjectType)
+        .Where(type => !string.IsNullOrWhiteSpace(type)).Distinct(StringComparer.OrdinalIgnoreCase));
+
+    protected override async Task OnInitializedAsync()
+    {
+        _commands.AddRange(Repository.BuildCommands ?? []);
+        await RefreshDetectionAsync(showSavedMessage: false);
+    }
+
+    private async Task RefreshDetectionAsync() => await RefreshDetectionAsync(showSavedMessage: true);
+
+    private async Task RefreshDetectionAsync(bool showSavedMessage)
+    {
+        var detected = ProjectDetection.Detect(RepositoryPath);
+        foreach (var suggestion in detected)
+        {
+            var existing = _commands.FirstOrDefault(command => string.Equals(command.Name, suggestion.Name, StringComparison.OrdinalIgnoreCase));
+            if (existing is null)
+                _commands.Add(suggestion);
+        }
+        await SaveCommandsAsync(showSavedMessage);
+    }
+
+    private Task SaveCommandsAsync() => SaveCommandsAsync(showSavedMessage: true);
+
+    private async Task SaveCommandsAsync(bool showSavedMessage)
+    {
+        var settings = await SettingsService.LoadAsync();
+        var repository = settings.Repositories.FirstOrDefault(entry => entry.Id == Repository.Id);
+        if (repository is null)
+            return;
+        var normalized = _commands.Select(command => new RepositoryBuildCommand
+            { Name = command.Name.Trim(), Command = command.Command.Trim(), ProjectType = command.ProjectType.Trim() })
+            .Where(command => !string.IsNullOrWhiteSpace(command.Name) && !string.IsNullOrWhiteSpace(command.Command)).ToList();
+        _commands.Clear();
+        _commands.AddRange(normalized);
+        repository.BuildCommands = _commands.Select(command => new RepositoryBuildCommand
+            { Name = command.Name.Trim(), Command = command.Command.Trim(), ProjectType = command.ProjectType.Trim() })
+            .Where(command => !string.IsNullOrWhiteSpace(command.Name) && !string.IsNullOrWhiteSpace(command.Command)).ToList();
+        Repository.BuildCommands = repository.BuildCommands;
+        await SettingsService.SaveAsync(settings);
+        if (showSavedMessage)
+            Snackbar.Add(L.T("Build quick actions saved."), Severity.Success);
+    }
+
+    private void AddCommand() => _commands.Add(new RepositoryBuildCommand { Name = L.T("New action"), ProjectType = L.T("Custom") });
+
+    private void RemoveCommand(RepositoryBuildCommand command) => _commands.Remove(command);
+
+    private async Task RunCommandAsync(RepositoryBuildCommand command)
+    {
+        var text = command.Command.Trim();
+        if (string.IsNullOrWhiteSpace(text) || text.Contains('\0') || text.Contains('\r') || text.Contains('\n'))
+        {
+            Snackbar.Add(L.T("Enter a single-line command."), Severity.Warning);
+            return;
+        }
+        try
+        {
+            if (!TerminalService.IsRunning(_terminalId))
+            {
+                if (OperatingSystem.IsWindows())
+                    await TerminalService.StartPowerShellAsync(_terminalId, RepositoryPath);
+                else
+                    await TerminalService.StartAsync(_terminalId, RepositoryPath, "");
+            }
+            await TerminalService.WriteInputAsync(_terminalId, "\r" + text + "\r");
+        }
+        catch (Exception exception)
+        {
+            Snackbar.Add(L.T("Could not run the command: {0}", exception.Message), Severity.Error);
+        }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (_isDisposed)
+            return;
+        _isDisposed = true;
+        await TerminalService.StopAsync(_terminalId);
+        TerminalService.ClearRecentOutput(_terminalId);
+    }
+}

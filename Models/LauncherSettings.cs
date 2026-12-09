@@ -98,6 +98,14 @@ public sealed class RepositoryEntry
     public bool ShowCommitDate { get; set; } = true;
     public bool ShowCommitSha { get; set; } = true;
     public bool AutoSyncSubmodules { get; set; }
+    public List<RepositoryBuildCommand> BuildCommands { get; set; } = [];
+}
+
+public sealed class RepositoryBuildCommand
+{
+    public string Name { get; set; } = string.Empty;
+    public string Command { get; set; } = string.Empty;
+    public string ProjectType { get; set; } = string.Empty;
 }
 
 public sealed class RepositoryGroup

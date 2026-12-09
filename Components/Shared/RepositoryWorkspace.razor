@@ -18,6 +18,7 @@
 @inject IDialogService DialogService
 @inject ISnackbar Snackbar
 @inject IJSRuntime JS
+@inject NavigationManager Navigation
 
 <MudPaper Outlined="true" Elevation="0" Class="@($"repository-workspace {(_isGitExpanded ? "repository-workspace-git-expanded" : "repository-workspace-git-collapsed")} {(IsGroupNonOwner ? "repository-workspace-no-terminal" : string.Empty)}")"
           Style="@($"--repository-git-height: {(_gitPanelHeight / 100).ToString(System.Globalization.CultureInfo.InvariantCulture)}fr; --repository-agent-height: {(1 - _gitPanelHeight / 100).ToString(System.Globalization.CultureInfo.InvariantCulture)}fr")"
@@ -692,6 +693,11 @@
                                         <div class="repository-codebadger-session-info" title="@SessionAgentModelLabel(session)">
                                             <MudText Typo="Typo.caption" Color="Color.Secondary">@SessionAgentModelLabel(session)</MudText>
                                         </div>
+                                        <MudTooltip Text="@L.T("Open Build & Test")">
+                                            <MudIconButton Size="Size.Small" Icon="@Icons.Material.Filled.Terminal"
+                                                           aria-label="@L.T("Open Build & Test")"
+                                                           OnClick="OpenBuildTestPage" />
+                                        </MudTooltip>
                                         <div class="repository-codebadger-chat-scale" aria-label="@L.T("Chat size")">
                                             <MudTooltip Text="@L.T("Decrease chat size")">
                                                 <MudIconButton Size="Size.Small" Icon="@Icons.Material.Filled.Remove" aria-label="@L.T("Decrease chat size")"
@@ -1358,6 +1364,8 @@
             await AddTerminalSessionAsync();
         StateHasChanged();
     });
+
+    private void OpenBuildTestPage() => Navigation.NavigateTo($"/repository/{Repository.Id}/build-test");
 
     protected override async Task OnParametersSetAsync()
     {

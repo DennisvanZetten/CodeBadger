@@ -78,6 +78,25 @@
         }
     }
 
+    protected override async Task OnParametersSetAsync()
+    {
+        if (!_disposed && _module is not null && IsVisible && StartWhenVisible && !TerminalService.IsRunning(SessionId))
+        {
+            try
+            {
+                if (UsePowerShell)
+                    await TerminalService.StartPowerShellAsync(SessionId, RepositoryPath);
+                else
+                    await TerminalService.StartAsync(SessionId, RepositoryPath, Command,
+                        openCodeSandboxEnabled: OpenCodeSandboxEnabled, openCodeSessionId: OpenCodeSessionId);
+            }
+            catch (Exception exception)
+            {
+                await _module.InvokeVoidAsync("write", SessionId.ToString(), $"\r\n\x1b[31m{L.T("Terminal failed to start: {0}", exception.Message)}\x1b[0m\r\n");
+            }
+        }
+    }
+
     [JSInvokable]
     public Task SendInput(string input) => TerminalService.WriteInputAsync(SessionId, input);
 

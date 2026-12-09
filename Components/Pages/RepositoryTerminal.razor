@@ -25,7 +25,7 @@
     private ElementReference _terminalElement;
     private DotNetObjectReference<RepositoryTerminal>? _selfReference;
     private IJSObjectReference? _module;
-    private bool _disposed;
+    private volatile bool _disposed;
     private string? _startupError;
     private bool _startupFailed;
     private bool _displayReady;
@@ -123,7 +123,14 @@
     private void HandleOutput(Guid id, string text)
     {
         if (id == SessionId)
-            _ = InvokeAsync(() => WriteTerminalAsync(text));
+            _ = ForwardOutputAsync(text);
+    }
+
+    private async Task ForwardOutputAsync(string text)
+    {
+        try { await InvokeAsync(() => WriteTerminalAsync(text)); }
+        catch (ObjectDisposedException) { }
+        catch (InvalidOperationException) when (_disposed) { }
     }
 
     private void HandleExit(Guid id, int exitCode)

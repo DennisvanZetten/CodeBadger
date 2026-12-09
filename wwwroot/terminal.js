@@ -42,6 +42,9 @@ export function create(id, element, dotnet) {
             const bounds = element.getBoundingClientRect();
             if (bounds.width <= 0 || bounds.height <= 0 || !element.isConnected) return;
             fitAddon.fit();
+            // The first fit may happen before the PTY exists. Send its current
+            // dimensions again after the session starts even if xterm did not resize.
+            dotnet.invokeMethodAsync('Resize', terminal.cols, terminal.rows).catch(() => {});
         });
     };
     terminal.onData(data => dotnet.invokeMethodAsync('SendInput', data));

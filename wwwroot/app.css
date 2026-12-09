@@ -2573,7 +2573,7 @@ html[data-platform="macos"] .repository-activity-spinner-opencode::before {
     min-height: 0;
     flex-direction: column;
     gap: 0.75rem;
-    overflow: auto;
+    overflow: hidden;
     padding: 0.5rem;
 }
 
@@ -2589,6 +2589,10 @@ html[data-platform="macos"] .repository-activity-spinner-opencode::before {
     display: flex;
     flex-direction: column;
     gap: 0.5rem;
+    flex: 0 1 auto;
+    min-height: 0;
+    max-height: 40%;
+    overflow-y: auto;
 }
 
 .repository-build-test-action {
@@ -2616,7 +2620,8 @@ html[data-platform="macos"] .repository-activity-spinner-opencode::before {
 .repository-build-test-terminal {
     display: flex;
     flex-direction: column;
-    flex: 1 1 0;
+    flex: 1 0 220px;
+    position: relative;
     min-height: 220px;
     overflow: hidden;
     background: var(--terminal-background, #0b1220);
@@ -2624,9 +2629,14 @@ html[data-platform="macos"] .repository-activity-spinner-opencode::before {
 }
 
 .repository-build-test-terminal .repository-terminal {
-    flex: 1 1 auto;
+    position: absolute;
+    /* xterm's fit addon measures this element's border-box height. Keep the
+       padding outside it so the final row fits within the visible terminal. */
+    inset: 0.5rem;
     min-height: 0;
-    height: 100%;
+    width: auto;
+    height: auto;
+    padding: 0;
 }
 
 @media (max-width: 760px) {

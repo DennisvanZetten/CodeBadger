@@ -2548,10 +2548,14 @@ html[data-platform="macos"] .repository-activity-spinner-opencode::before {
 .repository-build-test-page {
     display: flex;
     flex-direction: column;
-    height: 100%;
+    height: calc(100dvh - 64px);
     min-height: 0;
     padding: 0.5rem;
     box-sizing: border-box;
+}
+
+.native-titlebar-content .repository-build-test-page {
+    height: 100dvh;
 }
 
 .repository-build-test-page-header {
@@ -2610,13 +2614,18 @@ html[data-platform="macos"] .repository-activity-spinner-opencode::before {
 }
 
 .repository-build-test-terminal {
+    display: flex;
+    flex-direction: column;
     flex: 1 1 0;
     min-height: 220px;
     overflow: hidden;
+    background: var(--terminal-background, #0b1220);
     border-radius: var(--mud-default-borderradius);
 }
 
 .repository-build-test-terminal .repository-terminal {
+    flex: 1 1 auto;
+    min-height: 0;
     height: 100%;
 }
 

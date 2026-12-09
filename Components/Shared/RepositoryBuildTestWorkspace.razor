@@ -1,4 +1,5 @@
 @implements IAsyncDisposable
+@using CodeBadger.Components.Pages
 @inject RepositoryProjectDetectionService ProjectDetection
 @inject LauncherSettingsService SettingsService
 @inject WindowsTerminalSessionService TerminalService
@@ -38,7 +39,7 @@
                 <MudStack Row="true" Spacing="1" AlignItems="AlignItems.Center">
                     <MudChip T="string" Size="Size.Small" Variant="Variant.Outlined">@command.ProjectType</MudChip>
                     <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.PlayArrow"
-                               Disabled="@(_isDisposed || string.IsNullOrWhiteSpace(command.Command))"
+                               Disabled="@(_isDisposed || !_terminalReady || string.IsNullOrWhiteSpace(command.Command))"
                                OnClick="() => RunCommandAsync(command)">
                         @L.T("Run")
                     </MudButton>
@@ -56,8 +57,12 @@
         <MudText Typo="Typo.subtitle1">@L.T("Build terminal")</MudText>
         <MudText Typo="Typo.caption" Color="Color.Secondary">@RepositoryPath</MudText>
     </div>
+    @if (!_terminalReady)
+    {
+        <MudText Typo="Typo.caption" Color="Color.Secondary">@L.T("Waiting for the build terminal to start...")</MudText>
+    }
     <div class="repository-build-test-terminal">
-        <RepositoryTerminal @key="_terminalId" SessionId="_terminalId" RepositoryPath="RepositoryPath" Command="" IsVisible="true" PreserveSession="true" />
+        <RepositoryTerminal @key="_terminalId" SessionId="_terminalId" RepositoryPath="@RepositoryPath" Command="" IsVisible="true" PreserveSession="true" SessionReadyChanged="SetTerminalReady" />
     </div>
 </section>
 
@@ -69,6 +74,7 @@
     private readonly Guid _terminalId = Guid.NewGuid();
     private readonly List<RepositoryBuildCommand> _commands = [];
     private bool _isDisposed;
+    private bool _terminalReady;
     private string DetectedProjectTypes => string.Join(", ", _commands.Select(command => command.ProjectType)
         .Where(type => !string.IsNullOrWhiteSpace(type)).Distinct(StringComparer.OrdinalIgnoreCase));
 
@@ -118,6 +124,8 @@
 
     private void RemoveCommand(RepositoryBuildCommand command) => _commands.Remove(command);
 
+    private void SetTerminalReady(bool ready) => _terminalReady = ready;
+
     private async Task RunCommandAsync(RepositoryBuildCommand command)
     {
         var text = command.Command.Trim();
@@ -130,12 +138,11 @@
         {
             if (!TerminalService.IsRunning(_terminalId))
             {
-                if (OperatingSystem.IsWindows())
-                    await TerminalService.StartPowerShellAsync(_terminalId, RepositoryPath);
-                else
-                    await TerminalService.StartAsync(_terminalId, RepositoryPath, "");
+                _terminalReady = false;
+                Snackbar.Add(L.T("The build terminal is not running."), Severity.Warning);
+                return;
             }
-            await TerminalService.WriteInputAsync(_terminalId, "\r" + text + "\r");
+            await TerminalService.WriteInputAsync(_terminalId, text + "\r");
         }
         catch (Exception exception)
         {

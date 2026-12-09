@@ -17,6 +17,7 @@ window.addEventListener('repo-launcher-theme-changed', event => {
 });
 
 export function create(id, element, dotnet) {
+    if (typeof element === 'string') element = document.getElementById(element);
     if (!(element instanceof HTMLElement) || !element.isConnected || !element.parentElement) return false;
 
     const terminal = new Terminal({

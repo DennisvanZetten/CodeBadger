@@ -106,6 +106,7 @@ public sealed class RepositoryBuildCommand
     public string Name { get; set; } = string.Empty;
     public string Command { get; set; } = string.Empty;
     public string ProjectType { get; set; } = string.Empty;
+    public string Category { get; set; } = string.Empty;
 }
 
 public sealed class RepositoryGroup

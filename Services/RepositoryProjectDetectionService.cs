@@ -1,4 +1,6 @@
 using System.Text.Json;
+using System.Xml;
+using System.Xml.Linq;
 using CodeBadger.Models;
 
 namespace CodeBadger.Services;
@@ -19,29 +21,49 @@ public sealed class RepositoryProjectDetectionService
         var files = EnumerateFiles(repositoryPath).ToArray();
         var results = new List<RepositoryBuildCommand>();
         var solutions = files.Where(path => path.EndsWith(".sln", StringComparison.OrdinalIgnoreCase) ||
-                                             path.EndsWith(".slnx", StringComparison.OrdinalIgnoreCase)).ToArray();
-        var csproj = files.Where(path => path.EndsWith(".csproj", StringComparison.OrdinalIgnoreCase)).ToArray();
+                                             path.EndsWith(".slnx", StringComparison.OrdinalIgnoreCase))
+            .OrderBy(path => path, StringComparer.OrdinalIgnoreCase).ToArray();
+        var csproj = files.Where(path => path.EndsWith(".csproj", StringComparison.OrdinalIgnoreCase))
+            .OrderBy(path => path, StringComparer.OrdinalIgnoreCase).ToArray();
+        var projectKinds = csproj.ToDictionary(path => path, path => DetectTestProject(repositoryPath, path));
         if (solutions.Length > 0)
         {
             foreach (var solution in solutions)
             {
                 var relative = Path.GetRelativePath(repositoryPath, solution);
-                var name = solutions.Length == 1 ? ".NET" : $".NET ({Path.GetDirectoryName(relative)})";
+                var name = solutions.Length == 1 ? ".NET" : $".NET ({relative})";
                 var targetArgument = $" \"{relative}\"";
-                results.Add(new RepositoryBuildCommand { Name = $"Build {name}", Command = "dotnet build" + targetArgument, ProjectType = ".NET" });
-                results.Add(new RepositoryBuildCommand { Name = $"Test {name}", Command = "dotnet test" + targetArgument, ProjectType = ".NET" });
+                results.Add(new RepositoryBuildCommand { Name = $"Build {name}", Command = "dotnet build" + targetArgument, ProjectType = ".NET", Category = RepositoryBuildCommandCategories.Build });
             }
         }
         else
         {
-            foreach (var project in csproj)
+            var buildProjects = csproj.Where(project => projectKinds[project] == TestProjectKind.None).ToArray();
+            foreach (var project in buildProjects)
             {
                 var relative = Path.GetRelativePath(repositoryPath, project);
-                var name = csproj.Length == 1 ? ".NET" : $".NET ({Path.GetDirectoryName(relative)})";
+                var name = buildProjects.Length == 1 ? ".NET" : $".NET ({relative})";
                 var targetArgument = $" \"{relative}\"";
-                results.Add(new RepositoryBuildCommand { Name = $"Build {name}", Command = "dotnet build" + targetArgument, ProjectType = ".NET" });
-                results.Add(new RepositoryBuildCommand { Name = $"Test {name}", Command = "dotnet test" + targetArgument, ProjectType = ".NET" });
+                results.Add(new RepositoryBuildCommand { Name = $"Build {name}", Command = "dotnet build" + targetArgument, ProjectType = ".NET", Category = RepositoryBuildCommandCategories.Build });
             }
+        }
+
+        foreach (var project in csproj)
+        {
+            var kind = projectKinds[project];
+            if (kind == TestProjectKind.None)
+                continue;
+            var relative = Path.GetRelativePath(repositoryPath, project);
+            var command = kind == TestProjectKind.Standard
+                ? $"dotnet test \"{relative}\""
+                : $"dotnet run --project \"{relative}\"";
+            results.Add(new RepositoryBuildCommand
+            {
+                Name = kind == TestProjectKind.Standard ? $"Unit tests ({relative})" : $"Test program ({relative})",
+                Command = command,
+                ProjectType = ".NET",
+                Category = kind == TestProjectKind.Standard ? RepositoryBuildCommandCategories.UnitTests : RepositoryBuildCommandCategories.TestPrograms
+            });
         }
 
         foreach (var packagePath in files.Where(path => Path.GetFileName(path).Equals("package.json", StringComparison.OrdinalIgnoreCase)))
@@ -65,11 +87,11 @@ public sealed class RepositoryProjectDetectionService
                 var packageName = Path.GetRelativePath(repositoryPath, packageDirectory) == "."
                     ? "React frontend" : $"React frontend ({Path.GetRelativePath(repositoryPath, packageDirectory)})";
                 if (HasScript(scripts, "build"))
-                    results.Add(new RepositoryBuildCommand { Name = $"Build {packageName}", Command = $"{manager} {directoryArgument}run build", ProjectType = "React" });
+                    results.Add(new RepositoryBuildCommand { Name = $"Build {packageName}", Command = $"{manager} {directoryArgument}run build", ProjectType = "React", Category = RepositoryBuildCommandCategories.Build });
                 if (HasScript(scripts, "test"))
-                    results.Add(new RepositoryBuildCommand { Name = $"Test {packageName}", Command = $"{manager} {directoryArgument}run test", ProjectType = "React" });
+                    results.Add(new RepositoryBuildCommand { Name = $"Test {packageName}", Command = $"{manager} {directoryArgument}run test", ProjectType = "React", Category = RepositoryBuildCommandCategories.Tests });
                 if (HasScript(scripts, "test:ci"))
-                    results.Add(new RepositoryBuildCommand { Name = $"Test {packageName} (CI)", Command = $"{manager} {directoryArgument}run test:ci", ProjectType = "React" });
+                    results.Add(new RepositoryBuildCommand { Name = $"Test {packageName} (CI)", Command = $"{manager} {directoryArgument}run test:ci", ProjectType = "React", Category = RepositoryBuildCommandCategories.Tests });
             }
             catch (JsonException) { }
             catch (IOException) { }
@@ -104,6 +126,46 @@ public sealed class RepositoryProjectDetectionService
 
     private static bool HasScript(JsonElement scripts, string name) => scripts.TryGetProperty(name, out var value) &&
         value.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(value.GetString());
+
+    private enum TestProjectKind { None, Standard, Executable }
+
+    private static TestProjectKind DetectTestProject(string root, string projectPath)
+    {
+        try
+        {
+            using var reader = XmlReader.Create(projectPath, new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null });
+            var project = XDocument.Load(reader);
+            var elements = project.Descendants().ToArray();
+            var isExplicitlyNotTest = elements.Any(element => element.Name.LocalName == "IsTestProject" &&
+                element.Value.Trim().Equals("false", StringComparison.OrdinalIgnoreCase));
+            var isStandard = !isExplicitlyNotTest && (elements.Any(element => element.Name.LocalName == "IsTestProject" &&
+                element.Value.Trim().Equals("true", StringComparison.OrdinalIgnoreCase)) ||
+                elements.Any(element => element.Name.LocalName == "PackageReference" &&
+                    (element.Attribute("Include")?.Value ?? element.Attribute("Update")?.Value ?? "")
+                        .Equals("Microsoft.NET.Test.Sdk", StringComparison.OrdinalIgnoreCase)));
+            if (isStandard)
+                return TestProjectKind.Standard;
+
+            var executable = elements.Any(element => element.Name.LocalName == "OutputType" &&
+                (element.Value.Trim().Equals("Exe", StringComparison.OrdinalIgnoreCase) ||
+                 element.Value.Trim().Equals("WinExe", StringComparison.OrdinalIgnoreCase)));
+            if (!executable)
+                return TestProjectKind.None;
+
+            var relative = Path.GetRelativePath(root, projectPath);
+            var segments = relative.Split([Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar], StringSplitOptions.RemoveEmptyEntries);
+            var inTestDirectory = segments.Take(segments.Length - 1).Any(segment =>
+                segment.Equals("test", StringComparison.OrdinalIgnoreCase) || segment.Equals("tests", StringComparison.OrdinalIgnoreCase) ||
+                segment.Equals("unittests", StringComparison.OrdinalIgnoreCase) || segment.Equals("integrationtests", StringComparison.OrdinalIgnoreCase));
+            // Executable projects under test folders are suggestions, not proof that
+            // they are unit tests. They may require platform-specific setup or inputs.
+            return inTestDirectory ? TestProjectKind.Executable : TestProjectKind.None;
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or XmlException)
+        {
+            return TestProjectKind.None;
+        }
+    }
 
     private static bool HasReactDependency(JsonElement package)
     {

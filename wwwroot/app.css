@@ -2595,6 +2595,43 @@ html[data-platform="macos"] .repository-activity-spinner-opencode::before {
     overflow-y: auto;
 }
 
+.repository-build-test-group {
+    border: 1px solid var(--mud-palette-lines-default);
+    border-radius: var(--mud-default-borderradius);
+}
+
+.repository-build-test-group-toggle {
+    display: flex;
+    width: 100%;
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0.45rem 0.65rem;
+    border: 0;
+    background: transparent;
+    color: var(--mud-palette-text-primary);
+    text-align: left;
+    cursor: pointer;
+    font: inherit;
+}
+
+.repository-build-test-group-toggle:hover,
+.repository-build-test-group-toggle:focus-visible {
+    background: var(--mud-palette-action-default-hover);
+}
+
+.repository-build-test-group-count {
+    margin-left: auto;
+    color: var(--mud-palette-text-secondary);
+    font-size: 0.8rem;
+}
+
+.repository-build-test-group-content {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+    padding: 0.5rem;
+}
+
 .repository-build-test-action {
     display: grid;
     grid-template-columns: minmax(10rem, 0.7fr) minmax(14rem, 2fr) auto;
@@ -4237,6 +4274,32 @@ body.repository-terminal-resizing * {
     font-size: 0.68rem;
     font-variant-numeric: tabular-nums;
     text-align: center;
+}
+
+@media (max-width: 700px) {
+    .repository-codebadger-statusbar {
+        align-items: flex-start;
+    }
+
+    .repository-codebadger-statusbar-left {
+        flex: 1 1 100%;
+        min-width: 0;
+    }
+
+    .repository-codebadger-statusbar-right {
+        flex: 1 1 100%;
+        width: 100%;
+        margin-left: 0;
+    }
+
+    .repository-codebadger-session-info {
+        flex: 1 1 0;
+        max-width: none;
+    }
+
+    .repository-codebadger-session-info .mud-typography {
+        text-align: left;
+    }
 }
 
 .sandbox-terminal-layout {

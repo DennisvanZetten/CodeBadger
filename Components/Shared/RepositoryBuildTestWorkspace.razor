@@ -31,22 +31,43 @@
         </MudAlert>
     }
     <div class="repository-build-test-actions">
-        @foreach (var command in _commands)
+        @foreach (var category in RepositoryBuildCommandCategories.All)
         {
-            <MudPaper Outlined="true" Class="repository-build-test-action" @key="command">
-                <MudTextField T="string" Label="@L.T("Action name")" @bind-Value="command.Name" Immediate="true" />
-                <MudTextField T="string" Label="@L.T("Command")" @bind-Value="command.Command" Immediate="true" />
-                <MudStack Row="true" Spacing="1" AlignItems="AlignItems.Center">
-                    <MudChip T="string" Size="Size.Small" Variant="Variant.Outlined">@command.ProjectType</MudChip>
-                    <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.PlayArrow"
-                               Disabled="@(_isDisposed || !_terminalReady || string.IsNullOrWhiteSpace(command.Command))"
-                               OnClick="() => RunCommandAsync(command)">
-                        @L.T("Run")
-                    </MudButton>
-                    <MudIconButton Icon="@Icons.Material.Filled.DeleteOutline" Color="Color.Error"
-                                   aria-label="@L.T("Remove quick action")" OnClick="() => RemoveCommand(command)" />
-                </MudStack>
-            </MudPaper>
+            var commands = _commands.Where(command => RepositoryBuildCommandCategories.Resolve(command) == category).ToArray();
+            @if (commands.Length > 0)
+            {
+                var isExpanded = _expandedCategory == category;
+                <div class="repository-build-test-group" @key="category">
+                    <button type="button" class="repository-build-test-group-toggle" aria-expanded="@(isExpanded ? "true" : "false")"
+                            @onclick="() => ToggleCategory(category)">
+                        <MudIcon Icon="@(isExpanded ? Icons.Material.Filled.ExpandLess : Icons.Material.Filled.ExpandMore)" Size="Size.Small" />
+                        <span>@CategoryLabel(category)</span>
+                        <span class="repository-build-test-group-count">@commands.Length</span>
+                    </button>
+                    @if (isExpanded)
+                    {
+                        <div class="repository-build-test-group-content">
+                            @foreach (var command in commands)
+                            {
+                                <MudPaper Outlined="true" Class="repository-build-test-action" @key="command">
+                                    <MudTextField T="string" Label="@L.T("Action name")" @bind-Value="command.Name" Immediate="true" />
+                                    <MudTextField T="string" Label="@L.T("Command")" @bind-Value="command.Command" Immediate="true" />
+                                    <MudStack Row="true" Spacing="1" AlignItems="AlignItems.Center">
+                                        <MudChip T="string" Size="Size.Small" Variant="Variant.Outlined">@command.ProjectType</MudChip>
+                                        <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.PlayArrow"
+                                                   Disabled="@(_isDisposed || !_terminalReady || string.IsNullOrWhiteSpace(command.Command))"
+                                                   OnClick="() => RunCommandAsync(command)">
+                                            @L.T("Run")
+                                        </MudButton>
+                                        <MudIconButton Icon="@Icons.Material.Filled.DeleteOutline" Color="Color.Error"
+                                                       aria-label="@L.T("Remove quick action")" OnClick="() => RemoveCommand(command)" />
+                                    </MudStack>
+                                </MudPaper>
+                            }
+                        </div>
+                    }
+                </div>
+            }
         }
         <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Add" OnClick="AddCommand">
             @L.T("Add quick action")
@@ -75,12 +96,15 @@
     private readonly List<RepositoryBuildCommand> _commands = [];
     private bool _isDisposed;
     private bool _terminalReady;
+    private string? _expandedCategory;
     private string DetectedProjectTypes => string.Join(", ", _commands.Select(command => command.ProjectType)
         .Where(type => !string.IsNullOrWhiteSpace(type)).Distinct(StringComparer.OrdinalIgnoreCase));
 
     protected override async Task OnInitializedAsync()
     {
         _commands.AddRange(Repository.BuildCommands ?? []);
+        foreach (var command in _commands)
+            command.Category = RepositoryBuildCommandCategories.Resolve(command);
         await RefreshDetectionAsync(showSavedMessage: false);
     }
 
@@ -107,12 +131,12 @@
         if (repository is null)
             return;
         var normalized = _commands.Select(command => new RepositoryBuildCommand
-            { Name = command.Name.Trim(), Command = command.Command.Trim(), ProjectType = command.ProjectType.Trim() })
+            { Name = command.Name.Trim(), Command = command.Command.Trim(), ProjectType = command.ProjectType.Trim(), Category = RepositoryBuildCommandCategories.Resolve(command) })
             .Where(command => !string.IsNullOrWhiteSpace(command.Name) && !string.IsNullOrWhiteSpace(command.Command)).ToList();
         _commands.Clear();
         _commands.AddRange(normalized);
         repository.BuildCommands = _commands.Select(command => new RepositoryBuildCommand
-            { Name = command.Name.Trim(), Command = command.Command.Trim(), ProjectType = command.ProjectType.Trim() })
+            { Name = command.Name.Trim(), Command = command.Command.Trim(), ProjectType = command.ProjectType.Trim(), Category = command.Category })
             .Where(command => !string.IsNullOrWhiteSpace(command.Name) && !string.IsNullOrWhiteSpace(command.Command)).ToList();
         Repository.BuildCommands = repository.BuildCommands;
         await SettingsService.SaveAsync(settings);
@@ -120,7 +144,22 @@
             Snackbar.Add(L.T("Build quick actions saved."), Severity.Success);
     }
 
-    private void AddCommand() => _commands.Add(new RepositoryBuildCommand { Name = L.T("New action"), ProjectType = L.T("Custom") });
+    private void AddCommand()
+    {
+        _commands.Add(new RepositoryBuildCommand { Name = L.T("New action"), ProjectType = L.T("Custom"), Category = RepositoryBuildCommandCategories.Custom });
+        _expandedCategory = RepositoryBuildCommandCategories.Custom;
+    }
+
+    private void ToggleCategory(string category) => _expandedCategory = _expandedCategory == category ? null : category;
+
+    private string CategoryLabel(string category) => L.T(category switch
+    {
+        RepositoryBuildCommandCategories.Build => "Build actions",
+        RepositoryBuildCommandCategories.UnitTests => "Unit tests",
+        RepositoryBuildCommandCategories.TestPrograms => "Test programs",
+        RepositoryBuildCommandCategories.Tests => "Other tests",
+        _ => "Custom actions"
+    });
 
     private void RemoveCommand(RepositoryBuildCommand command) => _commands.Remove(command);
 

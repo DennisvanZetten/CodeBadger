@@ -3867,6 +3867,31 @@ body.repository-terminal-resizing * {
     white-space: nowrap;
 }
 
+.terminal-session-search-dialog .mud-dialog-content {
+    max-height: min(70vh, 42rem);
+    overflow-y: auto;
+}
+
+.terminal-session-search-result {
+    justify-content: flex-start;
+    padding: 0.75rem;
+    text-align: left;
+}
+
+.terminal-session-search-result-content {
+    width: 100%;
+    min-width: 0;
+    text-align: left;
+}
+
+.terminal-session-search-prompt {
+    display: -webkit-box;
+    overflow: hidden;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    text-align: left;
+}
+
 .repository-model-autocomplete-option {
     align-items: center;
 }

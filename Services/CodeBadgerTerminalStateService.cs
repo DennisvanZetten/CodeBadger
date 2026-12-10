@@ -10,8 +10,12 @@ public sealed class CodeBadgerTerminalStateService
     private readonly string _statePath = Path.Combine(FileSystem.AppDataDirectory, "codebadger-terminal-sessions.json");
     private readonly SemaphoreSlim _gate = new(1, 1);
     private readonly ILogger<CodeBadgerTerminalStateService> _logger;
+    public event Action<Guid, Guid>? SessionSelectionRequested;
 
     public CodeBadgerTerminalStateService(ILogger<CodeBadgerTerminalStateService> logger) => _logger = logger;
+
+    public void RequestSessionSelection(Guid repositoryId, Guid terminalSessionId) =>
+        SessionSelectionRequested?.Invoke(repositoryId, terminalSessionId);
 
     public async Task<CodeBadgerTerminalState> LoadAsync(Guid repositoryId, CancellationToken cancellationToken = default)
     {
@@ -58,6 +62,33 @@ public sealed class CodeBadgerTerminalStateService
             _logger.LogWarning(exception, "Could not read terminal session state from {Path} for repository {RepositoryId}; returning an empty state.",
                 _statePath, repositoryId);
             return new CodeBadgerTerminalState { RepositoryId = repositoryId };
+        }
+        finally { _gate.Release(); }
+    }
+
+    public async Task<IReadOnlyList<CodeBadgerTerminalState>> LoadAllAsync(CancellationToken cancellationToken = default)
+    {
+        await _gate.WaitAsync(cancellationToken);
+        try
+        {
+            if (!File.Exists(_statePath))
+                return [];
+            await using var stream = File.OpenRead(_statePath);
+            var states = await JsonSerializer.DeserializeAsync<List<CodeBadgerTerminalState>>(
+                stream, JsonOptions, cancellationToken) ?? [];
+            foreach (var state in states)
+            {
+                state.Sessions ??= [];
+                state.RecentlyClosedSessions ??= [];
+                foreach (var session in state.Sessions.Concat(state.RecentlyClosedSessions))
+                    session.Messages ??= [];
+            }
+            return states;
+        }
+        catch (JsonException exception)
+        {
+            _logger.LogWarning(exception, "Could not read terminal session state from {Path} while searching sessions.", _statePath);
+            return [];
         }
         finally { _gate.Release(); }
     }

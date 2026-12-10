@@ -5,6 +5,7 @@
 @inject StartupDetectionService StartupDetection
 @inject RepositoryDetachedWindowService DetachedWindows
 @inject NavigationManager Navigation
+@inject CodeBadgerTerminalStateService TerminalStateService
 @inject IJSRuntime JS
 @implements IAsyncDisposable
 
@@ -25,10 +26,11 @@
                            title="@L.T("Dock tab")" OnClick="DockTab" />
         </div>
         <RepositoryWorkspace @key="_repository.Id" Repository="_repository" RepositoryTitle="@_title"
-                             RepositoryExists="@Directory.Exists(_repository.Path)"
-                              AgentAvailable="@StartupDetection.IsAgentAvailable(_repository.AgentTool)"
-                              IsVisible="true" IsWorkspaceActive="true" GitBranchLabel="@BranchLabel" GitSnapshot="@_snapshot"
-                              OnGitStatusRefresh="RefreshGitStatusAsync" />
+                              RepositoryExists="@Directory.Exists(_repository.Path)"
+                               AgentAvailable="@StartupDetection.IsAgentAvailable(_repository.AgentTool)"
+                               IsVisible="true" IsWorkspaceActive="true" GitBranchLabel="@BranchLabel" GitSnapshot="@_snapshot"
+                               OnSearchSessionSelected="OpenSavedTerminalSessionAsync"
+                               OnGitStatusRefresh="RefreshGitStatusAsync" />
     }
 </MudContainer>
 
@@ -45,6 +47,8 @@
     private IJSObjectReference? _dragModule;
     private IJSObjectReference? _dragHandle;
     private bool _dragInitializationStarted;
+    private Guid? _requestedTerminalSessionId;
+    private Guid _requestedTerminalOwnerId;
     private string TabHeaderId => $"detached-repository-tab-{RepositoryId:N}";
     private string BranchLabel => _snapshot?.Branch is { } branch
         ? L.T("Branch: {0}", branch)
@@ -60,6 +64,7 @@
 
     protected override async Task OnInitializedAsync()
     {
+        TerminalStateService.SessionSelectionRequested += HandleSessionSelectionRequested;
         if (Guid.TryParse(Navigation.ToBaseRelativePath(Navigation.Uri).Split('/', StringSplitOptions.RemoveEmptyEntries).LastOrDefault(), out var id))
             RepositoryId = id;
         _settings = await SettingsService.LoadAsync();
@@ -70,6 +75,31 @@
         if (Directory.Exists(_repository.Path))
             _snapshot = await GitBranchService.GetRepositorySnapshotAsync(_repository.Path);
         _ = MonitorGitStatusAsync(_statusMonitorCancellation.Token);
+    }
+
+    private void HandleSessionSelectionRequested(Guid repositoryId, Guid terminalSessionId)
+    {
+        var ownerId = _repository?.GroupId is { } groupId &&
+            _settings.RepositoryGroups.FirstOrDefault(group => group.Id == groupId)?.CodeBadgerTerminalEnabled == true
+                ? groupId : _repository?.Id;
+        if (ownerId != repositoryId)
+            return;
+        _requestedTerminalOwnerId = repositoryId;
+        _requestedTerminalSessionId = terminalSessionId;
+        _ = InvokeAsync(StateHasChanged);
+    }
+
+    private Task OpenSavedTerminalSessionAsync(RepositoryWorkspace.TerminalSessionSearchResult result)
+    {
+        var ownerId = _repository?.GroupId is { } groupId &&
+            _settings.RepositoryGroups.FirstOrDefault(group => group.Id == groupId)?.CodeBadgerTerminalEnabled == true
+                ? groupId : _repository?.Id;
+        if (ownerId == result.RepositoryId)
+        {
+            _requestedTerminalOwnerId = result.RepositoryId;
+            _requestedTerminalSessionId = result.TerminalSessionId;
+        }
+        return Task.CompletedTask;
     }
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
@@ -172,6 +202,7 @@
 
     public async ValueTask DisposeAsync()
     {
+        TerminalStateService.SessionSelectionRequested -= HandleSessionSelectionRequested;
         _statusMonitorCancellation.Cancel();
         _statusMonitorCancellation.Dispose();
         DetachedWindows.SetDockDragActive(false);

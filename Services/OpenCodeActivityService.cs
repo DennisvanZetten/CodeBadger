@@ -24,6 +24,10 @@ public sealed class OpenCodeActivityService
     public sealed record SessionContextUsage(long Tokens, string ModelReference);
     public sealed record ShareSession(string Id, string Title, bool IsTerminalSession = false,
         bool IsActive = false, long? LastViewedAt = null);
+    public sealed record SearchableSession(string Id, string Title, IReadOnlyList<string> UserPrompts, long? LastViewedAt)
+    {
+        public string LastPrompt => UserPrompts.LastOrDefault() ?? string.Empty;
+    }
     public sealed record SessionTextMessage(string Id, string Role, string Text);
     public sealed record FormField(string Key, string Title, string Description, string Type, bool Required,
         IReadOnlyList<(string Value, string Label)> Options, bool Custom);
@@ -867,6 +871,30 @@ public sealed class OpenCodeActivityService
             .ThenByDescending(session => session.LastViewedAt ?? 0)
             .ThenByDescending(session => session.IsActive)
             .ToArray();
+    }
+
+    public async Task<IReadOnlyList<SearchableSession>?> SearchRepositorySessionsAsync(
+        string directory, IEnumerable<string> sessionIds, CancellationToken cancellationToken)
+    {
+        if (NormalizePath(directory) is null || !Directory.Exists(directory))
+            return [];
+
+        var results = new List<SearchableSession>();
+        foreach (var sessionId in sessionIds.Where(IsValidSessionId).Distinct(StringComparer.Ordinal))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            using var details = await RequestAsync($"/api/session/{sessionId}", cancellationToken, workingDirectory: directory);
+            if (!IsSessionInDirectory(details, directory))
+                continue;
+            var data = details!.RootElement.GetProperty("data");
+            var userMessages = await GetRecentUserMessagesAsync(sessionId, directory, cancellationToken);
+            var lastViewedAt = data.TryGetProperty("time", out var time) &&
+                               time.TryGetProperty("updated", out var updated) && updated.TryGetInt64(out var timestamp)
+                ? timestamp : (long?)null;
+            results.Add(new SearchableSession(sessionId, GetString(data, "title"),
+                userMessages.Select(message => message.Text).ToArray(), lastViewedAt));
+        }
+        return results;
     }
 
     private static bool IsSessionInDirectory(JsonDocument? response, string directory) =>

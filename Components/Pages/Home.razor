@@ -18,6 +18,7 @@
 @inject NavigationManager Navigation
 @inject Microsoft.Extensions.Logging.ILogger<Home> Logger
 @inject SessionShareService SessionShares
+@inject CodeBadgerTerminalStateService TerminalStateService
 @using Microsoft.Extensions.Logging
 @using CodeBadger.Components.Pages
 @implements IAsyncDisposable
@@ -157,8 +158,10 @@
                                                 IsWorkspaceActive="@(DockedRepositories.IndexOf(repository) == _activeTabIndex)"
                                                OpenCodeSessionId="@SelectedOpenCodeSession(repository)"
                                                GitBranchLabel="@BranchLabel(repository)"
-                                               GitSnapshot="@(_gitSnapshots.TryGetValue(repository, out var workspaceSnapshot) ? workspaceSnapshot : null)"
-                                               OnGitStatusRefresh="@(() => LoadRepositoryStatusAsync(repository))" />
+                                                GitSnapshot="@(_gitSnapshots.TryGetValue(repository, out var workspaceSnapshot) ? workspaceSnapshot : null)"
+                                                OnSearchSessionSelected="OpenSavedTerminalSessionAsync"
+                                                RequestedTerminalSessionId="@(_requestedTerminalOwnerId == (_settings.RepositoryGroups.FirstOrDefault(group => group.Id == repository.GroupId)?.CodeBadgerTerminalEnabled == true ? repository.GroupId : repository.Id) ? _requestedTerminalSessionId : null)"
+                                                OnGitStatusRefresh="@(() => LoadRepositoryStatusAsync(repository))" />
                     </ChildContent>
                  </MudTabPanel>
             }
@@ -218,6 +221,8 @@
     private readonly HashSet<Guid> _repositoriesLoading = [];
     private readonly Dictionary<Guid, string> _macCompletedReviews = [];
     private int _activeTabIndex;
+    private Guid? _requestedTerminalSessionId;
+    private Guid _requestedTerminalOwnerId;
     private RepositoryEntry? _contextMenuRepository;
     private double _contextMenuX;
     private double _contextMenuY;
@@ -247,6 +252,7 @@
         try { await WindowsRepositoryAccessGuardian.RecoverPendingAsync(FileSystem.AppDataDirectory, FileSystem.OpenAppPackageFileAsync); }
         catch (Exception error) { Snackbar.Add("Repository access recovery failed: " + error.Message, Severity.Error); }
         SettingsService.SettingsSaved += HandleSettingsSaved;
+        TerminalStateService.SessionSelectionRequested += HandleSessionSelectionRequested;
         SlackNotifications.ReplyReceived += HandleSlackReplyReceived;
         SlackNotifications.SessionStarted += HandleSlackSessionStarted;
         SlackNotifications.SessionLinked += HandleSlackSessionLinked;
@@ -481,6 +487,51 @@
         if (!_gitSnapshots.ContainsKey(repository))
             _ = LoadRepositoryStatusAsync(repository, _statusMonitorCancellation.Token);
         ScheduleGroupPreload();
+    }
+
+    private async Task OpenSavedTerminalSessionAsync(RepositoryWorkspace.TerminalSessionSearchResult result)
+    {
+        _requestedTerminalSessionId = result.TerminalSessionId;
+        _requestedTerminalOwnerId = result.RepositoryId;
+        var repository = _activeRepositories.FirstOrDefault(candidate => candidate.Id == result.RepositoryId)
+            ?? _activeRepositories.FirstOrDefault(candidate => candidate.GroupId == result.RepositoryId);
+        if (repository is null)
+            return;
+
+        var ownerId = _settings.RepositoryGroups.Any(group => group.Id == result.RepositoryId && group.CodeBadgerTerminalEnabled)
+            ? result.RepositoryId
+            : repository.GroupId is { } ownerGroupId &&
+              _settings.RepositoryGroups.FirstOrDefault(group => group.Id == ownerGroupId)?.CodeBadgerTerminalEnabled == true
+                ? ownerGroupId : repository.Id;
+        _requestedTerminalOwnerId = ownerId;
+        var terminalState = await TerminalStateService.LoadAsync(ownerId);
+        var saved = terminalState.Sessions.Concat(terminalState.RecentlyClosedSessions)
+            .FirstOrDefault(candidate => candidate.Id == result.TerminalSessionId);
+        if (saved is null)
+            return;
+        terminalState.RecentlyClosedSessions.RemoveAll(candidate => candidate.Id == saved.Id);
+        if (!terminalState.Sessions.Any(candidate => candidate.Id == saved.Id))
+            terminalState.Sessions.Add(saved);
+        terminalState.SelectedSessionId = saved.Id;
+        await TerminalStateService.SaveAsync(terminalState);
+        TerminalStateService.RequestSessionSelection(ownerId, saved.Id);
+
+        if (repository.GroupId is { } groupId && _settings.RepositoryGroups.FirstOrDefault(group => group.Id == groupId)?.CodeBadgerTerminalEnabled == true)
+            repository = DockedRepositories.FirstOrDefault(candidate => candidate.GroupId == groupId) ?? repository;
+
+        if (DetachedWindows.IsDetached(repository.Id))
+        {
+            DetachedWindows.Focus(repository.Id);
+            Snackbar.Add(L.T("The saved session was restored. Select it in the detached repository window."), Severity.Info);
+            return;
+        }
+
+        var index = DockedRepositories.FindIndex(candidate => candidate.Id == repository.Id);
+        if (index >= 0)
+        {
+            _activeTabIndex = index;
+            Preferences.Default.Set(LastRepositoryPreferenceKey, repository.Id.ToString());
+        }
     }
 
     private void ScheduleGroupPreload()
@@ -1274,6 +1325,7 @@
 
     public async ValueTask DisposeAsync()
     {
+        TerminalStateService.SessionSelectionRequested -= HandleSessionSelectionRequested;
         SandboxApprovals.Requested -= HandleSandboxApproval;
         SessionShares.ShareChanged -= HandleShareChanged;
         SandboxSessions.StateChanged -= HandleSandboxState;
@@ -1297,6 +1349,16 @@
             try { await _tabsModule.InvokeVoidAsync("detach"); await _tabsModule.DisposeAsync(); }
             catch (JSDisconnectedException) { }
         }
+    }
+
+    private void HandleSessionSelectionRequested(Guid repositoryId, Guid terminalSessionId)
+    {
+        _ = InvokeAsync(() =>
+        {
+            _requestedTerminalOwnerId = repositoryId;
+            _requestedTerminalSessionId = terminalSessionId;
+            StateHasChanged();
+        });
     }
 
     private async Task ReloadRepositoryStatusesAsync()

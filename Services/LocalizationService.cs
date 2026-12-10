@@ -9,6 +9,16 @@ public sealed class LocalizationService
 
     private static readonly Dictionary<string, string[]> Texts = new(StringComparer.Ordinal)
     {
+        ["Find and open a previous CodeBadger session"] = ["Find and open a previous CodeBadger session", "Zoek en open een eerdere CodeBadger-sessie", "Eine frühere CodeBadger-Sitzung finden und öffnen", "Rechercher et ouvrir une ancienne session CodeBadger"],
+        ["Add a description after /search-session."] = ["Add a description after /search-session.", "Voeg een omschrijving toe na /search-session.", "Füge nach /search-session eine Beschreibung hinzu.", "Ajoutez une description après /search-session."],
+        ["No saved CodeBadger sessions matched {0}."] = ["No saved CodeBadger sessions matched {0}.", "Geen opgeslagen CodeBadger-sessies gevonden voor {0}.", "Keine gespeicherten CodeBadger-Sitzungen für {0} gefunden.", "Aucune session CodeBadger enregistrée ne correspond à {0}."],
+        ["Could not search saved sessions: {0}"] = ["Could not search saved sessions: {0}", "Opgeslagen sessies doorzoeken is mislukt: {0}", "Gespeicherte Sitzungen konnten nicht durchsucht werden: {0}", "Impossible de rechercher les sessions enregistrées : {0}"],
+        ["Search sessions"] = ["Search sessions", "Sessies zoeken", "Sitzungen suchen", "Rechercher des sessions"],
+        ["Results matching {0}"] = ["Results matching {0}", "Resultaten voor {0}", "Treffer für {0}", "Résultats correspondant à {0}"],
+        ["No user prompts were saved."] = ["No user prompts were saved.", "Er zijn geen gebruikersprompts opgeslagen.", "Es wurden keine Benutzeranfragen gespeichert.", "Aucune requête utilisateur n’a été enregistrée."],
+        ["The repository for this saved session is no longer active."] = ["The repository for this saved session is no longer active.", "De repository van deze opgeslagen sessie is niet meer actief.", "Das Repository dieser gespeicherten Sitzung ist nicht mehr aktiv.", "Le dépôt de cette session enregistrée n’est plus actif."],
+        ["The saved terminal session could not be found."] = ["The saved terminal session could not be found.", "De opgeslagen terminalsessie is niet gevonden.", "Die gespeicherte Terminalsitzung wurde nicht gefunden.", "La session de terminal enregistrée est introuvable."],
+        ["The saved session was restored. Select it in the detached repository window."] = ["The saved session was restored. Select it in the detached repository window.", "De sessie is hersteld. Selecteer deze in het aparte repositoryvenster.", "Die Sitzung wurde wiederhergestellt. Wähle sie im separaten Repositoryfenster aus.", "La session a été restaurée. Sélectionnez-la dans la fenêtre de dépôt détachée."],
         ["Build and test"] = ["Build and test", "Build en tests", "Build und Tests", "Build et tests"],
         ["Build & Test"] = ["Build & Test", "Build & Test", "Build & Tests", "Build et tests"],
         ["Agent"] = ["Agent", "Agent", "Agent", "Agent"],

@@ -800,6 +800,9 @@
 </MudPaper>
 
 @code {
+    public sealed record TerminalSessionSearchResult(Guid RepositoryId, string RepositoryName, Guid TerminalSessionId,
+        string Title, string LastPrompt, bool HasUserPrompt, int Score, long? LastViewedAt = null);
+
     [Parameter, EditorRequired] public RepositoryEntry Repository { get; set; } = null!;
     [Parameter, EditorRequired] public string RepositoryTitle { get; set; } = string.Empty;
     [Parameter] public RepositoryEntry? GroupTerminalOwnerRepository { get; set; }
@@ -810,6 +813,8 @@
     [Parameter] public string GitBranchLabel { get; set; } = string.Empty;
     [Parameter] public GitRepositorySnapshot? GitSnapshot { get; set; }
     [Parameter] public string? OpenCodeSessionId { get; set; }
+    [Parameter] public EventCallback<TerminalSessionSearchResult> OnSearchSessionSelected { get; set; }
+    [Parameter] public Guid? RequestedTerminalSessionId { get; set; }
     [Parameter] public EventCallback OnGitStatusRefresh { get; set; }
 
     private RepositoryGroup? RepositoryGroup => _settings.RepositoryGroups.FirstOrDefault(group => group.Id == Repository.GroupId);
@@ -883,6 +888,7 @@
     private LauncherSettings _settings = new();
     private IReadOnlyList<OpenCodeActivityService.AvailableModel> _availableOpenCodeModels = [];
     private Guid _selectedTerminalSessionId;
+    private Guid? _lastAppliedRequestedTerminalSessionId;
     private Guid? _terminalContextMenuSessionId;
     private double _terminalContextMenuX;
     private double _terminalContextMenuY;
@@ -1349,6 +1355,13 @@
     protected override void OnInitialized()
     {
         SettingsService.SettingsSaved += HandleSettingsSaved;
+        TerminalStateService.SessionSelectionRequested += HandleSessionSelectionRequested;
+    }
+
+    private void HandleSessionSelectionRequested(Guid repositoryId, Guid terminalSessionId)
+    {
+        if (repositoryId == TerminalOwnerId && !_isDisposed)
+            _ = InvokeAsync(() => RestoreSearchedTerminalSessionAsync(terminalSessionId));
     }
 
     private void HandleSettingsSaved() => _ = InvokeAsync(async () =>
@@ -1379,6 +1392,13 @@
         if (ShowCodeBadgerTerminal && !_wasCodeBadgerTerminalEnabled)
             _aiPanelMode = AiPanelMode.Collapsed;
         _wasCodeBadgerTerminalEnabled = ShowCodeBadgerTerminal;
+
+        if (ShowCodeBadgerTerminal && RequestedTerminalSessionId is { } requestedId &&
+            requestedId != _lastAppliedRequestedTerminalSessionId)
+        {
+            _lastAppliedRequestedTerminalSessionId = requestedId;
+            await RestoreSearchedTerminalSessionAsync(requestedId);
+        }
 
         if (ShowCodeBadgerTerminal && _terminalState.RepositoryId != TerminalOwnerId)
         {
@@ -1654,6 +1674,7 @@
         ("/review", "Review current repository changes"),
         ("/test", "Identify and run relevant tests"),
         ("/commit", "Review changes and suggest a commit message"),
+        ("/search-session", "Find and open a previous CodeBadger session"),
         ("/pull", "Pull changes using the Git view settings"),
         ("/push", "Push changes using the Git view safe check"),
         ("/clear", "Clear this CodeBadger session")
@@ -2235,7 +2256,7 @@
         if (!OpenCodeSessions.ContainsKey(sessionId))
             return;
         _terminalState.SelectedOpenCodeSessionId = sessionId;
-        await PersistTerminalStateAsync(synchronizeOpenCodeSelection: false);
+        await PersistTerminalStateAsync();
         await InvokeAsync(StateHasChanged);
     }
 
@@ -2598,6 +2619,10 @@
                 ClearTerminalSession(session);
                 return TerminalCommandResult.Handled;
 
+            case "/search-session":
+                _ = SearchTerminalSessionsAsync(argument);
+                return TerminalCommandResult.Handled;
+
             case "/plan":
                 session.Mode = TerminalMode.Plan;
                 session.State.Mode = "Plan";
@@ -2663,6 +2688,193 @@
             default:
                 return TerminalCommandResult.NotACommand;
         }
+    }
+
+    private async Task SearchTerminalSessionsAsync(string query)
+    {
+        if (string.IsNullOrWhiteSpace(query))
+        {
+            Snackbar.Add(L.T("Add a description after /search-session."), Severity.Info);
+            return;
+        }
+
+        try
+        {
+            var settings = await SettingsService.LoadAsync();
+            var repositories = new Dictionary<Guid, (RepositoryEntry Repository, string Directory)>();
+            foreach (var repository in settings.Repositories.Where(repository => repository.IsActive && Directory.Exists(repository.Path)))
+            {
+                var group = repository.GroupId is { } groupId
+                    ? settings.RepositoryGroups.FirstOrDefault(candidate => candidate.Id == groupId)
+                    : null;
+                if (!(group?.CodeBadgerTerminalEnabled ?? repository.CodeBadgerTerminalEnabled))
+                    continue;
+                var ownerId = group?.Id ?? repository.Id;
+                var ownerRepository = group is null
+                    ? repository
+                    : settings.Repositories.FirstOrDefault(candidate => candidate.IsActive && candidate.GroupId == group.Id) ?? repository;
+                var workingDirectory = group is null
+                    ? repository.Path
+                    : RepositoryGroup.GetCommonRoot(settings.Repositories.Where(candidate => candidate.IsActive && candidate.GroupId == group.Id)
+                        .Select(candidate => candidate.Path)) ?? ownerRepository.Path;
+                repositories.TryAdd(ownerId, (ownerRepository, workingDirectory));
+            }
+            var states = await TerminalStateService.LoadAllAsync();
+            var queryTerms = query.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            var terminalSessions = states.Where(state => repositories.ContainsKey(state.RepositoryId))
+                .SelectMany(state => state.Sessions.Concat(state.RecentlyClosedSessions)
+                    .GroupBy(session => session.Id).Select(group => (State: state, Session: group.First())))
+                .ToArray();
+            var openCodeLinks = terminalSessions.SelectMany(item => item.Session.AgentSessionIds
+                    .Where(entry => IsOpenCodeSessionKey(entry.Key) && IsOpenCodeSessionId(entry.Value))
+                    .Select(entry => (item.State.RepositoryId, item.Session, OpenCodeSessionId: entry.Value)))
+                .GroupBy(link => (link.RepositoryId, link.OpenCodeSessionId))
+                .ToDictionary(group => group.Key, group => group.First().Session);
+
+            var results = new List<TerminalSessionSearchResult>();
+            foreach (var (ownerId, repositoryInfo) in repositories)
+            {
+                var linkedSessionIds = openCodeLinks.Keys.Where(key => key.RepositoryId == ownerId)
+                    .Select(key => key.OpenCodeSessionId);
+                var sessions = await OpenCodeActivity.SearchRepositorySessionsAsync(repositoryInfo.Directory,
+                    linkedSessionIds, CancellationToken.None);
+                if (sessions is null)
+                    continue;
+                foreach (var openCodeSession in sessions)
+                {
+                    if (!openCodeLinks.TryGetValue((ownerId, openCodeSession.Id), out var terminalSession))
+                        continue;
+                    var score = ScoreOpenCodeSession(openCodeSession, queryTerms);
+                    if (score == 0)
+                        continue;
+                    var repositoryName = string.IsNullOrWhiteSpace(repositoryInfo.Repository.Name)
+                        ? Path.GetFileName(Path.TrimEndingDirectorySeparator(repositoryInfo.Repository.Path))
+                        : repositoryInfo.Repository.Name;
+                    results.Add(new TerminalSessionSearchResult(ownerId, repositoryName, terminalSession.Id,
+                        string.IsNullOrWhiteSpace(openCodeSession.Title)
+                            ? GetTerminalSessionDisplayTitle(terminalSession) : openCodeSession.Title,
+                        openCodeSession.UserPrompts.LastOrDefault(prompt => queryTerms.Any(term =>
+                            prompt.Contains(term, StringComparison.OrdinalIgnoreCase))) ?? openCodeSession.LastPrompt,
+                        openCodeSession.UserPrompts.Count > 0, score,
+                        openCodeSession.LastViewedAt));
+                }
+            }
+
+            var matches = results.GroupBy(result => (result.RepositoryId, result.TerminalSessionId))
+                .Select(group => group.OrderByDescending(result => result.Score)
+                    .ThenByDescending(result => result.LastViewedAt ?? 0).First())
+                .OrderByDescending(result => result.Score)
+                .ThenByDescending(result => result.LastViewedAt ?? 0).Take(30).ToArray();
+
+            if (matches.Length == 0)
+            {
+                Snackbar.Add(L.T("No saved CodeBadger sessions matched {0}.", query), Severity.Info);
+                return;
+            }
+
+            var dialog = await DialogService.ShowAsync<TerminalSessionSearchDialog>(L.T("Search sessions"),
+                new DialogParameters<TerminalSessionSearchDialog>
+                {
+                    { component => component.Query, query },
+                    { component => component.Results, matches },
+                    { component => component.Selected, EventCallback.Factory.Create<TerminalSessionSearchResult>(this, OpenSavedTerminalSessionAsync) }
+                },
+                new DialogOptions { CloseButton = true, CloseOnEscapeKey = true, MaxWidth = MaxWidth.Medium, FullWidth = true });
+            await dialog.Result;
+        }
+        catch (Exception exception)
+        {
+            Logger.LogWarning(exception, "Could not search CodeBadger terminal sessions.");
+            Snackbar.Add(L.T("Could not search saved sessions: {0}", exception.Message), Severity.Error);
+        }
+    }
+
+    private static int ScoreOpenCodeSession(OpenCodeActivityService.SearchableSession session, IReadOnlyList<string> terms)
+    {
+        var title = session.Title ?? string.Empty;
+        var score = 0;
+        foreach (var term in terms)
+        {
+            if (title.Contains(term, StringComparison.OrdinalIgnoreCase))
+                score += 5;
+            if (session.UserPrompts.Any(prompt => prompt.Contains(term, StringComparison.OrdinalIgnoreCase)))
+                score += 3;
+        }
+        return score;
+    }
+
+    private async Task OpenSavedTerminalSessionAsync(TerminalSessionSearchResult result)
+    {
+        if (result.RepositoryId == TerminalOwnerId)
+        {
+            await RestoreSearchedTerminalSessionAsync(result.TerminalSessionId);
+            return;
+        }
+
+        var repository = _settings.Repositories.FirstOrDefault(candidate => candidate.Id == result.RepositoryId && candidate.IsActive)
+            ?? _settings.Repositories.FirstOrDefault(candidate => candidate.GroupId == result.RepositoryId && candidate.IsActive);
+        if (repository is null)
+        {
+            Snackbar.Add(L.T("The repository for this saved session is no longer active."), Severity.Warning);
+            return;
+        }
+
+        var ownerId = _settings.RepositoryGroups.Any(group => group.Id == result.RepositoryId && group.CodeBadgerTerminalEnabled)
+            ? result.RepositoryId
+            : repository.GroupId is { } groupId &&
+              _settings.RepositoryGroups.FirstOrDefault(group => group.Id == groupId)?.CodeBadgerTerminalEnabled == true
+                ? groupId : repository.Id;
+        var terminalState = await TerminalStateService.LoadAsync(ownerId);
+        var storedSession = terminalState.Sessions.Concat(terminalState.RecentlyClosedSessions)
+            .FirstOrDefault(candidate => candidate.Id == result.TerminalSessionId);
+        if (storedSession is null)
+        {
+            Snackbar.Add(L.T("The saved terminal session could not be found."), Severity.Warning);
+            return;
+        }
+        terminalState.RecentlyClosedSessions.RemoveAll(candidate => candidate.Id == storedSession.Id);
+        terminalState.Sessions.RemoveAll(candidate => candidate.Id == storedSession.Id);
+        terminalState.Sessions.Add(storedSession);
+        terminalState.SelectedSessionId = storedSession.Id;
+        await TerminalStateService.SaveAsync(terminalState);
+
+        await OnSearchSessionSelected.InvokeAsync(result);
+        TerminalStateService.RequestSessionSelection(ownerId, storedSession.Id);
+    }
+
+    private async Task RestoreSearchedTerminalSessionAsync(Guid id)
+    {
+        var session = _terminalSessions.FirstOrDefault(candidate => candidate.Id == id);
+        if (session is null)
+        {
+            var closedSession = _terminalState.RecentlyClosedSessions.FirstOrDefault(candidate => candidate.Id == id);
+            if (closedSession is null)
+            {
+                var savedState = await TerminalStateService.LoadAsync(TerminalOwnerId);
+                closedSession = savedState.Sessions.Concat(savedState.RecentlyClosedSessions).FirstOrDefault(candidate => candidate.Id == id);
+                if (closedSession is null)
+                    return;
+                _terminalState = savedState;
+                _terminalSessions.Clear();
+                foreach (var stored in _terminalState.Sessions)
+                    _terminalSessions.Add(new CodeBadgerTerminalSession(stored) { Mode = stored.Mode == "Build" ? TerminalMode.Build : TerminalMode.Plan });
+            }
+
+            _terminalState.RecentlyClosedSessions.RemoveAll(candidate => candidate.Id == id);
+            _terminalState.Sessions.RemoveAll(candidate => candidate.Id == id);
+            _terminalState.Sessions.Add(closedSession);
+            session = new CodeBadgerTerminalSession(closedSession)
+            {
+                Mode = closedSession.Mode == "Build" ? TerminalMode.Build : TerminalMode.Plan
+            };
+            _terminalSessions.Add(session);
+        }
+
+        _selectedTerminalSessionId = id;
+        _terminalState.SelectedSessionId = id;
+        _aiPanelMode = AiPanelMode.Split;
+        await PersistTerminalStateAsync(synchronizeOpenCodeSelection: false);
+        await InvokeAsync(StateHasChanged);
     }
 
     private void ClearTerminalSession(CodeBadgerTerminalSession session)
@@ -3847,6 +4059,7 @@
     public async ValueTask DisposeAsync()
     {
         SettingsService.SettingsSaved -= HandleSettingsSaved;
+        TerminalStateService.SessionSelectionRequested -= HandleSessionSelectionRequested;
         _isDisposed = true;
         _agentStatusRotationTimer?.Dispose();
         _agentStatusRotationTimer = null;

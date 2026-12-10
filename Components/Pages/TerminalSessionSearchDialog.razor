@@ -1,0 +1,59 @@
+@inject LocalizationService L
+
+<MudDialog Class="terminal-session-search-dialog">
+    <TitleContent>
+        <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2">
+            <MudIcon Icon="@Icons.Material.Filled.Search" Color="Color.Primary" />
+            <MudText Typo="Typo.h6">@L.T("Search sessions")</MudText>
+        </MudStack>
+    </TitleContent>
+    <DialogContent>
+        <MudStack Spacing="2">
+            <MudText Typo="Typo.body2" Color="Color.Secondary">@L.T("Results matching {0}", Query)</MudText>
+            @foreach (var result in Results)
+            {
+                <MudButton Variant="Variant.Outlined" Color="Color.Default" Class="terminal-session-search-result"
+                           FullWidth="true" OnClick="@(() => SelectAsync(result))">
+                    <MudStack Spacing="0" Class="terminal-session-search-result-content">
+                        <MudStack Row="true" Justify="Justify.SpaceBetween" AlignItems="AlignItems.Center">
+                            <MudText Typo="Typo.subtitle1">@result.Title</MudText>
+                            <MudText Typo="Typo.caption" Color="Color.Secondary">@result.RepositoryName</MudText>
+                        </MudStack>
+                        @if (result.LastViewedAt is { } lastViewedAt)
+                        {
+                            <MudText Typo="Typo.caption" Color="Color.Secondary">@DateTimeOffset.FromUnixTimeMilliseconds(lastViewedAt).ToLocalTime().ToString("g")</MudText>
+                        }
+                        @if (!string.IsNullOrWhiteSpace(result.LastPrompt))
+                        {
+                            <MudText Typo="Typo.body2" Color="Color.Secondary" Class="terminal-session-search-prompt">
+                                @result.LastPrompt
+                            </MudText>
+                        }
+                        else
+                        {
+                            <MudText Typo="Typo.caption" Color="Color.Secondary">@L.T("No user prompts were saved.")</MudText>
+                        }
+                    </MudStack>
+                </MudButton>
+            }
+        </MudStack>
+    </DialogContent>
+    <DialogActions>
+        <MudButton Size="Size.Small" OnClick="Close">@L.T("Cancel")</MudButton>
+    </DialogActions>
+</MudDialog>
+
+@code {
+    [CascadingParameter] private IMudDialogInstance MudDialog { get; set; } = null!;
+    [Parameter] public string Query { get; set; } = string.Empty;
+    [Parameter] public IReadOnlyList<RepositoryWorkspace.TerminalSessionSearchResult> Results { get; set; } = [];
+    [Parameter] public EventCallback<RepositoryWorkspace.TerminalSessionSearchResult> Selected { get; set; }
+
+    private async Task SelectAsync(RepositoryWorkspace.TerminalSessionSearchResult result)
+    {
+        await Selected.InvokeAsync(result);
+        MudDialog.Close(DialogResult.Ok(result));
+    }
+
+    private void Close() => MudDialog.Cancel();
+}

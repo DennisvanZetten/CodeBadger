@@ -220,6 +220,62 @@ public sealed class WindowsTerminalSessionService : IAsyncDisposable
             await StopAsync(id);
     }
 
+    /// <summary>Runs a single-line command in an already running interactive terminal and completes when its exit marker is observed.</summary>
+    public async Task<TerminalCommandExecutionResult> RunCommandAndWaitAsync(Guid id, string command, CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(command) || command.Contains('\0') || command.Contains('\r') || command.Contains('\n'))
+            throw new ArgumentException("A single-line command is required.", nameof(command));
+        if (!IsRunning(id))
+            throw new InvalidOperationException("The terminal is not running.");
+
+        var marker = "__CODEBADGER_EXIT_" + Guid.NewGuid().ToString("N") + "__";
+        var completion = new TaskCompletionSource<TerminalCommandExecutionResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var outputBuilder = new StringBuilder();
+        var outputLock = new object();
+        void HandleOutput(Guid sessionId, string chunk)
+        {
+            if (sessionId != id)
+                return;
+            string captured;
+            lock (outputLock)
+            {
+                outputBuilder.Append(chunk);
+                if (outputBuilder.Length > 300_000)
+                    outputBuilder.Remove(0, outputBuilder.Length - 300_000);
+                captured = outputBuilder.ToString();
+            }
+            var markerIndex = captured.LastIndexOf(marker, StringComparison.Ordinal);
+            if (markerIndex < 0)
+                return;
+            var status = System.Text.RegularExpressions.Regex.Match(captured[(markerIndex + marker.Length)..], @"(?:\u001b\[[0-9;]*m)*\s*(-?\d+)",
+                System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+            if (status.Success && int.TryParse(status.Groups[1].Value, out var exitCode))
+                completion.TrySetResult(new TerminalCommandExecutionResult(exitCode, captured));
+        }
+
+        void HandleExit(Guid sessionId, int exitCode)
+        {
+            if (sessionId == id)
+                completion.TrySetException(new InvalidOperationException($"The terminal exited before the command completed (exit code {exitCode})."));
+        }
+
+        OutputReceived += HandleOutput;
+        SessionExited += HandleExit;
+        try
+        {
+            var wrappedCommand = OperatingSystem.IsWindows()
+                ? $"{command}; $code = $LASTEXITCODE; if ($null -eq $code) {{ $code = 0 }}; Write-Output '{marker}'; Write-Output $code"
+                : $"{command}; __codebadger_status=$?; printf '\\n{marker}\\n%s\\n' \"$__codebadger_status\"";
+            await WriteInputAsync(id, wrappedCommand + "\r");
+            return await completion.Task.WaitAsync(TimeSpan.FromHours(24), cancellationToken);
+        }
+        finally
+        {
+            OutputReceived -= HandleOutput;
+            SessionExited -= HandleExit;
+        }
+    }
+
     public void Resize(Guid id, int columns, int rows)
     {
         TerminalSession? session;
@@ -1107,3 +1163,5 @@ public sealed class WindowsTerminalSessionService : IAsyncDisposable
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] private static extern bool CreateProcessW(string? application, StringBuilder commandLine, IntPtr processAttributes, IntPtr threadAttributes, bool inheritHandles, uint flags, IntPtr environment, string currentDirectory, IntPtr startupInfo, out ProcessInformation processInformation);
     [DllImport("kernel32.dll", SetLastError = true)] private static extern bool CloseHandle(IntPtr handle);
 }
+
+public sealed record TerminalCommandExecutionResult(int ExitCode, string Output);

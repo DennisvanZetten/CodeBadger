@@ -2596,6 +2596,67 @@ html[data-platform="macos"] .repository-activity-spinner-opencode::before {
     overflow-y: auto;
 }
 
+.repository-test-results {
+    display: flex;
+    flex: 0 1 auto;
+    flex-direction: column;
+    gap: 0.5rem;
+    min-height: 0;
+    max-height: 38%;
+    overflow-y: auto;
+    padding: 0.25rem;
+}
+
+.repository-test-result-run {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+    padding: 0.75rem;
+}
+
+.repository-test-result-list {
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+}
+
+.repository-test-result-item {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.5rem;
+    min-width: 0;
+}
+
+.repository-test-result-item > .mud-typography:last-child {
+    margin-left: auto;
+    flex: 0 0 auto;
+}
+
+.repository-test-result-detail {
+    flex: 1 1 auto;
+    min-width: 0;
+}
+
+.repository-test-result-detail pre,
+.repository-test-result-output pre {
+    max-height: 14rem;
+    overflow: auto;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    margin: 0.35rem 0;
+    padding: 0.5rem;
+    border-radius: var(--mud-default-borderradius);
+    background: var(--mud-palette-background-grey);
+    font-size: 0.8rem;
+}
+
+.repository-test-result-detail summary,
+.repository-test-result-output summary {
+    color: var(--mud-palette-text-secondary);
+    cursor: pointer;
+    font-size: 0.8rem;
+}
+
 .repository-build-test-group {
     border: 1px solid var(--mud-palette-lines-default);
     border-radius: var(--mud-default-borderradius);

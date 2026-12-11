@@ -42,6 +42,7 @@ public static class MauiProgram
 		builder.Services.AddSingleton<PowerShellLauncher>();
 		builder.Services.AddSingleton<WindowsTerminalSessionService>();
 		builder.Services.AddSingleton<RepositoryProjectDetectionService>();
+		builder.Services.AddSingleton<DotNetTestRunnerService>();
 		builder.Services.AddSingleton<WindowsSandboxSessionService>();
 		builder.Services.AddSingleton<MacSandboxHelperService>();
 		builder.Services.AddSingleton<MacSandboxSessionLifetime>();

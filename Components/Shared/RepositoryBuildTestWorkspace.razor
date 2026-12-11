@@ -1,6 +1,7 @@
 @implements IAsyncDisposable
 @using CodeBadger.Components.Pages
 @inject RepositoryProjectDetectionService ProjectDetection
+@inject DotNetTestRunnerService DotNetTestRunner
 @inject LauncherSettingsService SettingsService
 @inject WindowsTerminalSessionService TerminalService
 @inject LocalizationService L
@@ -81,6 +82,79 @@
         </MudButton>
     </div>
 
+    @if (_isRunningBatch || _dotNetResults.Count > 0)
+    {
+        <section class="repository-test-results" aria-label="@L.T("Test results")">
+            <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="1">
+                <MudText Typo="Typo.subtitle1">@L.T("Test results")</MudText>
+                @if (_isRunningBatch)
+                {
+                    <MudProgressCircular Indeterminate="true" Size="Size.Small" />
+                    <MudText Typo="Typo.caption">@L.T("Running tests...")</MudText>
+                }
+            </MudStack>
+            @foreach (var run in _dotNetResults)
+            {
+                var passed = run.Result.Tests.Count(test => test.Outcome == DotNetTestOutcome.Passed);
+                var failed = run.Result.Tests.Count(test => test.Outcome == DotNetTestOutcome.Failed);
+                var skipped = run.Result.Tests.Count(test => test.Outcome == DotNetTestOutcome.Skipped);
+                <MudPaper Outlined="true" Class="repository-test-result-run" @key="run">
+                    <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="1">
+                        <MudIcon Icon="@(run.Result.Failed ? Icons.Material.Filled.ErrorOutline : run.Result.ExitCode < 0 ? Icons.Material.Filled.HourglassEmpty : Icons.Material.Filled.CheckCircleOutline)"
+                                 Color="@(run.Result.Failed ? Color.Error : run.Result.ExitCode < 0 ? Color.Warning : Color.Success)" />
+                        <MudText Typo="Typo.subtitle2">@run.Name</MudText>
+                        @if (run.Result.ExitCode >= 0)
+                        {
+                            <MudText Typo="Typo.caption" Color="Color.Secondary">
+                                @L.T("{0} passed, {1} failed, {2} skipped", passed, failed, skipped)
+                            </MudText>
+                        }
+                        else if (!run.Result.Failed)
+                        {
+                            <MudText Typo="Typo.caption" Color="Color.Secondary">@L.T("Running tests...")</MudText>
+                        }
+                    </MudStack>
+                    @if (!string.IsNullOrWhiteSpace(run.Result.Error))
+                    {
+                        <MudText Typo="Typo.body2" Color="Color.Error">
+                            @run.Result.Error
+                        </MudText>
+                    }
+                    else if (run.Result.Failed && run.Result.Tests.Count == 0)
+                    {
+                        <MudText Typo="Typo.body2" Color="Color.Secondary">@L.T("No individual test results were reported.")</MudText>
+                    }
+                    <div class="repository-test-result-list">
+                        @foreach (var test in run.Result.Tests)
+                        {
+                            <div class="repository-test-result-item" @key="test">
+                                <MudIcon Icon="@TestOutcomeIcon(test.Outcome)" Size="Size.Small" Color="@TestOutcomeColor(test.Outcome)" />
+                                <div class="repository-test-result-detail">
+                                    <MudText Typo="Typo.body2">@test.Name</MudText>
+                                    @if (!string.IsNullOrWhiteSpace(test.Error))
+                                    {
+                                        <details>
+                                            <summary>@L.T("Show failure details")</summary>
+                                            <pre>@test.Error</pre>
+                                        </details>
+                                    }
+                                </div>
+                                <MudText Typo="Typo.caption" Color="Color.Secondary">@L.T(test.Outcome.ToString())</MudText>
+                            </div>
+                        }
+                    </div>
+                    @if (!string.IsNullOrWhiteSpace(run.Result.Output))
+                    {
+                        <details class="repository-test-result-output">
+                            <summary>@L.T("Show full output")</summary>
+                            <pre>@run.Result.Output</pre>
+                        </details>
+                    }
+                </MudPaper>
+            }
+        </section>
+    }
+
     <div class="repository-build-test-terminal-heading">
         <MudText Typo="Typo.subtitle1">@L.T("Build terminal")</MudText>
         <MudText Typo="Typo.caption" Color="Color.Secondary">@RepositoryPath</MudText>
@@ -101,6 +175,7 @@
 
     private readonly Guid _terminalId = Guid.NewGuid();
     private readonly List<RepositoryBuildCommand> _commands = [];
+    private readonly List<DotNetBuildTestResult> _dotNetResults = [];
     private bool _isDisposed;
     private bool _terminalReady;
     private bool _isRunningBatch;
@@ -173,12 +248,68 @@
 
     private void SetTerminalReady(bool ready) => _terminalReady = ready;
 
+    private static bool IsDotNetTestCommand(RepositoryBuildCommand command) =>
+        command.Command.TrimStart().StartsWith("dotnet test", StringComparison.OrdinalIgnoreCase);
+
+    private static string TestOutcomeIcon(DotNetTestOutcome outcome) => outcome switch
+    {
+        DotNetTestOutcome.Passed => Icons.Material.Filled.CheckCircleOutline,
+        DotNetTestOutcome.Failed => Icons.Material.Filled.ErrorOutline,
+        _ => Icons.Material.Filled.RemoveCircleOutline
+    };
+
+    private static Color TestOutcomeColor(DotNetTestOutcome outcome) => outcome switch
+    {
+        DotNetTestOutcome.Passed => Color.Success,
+        DotNetTestOutcome.Failed => Color.Error,
+        _ => Color.Warning
+    };
+
+    private async Task RunDotNetTestsAsync(IReadOnlyList<RepositoryBuildCommand> commands)
+    {
+        if (_isRunningBatch || commands.Count == 0)
+            return;
+        _dotNetResults.Clear();
+        _isRunningBatch = true;
+        try
+        {
+            foreach (var command in commands)
+            {
+                var resultIndex = _dotNetResults.Count;
+                _dotNetResults.Add(new DotNetBuildTestResult(command.Name,
+                    new DotNetTestRunResult(command.Command, -1, [], string.Empty, false, null)));
+                await InvokeAsync(StateHasChanged);
+                try
+                {
+                    var result = await DotNetTestRunner.RunAsync(TerminalService, _terminalId, command.Command.Trim());
+                    _dotNetResults[resultIndex] = new DotNetBuildTestResult(command.Name, result);
+                    await InvokeAsync(StateHasChanged);
+                }
+                catch (Exception exception)
+                {
+                    _dotNetResults[resultIndex] = new DotNetBuildTestResult(command.Name,
+                        new DotNetTestRunResult(command.Command, -1, [], string.Empty, true, exception.Message));
+                    await InvokeAsync(StateHasChanged);
+                }
+            }
+        }
+        finally
+        {
+            _isRunningBatch = false;
+        }
+    }
+
     private async Task RunCommandAsync(RepositoryBuildCommand command)
     {
         var text = command.Command.Trim();
         if (!IsRunnable(command))
         {
             Snackbar.Add(L.T("Enter a single-line command."), Severity.Warning);
+            return;
+        }
+        if (IsDotNetTestCommand(command))
+        {
+            await RunDotNetTestsAsync([command]);
             return;
         }
         try
@@ -212,6 +343,11 @@
             Snackbar.Add(L.T("Each command must be a single line before running the group."), Severity.Warning);
             return;
         }
+        if (commands.All(IsDotNetTestCommand))
+        {
+            await RunDotNetTestsAsync(commands);
+            return;
+        }
         if (!TerminalService.IsRunning(_terminalId))
         {
             _terminalReady = false;
@@ -235,6 +371,8 @@
             _isRunningBatch = false;
         }
     }
+
+    private sealed record DotNetBuildTestResult(string Name, DotNetTestRunResult Result);
 
     private static string FormatBatchCommand(RepositoryBuildCommand command)
     {

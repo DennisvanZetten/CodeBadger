@@ -1,0 +1,208 @@
+@inject LocalizationService L
+@inject IJSRuntime JS
+
+<div class="repository-editor-search-panel @(_searchAll ? "is-search-all" : "is-find-current") @(Overlay ? "is-overlay" : null)" role="search">
+    <div class="repository-editor-search-input-row">
+        <MudIcon Icon="@Icons.Material.Filled.Search" Size="Size.Small" aria-hidden="true" />
+        <input @ref="_input" class="repository-editor-search-input" type="text" @bind="_query" @bind:event="oninput" @bind:after="QueryChangedAsync"
+               placeholder="@Placeholder" aria-label="@Placeholder"
+               @onkeydown="SearchKeyDownAsync" />
+        <select class="repository-editor-search-mode" aria-label="@L.T("Search scope")" @bind="_searchAll" @bind:after="ScopeChangedAsync">
+            <option value="false">@L.T("File · ⌘F")</option>
+            <option value="true">@L.T("All · ⌘⇧F")</option>
+        </select>
+        @if (!_searchAll && !string.IsNullOrWhiteSpace(_query))
+        {
+            <div class="repository-editor-find-status" aria-live="polite">
+                <span>@(_currentMatch == -2 ? L.T("No results found.") : L.T("{0} of {1}", Math.Max(0, _currentMatch) + 1, _findMatches.Count))</span>
+                <button type="button" aria-label="@L.T("Previous match")" title="@L.T("Previous match")" disabled="@(_findMatches.Count == 0)" @onclick="() => MoveMatchAsync(-1)"><MudIcon Icon="@Icons.Material.Filled.KeyboardArrowUp" /></button>
+                <button type="button" aria-label="@L.T("Next match")" title="@L.T("Next match")" disabled="@(_findMatches.Count == 0)" @onclick="() => MoveMatchAsync(1)"><MudIcon Icon="@Icons.Material.Filled.KeyboardArrowDown" /></button>
+            </div>
+        }
+        <button type="button" class="repository-editor-search-dismiss" aria-label="@(string.IsNullOrEmpty(_query) ? L.T("Close search") : L.T("Clear search"))"
+                title="@(string.IsNullOrEmpty(_query) ? L.T("Close search") : L.T("Clear search"))" @onclick="ClearOrClose">×</button>
+    </div>
+
+    @if (_searchAll)
+    {
+        <div class="repository-editor-search-results" aria-label="@L.T("Search results")">
+            @if (_searchResults is not null && !string.IsNullOrWhiteSpace(_query))
+            {
+                <div class="repository-editor-search-results-heading">
+                    <span>@L.T("Results for {0}", Query)</span>
+                    <span>@L.T("{0} matches", _searchResults.Count)</span>
+                </div>
+                @if (_searchResults.Count == 0)
+                {
+                    <div class="repository-editor-search-no-results">@L.T("No results found.")</div>
+                }
+                else
+                {
+                    <div class="repository-editor-search-results-list">
+                        @foreach (var result in _searchResults)
+                        {
+                            <button type="button" class="repository-editor-search-result" @key="result" @onclick="() => ResultSelected.InvokeAsync(result)">
+                                <span class="repository-editor-search-result-location">@result.RelativePath:@result.Line</span>
+                                <code>@result.Snippet</code>
+                            </button>
+                        }
+                    </div>
+                }
+            }
+        </div>
+    }
+</div>
+
+@code {
+    [Parameter] public string Query { get; set; } = string.Empty;
+    [Parameter] public bool Overlay { get; set; }
+    [Parameter] public EventCallback<string> QueryChanged { get; set; }
+    [Parameter] public bool SearchAll { get; set; }
+    [Parameter] public EventCallback<bool> SearchAllChanged { get; set; }
+    [Parameter] public IReadOnlyList<RepositoryEditorSearchResult>? SearchResults { get; set; }
+    [Parameter] public EventCallback<RepositoryEditorSearchResult> ResultSelected { get; set; }
+    [Parameter] public ElementReference EditorHost { get; set; }
+    [Parameter] public EventCallback Closed { get; set; }
+    [Parameter] public EventCallback SearchRequested { get; set; }
+
+    private ElementReference _input;
+    private string _query = string.Empty;
+    private string _lastParameterQuery = string.Empty;
+    private List<int> _findMatches = [];
+    private int _currentMatch = -1;
+    private bool _searchAll;
+    private string Placeholder => L.T(_searchAll ? "Search in repository" : "Search in current file");
+
+    protected override void OnParametersSet()
+    {
+        if (_lastParameterQuery != Query)
+        {
+            _query = Query;
+            _lastParameterQuery = Query;
+        }
+        _searchAll = SearchAll;
+        _searchResults = SearchResults;
+    }
+
+    private IReadOnlyList<RepositoryEditorSearchResult>? _searchResults;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender)
+        {
+            if (!string.IsNullOrWhiteSpace(_query)) await RefreshMatchesAsync();
+            if (Overlay) await _input.FocusAsync();
+        }
+    }
+
+    private async Task QueryChangedAsync()
+    {
+        await QueryChanged.InvokeAsync(_query);
+        _currentMatch = -2;
+        _searchResults = null;
+        await RefreshMatchesAsync();
+    }
+
+    private async Task ScopeChangedAsync()
+    {
+        await SearchAllChanged.InvokeAsync(_searchAll);
+        _currentMatch = -1;
+        if (_searchAll && !string.IsNullOrWhiteSpace(Query))
+            await SearchRequested.InvokeAsync();
+        else
+            await RefreshMatchesAsync();
+        await InvokeAsync(StateHasChanged);
+    }
+
+    private async Task SearchKeyDownAsync(KeyboardEventArgs args)
+    {
+        if (args.Key == "Escape")
+        {
+            await ClearOrClose();
+            return;
+        }
+        if (args.Key == "Enter")
+        {
+            if (_searchAll) await SearchRequested.InvokeAsync();
+            else await MoveMatchAsync(args.ShiftKey ? -1 : 1);
+            await InvokeAsync(StateHasChanged);
+        }
+    }
+
+    private async Task RefreshMatchesAsync()
+    {
+        if (_searchAll || string.IsNullOrEmpty(_query))
+        {
+            _findMatches = [];
+            _currentMatch = -2;
+            return;
+        }
+        try
+        {
+            var content = await JS.InvokeAsync<string>("codeBadgerEditor.getContent", EditorHost);
+            _findMatches = FindMatches(content, _query);
+            var caret = await JS.InvokeAsync<int>("codeBadgerEditor.getCaret", EditorHost);
+            if (_findMatches.Count == 0) _currentMatch = -2;
+            else
+            {
+                _currentMatch = _findMatches.FindIndex(index => index >= caret);
+                if (_currentMatch < 0) _currentMatch = 0;
+            }
+            if (_currentMatch >= 0)
+                await JS.InvokeVoidAsync("codeBadgerEditor.goToSearchResult", EditorHost, _findMatches[_currentMatch], _query.Length, false);
+        }
+        catch (JSException) { _findMatches = []; _currentMatch = -2; }
+    }
+
+    private async Task MoveMatchAsync(int direction)
+    {
+        if (_findMatches.Count == 0) return;
+        if (_currentMatch == -2) _currentMatch = direction > 0 ? -1 : 0;
+        _currentMatch = (_currentMatch + direction + _findMatches.Count) % _findMatches.Count;
+        await JS.InvokeVoidAsync("codeBadgerEditor.goToSearchResult", EditorHost, _findMatches[_currentMatch], _query.Length, false);
+        await InvokeAsync(StateHasChanged);
+    }
+
+    private static List<int> FindMatches(string source, string query)
+    {
+        var matches = new List<int>();
+        var index = 0;
+        while ((index = source.IndexOf(query, index, StringComparison.OrdinalIgnoreCase)) >= 0)
+        {
+            matches.Add(index);
+            index += Math.Max(1, query.Length);
+        }
+        return matches;
+    }
+
+    private async Task Clear()
+    {
+        _query = string.Empty;
+        await QueryChanged.InvokeAsync(string.Empty);
+        _searchResults = null;
+        _findMatches = [];
+        _currentMatch = -2;
+        await _input.FocusAsync();
+    }
+
+    private async Task ClearOrClose()
+    {
+        if (!string.IsNullOrEmpty(_query))
+        {
+            await Clear();
+            return;
+        }
+        await Closed.InvokeAsync();
+    }
+
+    [JSInvokable]
+    public async Task FocusAsync(bool allFiles)
+    {
+        _searchAll = allFiles;
+        await SearchAllChanged.InvokeAsync(allFiles);
+        await SearchAllChanged.InvokeAsync(allFiles);
+        await InvokeAsync(StateHasChanged);
+        await _input.FocusAsync();
+        await RefreshMatchesAsync();
+    }
+}

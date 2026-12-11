@@ -17,6 +17,9 @@ public sealed class LauncherSettings
     public int CodeBadgerPasteCollapseThreshold { get; set; } = 200;
     public Dictionary<string, RepositoryEditorLanguageSettings> RepositoryEditorLanguages { get; set; } =
         RepositoryEditorLanguageSettings.CreateDefaults();
+    public bool ShowRepositoryEditorSearchBar { get; set; } = true;
+    public bool RepositoryEditorFindEnabled { get; set; } = true;
+    public bool RepositoryEditorSearchAllEnabled { get; set; } = true;
     public int LogRetentionDays { get; set; } = 30;
     public string GeneralLogLevel { get; set; } = "Warning";
     public string GitLogLevel { get; set; } = "Warning";

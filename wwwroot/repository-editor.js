@@ -55,6 +55,20 @@ window.codeBadgerEditor = {
     getContent: function (host) {
         return host?.querySelector(".repository-code-input")?.value ?? "";
     },
+    getCaret: function (host) {
+        return host?.querySelector(".repository-code-input")?.selectionEnd ?? 0;
+    },
+    goToSearchResult: function (host, index, length, center = true) {
+        const input = host?.querySelector(".repository-code-input");
+        if (!input) return;
+        input.focus();
+        input.setSelectionRange(index, index + length);
+        const lineHeight = 20;
+        const line = input.value.slice(0, index).split("\n").length - 1;
+        if (center) input.scrollTop = Math.max(0, line * lineHeight - input.clientHeight / 2);
+        else input.scrollTop = Math.max(0, line * lineHeight - 40);
+        window.codeBadgerEditor.syncScroll(host);
+    },
     isDirty: function (host) {
         const input = host?.querySelector(".repository-code-input");
         return !!input && input.value !== (host.dataset.originalContent ?? "");
@@ -156,6 +170,26 @@ window.codeBadgerEditor = {
         delete anchor._settingsClickAway;
         delete anchor._settingsClickAwayReference;
         delete anchor.dataset.clickAwayAttached;
+    },
+    attachSearchShortcuts: function (dotNetReference, findEnabled, searchAllEnabled) {
+        if (window._codeBadgerSearchShortcuts) {
+            window.codeBadgerEditor.detachSearchShortcuts();
+        }
+        const onKeyDown = event => {
+            if (!(event.metaKey || event.ctrlKey) || event.altKey || event.isComposing) return;
+            if (event.key.toLowerCase() !== "f") return;
+            if (event.shiftKey ? !searchAllEnabled : !findEnabled) return;
+            event.preventDefault();
+            event.stopPropagation();
+            dotNetReference.invokeMethodAsync("OpenSearchShortcutAsync", event.shiftKey);
+        };
+        document.addEventListener("keydown", onKeyDown, true);
+        window._codeBadgerSearchShortcuts = onKeyDown;
+    },
+    detachSearchShortcuts: function () {
+        if (!window._codeBadgerSearchShortcuts) return;
+        document.removeEventListener("keydown", window._codeBadgerSearchShortcuts, true);
+        delete window._codeBadgerSearchShortcuts;
     }
 };
 

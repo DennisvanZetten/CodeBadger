@@ -28,11 +28,17 @@
                 <button type="button" aria-label="@L.T("Next match")" title="@L.T("Next match")" disabled="@(_findMatches.Count == 0)" @onclick="() => MoveMatchAsync(1)"><MudIcon Icon="@Icons.Material.Filled.KeyboardArrowDown" /></button>
             </div>
         }
+        @if (_searchAll && _searchResults is not null && !ShowResults)
+        {
+            <button type="button" class="repository-editor-search-results-toggle" @onclick="() => ShowResultsChanged.InvokeAsync(true)">
+                @L.T("{0} matches", _searchResults.Count)
+            </button>
+        }
         <button type="button" class="repository-editor-search-dismiss" aria-label="@(string.IsNullOrEmpty(_query) ? L.T("Close search") : L.T("Clear search"))"
                 title="@(string.IsNullOrEmpty(_query) ? L.T("Close search") : L.T("Clear search"))" @onclick="ClearOrClose">×</button>
     </div>
 
-    @if (_searchAll && !string.IsNullOrWhiteSpace(_query))
+    @if (ShowResults && _searchAll && !string.IsNullOrWhiteSpace(_query))
     {
         <div class="repository-editor-search-results" aria-label="@L.T("Search results")">
             @if (_searchResults is null)
@@ -52,9 +58,9 @@
                 else
                 {
                     <div class="repository-editor-search-results-list">
-                        @foreach (var result in _searchResults)
+                        @foreach (var (result, index) in _searchResults.Select((result, index) => (result, index)))
                         {
-                            <button type="button" class="repository-editor-search-result @(IsActiveSearchResult(result) ? "is-active" : null)" @key="result" @onclick="() => SelectSearchResultAsync(result)">
+                            <button type="button" class="repository-editor-search-result @(ActiveSearchResultIndex == index ? "is-active" : null)" @key="result" @onclick="() => SelectSearchResultAsync(result, index)">
                                 <span class="repository-editor-search-result-location" title="@result.RelativePath">@result.RelativePath</span>
                                 <span class="repository-editor-search-result-line">@result.Line</span>
                                 <code class="repository-editor-search-result-snippet"><span class="repository-editor-search-context">@SearchContextBefore(result)</span><mark class="repository-editor-search-hit">@SearchHit(result)</mark><span class="repository-editor-search-context">@SearchContextAfter(result)</span></code>
@@ -81,6 +87,8 @@
     [Parameter] public EventCallback Closed { get; set; }
     [Parameter] public EventCallback SearchRequested { get; set; }
     [Parameter] public EventCallback ResultsDismissed { get; set; }
+    [Parameter] public bool ShowResults { get; set; } = true;
+    [Parameter] public EventCallback<bool> ShowResultsChanged { get; set; }
 
     private ElementReference _input;
     private string _query = string.Empty;
@@ -89,7 +97,7 @@
     private int _currentMatch = -1;
     private bool _searchAll;
     private bool _scopeMenuOpen;
-    private int _activeSearchResultIndex = -1;
+    private bool _hasRestoredActiveResult;
     private string Placeholder => L.T(_searchAll ? "Search in repository" : "Search in current file");
     private string SearchModeTitle => L.T(_searchAll ? "Search in current file (⌘F)" : "Search in repository (⌘⇧F)");
 
@@ -101,8 +109,11 @@
             _lastParameterQuery = Query;
         }
         _searchAll = SearchAll;
-        _searchResults = SearchResults;
-        _activeSearchResultIndex = ActiveSearchResultIndex;
+        if (!ReferenceEquals(_searchResults, SearchResults))
+        {
+            _searchResults = SearchResults;
+            _hasRestoredActiveResult = false;
+        }
     }
 
     private IReadOnlyList<RepositoryEditorSearchResult>? _searchResults;
@@ -114,13 +125,18 @@
             if (!string.IsNullOrWhiteSpace(_query)) await RefreshMatchesAsync();
             if (Overlay) await _input.FocusAsync();
         }
+        if (ShowResults && !_hasRestoredActiveResult && _searchResults is { Count: > 0 } &&
+            ActiveSearchResultIndex >= 0 && ActiveSearchResultIndex < _searchResults.Count)
+        {
+            _hasRestoredActiveResult = true;
+            await ResultSelected.InvokeAsync(_searchResults[ActiveSearchResultIndex]);
+        }
     }
 
     private async Task QueryChangedAsync()
     {
         await QueryChanged.InvokeAsync(_query);
         _currentMatch = -2;
-        _activeSearchResultIndex = -1;
         _searchResults = null;
         if (_searchAll)
             _findMatches = [];
@@ -140,7 +156,6 @@
         _scopeMenuOpen = false;
         await SearchAllChanged.InvokeAsync(_searchAll);
         _currentMatch = -1;
-        _activeSearchResultIndex = -1;
         _searchResults = null;
         if (!_searchAll)
             await RefreshMatchesAsync();
@@ -158,7 +173,6 @@
         {
             if (_searchAll)
             {
-                _activeSearchResultIndex = -1;
                 _searchResults = null;
                 await SearchRequested.InvokeAsync();
             }
@@ -168,24 +182,12 @@
         }
     }
 
-    private async Task MoveRepositoryMatchAsync(int direction)
+    private async Task SelectSearchResultAsync(RepositoryEditorSearchResult result, int index)
     {
-        if (_searchResults is not { Count: > 0 }) return;
-        _activeSearchResultIndex = (_activeSearchResultIndex + direction + _searchResults.Count) % _searchResults.Count;
-        await ActiveSearchResultIndexChanged.InvokeAsync(_activeSearchResultIndex);
-        await ResultSelected.InvokeAsync(_searchResults[_activeSearchResultIndex]);
-    }
-
-    private async Task SelectSearchResultAsync(RepositoryEditorSearchResult result)
-    {
-        _activeSearchResultIndex = _searchResults is null ? -1 : _searchResults.ToList().IndexOf(result);
-        await ActiveSearchResultIndexChanged.InvokeAsync(_activeSearchResultIndex);
+        await ActiveSearchResultIndexChanged.InvokeAsync(index);
+        _hasRestoredActiveResult = true;
         await ResultSelected.InvokeAsync(result);
     }
-
-    private bool IsActiveSearchResult(RepositoryEditorSearchResult result) =>
-        _searchResults is not null && _activeSearchResultIndex >= 0 &&
-        _activeSearchResultIndex < _searchResults.Count && _searchResults[_activeSearchResultIndex] == result;
 
     private string SearchContextBefore(RepositoryEditorSearchResult result)
     {
@@ -268,9 +270,8 @@
     {
         if (_searchAll && _searchResults is not null)
         {
-            _searchResults = null;
-            _activeSearchResultIndex = -1;
             await ResultsDismissed.InvokeAsync();
+            await ShowResultsChanged.InvokeAsync(false);
             return;
         }
         if (!string.IsNullOrEmpty(_query))
@@ -289,5 +290,13 @@
         await InvokeAsync(StateHasChanged);
         await _input.FocusAsync();
         await RefreshMatchesAsync();
+    }
+
+    public Task RestoreActiveSearchResultAsync()
+    {
+        if (_searchResults is null || ActiveSearchResultIndex < 0 || ActiveSearchResultIndex >= _searchResults.Count)
+            return Task.CompletedTask;
+        _hasRestoredActiveResult = true;
+        return ResultSelected.InvokeAsync(_searchResults[ActiveSearchResultIndex]);
     }
 }

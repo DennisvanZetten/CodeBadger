@@ -30,17 +30,14 @@
                 <div class="repository-editor-search-host" @ref="_searchHost">
                 <RepositoryEditorSearch @key="_searchInstanceKey" @ref="_searchComponent" Overlay="@(_settings?.ShowRepositoryEditorSearchBar != true)" Query="@_searchQuery" QueryChanged="SearchQueryChanged"
                                         SearchAll="@_searchAll" SearchAllChanged="SearchScopeChanged" SearchResults="@_searchResults"
-                                        ActiveSearchResultIndex="@_activeSearchResultIndex" ActiveSearchResultIndexChanged="@(value => _activeSearchResultIndex = value)"
+                                        ActiveSearchResultIndex="@_activeSearchResultIndex"
+                                        ActiveSearchResultIndexChanged="SetActiveSearchResultIndex"
                                         ResultSelected="OpenSearchResultAsync" EditorHost="@_editorHost" Closed="CloseSearch"
-                                        SearchRequested="ExecuteSearchAsync" ResultsDismissed="DismissSearchResults" />
+                                        SearchRequested="ExecuteSearchAsync" ResultsDismissed="DismissSearchResults"
+                                        ShowResults="@_searchResultsVisible" ShowResultsChanged="SetSearchResultsVisible" />
                 </div>
             }
-            @if (!_searchOpen && _searchAll && _searchResults is not null)
-            {
-                <button type="button" class="repository-editor-search-reopen" title="@L.T("Show search results")" aria-label="@L.T("Show search results")"
-                        @onclick="ReopenSearchResults"><MudIcon Icon="@Icons.Material.Filled.Search" Size="Size.Small" /></button>
-            }
-            else if (_settings?.ShowRepositoryEditorSearchBar == true)
+            @if (!_searchOpen && _settings?.ShowRepositoryEditorSearchBar == true)
             {
                 <button type="button" class="repository-editor-search-reopen" title="@L.T("Open search")" aria-label="@L.T("Open search")"
                         @onclick="() => OpenSearchAsync(_searchAll)"><MudIcon Icon="@Icons.Material.Filled.Search" Size="Size.Small" /></button>
@@ -165,6 +162,7 @@
     private bool _saving;
     private bool _settingsOpen;
     private bool _searchOpen = true;
+    private bool _searchResultsVisible = true;
     private bool _searchPreferenceInitialized;
     private bool _searchShortcutAttached;
     private bool _searchClickAwayAttached;
@@ -260,6 +258,12 @@
             await _searchComponent.FocusAsync(_searchAll);
         }
 
+        if (_searchOpen && _searchResultsVisible && _activeSearchResult is not null && _searchComponent is not null)
+        {
+            try { await _searchComponent.RestoreActiveSearchResultAsync(); }
+            catch (InvalidOperationException) { }
+        }
+
         if (_isEditorRendered && _pendingSearchResult is { } result)
         {
             _pendingSearchResult = null;
@@ -349,6 +353,7 @@
     {
         _searchQuery = query;
         _searchResults = null;
+        _searchResultsVisible = true;
         _activeSearchResultIndex = -1;
         _activeSearchResult = null;
         return Task.CompletedTask;
@@ -358,6 +363,7 @@
     {
         _searchAll = searchAll;
         _searchResults = null;
+        _searchResultsVisible = true;
         _activeSearchResultIndex = -1;
         _activeSearchResult = null;
         return Task.CompletedTask;
@@ -368,6 +374,7 @@
         if (string.IsNullOrWhiteSpace(_searchQuery))
         {
                 _searchResults = [];
+                _searchResultsVisible = true;
                 _activeSearchResultIndex = -1;
                 _activeSearchResult = null;
                 return;
@@ -378,6 +385,7 @@
             try
             {
             _searchResults = (await EditorService.SearchAsync(_repository.Path, _searchQuery)).ToList();
+                _searchResultsVisible = true;
                 _activeSearchResultIndex = -1;
                 _activeSearchResult = null;
             }
@@ -398,21 +406,38 @@
     private void CloseSearch()
     {
         _searchOpen = false;
-        _searchResults = null;
-        _activeSearchResultIndex = -1;
-        _activeSearchResult = null;
     }
 
     private Task DismissSearchResults()
     {
-        _searchOpen = false;
+        _searchResultsVisible = false;
+        return Task.CompletedTask;
+    }
+
+    private void RestoreActiveSearchResult()
+    {
+        if (_searchResults is null || _activeSearchResult is null) return;
+        _activeSearchResultIndex = _searchResults.IndexOf(_activeSearchResult);
+    }
+
+    private Task SetActiveSearchResultIndex(int index)
+    {
+        _activeSearchResultIndex = index;
+        if (_searchResults is not null && index >= 0 && index < _searchResults.Count)
+            _activeSearchResult = _searchResults[index];
+        return Task.CompletedTask;
+    }
+
+    private Task SetSearchResultsVisible(bool visible)
+    {
+        _searchResultsVisible = visible;
         return Task.CompletedTask;
     }
 
     private async Task ReopenSearchResults()
     {
-        _searchOpen = true;
-        _searchInstanceKey++;
+        _searchResultsVisible = true;
+        RestoreActiveSearchResult();
         await InvokeAsync(StateHasChanged);
     }
 
@@ -428,7 +453,7 @@
     private async Task OpenSearchResultAsync(RepositoryEditorSearchResult result)
     {
         _activeSearchResult = result;
-        _activeSearchResultIndex = _searchResults?.ToList().IndexOf(result) ?? -1;
+        _searchResultsVisible = false;
         if (result.RelativePath != _selectedPath)
             await SelectFileAsync(result.RelativePath);
         if (_selectedPath != result.RelativePath) return;

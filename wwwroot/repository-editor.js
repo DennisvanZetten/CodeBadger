@@ -138,6 +138,24 @@ window.codeBadgerEditor = {
             if ((action === "expand" && !isExpanded) || (action === "collapse" && isExpanded))
                 folder.click();
         });
+    },
+    attachSettingsClickAway: function (anchor, content, dotNetReference) {
+        if (!anchor || !content || !dotNetReference || anchor.dataset.clickAwayAttached) return;
+        anchor.dataset.clickAwayAttached = "true";
+        const onPointerDown = event => {
+            if (!anchor.contains(event.target) && !content.contains(event.target))
+                dotNetReference.invokeMethodAsync("CloseSettingsPopoverAsync");
+        };
+        document.addEventListener("pointerdown", onPointerDown, true);
+        anchor._settingsClickAway = onPointerDown;
+        anchor._settingsClickAwayReference = dotNetReference;
+    },
+    detachSettingsClickAway: function (anchor) {
+        if (!anchor?._settingsClickAway) return;
+        document.removeEventListener("pointerdown", anchor._settingsClickAway, true);
+        delete anchor._settingsClickAway;
+        delete anchor._settingsClickAwayReference;
+        delete anchor.dataset.clickAwayAttached;
     }
 };
 

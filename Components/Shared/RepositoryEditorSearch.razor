@@ -97,7 +97,7 @@
     private int _currentMatch = -1;
     private bool _searchAll;
     private bool _scopeMenuOpen;
-    private bool _hasRestoredActiveResult;
+    private bool _restoreResultScroll;
     private string Placeholder => L.T(_searchAll ? "Search in repository" : "Search in current file");
     private string SearchModeTitle => L.T(_searchAll ? "Search in current file (⌘F)" : "Search in repository (⌘⇧F)");
 
@@ -109,11 +109,8 @@
             _lastParameterQuery = Query;
         }
         _searchAll = SearchAll;
-        if (!ReferenceEquals(_searchResults, SearchResults))
-        {
-            _searchResults = SearchResults;
-            _hasRestoredActiveResult = false;
-        }
+        if (!ShowResults) _restoreResultScroll = true;
+        _searchResults = SearchResults;
     }
 
     private IReadOnlyList<RepositoryEditorSearchResult>? _searchResults;
@@ -125,11 +122,12 @@
             if (!string.IsNullOrWhiteSpace(_query)) await RefreshMatchesAsync();
             if (Overlay) await _input.FocusAsync();
         }
-        if (ShowResults && !_hasRestoredActiveResult && _searchResults is { Count: > 0 } &&
+        if (ShowResults && _restoreResultScroll && _searchResults is { Count: > 0 } &&
             ActiveSearchResultIndex >= 0 && ActiveSearchResultIndex < _searchResults.Count)
         {
-            _hasRestoredActiveResult = true;
-            await ResultSelected.InvokeAsync(_searchResults[ActiveSearchResultIndex]);
+            _restoreResultScroll = false;
+            try { await JS.InvokeVoidAsync("codeBadgerEditor.revealActiveSearchResult", _input); }
+            catch (JSException) { }
         }
     }
 
@@ -185,7 +183,6 @@
     private async Task SelectSearchResultAsync(RepositoryEditorSearchResult result, int index)
     {
         await ActiveSearchResultIndexChanged.InvokeAsync(index);
-        _hasRestoredActiveResult = true;
         await ResultSelected.InvokeAsync(result);
     }
 
@@ -292,11 +289,4 @@
         await RefreshMatchesAsync();
     }
 
-    public Task RestoreActiveSearchResultAsync()
-    {
-        if (_searchResults is null || ActiveSearchResultIndex < 0 || ActiveSearchResultIndex >= _searchResults.Count)
-            return Task.CompletedTask;
-        _hasRestoredActiveResult = true;
-        return ResultSelected.InvokeAsync(_searchResults[ActiveSearchResultIndex]);
-    }
 }

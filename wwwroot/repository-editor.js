@@ -58,6 +58,17 @@ window.codeBadgerEditor = {
     getCaret: function (host) {
         return host?.querySelector(".repository-code-input")?.selectionEnd ?? 0;
     },
+    revealActiveSearchResult: function (searchInput) {
+        const list = searchInput?.closest(".repository-editor-search-panel")?.querySelector(".repository-editor-search-results-list");
+        const active = list?.querySelector(".repository-editor-search-result.is-active");
+        if (!list || !active) return;
+        const listBox = list.getBoundingClientRect();
+        const activeBox = active.getBoundingClientRect();
+        if (activeBox.top < listBox.top)
+            list.scrollTop -= listBox.top - activeBox.top;
+        else if (activeBox.bottom > listBox.bottom)
+            list.scrollTop += activeBox.bottom - listBox.bottom;
+    },
     setSearchHighlights: function (host, matches, activeIndex, length) {
         if (!host) return;
         host._searchMatches = matches || [];

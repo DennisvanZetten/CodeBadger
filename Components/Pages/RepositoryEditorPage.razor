@@ -258,12 +258,6 @@
             await _searchComponent.FocusAsync(_searchAll);
         }
 
-        if (_searchOpen && _searchResultsVisible && _activeSearchResult is not null && _searchComponent is not null)
-        {
-            try { await _searchComponent.RestoreActiveSearchResultAsync(); }
-            catch (InvalidOperationException) { }
-        }
-
         if (_isEditorRendered && _pendingSearchResult is { } result)
         {
             _pendingSearchResult = null;
@@ -560,7 +554,8 @@
     {
         if (_searchAll && _searchResults is not null)
         {
-            _searchOpen = false;
+            if (!_searchResultsVisible) return Task.CompletedTask;
+            _searchResultsVisible = false;
             return InvokeAsync(StateHasChanged);
         }
         if (_settings?.ShowRepositoryEditorSearchBar != true && _searchOpen)

@@ -40,14 +40,14 @@
             else
             {
                 <MudStack Spacing="2" Class="git-overview-main">
-                <MudStack Row="true" AlignItems="AlignItems.Center" Justify="Justify.SpaceBetween" Class="flex-wrap git-overview-toolbar" inert="@(_isLoading ? "" : null)">
+                <MudStack Row="true" AlignItems="AlignItems.Center" Justify="Justify.SpaceBetween" Class="flex-wrap git-overview-toolbar">
                     <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2">
                          <MudText Typo="Typo.subtitle1">@RepositoryName</MudText>
                          <MudChip T="string" Color="Color.Primary" Variant="Variant.Outlined" Icon="@Icons.Material.Filled.CallSplit">@_snapshot.Branch</MudChip>
                     </MudStack>
                     <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="1">
-                        <MudButton Variant="Variant.Outlined" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Add"
-                                   Disabled="@_isOperating" OnClick="@(() => OpenCreateBranchDialog("HEAD"))">@L.T("New branch")</MudButton>
+                         <MudButton Variant="Variant.Outlined" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Add"
+                                    Disabled="@_isCreatingBranch" OnClick="@(() => OpenCreateBranchDialog("HEAD"))">@L.T("New branch")</MudButton>
                         <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Download"
                                    Disabled="@_isOperating" OnClick="PullAsync">@L.T("Pull ({0})", _snapshot.Behind)</MudButton>
                         <MudButton Variant="Variant.Filled" Color="Color.Success" StartIcon="@Icons.Material.Filled.Upload"
@@ -711,7 +711,7 @@
                                                 }
                                                 <div class="git-context-menu-separator" role="separator"></div>
                                             }
-                                            <button class="git-commit-context-menu-item" disabled="@_isOperating" @onclick="@(() => OpenCreateBranchDialog(_contextMenuCommit.Hash))">
+                                            <button class="git-commit-context-menu-item" disabled="@_isCreatingBranch" @onclick="@(() => OpenCreateBranchDialog(_contextMenuCommit.Hash))">
                                                 <MudIcon Icon="@Icons.Material.Filled.Add" Size="Size.Small" />
                                                 <span>@L.T("Create branch here")</span>
                                             </button>

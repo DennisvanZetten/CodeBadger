@@ -2586,6 +2586,11 @@ html[data-platform="macos"] .repository-activity-spinner-opencode::before {
 .repository-editor-unsaved { color: var(--mud-palette-warning); font-size: 0.8rem; }
 .repository-editor-language { color: var(--mud-palette-text-secondary); font-size: 0.75rem; }
 .repository-code-editor { position: relative; flex: 1 1 0; min-height: 0; overflow: hidden; background: var(--mud-palette-background); font: 13px/20px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; tab-size: 4; }
+.repository-editor-completions { position: absolute; z-index: 4; top: 0.6rem; left: 4.1rem; display: flex; flex-direction: column; min-width: 15rem; max-width: min(28rem, calc(100% - 4.5rem)); max-height: 16rem; overflow: auto; padding: 0.25rem; border: 1px solid var(--mud-palette-divider); border-radius: 0.35rem; background: var(--mud-palette-surface); box-shadow: 0 8px 24px #0006; color: var(--mud-palette-text-primary); font: 0.8rem/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+.repository-editor-completions[hidden] { display: none; }
+.repository-editor-completion { display: flex; align-items: center; gap: 0.6rem; padding: 0.2rem 0.45rem; border-radius: 0.2rem; }
+.repository-editor-completion.is-active { background: color-mix(in srgb, var(--mud-palette-primary) 25%, transparent); }
+.repository-editor-completion-kind { margin-left: auto; color: var(--mud-palette-text-secondary); font: 0.68rem var(--mud-typography-default-family); }
 .repository-code-highlight, .repository-code-input, .repository-code-gutter { position: absolute; inset: 0; box-sizing: border-box; height: 100%; margin: 0; padding: 12px 16px; border: 0; white-space: pre; overflow: auto; font: inherit; line-height: 20px !important; tab-size: inherit; }
 .repository-code-highlight, .repository-code-input { left: 3.7rem; width: calc(100% - 3.7rem); }
 .repository-code-highlight { color: var(--mud-palette-text-primary); pointer-events: none; }

@@ -1,11 +1,12 @@
 window.codeBadgerEditor = {
-    render: function (host, source, filePath) {
+    render: function (host, source, filePath, originalSource) {
         if (!host) return;
         const code = host.querySelector(".repository-code-highlight code");
         const gutter = host.querySelector(".repository-code-gutter code");
         const input = host.querySelector(".repository-code-input");
         if (!code || !gutter || !input) return;
 
+        input.value = source;
         const extension = (filePath.split(".").pop() || "").toLowerCase();
         const markup = ["html", "htm", "razor"].includes(extension);
         const keywords = markup
@@ -30,8 +31,12 @@ window.codeBadgerEditor = {
         }
         result += escape(source.slice(last));
         code.innerHTML = result + (source.endsWith("\n") ? " " : "");
+        host.dataset.filePath = filePath;
+        updateCompletions(host, input, extension);
         const lineCount = Math.max(1, source.split("\n").length);
         gutter.innerHTML = Array.from({ length: lineCount }, (_, index) => `<span>${index + 1}</span>`).join("");
+        host.dataset.originalContent = originalSource ?? source;
+        updateEditorStatus(host, source);
         gutter.parentElement.scrollTop = input.scrollTop;
         code.parentElement.scrollTop = input.scrollTop;
         code.parentElement.scrollLeft = input.scrollLeft;
@@ -46,6 +51,77 @@ window.codeBadgerEditor = {
             gutter.scrollTop = input.scrollTop;
         }
     },
+    getContent: function (host) {
+        return host?.querySelector(".repository-code-input")?.value ?? "";
+    },
+    isDirty: function (host) {
+        const input = host?.querySelector(".repository-code-input");
+        return !!input && input.value !== (host.dataset.originalContent ?? "");
+    },
+    markSaved: function (host, content) {
+        if (!host) return;
+        host.dataset.originalContent = content;
+        const input = host.querySelector(".repository-code-input");
+        updateEditorStatus(host, input?.value ?? content);
+    },
+    handleCompletionKey: function (host, key, shiftKey) {
+        const input = host?.querySelector(".repository-code-input");
+        const popup = host?.querySelector(".repository-editor-completions");
+        if (!input || !popup || popup.hidden) return;
+        const items = [...popup.querySelectorAll(".repository-editor-completion")];
+        if (!items.length) return;
+        let active = Number(popup.dataset.activeIndex || 0);
+        if (key === "Escape") {
+            popup.hidden = true;
+            return;
+        }
+        if (key === "ArrowDown" || key === "ArrowUp") {
+            active = (active + (key === "ArrowDown" ? 1 : -1) + items.length) % items.length;
+            popup.dataset.activeIndex = String(active);
+            items.forEach((item, index) => item.classList.toggle("is-active", index === active));
+            items[active].scrollIntoView({ block: "nearest" });
+            return;
+        }
+        if (key === "Tab" || key === "Enter") {
+            const item = items[active];
+            const word = input.value.slice(0, input.selectionStart).match(/[\w@.]+$/)?.[0] || "";
+            const start = input.selectionStart - word.length;
+            const insertion = item.dataset.insert || item.dataset.label;
+            const before = input.value.slice(0, start);
+            const after = input.value.slice(input.selectionEnd);
+            input.value = before + insertion + after;
+            const caret = start + insertion.length;
+            input.setSelectionRange(caret, caret);
+            input.dispatchEvent(new Event("input", { bubbles: true }));
+            popup.hidden = true;
+        }
+    },
+    attachCompletionKeys: function (host) {
+        const input = host?.querySelector(".repository-code-input");
+        if (!input || input.dataset.completionKeysAttached) return;
+        input.dataset.completionKeysAttached = "true";
+        input.addEventListener("input", () => {
+            scheduleEditorUpdate(host, input);
+            updateEditorStatus(host, input.value);
+            updateCompletions(host, input, (host.dataset.filePath || "").split(".").pop() || "");
+        });
+        input.addEventListener("keydown", event => {
+            if (!["Tab", "Enter", "ArrowUp", "ArrowDown", "Escape"].includes(event.key)) return;
+            const popup = host.querySelector(".repository-editor-completions");
+            if (!popup || popup.hidden) {
+                if (event.key === "Tab") {
+                    event.preventDefault();
+                    const start = input.selectionStart;
+                    const end = input.selectionEnd;
+                    input.setRangeText("    ", start, end, "end");
+                    input.dispatchEvent(new Event("input", { bubbles: true }));
+                }
+                return;
+            }
+            event.preventDefault();
+            window.codeBadgerEditor.handleCompletionKey(host, event.key, event.shiftKey);
+        });
+    },
     setFolderExpansion: function (host, action) {
         if (!host) return;
         host.querySelectorAll(".repository-editor-tree details").forEach(folder => {
@@ -53,3 +129,111 @@ window.codeBadgerEditor = {
         });
     }
 };
+
+function updateEditorStatus(host, source) {
+    const dirty = source !== (host.dataset.originalContent ?? "");
+    const indicator = host.closest(".repository-editor-main")?.querySelector("[data-editor-unsaved]");
+    const status = host.closest(".repository-editor-main")?.querySelector("[data-editor-status]");
+    const lineCount = host.closest(".repository-editor-main")?.querySelector("[data-editor-line-count]");
+    const saveButton = document.querySelector(".repository-editor-save-button");
+    if (indicator) indicator.hidden = !dirty;
+    if (status) status.textContent = dirty ? (host.dataset.unsavedLabel || "Unsaved changes") : (host.dataset.savedLabel || "All changes saved");
+    if (lineCount) lineCount.textContent = String(Math.max(1, source.split("\n").length));
+    if (saveButton) saveButton.disabled = !dirty || !host.dataset.filePath;
+}
+
+function updateGutter(gutter, source) {
+    const lineCount = Math.max(1, source.split("\n").length);
+    if (gutter.dataset.lineCount === String(lineCount)) return;
+    gutter.innerHTML = Array.from({ length: lineCount }, (_, index) => `<span>${index + 1}</span>`).join("");
+    gutter.dataset.lineCount = String(lineCount);
+}
+
+function scheduleEditorUpdate(host, input) {
+    host._editorPendingSource = input.value;
+    if (host._editorUpdateScheduled) return;
+    host._editorUpdateScheduled = true;
+    requestAnimationFrame(() => {
+        host._editorUpdateScheduled = false;
+        const source = host._editorPendingSource;
+        const code = host.querySelector(".repository-code-highlight code");
+        const gutter = host.querySelector(".repository-code-gutter code");
+        if (code) code.innerHTML = highlightSource(source, host.dataset.filePath || "");
+        if (gutter) updateGutter(gutter, source);
+        window.codeBadgerEditor.syncScroll(host);
+    });
+}
+
+function highlightSource(source, filePath) {
+    const extension = (filePath.split(".").pop() || "").toLowerCase();
+    const markup = ["html", "htm", "razor"].includes(extension);
+    const keywords = markup
+        ? /^(?:async|await|class|const|else|export|extends|false|for|function|if|import|in|interface|let|new|null|private|public|return|static|this|true|typeof|var|void|while|yield|@code|@inject|@page|@using)$/
+        : /^(?:abstract|as|async|await|bool|break|case|catch|char|class|const|continue|decimal|default|delegate|do|double|else|enum|event|export|extends|false|finally|float|for|foreach|function|get|if|implements|import|in|instanceof|int|interface|internal|is|let|long|namespace|new|null|of|override|package|params|private|protected|public|readonly|return|set|short|static|string|struct|switch|this|throw|true|try|typeof|using|var|void|while)$/;
+    const token = /(\/\*[\s\S]*?\*\/|<!--[\s\S]*?-->|@\*[\s\S]*?\*@|\/\/[^\n]*|#[^\n]*|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`|<\/?[A-Za-z][^<>]*?>|\b\d+(?:\.\d+)?\b|@?[A-Za-z_$][\w$@]*)/g;
+    let result = "";
+    let last = 0;
+    for (const match of source.matchAll(token)) {
+        const value = match[0];
+        result += escapeHtml(source.slice(last, match.index));
+        let kind = "";
+        if (/^(?:\/\*|\/\/|<!--|@\*)/.test(value) || (value.startsWith("#") && !markup)) kind = "comment";
+        else if (/^["'`]/.test(value)) kind = "string";
+        else if (/^<\/?[A-Za-z]/.test(value)) kind = "tag";
+        else if (/^\d/.test(value)) kind = "number";
+        else if (keywords.test(value)) kind = "keyword";
+        else if (/^[A-Z]/.test(value)) kind = "type";
+        result += kind ? `<span class="syntax-${kind}">${escapeHtml(value)}</span>` : escapeHtml(value);
+        last = match.index + value.length;
+    }
+    return result + escapeHtml(source.slice(last)) + (source.endsWith("\n") ? " " : "");
+}
+
+function escapeHtml(value) {
+    return value.replace(/[&<>"']/g, character => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[character]));
+}
+
+function updateCompletions(host, input, extension) {
+    const popup = host.querySelector(".repository-editor-completions");
+    if (!popup) return;
+    const caret = input.selectionStart;
+    const preceding = input.value.slice(0, caret);
+    const tokenMatch = preceding.match(/([\w@.]+)$/);
+    if (!tokenMatch) {
+        popup.hidden = true;
+        return;
+    }
+    const token = tokenMatch[1];
+    const lowerExtension = extension.toLowerCase();
+    const razor = lowerExtension === "razor";
+    const supported = ["cs", "razor"].includes(lowerExtension);
+    if (!supported || token.length < 1) {
+        popup.hidden = true;
+        return;
+    }
+
+    const keywords = "abstract as async await base bool break byte case catch char checked class const continue decimal default delegate do double else enum event explicit extern false finally fixed float for foreach get if implicit in int interface internal is lock long namespace new null object operator out override params private protected public readonly ref return sbyte sealed set short sizeof static string struct switch this throw true try typeof uint ulong unchecked unsafe ushort using var virtual void while".split(" ").map(label => ({ label, kind: "keyword" }));
+    const types = "Action Array DateTime Dictionary Exception Guid HashSet IEnumerable List Math Object Random String StringBuilder Task TimeSpan Tuple ValueTask".split(" ").map(label => ({ label, kind: "type" }));
+    const razorItems = ["page", "using", "inject", "code", "functions", "if", "foreach", "for", "switch", "inherits", "implements", "attribute", "typeparam", "bind", "onclick", "oninput"].map(label => ({ label: "@" + label, insert: "@" + label, kind: "Razor" }));
+    const source = razor ? [...razorItems, ...keywords, ...types] : [...keywords, ...types];
+    const candidates = source.filter(item => item.label.toLowerCase().startsWith(token.toLowerCase()) && item.label !== token);
+    const unique = [...new Map(candidates.map(item => [item.label, item])).values()].slice(0, 40);
+    if (!unique.length) {
+        popup.hidden = true;
+        return;
+    }
+
+    popup.dataset.activeIndex = "0";
+    popup.innerHTML = unique.map((item, index) => `<div class="repository-editor-completion${index === 0 ? " is-active" : ""}" role="option" data-label="${escapeAttribute(item.label)}" data-insert="${escapeAttribute(item.insert || item.label)}"><span>${escapeHtml(item.label)}</span><span class="repository-editor-completion-kind">${escapeHtml(item.kind)}</span></div>`).join("");
+    popup.hidden = false;
+    const lineHeight = 20;
+    const lines = preceding.split("\n");
+    const row = lines.length - 1;
+    const column = lines[lines.length - 1].length;
+    popup.style.top = `${12 + row * lineHeight - input.scrollTop + lineHeight}px`;
+    popup.style.left = `${59 + Math.min(column, 45) * 7.8 - input.scrollLeft}px`;
+}
+
+function escapeAttribute(value) {
+    return escapeHtml(value);
+}

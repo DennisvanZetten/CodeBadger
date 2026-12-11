@@ -25,12 +25,12 @@
         <header class="repository-editor-header">
             <MudButton Variant="Variant.Text" StartIcon="@Icons.Material.Filled.ArrowBack" OnClick="GoBackAsync">@L.T("Back to repositories")</MudButton>
             <div class="repository-editor-heading"><MudText Typo="Typo.subtitle1">@_title</MudText>
-                <MudText Typo="Typo.caption" Color="Color.Secondary">@L.T("Code editor")</MudText></div>
+            </div>
             <MudSpacer />
             <MudButton Class="repository-editor-build-button" Variant="Variant.Outlined" Color="Color.Primary"
                        StartIcon="@Icons.Material.Filled.Terminal" OnClick="OpenBuildTest">@L.T("Build & Test")</MudButton>
-            <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Save"
-                       Disabled="@(!_dirty || _selectedPath is null || _saving)" OnClick="SaveAsync">@L.T("Save")</MudButton>
+            <MudButton Class="repository-editor-save-button" Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Save"
+                       Disabled="@(_selectedPath is null || _saving)" OnClick="SaveAsync">@L.T("Save")</MudButton>
         </header>
 
         <div class="repository-editor-workspace">
@@ -44,7 +44,7 @@
                 else
                 {
                     <div class="repository-editor-tab"><span>@_selectedPath</span>
-                        @if (_dirty) { <span class="repository-editor-unsaved" title="@L.T("Unsaved changes")">●</span> }
+                        <span class="repository-editor-unsaved" data-editor-unsaved title="@L.T("Unsaved changes")" hidden>●</span>
                         <MudSpacer /><span class="repository-editor-language">@_language</span>
                     </div>
                     @if (_loading)
@@ -53,15 +53,19 @@
                     }
                     else
                     {
-                        <div class="repository-code-editor" @ref="_editorHost">
+                <div class="repository-code-editor" @ref="_editorHost"
+                     data-unsaved-label="@L.T("Unsaved changes")" data-saved-label="@L.T("All changes saved")">
+                            <div class="repository-editor-completions" role="listbox" aria-label="@L.T("Code completions")" hidden></div>
                             <pre class="repository-code-gutter" aria-hidden="true"><code></code></pre>
                             <pre class="repository-code-highlight" aria-hidden="true"><code></code></pre>
                             <textarea class="repository-code-input" spellcheck="false" autocomplete="off" autocapitalize="off"
-                                      aria-label="@L.T("Code editor")" value="@_content" @oninput="ContentChanged"
+                                      aria-label="@L.T("Code editor")"
                                       @onscroll="EditorScrolled"></textarea>
                         </div>
-                        <footer class="repository-editor-statusbar"><span>@(_dirty ? L.T("Unsaved changes") : L.T("All changes saved"))</span>
-                            <span>@L.T("UTF-8") · @L.T("Lines {0}", Math.Max(1, _content.Count(character => character == '\n') + 1))</span></footer>
+                        <footer class="repository-editor-statusbar">
+                            <span data-editor-status>@L.T("All changes saved")</span>
+                            <span>@L.T("UTF-8") · @L.T("Lines") <span data-editor-line-count>@Math.Max(1, _content.Count(character => character == '\n') + 1)</span></span>
+                        </footer>
                     }
                 }
             </section>
@@ -100,7 +104,6 @@
     private string _language = "Plain text";
     private ElementReference _editorHost;
     private ElementReference _treeHost;
-    private bool _dirty;
     private bool _loading;
     private bool _saving;
 
@@ -125,7 +128,8 @@
         {
             try
             {
-                await JS.InvokeVoidAsync("codeBadgerEditor.render", _editorHost, _content, _selectedPath);
+                await JS.InvokeVoidAsync("codeBadgerEditor.render", _editorHost, _content, _selectedPath, _originalContent);
+                await JS.InvokeVoidAsync("codeBadgerEditor.attachCompletionKeys", _editorHost);
                 _isEditorRendered = true;
             }
             catch (JSException) { }
@@ -137,14 +141,13 @@
         if (_repository is null || path == _selectedPath)
             return;
         var currentPath = _selectedPath ?? string.Empty;
-        if (_dirty && await DialogService.ShowMessageBoxAsync(L.T("Discard unsaved changes?"),
+        if (await HasUnsavedChangesAsync() && await DialogService.ShowMessageBoxAsync(L.T("Discard unsaved changes?"),
                 L.T("Your changes to {0} have not been saved.", currentPath), yesText: L.T("Discard"), cancelText: L.T("Cancel")) != true)
             return;
 
         _loading = true;
         _isEditorRendered = false;
         _selectedPath = path;
-        _dirty = false;
         StateHasChanged();
         try
         {
@@ -160,17 +163,6 @@
         finally
         {
             _loading = false;
-        }
-    }
-
-    private async Task ContentChanged(ChangeEventArgs args)
-    {
-        _content = args.Value?.ToString() ?? string.Empty;
-        _dirty = !string.Equals(_content, _originalContent, StringComparison.Ordinal);
-        if (_isEditorRendered)
-        {
-            try { await JS.InvokeVoidAsync("codeBadgerEditor.render", _editorHost, _content, _selectedPath); }
-            catch (JSException) { }
         }
     }
 
@@ -200,14 +192,18 @@
 
     private async Task SaveAsync()
     {
-        if (_repository is null || _selectedPath is null || !_dirty)
+        if (_repository is null || _selectedPath is null)
+            return;
+        try { _content = await JS.InvokeAsync<string>("codeBadgerEditor.getContent", _editorHost); }
+        catch (JSException) { return; }
+        if (string.Equals(_content, _originalContent, StringComparison.Ordinal))
             return;
         _saving = true;
         try
         {
             await EditorService.SaveFileAsync(_repository.Path, _selectedPath, _originalContent, _content);
             _originalContent = _content;
-            _dirty = false;
+            await JS.InvokeVoidAsync("codeBadgerEditor.markSaved", _editorHost, _originalContent);
             Snackbar.Add(L.T("File saved."), Severity.Success);
         }
         catch (Exception exception)
@@ -219,12 +215,20 @@
 
     private async Task GoBackAsync()
     {
-        if (_dirty && await DialogService.ShowMessageBoxAsync(L.T("Discard unsaved changes?"),
+        if (await HasUnsavedChangesAsync() && await DialogService.ShowMessageBoxAsync(L.T("Discard unsaved changes?"),
                 L.T("Your changes to {0} have not been saved.", _selectedPath ?? string.Empty),
                 yesText: L.T("Discard"), cancelText: L.T("Cancel")) != true)
             return;
 
         Navigation.NavigateTo("/");
+    }
+
+    private async Task<bool> HasUnsavedChangesAsync()
+    {
+        if (!_isEditorRendered)
+            return false;
+        try { return await JS.InvokeAsync<bool>("codeBadgerEditor.isDirty", _editorHost); }
+        catch (JSException) { return false; }
     }
     private void OpenBuildTest() => Navigation.NavigateTo($"/repository/{RepositoryId}/build-test");
 

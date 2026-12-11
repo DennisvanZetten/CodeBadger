@@ -887,6 +887,7 @@
     [Parameter] public string RepositoryPath { get; set; } = string.Empty;
     [Parameter] public LauncherSettings AiSettings { get; set; } = new();
     [Parameter] public RepositoryEntry? RepositorySettings { get; set; }
+    [Parameter] public GitRepositorySnapshot? GitStatus { get; set; }
     [Parameter] public EventCallback OnGitStatusRefresh { get; set; }
 
     private GitRepositorySnapshot? _snapshot;
@@ -899,6 +900,7 @@
     private bool _isLoading = true;
     private bool _hasPreloadedData;
     private bool _preloadChecked;
+    private GitRepositorySnapshot? _lastGitStatus;
     private bool _isLoadingSubmodules = true;
     private int _submoduleRefreshVersion;
     private bool _isDisposed;
@@ -1083,6 +1085,24 @@
         _showCommitSha = RepositorySettings?.ShowCommitSha ?? true;
         _repositorySettings = RepositorySettings;
 
+        if (GitStatus is { IsValid: true } status && !ReferenceEquals(status, _lastGitStatus))
+        {
+            _lastGitStatus = status;
+            if (_snapshot?.IsValid == true)
+            {
+                _snapshot = _snapshot with
+                {
+                    Branch = status.Branch ?? _snapshot.Branch,
+                    ChangedFiles = status.ChangedFiles,
+                    StagedFiles = status.StagedFiles,
+                    UnstagedFiles = status.UnstagedFiles,
+                    Ahead = status.Ahead,
+                    Behind = status.Behind
+                };
+                _ = RefreshFilesFromStatusAsync();
+            }
+        }
+
         if (!_preloadChecked)
         {
             _preloadChecked = true;
@@ -1098,6 +1118,32 @@
                 _isLoading = true;
                 _isOperating = true;
             }
+        }
+    }
+
+    private async Task RefreshFilesFromStatusAsync()
+    {
+        try
+        {
+            var files = await GitBranchService.GetFileChangesAsync(RepositoryPath);
+            if (_isDisposed)
+                return;
+            _files = files;
+            if (files.Count > 0)
+                _view = GitView.Commit;
+            else if (_view == GitView.Commit)
+                _view = GitView.History;
+            if (_snapshot is { IsValid: true })
+                _snapshot = _snapshot with
+                {
+                    Conflicts = files.Where(file => file.IsConflicted).Select(file => file.Path).ToList()
+                };
+            SavePreloadedData();
+            await InvokeAsync(StateHasChanged);
+        }
+        catch (Exception exception)
+        {
+            Logger.LogWarning(exception, "Could not refresh Git changes for {RepositoryPath}.", RepositoryPath);
         }
     }
 

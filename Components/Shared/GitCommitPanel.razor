@@ -126,6 +126,7 @@
     private int _aiConnectionCheckGeneration;
     private readonly HashSet<string> _selectedUnstagedFilePaths = new(StringComparer.Ordinal);
     private string? _loadedRepositoryPath;
+    private IReadOnlyList<GitFileChange>? _lastInitialFiles;
     private bool _wasRefreshing;
 
     private IReadOnlyList<GitFileChange> StagedFiles => _files.Where(file => file.IsStaged && !file.IsConflicted).ToList();
@@ -139,8 +140,9 @@
     {
         if (string.Equals(_loadedRepositoryPath, RepositoryPath, StringComparison.Ordinal))
         {
-            if (_wasRefreshing && !IsRefreshing && InitialFiles is not null)
+            if (InitialFiles is not null && !ReferenceEquals(InitialFiles, _lastInitialFiles))
             {
+                _lastInitialFiles = InitialFiles;
                 _files = InitialFiles;
                 _selectedUnstagedFilePaths.IntersectWith(UnstagedFiles.Select(file => file.Path));
                 if (_selectedFile is not null)
@@ -165,7 +167,10 @@
         _commitDescription = string.Empty;
         _isCheckingAiConnection = true;
         if (InitialFiles is not null)
+        {
             _files = InitialFiles;
+            _lastInitialFiles = InitialFiles;
+        }
         else
             await RefreshAsync();
         _ = CheckAiConnectionAsync(AiSettings, ++_aiConnectionCheckGeneration);

@@ -792,7 +792,7 @@
             @if (_gitPanelWasOpened && IsWorkspaceActive)
             {
                 <GitRepositoryPanel @key="Repository.Path" RepositoryName="@RepositoryTitle" RepositoryPath="@Repository.Path" AiSettings="@_settings"
-                                    RepositorySettings="@Repository" OnGitStatusRefresh="OnGitStatusRefresh" />
+                                    RepositorySettings="@Repository" GitStatus="@GitSnapshot" OnGitStatusRefresh="OnGitStatusRefresh" />
             }
         </div>
 

@@ -82,15 +82,21 @@
         </MudButton>
     </div>
 
-    @if (_isRunningBatch || _dotNetResults.Count > 0)
+    @if (_testCommandsTotal > 0)
     {
         <section class="repository-test-results" aria-label="@L.T("Test results")">
             <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="1">
-                <MudText Typo="Typo.subtitle1">@L.T("Test results")</MudText>
+                <MudText Typo="Typo.body2">@L.T("Test results")</MudText>
                 @if (_isRunningBatch)
                 {
-                    <MudProgressCircular Indeterminate="true" Size="Size.Small" />
-                    <MudText Typo="Typo.caption">@L.T("Running tests...")</MudText>
+                    <MudText Typo="Typo.caption">@L.T("Running tests: {0} of {1}", _testCommandsCompleted + 1, _testCommandsTotal)</MudText>
+                    <MudProgressLinear Value="@TestProgress" Color="Color.Primary" Size="Size.Small" Class="repository-test-progress" />
+                }
+                else if (_testCommandsTotal > 0)
+                {
+                    <MudIcon Icon="@(CompletedTestRunsFailed ? Icons.Material.Filled.ErrorOutline : Icons.Material.Filled.CheckCircleOutline)"
+                             Color="@(CompletedTestRunsFailed ? Color.Error : Color.Success)" Size="Size.Small" />
+                    <MudText Typo="Typo.caption">@L.T("Tests complete: {0} of {1}", _testCommandsCompleted, _testCommandsTotal)</MudText>
                 }
             </MudStack>
             @foreach (var projectGroup in _dotNetResults.GroupBy(GetProjectName))
@@ -165,17 +171,29 @@
         </section>
     }
 
-    <div class="repository-build-test-terminal-heading">
-        <MudText Typo="Typo.subtitle1">@L.T("Build terminal")</MudText>
-        <MudText Typo="Typo.caption" Color="Color.Secondary">@RepositoryPath</MudText>
+    <div class="repository-build-test-terminal-host @(_showBuildTerminal ? "repository-build-test-terminal-visible" : "repository-build-test-terminal-collapsed")">
+        @if (_showBuildTerminal)
+        {
+            <div class="repository-build-test-terminal-heading">
+                <MudText Typo="Typo.subtitle1">@L.T("Build terminal")</MudText>
+                <MudText Typo="Typo.caption" Color="Color.Secondary">@RepositoryPath</MudText>
+                <MudButton Size="Size.Small" Variant="Variant.Text" StartIcon="@Icons.Material.Filled.VisibilityOff"
+                           OnClick="ToggleBuildTerminal">
+                    @L.T("Hide terminal")
+                </MudButton>
+            </div>
+        }
+        <div class="repository-build-test-terminal">
+            <RepositoryTerminal @key="_terminalId" SessionId="_terminalId" RepositoryPath="@RepositoryPath" Command="" IsVisible="true" PreserveSession="true" SessionReadyChanged="SetTerminalReady" />
+        </div>
     </div>
-    @if (!_terminalReady)
+    @if (!_showBuildTerminal)
     {
-        <MudText Typo="Typo.caption" Color="Color.Secondary">@L.T("Waiting for the build terminal to start...")</MudText>
+        <MudButton Class="repository-build-test-show-terminal" Size="Size.Small" Variant="Variant.Text"
+                   StartIcon="@Icons.Material.Filled.Visibility" OnClick="ToggleBuildTerminal">
+            @L.T("Show terminal")
+        </MudButton>
     }
-    <div class="repository-build-test-terminal">
-        <RepositoryTerminal @key="_terminalId" SessionId="_terminalId" RepositoryPath="@RepositoryPath" Command="" IsVisible="true" PreserveSession="true" SessionReadyChanged="SetTerminalReady" />
-    </div>
 </section>
 
 @code {
@@ -189,9 +207,14 @@
     private bool _isDisposed;
     private bool _terminalReady;
     private bool _isRunningBatch;
+    private bool _showBuildTerminal;
+    private int _testCommandsTotal;
+    private int _testCommandsCompleted;
     private string? _expandedCategory;
     private string DetectedProjectTypes => string.Join(", ", _commands.Select(command => command.ProjectType)
         .Where(type => !string.IsNullOrWhiteSpace(type)).Distinct(StringComparer.OrdinalIgnoreCase));
+    private double TestProgress => _testCommandsTotal == 0 ? 0 : 100d * _testCommandsCompleted / _testCommandsTotal;
+    private bool CompletedTestRunsFailed => _dotNetResults.Any(run => run.Result.Failed);
 
     protected override async Task OnInitializedAsync()
     {
@@ -299,6 +322,8 @@
         if (_isRunningBatch || commands.Count == 0)
             return;
         _dotNetResults.Clear();
+        _testCommandsCompleted = 0;
+        _testCommandsTotal = commands.Count;
         _isRunningBatch = true;
         try
         {
@@ -312,12 +337,14 @@
                 {
                     var result = await DotNetTestRunner.RunAsync(TerminalService, _terminalId, command.Command.Trim());
                     _dotNetResults[resultIndex] = new DotNetBuildTestResult(command.Name, result);
+                    _testCommandsCompleted++;
                     await InvokeAsync(StateHasChanged);
                 }
                 catch (Exception exception)
                 {
                     _dotNetResults[resultIndex] = new DotNetBuildTestResult(command.Name,
                         new DotNetTestRunResult(command.Command, -1, [], string.Empty, true, exception.Message));
+                    _testCommandsCompleted++;
                     await InvokeAsync(StateHasChanged);
                 }
             }
@@ -325,8 +352,11 @@
         finally
         {
             _isRunningBatch = false;
+            await InvokeAsync(StateHasChanged);
         }
     }
+
+    private void ToggleBuildTerminal() => _showBuildTerminal = !_showBuildTerminal;
 
     private async Task RunCommandAsync(RepositoryBuildCommand command)
     {

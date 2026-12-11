@@ -2639,8 +2639,8 @@ html[data-platform="macos"] .repository-activity-spinner-opencode::before {
 }
 
 .repository-test-project-name {
-    font-size: 0.95rem;
-    font-weight: 500;
+    font-size: 0.85rem;
+    font-weight: 400;
 }
 
 .repository-test-project-counts {
@@ -2649,7 +2649,7 @@ html[data-platform="macos"] .repository-activity-spinner-opencode::before {
     gap: 0.5rem;
     margin-left: auto;
     color: var(--mud-palette-text-secondary);
-    font-size: 0.8rem;
+    font-size: 0.75rem;
 }
 
 .repository-test-count-passed {
@@ -2667,6 +2667,30 @@ html[data-platform="macos"] .repository-activity-spinner-opencode::before {
 .repository-test-project-toggle:hover,
 .repository-test-project-toggle:focus-visible {
     color: var(--mud-palette-primary);
+}
+
+.repository-test-progress {
+    flex: 1 1 8rem;
+    max-width: 18rem;
+}
+
+.repository-build-test-terminal-host {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+}
+
+.repository-build-test-terminal-collapsed {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+}
+
+.repository-build-test-show-terminal {
+    align-self: flex-start;
 }
 
 .repository-test-result-list {

@@ -78,6 +78,7 @@
     [Parameter] public ElementReference EditorHost { get; set; }
     [Parameter] public EventCallback Closed { get; set; }
     [Parameter] public EventCallback SearchRequested { get; set; }
+    [Parameter] public EventCallback ResultsDismissed { get; set; }
 
     private ElementReference _input;
     private string _query = string.Empty;
@@ -184,7 +185,7 @@
     private string SearchContextBefore(RepositoryEditorSearchResult result)
     {
         var column = Math.Clamp(result.Column, 0, result.Snippet.Length);
-        var start = Math.Max(0, column - 48);
+        var start = Math.Max(0, column - 24);
         var end = column;
         return (start > 0 ? "…" : string.Empty) + result.Snippet[start..end];
     }
@@ -199,7 +200,7 @@
     {
         var start = Math.Clamp(result.Column, 0, result.Snippet.Length);
         var end = Math.Min(result.Snippet.Length, start + _query.Length);
-        var length = Math.Min(80, result.Snippet.Length - end);
+        var length = Math.Min(40, result.Snippet.Length - end);
         return result.Snippet.Substring(end, length) + (end + length < result.Snippet.Length ? "…" : string.Empty);
     }
 
@@ -260,6 +261,13 @@
 
     private async Task ClearOrClose()
     {
+        if (_searchAll && _searchResults is not null)
+        {
+            _searchResults = null;
+            _activeSearchResultIndex = -1;
+            await ResultsDismissed.InvokeAsync();
+            return;
+        }
         if (!string.IsNullOrEmpty(_query))
         {
             await Clear();

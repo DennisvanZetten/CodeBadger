@@ -31,7 +31,7 @@
                 <RepositoryEditorSearch @key="_searchInstanceKey" @ref="_searchComponent" Overlay="@(_settings?.ShowRepositoryEditorSearchBar != true)" Query="@_searchQuery" QueryChanged="SearchQueryChanged"
                                         SearchAll="@_searchAll" SearchAllChanged="SearchScopeChanged" SearchResults="@_searchResults"
                                         ResultSelected="OpenSearchResultAsync" EditorHost="@_editorHost" Closed="CloseSearch"
-                                        SearchRequested="ExecuteSearchAsync" />
+                                        SearchRequested="ExecuteSearchAsync" ResultsDismissed="DismissSearchResults" />
                 </div>
             }
             else if (_settings?.ShowRepositoryEditorSearchBar == true)
@@ -383,6 +383,12 @@
     {
         _searchOpen = false;
         _searchResults = null;
+    }
+
+    private Task DismissSearchResults()
+    {
+        _searchResults = null;
+        return Task.CompletedTask;
     }
 
     private async Task OpenSearchAsync(bool searchAll)

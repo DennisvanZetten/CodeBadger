@@ -94,7 +94,7 @@ public sealed class RepositoryEditorService
             var lineEnd = content.IndexOf('\n', index);
             if (lineEnd < 0) lineEnd = content.Length;
             var snippet = content[lineStart..lineEnd].TrimEnd('\r');
-            results.Add(new RepositoryEditorSearchResult(relativePath, line, index, snippet));
+            results.Add(new RepositoryEditorSearchResult(relativePath, line, index, snippet, index - lineStart));
             index += Math.Max(1, query.Length);
         }
 
@@ -194,4 +194,4 @@ public sealed class RepositoryEditorService
 public sealed record RepositoryEditorEntry(string Name, string RelativePath, bool IsDirectory,
     IReadOnlyList<RepositoryEditorEntry> Children);
 
-public sealed record RepositoryEditorSearchResult(string RelativePath, int Line, int Index, string Snippet);
+public sealed record RepositoryEditorSearchResult(string RelativePath, int Line, int Index, string Snippet, int Column = 0);

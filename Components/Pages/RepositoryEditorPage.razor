@@ -27,10 +27,12 @@
             <MudButton Variant="Variant.Text" StartIcon="@Icons.Material.Filled.ArrowBack" OnClick="GoBackAsync">@L.T("Back to repositories")</MudButton>
             @if (_searchOpen)
             {
+                <div class="repository-editor-search-host" @ref="_searchHost">
                 <RepositoryEditorSearch @key="_searchInstanceKey" @ref="_searchComponent" Overlay="@(_settings?.ShowRepositoryEditorSearchBar != true)" Query="@_searchQuery" QueryChanged="SearchQueryChanged"
                                         SearchAll="@_searchAll" SearchAllChanged="SearchScopeChanged" SearchResults="@_searchResults"
                                         ResultSelected="OpenSearchResultAsync" EditorHost="@_editorHost" Closed="CloseSearch"
                                         SearchRequested="ExecuteSearchAsync" />
+                </div>
             }
             else if (_settings?.ShowRepositoryEditorSearchBar == true)
             {
@@ -149,6 +151,7 @@
     private ElementReference _treeHost;
     private ElementReference _settingsAnchor;
     private ElementReference _settingsContent;
+    private ElementReference _searchHost;
     private RepositoryEditorSearch? _searchComponent;
     private DotNetObjectReference<RepositoryEditorPage>? _searchShortcutReference;
     private DotNetObjectReference<RepositoryEditorPage>? _dotNetReference;
@@ -158,6 +161,7 @@
     private bool _searchOpen = true;
     private bool _searchPreferenceInitialized;
     private bool _searchShortcutAttached;
+    private bool _searchClickAwayAttached;
     private bool _focusSearchNextRender;
     private string _searchQuery = string.Empty;
     private bool _searchAll;
@@ -198,6 +202,19 @@
             try
             {
                 await JS.InvokeVoidAsync("codeBadgerEditor.attachSettingsClickAway", _settingsAnchor, _settingsContent, _dotNetReference);
+            }
+            catch (JSException) { }
+        }
+
+        if (_searchOpen != _searchClickAwayAttached)
+        {
+            try
+            {
+                if (_searchOpen && _dotNetReference is not null)
+                    await JS.InvokeVoidAsync("codeBadgerEditor.attachSearchClickAway", _searchHost, _dotNetReference);
+                else
+                    await JS.InvokeVoidAsync("codeBadgerEditor.detachSearchClickAway");
+                _searchClickAwayAttached = _searchOpen;
             }
             catch (JSException) { }
         }
@@ -320,10 +337,11 @@
         finally { _saving = false; }
     }
 
-    private async Task SearchQueryChanged(string query)
+    private Task SearchQueryChanged(string query)
     {
         _searchQuery = query;
         _searchResults = null;
+        return Task.CompletedTask;
     }
 
     private Task SearchScopeChanged(bool searchAll)
@@ -479,6 +497,22 @@
         return Task.CompletedTask;
     }
 
+    [JSInvokable]
+    public Task CloseSearchOnClickAwayAsync()
+    {
+        if (_searchAll && _searchResults is not null)
+        {
+            _searchResults = null;
+            return InvokeAsync(StateHasChanged);
+        }
+        if (_settings?.ShowRepositoryEditorSearchBar != true && _searchOpen)
+        {
+            CloseSearch();
+            return InvokeAsync(StateHasChanged);
+        }
+        return Task.CompletedTask;
+    }
+
     private async Task SetIntelliSenseAsync(string language, bool enabled)
     {
         EditorSettings(language).IntelliSenseEnabled = enabled;
@@ -532,6 +566,8 @@
     public async ValueTask DisposeAsync()
     {
         try { await JS.InvokeVoidAsync("codeBadgerEditor.detachSettingsClickAway", _settingsAnchor); }
+        catch (JSException) { }
+        try { await JS.InvokeVoidAsync("codeBadgerEditor.detachSearchClickAway"); }
         catch (JSException) { }
         try { await JS.InvokeVoidAsync("codeBadgerEditor.detachSearchShortcuts"); }
         catch (JSException) { }

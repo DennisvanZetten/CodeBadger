@@ -164,7 +164,12 @@ window.codeBadgerEditor = {
         if (!anchor || !content || !dotNetReference || anchor.dataset.clickAwayAttached) return;
         anchor.dataset.clickAwayAttached = "true";
         const onPointerDown = event => {
-            if (!anchor.contains(event.target) && !content.contains(event.target))
+            const path = event.composedPath?.() || [];
+            const targetInsidePopover = event.target?.closest?.(".repository-editor-settings-popover, .repository-editor-settings-paper, .repository-editor-settings-nav");
+            const insideSettings = path.includes(anchor) || path.includes(content) ||
+                path.some(node => node instanceof Element && node.matches?.(".repository-editor-settings-popover, .repository-editor-settings-paper")) ||
+                !!targetInsidePopover || anchor.contains(event.target) || content.contains(event.target);
+            if (!insideSettings)
                 dotNetReference.invokeMethodAsync("CloseSettingsPopoverAsync");
         };
         document.addEventListener("pointerdown", onPointerDown, true);
@@ -177,6 +182,24 @@ window.codeBadgerEditor = {
         delete anchor._settingsClickAway;
         delete anchor._settingsClickAwayReference;
         delete anchor.dataset.clickAwayAttached;
+    },
+    attachSearchClickAway: function (host, dotNetReference) {
+        if (!host || !dotNetReference || host.dataset.searchClickAwayAttached) return;
+        const onPointerDown = event => {
+            if (!host.contains(event.target))
+                dotNetReference.invokeMethodAsync("CloseSearchOnClickAwayAsync");
+        };
+        document.addEventListener("pointerdown", onPointerDown, true);
+        host._searchClickAway = onPointerDown;
+        host.dataset.searchClickAwayAttached = "true";
+    },
+    detachSearchClickAway: function () {
+        document.querySelectorAll(".repository-editor-search-host").forEach(host => {
+            if (host._searchClickAway)
+                document.removeEventListener("pointerdown", host._searchClickAway, true);
+            delete host._searchClickAway;
+            delete host.dataset.searchClickAwayAttached;
+        });
     },
     attachSearchShortcuts: function (dotNetReference, findEnabled, searchAllEnabled) {
         if (window._codeBadgerSearchShortcuts) {

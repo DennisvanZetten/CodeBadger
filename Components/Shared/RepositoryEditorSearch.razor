@@ -55,8 +55,9 @@
                         @foreach (var result in _searchResults)
                         {
                             <button type="button" class="repository-editor-search-result @(IsActiveSearchResult(result) ? "is-active" : null)" @key="result" @onclick="() => SelectSearchResultAsync(result)">
-                                <span class="repository-editor-search-result-location">@result.RelativePath:@result.Line</span>
-                                <code>@result.Snippet</code>
+                                <span class="repository-editor-search-result-location" title="@result.RelativePath">@result.RelativePath</span>
+                                <span class="repository-editor-search-result-line">@result.Line</span>
+                                <code class="repository-editor-search-result-snippet"><span class="repository-editor-search-context">@SearchContextBefore(result)</span><mark class="repository-editor-search-hit">@SearchHit(result)</mark><span class="repository-editor-search-context">@SearchContextAfter(result)</span></code>
                             </button>
                         }
                     </div>
@@ -117,7 +118,10 @@
         _currentMatch = -2;
         _activeSearchResultIndex = -1;
         _searchResults = null;
-        await RefreshMatchesAsync();
+        if (_searchAll)
+            _findMatches = [];
+        else
+            await RefreshMatchesAsync();
     }
 
     private Task ToggleScope()
@@ -176,6 +180,28 @@
     private bool IsActiveSearchResult(RepositoryEditorSearchResult result) =>
         _searchResults is not null && _activeSearchResultIndex >= 0 &&
         _activeSearchResultIndex < _searchResults.Count && _searchResults[_activeSearchResultIndex] == result;
+
+    private string SearchContextBefore(RepositoryEditorSearchResult result)
+    {
+        var column = Math.Clamp(result.Column, 0, result.Snippet.Length);
+        var start = Math.Max(0, column - 48);
+        var end = column;
+        return (start > 0 ? "…" : string.Empty) + result.Snippet[start..end];
+    }
+
+    private string SearchHit(RepositoryEditorSearchResult result)
+    {
+        var start = Math.Clamp(result.Column, 0, result.Snippet.Length);
+        return result.Snippet.Substring(start, Math.Min(_query.Length, result.Snippet.Length - start));
+    }
+
+    private string SearchContextAfter(RepositoryEditorSearchResult result)
+    {
+        var start = Math.Clamp(result.Column, 0, result.Snippet.Length);
+        var end = Math.Min(result.Snippet.Length, start + _query.Length);
+        var length = Math.Min(80, result.Snippet.Length - end);
+        return result.Snippet.Substring(end, length) + (end + length < result.Snippet.Length ? "…" : string.Empty);
+    }
 
     private async Task RefreshMatchesAsync()
     {

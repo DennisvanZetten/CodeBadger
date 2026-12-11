@@ -133,8 +133,10 @@ window.codeBadgerEditor = {
     },
     setFolderExpansion: function (host, action) {
         if (!host) return;
-        host.querySelectorAll(".repository-editor-tree details").forEach(folder => {
-            folder.open = action === "expand";
+        host.querySelectorAll(".repository-editor-folder").forEach(folder => {
+            const isExpanded = folder.getAttribute("aria-expanded") === "true";
+            if ((action === "expand" && !isExpanded) || (action === "collapse" && isExpanded))
+                folder.click();
         });
     }
 };

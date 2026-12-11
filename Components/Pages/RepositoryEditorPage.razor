@@ -31,29 +31,30 @@
                        StartIcon="@Icons.Material.Filled.Terminal" OnClick="OpenBuildTest">@L.T("Build & Test")</MudButton>
             <MudButton Class="repository-editor-save-button" Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Save"
                        Disabled="@(_selectedPath is null || _saving)" OnClick="SaveAsync">@L.T("Save")</MudButton>
-            <MudMenu Icon="@Icons.Material.Filled.Settings" Size="Size.Medium" Dense="true"
-                     AnchorOrigin="Origin.BottomRight" TransformOrigin="Origin.TopRight"
-                     aria-label="@L.T("Editor settings")" Class="repository-editor-settings-menu">
-                <MudMenuItem Disabled="true" Class="repository-editor-settings-heading">@L.T("Text Editor")</MudMenuItem>
-                @foreach (var language in EditorLanguages)
-                {
-                    <MudMenuItem Class="repository-editor-language-menu-item" OnClick="@(() => ToggleLanguageMenu(language))">
-                        <span>@LanguageName(language)</span>
-                        <MudIcon Icon="@(_openLanguageMenu == language ? Icons.Material.Filled.ExpandLess : Icons.Material.Filled.ChevronRight)" Size="Size.Small" />
-                    </MudMenuItem>
-                    @if (_openLanguageMenu == language)
-                    {
-                        <MudMenuItem Class="repository-editor-language-option" OnClick="@(() => ToggleIntelliSenseAsync(language))">
-                            <MudIcon Icon="@SettingIcon(EditorSettings(language).IntelliSenseEnabled)" Size="Size.Small" />
-                            @L.T("IntelliSense")
-                        </MudMenuItem>
-                        <MudMenuItem Class="repository-editor-language-option" OnClick="@(() => ToggleAutoClosingAsync(language))">
-                            <MudIcon Icon="@SettingIcon(EditorSettings(language).AutoClosingEnabled)" Size="Size.Small" />
-                            @L.T("Automatic pair completion")
-                        </MudMenuItem>
-                    }
-                }
-            </MudMenu>
+            <div class="repository-editor-settings-anchor">
+                <MudIconButton Icon="@Icons.Material.Filled.Settings" Size="Size.Medium"
+                               aria-label="@L.T("Editor settings")" title="@L.T("Editor settings")"
+                               aria-expanded="@_settingsOpen" OnClick="ToggleSettingsPopover" />
+                <MudPopover Open="@_settingsOpen" Fixed="true" Class="repository-editor-settings-popover"
+                            AnchorOrigin="Origin.BottomRight" TransformOrigin="Origin.TopRight">
+                    <MudPaper Elevation="8" Outlined="true" Class="repository-editor-settings-paper">
+                        <MudText Typo="Typo.overline" Class="repository-editor-settings-heading">@L.T("Text Editor")</MudText>
+                        <MudNavMenu Dense="true" Class="repository-editor-settings-nav">
+                            @foreach (var language in EditorLanguages)
+                            {
+                                <MudNavGroup Title="@LanguageName(language)" Expanded="false">
+                                    <MudSwitch T="bool" Value="@EditorSettings(language).IntelliSenseEnabled"
+                                               ValueChanged="@(value => SetIntelliSenseAsync(language, value))"
+                                               Color="Color.Primary" Label="@L.T("IntelliSense")" />
+                                    <MudSwitch T="bool" Value="@EditorSettings(language).AutoClosingEnabled"
+                                               ValueChanged="@(value => SetAutoClosingAsync(language, value))"
+                                               Color="Color.Primary" Label="@L.T("Automatic pair completion")" />
+                                </MudNavGroup>
+                            }
+                        </MudNavMenu>
+                    </MudPaper>
+                </MudPopover>
+            </div>
         </header>
 
         <div class="repository-editor-workspace">
@@ -129,7 +130,7 @@
     private ElementReference _treeHost;
     private bool _loading;
     private bool _saving;
-    private string? _openLanguageMenu;
+    private bool _settingsOpen;
     private LauncherSettings? _settings;
 
     private static readonly string[] EditorLanguages = ["csharp", "razor", "html", "javascript", "typescript"];
@@ -276,18 +277,17 @@
     private RepositoryEditorLanguageSettings EditorSettingsForFile(string? path) =>
         EditorSettings(GetEditorLanguageKey(path));
 
-    private async Task ToggleIntelliSenseAsync(string language)
+    private void ToggleSettingsPopover() => _settingsOpen = !_settingsOpen;
+
+    private async Task SetIntelliSenseAsync(string language, bool enabled)
     {
-        EditorSettings(language).IntelliSenseEnabled = !EditorSettings(language).IntelliSenseEnabled;
+        EditorSettings(language).IntelliSenseEnabled = enabled;
         await SaveEditorSettingsAsync();
     }
 
-    private void ToggleLanguageMenu(string language) =>
-        _openLanguageMenu = _openLanguageMenu == language ? null : language;
-
-    private async Task ToggleAutoClosingAsync(string language)
+    private async Task SetAutoClosingAsync(string language, bool enabled)
     {
-        EditorSettings(language).AutoClosingEnabled = !EditorSettings(language).AutoClosingEnabled;
+        EditorSettings(language).AutoClosingEnabled = enabled;
         await SaveEditorSettingsAsync();
     }
 
@@ -309,10 +309,6 @@
         }
         catch (JSException) { }
     }
-
-    private static string SettingIcon(bool enabled) => enabled
-        ? Icons.Material.Filled.CheckBox
-        : Icons.Material.Filled.CheckBoxOutlineBlank;
 
     private string LanguageName(string language) => language switch
     {

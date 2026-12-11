@@ -6,10 +6,16 @@
         <li @key="entry.RelativePath">
             @if (entry.IsDirectory)
             {
-                <details>
-                    <summary><span class="repository-editor-chevron">›</span><MudIcon Icon="@Icons.Material.Filled.Folder" Size="Size.Small" Class="repository-editor-folder-icon" /><span class="repository-editor-file-name">@entry.Name</span></summary>
+                <button type="button" class="repository-editor-folder" aria-expanded="@IsExpanded(entry.RelativePath)"
+                        @onclick="() => ToggleFolder(entry.RelativePath)" @onclick:stopPropagation="true">
+                    <span class="repository-editor-chevron @(IsExpanded(entry.RelativePath) ? "is-expanded" : null)">›</span>
+                    <MudIcon Icon="@Icons.Material.Filled.Folder" Size="Size.Small" Class="repository-editor-folder-icon" />
+                    <span class="repository-editor-file-name">@entry.Name</span>
+                </button>
+                @if (IsExpanded(entry.RelativePath))
+                {
                     <RepositoryEditorFileTree Entries="@entry.Children" SelectedPath="@SelectedPath" FileSelected="@FileSelected" Depth="@(Depth + 1)" />
-                </details>
+                }
             }
             else
             {
@@ -28,6 +34,16 @@
     [Parameter] public string? SelectedPath { get; set; }
     [Parameter, EditorRequired] public EventCallback<string> FileSelected { get; set; }
     [Parameter] public int Depth { get; set; }
+
+    private HashSet<string> _expandedFolders = new(StringComparer.OrdinalIgnoreCase);
+
+    private bool IsExpanded(string path) => _expandedFolders.Contains(path);
+
+    private void ToggleFolder(string path)
+    {
+        if (!_expandedFolders.Add(path))
+            _expandedFolders.Remove(path);
+    }
 
     private static string FileIcon(string name) => Path.GetExtension(name).ToLowerInvariant() switch
     {

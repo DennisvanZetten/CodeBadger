@@ -7,10 +7,19 @@
         <input @ref="_input" class="repository-editor-search-input" type="text" @bind="_query" @bind:event="oninput" @bind:after="QueryChangedAsync"
                placeholder="@Placeholder" aria-label="@Placeholder"
                @onkeydown="SearchKeyDownAsync" />
-        <select class="repository-editor-search-mode" aria-label="@L.T("Search scope")" @bind="_searchAll" @bind:after="ScopeChangedAsync">
-            <option value="false">@L.T("File · ⌘F")</option>
-            <option value="true">@L.T("All · ⌘⇧F")</option>
-        </select>
+        <button type="button" class="repository-editor-search-mode" aria-label="@L.T("Search scope")"
+                title="@SearchModeTitle"
+                aria-pressed="@_searchAll" @onclick="ToggleScope">
+            <span>@L.T(_searchAll ? "All · ⌘⇧F" : "File · ⌘F")</span>
+            <MudIcon Icon="@Icons.Material.Filled.ArrowDropDown" Size="Size.Small" aria-hidden="true" />
+        </button>
+        @if (_scopeMenuOpen)
+        {
+            <div class="repository-editor-search-scope-menu" role="menu">
+                <button type="button" role="menuitem" @onclick="() => SetScopeAsync(false)">@L.T("This file · ⌘F")</button>
+                <button type="button" role="menuitem" @onclick="() => SetScopeAsync(true)">@L.T("All files · ⌘⇧F")</button>
+            </div>
+        }
         @if (!_searchAll && !string.IsNullOrWhiteSpace(_query))
         {
             <div class="repository-editor-find-status" aria-live="polite">
@@ -23,13 +32,13 @@
                 title="@(string.IsNullOrEmpty(_query) ? L.T("Close search") : L.T("Clear search"))" @onclick="ClearOrClose">×</button>
     </div>
 
-    @if (_searchAll)
+    @if (Overlay && _searchAll && !string.IsNullOrWhiteSpace(_query))
     {
         <div class="repository-editor-search-results" aria-label="@L.T("Search results")">
             @if (_searchResults is not null && !string.IsNullOrWhiteSpace(_query))
             {
                 <div class="repository-editor-search-results-heading">
-                    <span>@L.T("Results for {0}", Query)</span>
+                    <span>@L.T("Results for {0}", _query)</span>
                     <span>@L.T("{0} matches", _searchResults.Count)</span>
                 </div>
                 @if (_searchResults.Count == 0)
@@ -71,7 +80,9 @@
     private List<int> _findMatches = [];
     private int _currentMatch = -1;
     private bool _searchAll;
+    private bool _scopeMenuOpen;
     private string Placeholder => L.T(_searchAll ? "Search in repository" : "Search in current file");
+    private string SearchModeTitle => L.T(_searchAll ? "Search in current file (⌘F)" : "Search in repository (⌘⇧F)");
 
     protected override void OnParametersSet()
     {
@@ -103,8 +114,16 @@
         await RefreshMatchesAsync();
     }
 
-    private async Task ScopeChangedAsync()
+    private Task ToggleScope()
     {
+        _scopeMenuOpen = !_scopeMenuOpen;
+        return Task.CompletedTask;
+    }
+
+    private async Task SetScopeAsync(bool searchAll)
+    {
+        _searchAll = searchAll;
+        _scopeMenuOpen = false;
         await SearchAllChanged.InvokeAsync(_searchAll);
         _currentMatch = -1;
         if (_searchAll && !string.IsNullOrWhiteSpace(Query))

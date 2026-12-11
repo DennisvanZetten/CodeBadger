@@ -3,7 +3,7 @@ namespace CodeBadger.Services;
 public sealed class RepositoryEditorService
 {
     private const int MaxFileSize = 2 * 1024 * 1024;
-    private const int MaxTreeEntries = 10_000;
+    private const int MaxTreeEntries = 2_000;
     private static readonly HashSet<string> IgnoredDirectories = new(StringComparer.OrdinalIgnoreCase)
     {
         ".git", "node_modules", "bin", "obj", ".vs", ".idea"
@@ -54,6 +54,8 @@ public sealed class RepositoryEditorService
             cancellationToken.ThrowIfCancellationRequested();
             try
             {
+                if (new FileInfo(Path.Combine(root, file.RelativePath.Replace('/', Path.DirectorySeparatorChar))).Length > MaxFileSize)
+                    continue;
                 var content = await ReadFileAsync(root, file.RelativePath, cancellationToken);
                 results.AddRange(SearchText(file.RelativePath, content, query, 200 - results.Count));
                 if (results.Count >= 200)

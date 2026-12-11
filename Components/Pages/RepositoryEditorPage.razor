@@ -323,7 +323,7 @@
     private async Task SearchQueryChanged(string query)
     {
         _searchQuery = query;
-        if (_searchAll && !string.IsNullOrWhiteSpace(query)) await ExecuteSearchAsync();
+        _searchResults = null;
     }
 
     private Task SearchScopeChanged(bool searchAll)
@@ -343,7 +343,15 @@
         if (_searchAll)
         {
             if (_repository is null) return;
-            _searchResults = (await EditorService.SearchAsync(_repository.Path, _searchQuery)).ToList();
+            try
+            {
+                _searchResults = (await EditorService.SearchAsync(_repository.Path, _searchQuery)).ToList();
+            }
+            catch (Exception exception)
+            {
+                _searchResults = [];
+                Snackbar.Add(L.T("Could not search repository files: {0}", exception.Message), Severity.Error);
+            }
         }
         else
         {

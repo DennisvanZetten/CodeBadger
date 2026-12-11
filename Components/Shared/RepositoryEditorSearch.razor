@@ -32,10 +32,14 @@
                 title="@(string.IsNullOrEmpty(_query) ? L.T("Close search") : L.T("Clear search"))" @onclick="ClearOrClose">×</button>
     </div>
 
-    @if (Overlay && _searchAll && !string.IsNullOrWhiteSpace(_query))
+    @if (_searchAll && !string.IsNullOrWhiteSpace(_query))
     {
         <div class="repository-editor-search-results" aria-label="@L.T("Search results")">
-            @if (_searchResults is not null && !string.IsNullOrWhiteSpace(_query))
+            @if (_searchResults is null)
+            {
+                <div class="repository-editor-search-no-results">@L.T("Press Enter to search all files.")</div>
+            }
+            else if (!string.IsNullOrWhiteSpace(_query))
             {
                 <div class="repository-editor-search-results-heading">
                     <span>@L.T("Results for {0}", _query)</span>
@@ -128,9 +132,9 @@
         _scopeMenuOpen = false;
         await SearchAllChanged.InvokeAsync(_searchAll);
         _currentMatch = -1;
-        if (_searchAll && !string.IsNullOrWhiteSpace(Query))
-            await SearchRequested.InvokeAsync();
-        else
+        _activeSearchResultIndex = -1;
+        _searchResults = null;
+        if (!_searchAll)
             await RefreshMatchesAsync();
         await InvokeAsync(StateHasChanged);
     }
@@ -145,7 +149,11 @@
         if (args.Key == "Enter")
         {
             if (_searchAll)
+            {
+                _activeSearchResultIndex = -1;
+                _searchResults = null;
                 await SearchRequested.InvokeAsync();
+            }
             else
                 await MoveMatchAsync(args.ShiftKey ? -1 : 1);
             await InvokeAsync(StateHasChanged);
@@ -238,7 +246,6 @@
     public async Task FocusAsync(bool allFiles)
     {
         _searchAll = allFiles;
-        await SearchAllChanged.InvokeAsync(allFiles);
         await SearchAllChanged.InvokeAsync(allFiles);
         await InvokeAsync(StateHasChanged);
         await _input.FocusAsync();

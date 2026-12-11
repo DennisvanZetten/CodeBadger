@@ -75,6 +75,8 @@ public sealed class LocalizationService
         ["{0} matches"] = ["{0} matches", "{0} treffers", "{0} Treffer", "{0} résultats"],
         ["Close search results"] = ["Close search results", "Zoekresultaten sluiten", "Suchergebnisse schließen", "Fermer les résultats de recherche"],
         ["No results found."] = ["No results found.", "Geen resultaten gevonden.", "Keine Ergebnisse gefunden.", "Aucun résultat trouvé."],
+        ["Press Enter to search all files."] = ["Press Enter to search all files.", "Druk op Enter om alle bestanden te doorzoeken.", "Drücke Enter, um alle Dateien zu durchsuchen.", "Appuyez sur Entrée pour rechercher dans tous les fichiers."],
+        ["Could not search repository files: {0}"] = ["Could not search repository files: {0}", "Repositorybestanden doorzoeken is mislukt: {0}", "Repositorydateien konnten nicht durchsucht werden: {0}", "Impossible de rechercher dans les fichiers du dépôt : {0}"],
         ["Code completions"] = ["Code completions", "Codesuggesties", "Codevervollständigungen", "Suggestions de code"],
         ["Editor settings"] = ["Editor settings", "Editorinstellingen", "Editor-Einstellungen", "Paramètres de l’éditeur"],
         ["Text Editor"] = ["Text Editor", "Teksteditor", "Text-Editor", "Éditeur de texte"],

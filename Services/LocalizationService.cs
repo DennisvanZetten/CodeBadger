@@ -48,6 +48,7 @@ public sealed class LocalizationService
         ["The terminal display could not be initialized."] = ["The terminal display could not be initialized.", "De terminalweergave kon niet worden gestart.", "Die Terminalanzeige konnte nicht initialisiert werden.", "Impossible d’initialiser l’affichage du terminal."],
         ["The terminal display did not respond within 10 seconds."] = ["The terminal display did not respond within 10 seconds.", "De terminalweergave reageerde niet binnen 10 seconden.", "Die Terminalanzeige hat innerhalb von 10 Sekunden nicht reagiert.", "L’affichage du terminal n’a pas répondu dans les 10 secondes."],
         ["Back to repository"] = ["Back to repository", "Terug naar repository", "Zurück zum Repository", "Retour au dépôt"],
+        ["Back to repositories"] = ["Back to repositories", "Terug naar repositories", "Zurück zu den Repositories", "Retour aux dépôts"],
         ["Open Build & Test"] = ["Open Build & Test", "Build & Test openen", "Build & Tests öffnen", "Ouvrir Build et tests"],
         ["Open code editor"] = ["Open code editor", "Code-editor openen", "Code-Editor öffnen", "Ouvrir l’éditeur de code"],
         ["Code editor"] = ["Code editor", "Code-editor", "Code-Editor", "Éditeur de code"],

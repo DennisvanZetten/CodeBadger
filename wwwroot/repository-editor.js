@@ -2,8 +2,9 @@ window.codeBadgerEditor = {
     render: function (host, source, filePath) {
         if (!host) return;
         const code = host.querySelector(".repository-code-highlight code");
+        const gutter = host.querySelector(".repository-code-gutter code");
         const input = host.querySelector(".repository-code-input");
-        if (!code || !input) return;
+        if (!code || !gutter || !input) return;
 
         const extension = (filePath.split(".").pop() || "").toLowerCase();
         const markup = ["html", "htm", "razor"].includes(extension);
@@ -29,15 +30,20 @@ window.codeBadgerEditor = {
         }
         result += escape(source.slice(last));
         code.innerHTML = result + (source.endsWith("\n") ? " " : "");
+        const lineCount = Math.max(1, source.split("\n").length);
+        gutter.innerHTML = Array.from({ length: lineCount }, (_, index) => `<span>${index + 1}</span>`).join("");
+        gutter.parentElement.scrollTop = input.scrollTop;
         code.parentElement.scrollTop = input.scrollTop;
         code.parentElement.scrollLeft = input.scrollLeft;
     },
     syncScroll: function (host) {
         const input = host?.querySelector(".repository-code-input");
         const pre = host?.querySelector(".repository-code-highlight");
-        if (input && pre) {
+        const gutter = host?.querySelector(".repository-code-gutter");
+        if (input && pre && gutter) {
             pre.scrollTop = input.scrollTop;
             pre.scrollLeft = input.scrollLeft;
+            gutter.scrollTop = input.scrollTop;
         }
     },
     setFolderExpansion: function (host, action) {

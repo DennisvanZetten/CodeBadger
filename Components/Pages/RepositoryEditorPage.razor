@@ -23,7 +23,7 @@
     else
     {
         <header class="repository-editor-header">
-            <MudButton Variant="Variant.Text" StartIcon="@Icons.Material.Filled.ArrowBack" OnClick="GoBack">@L.T("Back to repository")</MudButton>
+            <MudButton Variant="Variant.Text" StartIcon="@Icons.Material.Filled.ArrowBack" OnClick="GoBackAsync">@L.T("Back to repositories")</MudButton>
             <div class="repository-editor-heading"><MudText Typo="Typo.subtitle1">@_title</MudText>
                 <MudText Typo="Typo.caption" Color="Color.Secondary">@L.T("Code editor")</MudText></div>
             <MudSpacer />
@@ -54,6 +54,7 @@
                     else
                     {
                         <div class="repository-code-editor" @ref="_editorHost">
+                            <pre class="repository-code-gutter" aria-hidden="true"><code></code></pre>
                             <pre class="repository-code-highlight" aria-hidden="true"><code></code></pre>
                             <textarea class="repository-code-input" spellcheck="false" autocomplete="off" autocapitalize="off"
                                       aria-label="@L.T("Code editor")" value="@_content" @oninput="ContentChanged"
@@ -116,11 +117,17 @@
         }
     }
 
+    private bool _isEditorRendered;
+
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
-        if (_selectedPath is not null && !_loading)
+        if (_selectedPath is not null && !_loading && !_isEditorRendered)
         {
-            try { await JS.InvokeVoidAsync("codeBadgerEditor.render", _editorHost, _content, _selectedPath); }
+            try
+            {
+                await JS.InvokeVoidAsync("codeBadgerEditor.render", _editorHost, _content, _selectedPath);
+                _isEditorRendered = true;
+            }
             catch (JSException) { }
         }
     }
@@ -135,6 +142,7 @@
             return;
 
         _loading = true;
+        _isEditorRendered = false;
         _selectedPath = path;
         _dirty = false;
         StateHasChanged();
@@ -155,10 +163,15 @@
         }
     }
 
-    private void ContentChanged(ChangeEventArgs args)
+    private async Task ContentChanged(ChangeEventArgs args)
     {
         _content = args.Value?.ToString() ?? string.Empty;
         _dirty = !string.Equals(_content, _originalContent, StringComparison.Ordinal);
+        if (_isEditorRendered)
+        {
+            try { await JS.InvokeVoidAsync("codeBadgerEditor.render", _editorHost, _content, _selectedPath); }
+            catch (JSException) { }
+        }
     }
 
     private async Task EditorScrolled()
@@ -204,7 +217,15 @@
         finally { _saving = false; }
     }
 
-    private void GoBack() => Navigation.NavigateTo($"/repository/{RepositoryId}");
+    private async Task GoBackAsync()
+    {
+        if (_dirty && await DialogService.ShowMessageBoxAsync(L.T("Discard unsaved changes?"),
+                L.T("Your changes to {0} have not been saved.", _selectedPath ?? string.Empty),
+                yesText: L.T("Discard"), cancelText: L.T("Cancel")) != true)
+            return;
+
+        Navigation.NavigateTo("/");
+    }
     private void OpenBuildTest() => Navigation.NavigateTo($"/repository/{RepositoryId}/build-test");
 
     private static string GetLanguage(string path) => Path.GetExtension(path).ToLowerInvariant() switch

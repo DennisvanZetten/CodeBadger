@@ -1,14 +1,14 @@
 @inject LocalizationService L
 
-<ul class="repository-editor-tree">
+<ul class="repository-editor-tree @(Depth == 0 ? "repository-editor-tree-root" : "repository-editor-tree-nested")">
     @foreach (var entry in Entries)
     {
         <li @key="entry.RelativePath">
             @if (entry.IsDirectory)
             {
                 <details>
-                    <summary><span class="repository-editor-chevron">›</span><MudIcon Icon="@Icons.Material.Filled.Folder" Size="Size.Small" Class="repository-editor-folder-icon" />@entry.Name</summary>
-                    <RepositoryEditorFileTree Entries="@entry.Children" SelectedPath="@SelectedPath" FileSelected="@FileSelected" />
+                    <summary><span class="repository-editor-chevron">›</span><MudIcon Icon="@Icons.Material.Filled.Folder" Size="Size.Small" Class="repository-editor-folder-icon" /><span class="repository-editor-file-name">@entry.Name</span></summary>
+                    <RepositoryEditorFileTree Entries="@entry.Children" SelectedPath="@SelectedPath" FileSelected="@FileSelected" Depth="@(Depth + 1)" />
                 </details>
             }
             else
@@ -16,7 +16,7 @@
                 <button type="button" class="repository-editor-file @(SelectedPath == entry.RelativePath ? "is-selected" : null)"
                         title="@entry.RelativePath" @onclick="() => FileSelected.InvokeAsync(entry.RelativePath)">
                     <span class="repository-editor-chevron repository-editor-chevron-placeholder"></span>
-                    <span class="repository-editor-file-icon @FileIconClass(entry.Name)">@FileIcon(entry.Name)</span>@entry.Name
+                    <span class="repository-editor-file-icon @FileIconClass(entry.Name)">@FileIcon(entry.Name)</span><span class="repository-editor-file-name">@entry.Name</span>
                 </button>
             }
         </li>
@@ -27,11 +27,12 @@
     [Parameter, EditorRequired] public IReadOnlyList<RepositoryEditorEntry> Entries { get; set; } = [];
     [Parameter] public string? SelectedPath { get; set; }
     [Parameter, EditorRequired] public EventCallback<string> FileSelected { get; set; }
+    [Parameter] public int Depth { get; set; }
 
     private static string FileIcon(string name) => Path.GetExtension(name).ToLowerInvariant() switch
     {
-        ".cs" => "C#", ".razor" => "R", ".html" or ".htm" => "<> ", ".js" or ".jsx" => "JS",
-        ".ts" or ".tsx" => "TS", ".json" => "{}", _ => ""
+        ".cs" => "C#", ".razor" => "R", ".html" or ".htm" => "<>", ".js" or ".jsx" => "JS",
+        ".ts" or ".tsx" => "TS", ".json" => "{}", _ => "▤"
     };
 
     private static string FileIconClass(string name) => Path.GetExtension(name).ToLowerInvariant() switch

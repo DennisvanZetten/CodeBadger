@@ -2271,6 +2271,7 @@ html[data-platform="macos"] .git-commit-splitter::before {
     min-width: 0;
     overflow-x: auto;
     overflow-y: hidden;
+    padding-bottom: 0.5rem;
     scrollbar-width: none;
 }
 
@@ -2602,6 +2603,7 @@ html[data-platform="macos"] .repository-activity-spinner-opencode::before {
 
 .repository-build-test-group-toggle {
     display: flex;
+    flex: 1 1 auto;
     width: 100%;
     align-items: center;
     gap: 0.5rem;
@@ -2612,6 +2614,17 @@ html[data-platform="macos"] .repository-activity-spinner-opencode::before {
     text-align: left;
     cursor: pointer;
     font: inherit;
+}
+
+.repository-build-test-group-header {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    padding-right: 0.5rem;
+}
+
+.repository-build-test-group-header > .mud-button-root {
+    flex: 0 0 auto;
 }
 
 .repository-build-test-group-toggle:hover,

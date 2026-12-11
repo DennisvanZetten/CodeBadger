@@ -38,12 +38,19 @@
             {
                 var isExpanded = _expandedCategory == category;
                 <div class="repository-build-test-group" @key="category">
-                    <button type="button" class="repository-build-test-group-toggle" aria-expanded="@(isExpanded ? "true" : "false")"
-                            @onclick="() => ToggleCategory(category)">
-                        <MudIcon Icon="@(isExpanded ? Icons.Material.Filled.ExpandLess : Icons.Material.Filled.ExpandMore)" Size="Size.Small" />
-                        <span>@CategoryLabel(category)</span>
-                        <span class="repository-build-test-group-count">@commands.Length</span>
-                    </button>
+                    <div class="repository-build-test-group-header">
+                        <button type="button" class="repository-build-test-group-toggle" aria-expanded="@(isExpanded ? "true" : "false")"
+                                @onclick="() => ToggleCategory(category)">
+                            <MudIcon Icon="@(isExpanded ? Icons.Material.Filled.ExpandLess : Icons.Material.Filled.ExpandMore)" Size="Size.Small" />
+                            <span>@CategoryLabel(category)</span>
+                            <span class="repository-build-test-group-count">@commands.Length</span>
+                        </button>
+                        <MudButton Size="Size.Small" Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.PlayArrow"
+                                   Disabled="@(_isDisposed || !_terminalReady || _isRunningBatch || commands.Any(command => !IsRunnable(command)))"
+                                   OnClick="() => RunAllAsync(commands)">
+                            @L.T(_isRunningBatch ? "Running..." : "Run all")
+                        </MudButton>
+                    </div>
                     @if (isExpanded)
                     {
                         <div class="repository-build-test-group-content">
@@ -55,7 +62,7 @@
                                     <MudStack Row="true" Spacing="1" AlignItems="AlignItems.Center">
                                         <MudChip T="string" Size="Size.Small" Variant="Variant.Outlined">@command.ProjectType</MudChip>
                                         <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.PlayArrow"
-                                                   Disabled="@(_isDisposed || !_terminalReady || string.IsNullOrWhiteSpace(command.Command))"
+                                                   Disabled="@(_isDisposed || !_terminalReady || _isRunningBatch || !IsRunnable(command))"
                                                    OnClick="() => RunCommandAsync(command)">
                                             @L.T("Run")
                                         </MudButton>
@@ -96,6 +103,7 @@
     private readonly List<RepositoryBuildCommand> _commands = [];
     private bool _isDisposed;
     private bool _terminalReady;
+    private bool _isRunningBatch;
     private string? _expandedCategory;
     private string DetectedProjectTypes => string.Join(", ", _commands.Select(command => command.ProjectType)
         .Where(type => !string.IsNullOrWhiteSpace(type)).Distinct(StringComparer.OrdinalIgnoreCase));
@@ -168,7 +176,7 @@
     private async Task RunCommandAsync(RepositoryBuildCommand command)
     {
         var text = command.Command.Trim();
-        if (string.IsNullOrWhiteSpace(text) || text.Contains('\0') || text.Contains('\r') || text.Contains('\n'))
+        if (!IsRunnable(command))
         {
             Snackbar.Add(L.T("Enter a single-line command."), Severity.Warning);
             return;
@@ -187,6 +195,59 @@
         {
             Snackbar.Add(L.T("Could not run the command: {0}", exception.Message), Severity.Error);
         }
+    }
+
+    private static bool IsRunnable(RepositoryBuildCommand command)
+    {
+        var text = command.Command.Trim();
+        return !string.IsNullOrWhiteSpace(text) && !text.Contains('\0') && !text.Contains('\r') && !text.Contains('\n');
+    }
+
+    private async Task RunAllAsync(IReadOnlyList<RepositoryBuildCommand> commands)
+    {
+        if (_isRunningBatch || commands.Count == 0)
+            return;
+        if (commands.Any(command => !IsRunnable(command)))
+        {
+            Snackbar.Add(L.T("Each command must be a single line before running the group."), Severity.Warning);
+            return;
+        }
+        if (!TerminalService.IsRunning(_terminalId))
+        {
+            _terminalReady = false;
+            Snackbar.Add(L.T("The build terminal is not running."), Severity.Warning);
+            return;
+        }
+
+        _isRunningBatch = true;
+        try
+        {
+            var script = string.Join("; ", commands.Select(FormatBatchCommand));
+            await TerminalService.WriteInputAsync(_terminalId, script + "\r");
+            Snackbar.Add(L.T("Started {0} commands in this group.", commands.Count), Severity.Info);
+        }
+        catch (Exception exception)
+        {
+            Snackbar.Add(L.T("Could not run the command group: {0}", exception.Message), Severity.Error);
+        }
+        finally
+        {
+            _isRunningBatch = false;
+        }
+    }
+
+    private static string FormatBatchCommand(RepositoryBuildCommand command)
+    {
+        var name = command.Name.Trim();
+        var text = command.Command.Trim();
+        if (OperatingSystem.IsWindows())
+        {
+            var quotedName = name.Replace("'", "''", StringComparison.Ordinal);
+            return $"Write-Host '=== {quotedName} ==='; {text}; if ($LASTEXITCODE -eq 0) {{ Write-Host 'PASS: {quotedName}' }} else {{ Write-Host 'FAIL (exit ' + $LASTEXITCODE + '): {quotedName}' }}";
+        }
+
+        var shellName = "'" + name.Replace("'", "'\"'\"'", StringComparison.Ordinal) + "'";
+        return $"printf '\\n=== %s ===\\n' {shellName}; {text}; __codebadger_test_status=$?; if [ \"$__codebadger_test_status\" -eq 0 ]; then printf 'PASS: %s\\n' {shellName}; else printf 'FAIL (exit %s): %s\\n' \"$__codebadger_test_status\" {shellName}; fi";
     }
 
     public async ValueTask DisposeAsync()

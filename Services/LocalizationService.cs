@@ -60,6 +60,8 @@ public sealed class LocalizationService
         ["Running tests..."] = ["Running tests...", "Tests uitvoeren...", "Tests werden ausgeführt...", "Tests en cours..."],
         ["Running tests: {0} of {1}"] = ["Running tests: {0} of {1}", "Tests uitvoeren: {0} van {1}", "Tests laufen: {0} von {1}", "Tests en cours : {0} sur {1}"],
         ["Tests complete: {0} of {1}"] = ["Tests complete: {0} of {1}", "Tests afgerond: {0} van {1}", "Tests abgeschlossen: {0} von {1}", "Tests terminés : {0} sur {1}"],
+        ["Running projects: {0} of {1}"] = ["Running projects: {0} of {1}", "Projecten uitvoeren: {0} van {1}", "Projekte laufen: {0} von {1}", "Projets en cours : {0} sur {1}"],
+        ["{0} projects · {1} passed · {2} failed · {3} skipped"] = ["{0} projects · {1} passed · {2} failed · {3} skipped", "{0} projecten · {1} geslaagd · {2} mislukt · {3} overgeslagen", "{0} Projekte · {1} erfolgreich · {2} fehlgeschlagen · {3} übersprungen", "{0} projets · {1} réussis · {2} échoués · {3} ignorés"],
         ["Show terminal"] = ["Show terminal", "Terminal tonen", "Terminal anzeigen", "Afficher le terminal"],
         ["Hide terminal"] = ["Hide terminal", "Terminal verbergen", "Terminal ausblenden", "Masquer le terminal"],
         ["Show full output"] = ["Show full output", "Volledige uitvoer tonen", "Vollständige Ausgabe anzeigen", "Afficher toute la sortie"],

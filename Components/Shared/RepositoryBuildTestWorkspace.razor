@@ -89,15 +89,14 @@
                 <MudText Typo="Typo.body2">@L.T("Test results")</MudText>
                 @if (_isRunningBatch)
                 {
-                    <MudText Typo="Typo.caption">@L.T("Running tests: {0} of {1}", _testCommandsCompleted + 1, _testCommandsTotal)</MudText>
+                    <MudText Typo="Typo.caption">@L.T("Running projects: {0} of {1}", _testCommandsCompleted + 1, _testCommandsTotal)</MudText>
                     <MudProgressLinear Value="@TestProgress" Color="Color.Primary" Size="Size.Small" Class="repository-test-progress" />
                 }
-                else if (_testCommandsTotal > 0)
-                {
-                    <MudIcon Icon="@(CompletedTestRunsFailed ? Icons.Material.Filled.ErrorOutline : Icons.Material.Filled.CheckCircleOutline)"
-                             Color="@(CompletedTestRunsFailed ? Color.Error : Color.Success)" Size="Size.Small" />
-                    <MudText Typo="Typo.caption">@L.T("Tests complete: {0} of {1}", _testCommandsCompleted, _testCommandsTotal)</MudText>
-                }
+                <MudIcon Icon="@(CompletedTestRunsFailed ? Icons.Material.Filled.ErrorOutline : Icons.Material.Filled.CheckCircleOutline)"
+                         Color="@(CompletedTestRunsFailed ? Color.Error : Color.Success)" Size="Size.Small" />
+                <MudText Typo="Typo.caption">
+                    @L.T("{0} projects · {1} passed · {2} failed · {3} skipped", ResultProjectCount, ResultPassedCount, ResultFailedCount, ResultSkippedCount)
+                </MudText>
             </MudStack>
             @foreach (var projectGroup in _dotNetResults.GroupBy(GetProjectName))
             {
@@ -215,6 +214,12 @@
         .Where(type => !string.IsNullOrWhiteSpace(type)).Distinct(StringComparer.OrdinalIgnoreCase));
     private double TestProgress => _testCommandsTotal == 0 ? 0 : 100d * _testCommandsCompleted / _testCommandsTotal;
     private bool CompletedTestRunsFailed => _dotNetResults.Any(run => run.Result.Failed);
+    private int ResultProjectCount => _dotNetResults.Select(GetProjectName).Distinct(StringComparer.OrdinalIgnoreCase).Count();
+    private int ResultPassedCount => _dotNetResults.Sum(run => run.Result.Tests.Count(test => test.Outcome == DotNetTestOutcome.Passed));
+    private int ResultFailedCount => _dotNetResults.Sum(run => run.Result.Tests.Count(test => test.Outcome == DotNetTestOutcome.Failed) +
+        (run.Result.Failed && run.Result.Tests.Count == 0 &&
+         (string.IsNullOrWhiteSpace(run.Result.Error) || run.Result.ExitCode >= 0) ? 1 : 0));
+    private int ResultSkippedCount => _dotNetResults.Sum(run => run.Result.Tests.Count(test => test.Outcome == DotNetTestOutcome.Skipped));
 
     protected override async Task OnInitializedAsync()
     {

@@ -75,6 +75,8 @@
     [Parameter] public EventCallback<bool> SearchAllChanged { get; set; }
     [Parameter] public IReadOnlyList<RepositoryEditorSearchResult>? SearchResults { get; set; }
     [Parameter] public EventCallback<RepositoryEditorSearchResult> ResultSelected { get; set; }
+    [Parameter] public int ActiveSearchResultIndex { get; set; } = -1;
+    [Parameter] public EventCallback<int> ActiveSearchResultIndexChanged { get; set; }
     [Parameter] public ElementReference EditorHost { get; set; }
     [Parameter] public EventCallback Closed { get; set; }
     [Parameter] public EventCallback SearchRequested { get; set; }
@@ -100,6 +102,7 @@
         }
         _searchAll = SearchAll;
         _searchResults = SearchResults;
+        _activeSearchResultIndex = ActiveSearchResultIndex;
     }
 
     private IReadOnlyList<RepositoryEditorSearchResult>? _searchResults;
@@ -169,12 +172,14 @@
     {
         if (_searchResults is not { Count: > 0 }) return;
         _activeSearchResultIndex = (_activeSearchResultIndex + direction + _searchResults.Count) % _searchResults.Count;
+        await ActiveSearchResultIndexChanged.InvokeAsync(_activeSearchResultIndex);
         await ResultSelected.InvokeAsync(_searchResults[_activeSearchResultIndex]);
     }
 
     private async Task SelectSearchResultAsync(RepositoryEditorSearchResult result)
     {
         _activeSearchResultIndex = _searchResults is null ? -1 : _searchResults.ToList().IndexOf(result);
+        await ActiveSearchResultIndexChanged.InvokeAsync(_activeSearchResultIndex);
         await ResultSelected.InvokeAsync(result);
     }
 

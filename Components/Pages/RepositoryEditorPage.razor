@@ -30,9 +30,15 @@
                 <div class="repository-editor-search-host" @ref="_searchHost">
                 <RepositoryEditorSearch @key="_searchInstanceKey" @ref="_searchComponent" Overlay="@(_settings?.ShowRepositoryEditorSearchBar != true)" Query="@_searchQuery" QueryChanged="SearchQueryChanged"
                                         SearchAll="@_searchAll" SearchAllChanged="SearchScopeChanged" SearchResults="@_searchResults"
+                                        ActiveSearchResultIndex="@_activeSearchResultIndex" ActiveSearchResultIndexChanged="@(value => _activeSearchResultIndex = value)"
                                         ResultSelected="OpenSearchResultAsync" EditorHost="@_editorHost" Closed="CloseSearch"
                                         SearchRequested="ExecuteSearchAsync" ResultsDismissed="DismissSearchResults" />
                 </div>
+            }
+            @if (!_searchOpen && _searchAll && _searchResults is not null)
+            {
+                <button type="button" class="repository-editor-search-reopen" title="@L.T("Show search results")" aria-label="@L.T("Show search results")"
+                        @onclick="ReopenSearchResults"><MudIcon Icon="@Icons.Material.Filled.Search" Size="Size.Small" /></button>
             }
             else if (_settings?.ShowRepositoryEditorSearchBar == true)
             {
@@ -166,6 +172,8 @@
     private string _searchQuery = string.Empty;
     private bool _searchAll;
     private List<RepositoryEditorSearchResult>? _searchResults;
+    private int _activeSearchResultIndex = -1;
+    private RepositoryEditorSearchResult? _activeSearchResult;
     private int _searchInstanceKey;
     private LauncherSettings? _settings;
 
@@ -341,6 +349,8 @@
     {
         _searchQuery = query;
         _searchResults = null;
+        _activeSearchResultIndex = -1;
+        _activeSearchResult = null;
         return Task.CompletedTask;
     }
 
@@ -348,6 +358,8 @@
     {
         _searchAll = searchAll;
         _searchResults = null;
+        _activeSearchResultIndex = -1;
+        _activeSearchResult = null;
         return Task.CompletedTask;
     }
 
@@ -355,15 +367,19 @@
     {
         if (string.IsNullOrWhiteSpace(_searchQuery))
         {
-            _searchResults = [];
-            return;
+                _searchResults = [];
+                _activeSearchResultIndex = -1;
+                _activeSearchResult = null;
+                return;
         }
         if (_searchAll)
         {
             if (_repository is null) return;
             try
             {
-                _searchResults = (await EditorService.SearchAsync(_repository.Path, _searchQuery)).ToList();
+            _searchResults = (await EditorService.SearchAsync(_repository.Path, _searchQuery)).ToList();
+                _activeSearchResultIndex = -1;
+                _activeSearchResult = null;
             }
             catch (Exception exception)
             {
@@ -383,12 +399,21 @@
     {
         _searchOpen = false;
         _searchResults = null;
+        _activeSearchResultIndex = -1;
+        _activeSearchResult = null;
     }
 
     private Task DismissSearchResults()
     {
-        _searchResults = null;
+        _searchOpen = false;
         return Task.CompletedTask;
+    }
+
+    private async Task ReopenSearchResults()
+    {
+        _searchOpen = true;
+        _searchInstanceKey++;
+        await InvokeAsync(StateHasChanged);
     }
 
     private async Task OpenSearchAsync(bool searchAll)
@@ -402,6 +427,8 @@
 
     private async Task OpenSearchResultAsync(RepositoryEditorSearchResult result)
     {
+        _activeSearchResult = result;
+        _activeSearchResultIndex = _searchResults?.ToList().IndexOf(result) ?? -1;
         if (result.RelativePath != _selectedPath)
             await SelectFileAsync(result.RelativePath);
         if (_selectedPath != result.RelativePath) return;
@@ -508,7 +535,7 @@
     {
         if (_searchAll && _searchResults is not null)
         {
-            _searchResults = null;
+            _searchOpen = false;
             return InvokeAsync(StateHasChanged);
         }
         if (_settings?.ShowRepositoryEditorSearchBar != true && _searchOpen)

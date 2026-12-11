@@ -30,8 +30,8 @@ window.codeBadgerEditor = {
             last = match.index + value.length;
         }
         result += escape(source.slice(last));
-        code.innerHTML = result + (source.endsWith("\n") ? " " : "");
         host.dataset.filePath = filePath;
+        renderEditorHighlight(host, source);
         window.codeBadgerEditor.setOptions(host, options || {});
         updateCompletions(host, input, extension);
         const lineCount = Math.max(1, source.split("\n").length);
@@ -58,10 +58,17 @@ window.codeBadgerEditor = {
     getCaret: function (host) {
         return host?.querySelector(".repository-code-input")?.selectionEnd ?? 0;
     },
-    goToSearchResult: function (host, index, length, center = true) {
+    setSearchHighlights: function (host, matches, activeIndex, length) {
+        if (!host) return;
+        host._searchMatches = matches || [];
+        host._activeSearchMatch = activeIndex;
+        host._searchMatchLength = length || 0;
+        renderEditorHighlight(host, host.querySelector(".repository-code-input")?.value ?? "");
+    },
+    goToSearchResult: function (host, index, length, center = true, focusEditor = true) {
         const input = host?.querySelector(".repository-code-input");
         if (!input) return;
-        input.focus();
+        if (focusEditor) input.focus();
         input.setSelectionRange(index, index + length);
         const lineHeight = 20;
         const line = input.value.slice(0, index).split("\n").length - 1;
@@ -288,10 +295,31 @@ function scheduleEditorUpdate(host, input) {
         const source = host._editorPendingSource;
         const code = host.querySelector(".repository-code-highlight code");
         const gutter = host.querySelector(".repository-code-gutter code");
-        if (code) code.innerHTML = highlightSource(source, host.dataset.filePath || "");
+        if (code) renderEditorHighlight(host, source);
         if (gutter) updateGutter(gutter, source);
         window.codeBadgerEditor.syncScroll(host);
     });
+}
+
+function renderEditorHighlight(host, source) {
+    const code = host?.querySelector(".repository-code-highlight code");
+    if (!code) return;
+    const filePath = host.dataset.filePath || "";
+    const queryLength = host._searchMatchLength || 0;
+    const matches = host._searchMatches || [];
+    let html = "";
+    let last = 0;
+    if (queryLength > 0 && matches.length) {
+        matches.forEach((index, matchIndex) => {
+            if (index < last || index + queryLength > source.length) return;
+            html += highlightSource(source.slice(last, index), filePath);
+            const active = matchIndex === host._activeSearchMatch;
+            html += `<mark class="repository-search-match${active ? " is-active" : ""}">${highlightSource(source.slice(index, index + queryLength), filePath)}</mark>`;
+            last = index + queryLength;
+        });
+    }
+    html += highlightSource(source.slice(last), filePath);
+    code.innerHTML = html + (source.endsWith("\n") ? " " : "");
 }
 
 function highlightSource(source, filePath) {

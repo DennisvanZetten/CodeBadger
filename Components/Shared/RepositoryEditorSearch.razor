@@ -154,21 +154,18 @@
         {
             _findMatches = [];
             _currentMatch = -2;
+            await JS.InvokeVoidAsync("codeBadgerEditor.setSearchHighlights", EditorHost, Array.Empty<int>(), -1, 0);
             return;
         }
         try
         {
             var content = await JS.InvokeAsync<string>("codeBadgerEditor.getContent", EditorHost);
             _findMatches = FindMatches(content, _query);
-            var caret = await JS.InvokeAsync<int>("codeBadgerEditor.getCaret", EditorHost);
             if (_findMatches.Count == 0) _currentMatch = -2;
-            else
-            {
-                _currentMatch = _findMatches.FindIndex(index => index >= caret);
-                if (_currentMatch < 0) _currentMatch = 0;
-            }
+            else _currentMatch = 0;
             if (_currentMatch >= 0)
-                await JS.InvokeVoidAsync("codeBadgerEditor.goToSearchResult", EditorHost, _findMatches[_currentMatch], _query.Length, false);
+                await JS.InvokeVoidAsync("codeBadgerEditor.goToSearchResult", EditorHost, _findMatches[_currentMatch], _query.Length, false, false);
+            await JS.InvokeVoidAsync("codeBadgerEditor.setSearchHighlights", EditorHost, _findMatches, _currentMatch, _query.Length);
         }
         catch (JSException) { _findMatches = []; _currentMatch = -2; }
     }
@@ -178,7 +175,8 @@
         if (_findMatches.Count == 0) return;
         if (_currentMatch == -2) _currentMatch = direction > 0 ? -1 : 0;
         _currentMatch = (_currentMatch + direction + _findMatches.Count) % _findMatches.Count;
-        await JS.InvokeVoidAsync("codeBadgerEditor.goToSearchResult", EditorHost, _findMatches[_currentMatch], _query.Length, false);
+        await JS.InvokeVoidAsync("codeBadgerEditor.goToSearchResult", EditorHost, _findMatches[_currentMatch], _query.Length, false, false);
+        await JS.InvokeVoidAsync("codeBadgerEditor.setSearchHighlights", EditorHost, _findMatches, _currentMatch, _query.Length);
         await InvokeAsync(StateHasChanged);
     }
 
@@ -201,6 +199,7 @@
         _searchResults = null;
         _findMatches = [];
         _currentMatch = -2;
+        await JS.InvokeVoidAsync("codeBadgerEditor.setSearchHighlights", EditorHost, Array.Empty<int>(), -1, 0);
         await _input.FocusAsync();
     }
 

@@ -2649,6 +2649,8 @@ html[data-platform="macos"] .repository-activity-spinner-opencode::before {
 .syntax-number { color: #b5cea8; }
 .syntax-tag { color: #569cd6; }
 .syntax-type { color: #4ec9b0; }
+.repository-search-match { border-radius: 2px; background: color-mix(in srgb, var(--mud-palette-warning) 48%, transparent); color: inherit; }
+.repository-search-match.is-active { outline: 1px solid var(--mud-palette-warning); background: color-mix(in srgb, var(--mud-palette-warning) 78%, transparent); color: var(--mud-palette-text-primary); }
 .repository-editor-statusbar { display: flex; justify-content: space-between; gap: 1rem; padding: 0.3rem 0.75rem; border-top: 1px solid var(--mud-palette-divider); color: var(--mud-palette-text-secondary); font-size: 0.72rem; }
 .repository-editor-empty { display: flex; flex: 1; flex-direction: column; align-items: center; justify-content: center; gap: 0.5rem; padding: 2rem; text-align: center; }
 .repository-editor-sidebar { display: flex; flex: 0 0 clamp(13rem, 23vw, 21rem); flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; border: 1px solid var(--mud-palette-divider); border-radius: 0.4rem; background: var(--mud-palette-surface); }

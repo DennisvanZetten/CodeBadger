@@ -98,29 +98,30 @@
                 var runs = projectGroup.ToArray();
                 var tests = runs.SelectMany(run => run.Result.Tests).ToArray();
                 var passed = tests.Count(test => test.Outcome == DotNetTestOutcome.Passed);
-                var failed = tests.Count(test => test.Outcome == DotNetTestOutcome.Failed);
+                var failed = tests.Count(test => test.Outcome == DotNetTestOutcome.Failed) +
+                    runs.Count(run => run.Result.Failed && run.Result.Tests.Count == 0 &&
+                        (string.IsNullOrWhiteSpace(run.Result.Error) || run.Result.ExitCode >= 0));
                 var skipped = tests.Count(test => test.Outcome == DotNetTestOutcome.Skipped);
-                var isExpanded = _expandedTestProject == projectGroup.Key;
                 <MudPaper Outlined="true" Class="repository-test-result-run" @key="projectGroup.Key">
-                    <button type="button" class="repository-test-project-toggle" aria-expanded="@(isExpanded ? "true" : "false")"
-                            @onclick="() => ToggleTestProject(projectGroup.Key)">
-                        <MudIcon Icon="@(isExpanded ? Icons.Material.Filled.ExpandLess : Icons.Material.Filled.ExpandMore)" Size="Size.Small" />
-                        <MudIcon Icon="@(failed > 0 || runs.Any(run => run.Result.Failed) ? Icons.Material.Filled.ErrorOutline : runs.Any(run => run.Result.ExitCode < 0) ? Icons.Material.Filled.HourglassEmpty : Icons.Material.Filled.CheckCircleOutline)"
-                                 Color="@(failed > 0 || runs.Any(run => run.Result.Failed) ? Color.Error : runs.Any(run => run.Result.ExitCode < 0) ? Color.Warning : Color.Success)" />
-                        <MudText Typo="Typo.subtitle2">@projectGroup.Key</MudText>
-                        @if (runs.All(run => run.Result.ExitCode >= 0))
-                        {
-                            <MudText Typo="Typo.caption" Color="Color.Secondary">
-                                @L.T("{0} passed, {1} failed, {2} skipped", passed, failed, skipped)
-                            </MudText>
-                        }
-                        else if (runs.Any(run => !run.Result.Failed))
-                        {
-                            <MudText Typo="Typo.caption" Color="Color.Secondary">@L.T("Running tests...")</MudText>
-                        }
-                    </button>
-                    @if (isExpanded)
-                    {
+                    <details class="repository-test-project-details" @key="projectGroup.Key">
+                        <summary class="repository-test-project-toggle">
+                            <MudIcon Icon="@Icons.Material.Filled.ExpandMore" Size="Size.Small" Class="repository-test-expand-icon" />
+                            <MudIcon Icon="@(failed > 0 || runs.Any(run => run.Result.Failed) ? Icons.Material.Filled.ErrorOutline : runs.Any(run => run.Result.ExitCode < 0) ? Icons.Material.Filled.HourglassEmpty : Icons.Material.Filled.CheckCircleOutline)"
+                                     Color="@(failed > 0 || runs.Any(run => run.Result.Failed) ? Color.Error : runs.Any(run => run.Result.ExitCode < 0) ? Color.Warning : Color.Success)" />
+                            <span class="repository-test-project-name">@projectGroup.Key</span>
+                            @if (runs.All(run => run.Result.ExitCode >= 0))
+                            {
+                                <span class="repository-test-project-counts">
+                                    <span class="repository-test-count-passed">@L.T("Passed"): @passed</span>
+                                    <span class="repository-test-count-failed">@L.T("Failed"): @failed</span>
+                                    <span class="repository-test-count-skipped">@L.T("Skipped"): @skipped</span>
+                                </span>
+                            }
+                            else if (runs.Any(run => !run.Result.Failed))
+                            {
+                                <span class="repository-test-project-counts">@L.T("Running tests...")</span>
+                            }
+                        </summary>
                         @foreach (var run in runs)
                         {
                             @if (!string.IsNullOrWhiteSpace(run.Result.Error))
@@ -158,7 +159,7 @@
                                 </details>
                             }
                         }
-                    }
+                    </details>
                 </MudPaper>
             }
         </section>
@@ -189,7 +190,6 @@
     private bool _terminalReady;
     private bool _isRunningBatch;
     private string? _expandedCategory;
-    private string? _expandedTestProject;
     private string DetectedProjectTypes => string.Join(", ", _commands.Select(command => command.ProjectType)
         .Where(type => !string.IsNullOrWhiteSpace(type)).Distinct(StringComparer.OrdinalIgnoreCase));
 
@@ -257,9 +257,6 @@
     private void RemoveCommand(RepositoryBuildCommand command) => _commands.Remove(command);
 
     private void SetTerminalReady(bool ready) => _terminalReady = ready;
-
-    private void ToggleTestProject(string projectName) =>
-        _expandedTestProject = _expandedTestProject == projectName ? null : projectName;
 
     private static bool IsDotNetTestCommand(RepositoryBuildCommand command) =>
         command.Command.TrimStart().StartsWith("dotnet test", StringComparison.OrdinalIgnoreCase);

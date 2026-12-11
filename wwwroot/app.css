@@ -2616,10 +2616,12 @@ html[data-platform="macos"] .repository-activity-spinner-opencode::before {
 
 .repository-test-project-toggle {
     display: flex;
+    list-style: none;
     width: 100%;
     align-items: center;
     gap: 0.5rem;
-    padding: 0;
+    min-height: 2rem;
+    padding: 0.25rem;
     border: 0;
     background: transparent;
     color: var(--mud-palette-text-primary);
@@ -2628,13 +2630,43 @@ html[data-platform="macos"] .repository-activity-spinner-opencode::before {
     font: inherit;
 }
 
+.repository-test-project-toggle::-webkit-details-marker {
+    display: none;
+}
+
+.repository-test-project-details[open] .repository-test-expand-icon {
+    transform: rotate(180deg);
+}
+
+.repository-test-project-name {
+    font-size: 0.95rem;
+    font-weight: 500;
+}
+
+.repository-test-project-counts {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    margin-left: auto;
+    color: var(--mud-palette-text-secondary);
+    font-size: 0.8rem;
+}
+
+.repository-test-count-passed {
+    color: var(--mud-palette-success);
+}
+
+.repository-test-count-failed {
+    color: var(--mud-palette-error);
+}
+
+.repository-test-count-skipped {
+    color: var(--mud-palette-text-secondary);
+}
+
 .repository-test-project-toggle:hover,
 .repository-test-project-toggle:focus-visible {
     color: var(--mud-palette-primary);
-}
-
-.repository-test-project-toggle > .mud-typography:last-child {
-    margin-left: auto;
 }
 
 .repository-test-result-list {

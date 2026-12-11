@@ -2614,6 +2614,29 @@ html[data-platform="macos"] .repository-activity-spinner-opencode::before {
     padding: 0.75rem;
 }
 
+.repository-test-project-toggle {
+    display: flex;
+    width: 100%;
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: var(--mud-palette-text-primary);
+    text-align: left;
+    cursor: pointer;
+    font: inherit;
+}
+
+.repository-test-project-toggle:hover,
+.repository-test-project-toggle:focus-visible {
+    color: var(--mud-palette-primary);
+}
+
+.repository-test-project-toggle > .mud-typography:last-child {
+    margin-left: auto;
+}
+
 .repository-test-result-list {
     display: flex;
     flex-direction: column;

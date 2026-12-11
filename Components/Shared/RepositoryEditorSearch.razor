@@ -255,22 +255,21 @@
     private async Task Clear()
     {
         _query = string.Empty;
-        await QueryChanged.InvokeAsync(string.Empty);
         _searchResults = null;
         _findMatches = [];
         _currentMatch = -2;
-        await JS.InvokeVoidAsync("codeBadgerEditor.setSearchHighlights", EditorHost, Array.Empty<int>(), -1, 0);
-        await _input.FocusAsync();
+        await QueryChanged.InvokeAsync(string.Empty);
+        if (!_searchAll)
+        {
+            try { await JS.InvokeVoidAsync("codeBadgerEditor.setSearchHighlights", EditorHost, Array.Empty<int>(), -1, 0); }
+            catch (JSException) { }
+        }
+        try { await _input.FocusAsync(); }
+        catch (JSException) { }
     }
 
     private async Task ClearOrClose()
     {
-        if (_searchAll && _searchResults is not null)
-        {
-            await ResultsDismissed.InvokeAsync();
-            await ShowResultsChanged.InvokeAsync(false);
-            return;
-        }
         if (!string.IsNullOrEmpty(_query))
         {
             await Clear();

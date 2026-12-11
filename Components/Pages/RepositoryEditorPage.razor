@@ -1,0 +1,215 @@
+@page "/repository/{RepositoryId:guid}/editor"
+@inject LauncherSettingsService SettingsService
+@inject RepositoryEditorService EditorService
+@inject LocalizationService L
+@inject NavigationManager Navigation
+@inject ISnackbar Snackbar
+@inject IDialogService DialogService
+@inject IJSRuntime JS
+
+<PageTitle>@L.T("Code editor") - @_title</PageTitle>
+
+<MudContainer MaxWidth="MaxWidth.False" Class="repository-editor-page">
+    @if (_repository is null)
+    {
+        <MudAlert Severity="Severity.Error">@L.T("Repository is no longer available.")</MudAlert>
+    }
+    else if (!Directory.Exists(_repository.Path))
+    {
+        <MudAlert Severity="Severity.Error" Variant="Variant.Outlined">
+            @L.T("Repository path does not exist: {0}. Update it in Settings.", _repository.Path)
+        </MudAlert>
+    }
+    else
+    {
+        <header class="repository-editor-header">
+            <MudButton Variant="Variant.Text" StartIcon="@Icons.Material.Filled.ArrowBack" OnClick="GoBack">@L.T("Back to repository")</MudButton>
+            <div class="repository-editor-heading"><MudText Typo="Typo.subtitle1">@_title</MudText>
+                <MudText Typo="Typo.caption" Color="Color.Secondary">@L.T("Code editor")</MudText></div>
+            <MudSpacer />
+            <MudButton Class="repository-editor-build-button" Variant="Variant.Outlined" Color="Color.Primary"
+                       StartIcon="@Icons.Material.Filled.Terminal" OnClick="OpenBuildTest">@L.T("Build & Test")</MudButton>
+            <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Save"
+                       Disabled="@(!_dirty || _selectedPath is null || _saving)" OnClick="SaveAsync">@L.T("Save")</MudButton>
+        </header>
+
+        <div class="repository-editor-workspace">
+            <section class="repository-editor-main" aria-label="@L.T("Code editor")">
+                @if (_selectedPath is null)
+                {
+                    <div class="repository-editor-empty"><MudIcon Icon="@Icons.Material.Filled.Code" Size="Size.Large" />
+                        <MudText Typo="Typo.h6">@L.T("Select a file to start editing")</MudText>
+                        <MudText Typo="Typo.body2" Color="Color.Secondary">@L.T("Choose a source file from the repository tree.")</MudText></div>
+                }
+                else
+                {
+                    <div class="repository-editor-tab"><span>@_selectedPath</span>
+                        @if (_dirty) { <span class="repository-editor-unsaved" title="@L.T("Unsaved changes")">●</span> }
+                        <MudSpacer /><span class="repository-editor-language">@_language</span>
+                    </div>
+                    @if (_loading)
+                    {
+                        <MudProgressLinear Indeterminate="true" Color="Color.Primary" />
+                    }
+                    else
+                    {
+                        <div class="repository-code-editor" @ref="_editorHost">
+                            <pre class="repository-code-highlight" aria-hidden="true"><code></code></pre>
+                            <textarea class="repository-code-input" spellcheck="false" autocomplete="off" autocapitalize="off"
+                                      aria-label="@L.T("Code editor")" value="@_content" @oninput="ContentChanged"
+                                      @onscroll="EditorScrolled"></textarea>
+                        </div>
+                        <footer class="repository-editor-statusbar"><span>@(_dirty ? L.T("Unsaved changes") : L.T("All changes saved"))</span>
+                            <span>@L.T("UTF-8") · @L.T("Lines {0}", Math.Max(1, _content.Count(character => character == '\n') + 1))</span></footer>
+                    }
+                }
+            </section>
+
+            <aside class="repository-editor-sidebar" aria-label="@L.T("Repository files")" @ref="_treeHost">
+                <div class="repository-editor-sidebar-heading"><MudText Typo="Typo.subtitle2">@L.T("Explorer")</MudText>
+                    <MudText Typo="Typo.caption" Color="Color.Secondary">@_title</MudText></div>
+                <div class="repository-editor-explorer-toolbar" aria-hidden="true">
+                    <MudIconButton Size="Size.Small" Icon="@Icons.Material.Filled.FolderOpen" aria-label="@L.T("Expand all folders")"
+                                   title="@L.T("Expand all folders")" OnClick="ExpandAllFolders" />
+                    <MudIconButton Size="Size.Small" Icon="@Icons.Material.Filled.SortByAlpha" aria-label="@L.T("Sort files alphabetically")"
+                                   title="@L.T("Sort files alphabetically")" Disabled="true" />
+                    <MudIconButton Size="Size.Small" Icon="@Icons.Material.Filled.Refresh" aria-label="@L.T("Refresh file list")"
+                                   title="@L.T("Refresh file list")" OnClick="RefreshTree" />
+                    <MudIconButton Size="Size.Small" Icon="@Icons.Material.Filled.UnfoldLess" aria-label="@L.T("Collapse all folders")"
+                                   title="@L.T("Collapse all folders")" OnClick="CollapseAllFolders" />
+                </div>
+                @if (_tree is not null)
+                {
+                    <div class="repository-editor-tree-scroll"><RepositoryEditorFileTree Entries="_tree" SelectedPath="_selectedPath" FileSelected="SelectFileAsync" /></div>
+                }
+            </aside>
+        </div>
+    }
+</MudContainer>
+
+@code {
+    [Parameter] public Guid RepositoryId { get; set; }
+
+    private RepositoryEntry? _repository;
+    private string _title = string.Empty;
+    private IReadOnlyList<RepositoryEditorEntry>? _tree;
+    private string? _selectedPath;
+    private string _content = string.Empty;
+    private string _originalContent = string.Empty;
+    private string _language = "Plain text";
+    private ElementReference _editorHost;
+    private ElementReference _treeHost;
+    private bool _dirty;
+    private bool _loading;
+    private bool _saving;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        var settings = await SettingsService.LoadAsync();
+        _repository = settings.Repositories.FirstOrDefault(repository => repository.Id == RepositoryId);
+        _title = _repository is null ? string.Empty :
+            string.IsNullOrWhiteSpace(_repository.Name) ? Path.GetFileName(_repository.Path) : _repository.Name;
+        if (_repository is not null && Directory.Exists(_repository.Path))
+        {
+            try { _tree = EditorService.GetTree(_repository.Path); }
+            catch (Exception exception) { Snackbar.Add(L.T("Could not load repository files: {0}", exception.Message), Severity.Error); }
+        }
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (_selectedPath is not null && !_loading)
+        {
+            try { await JS.InvokeVoidAsync("codeBadgerEditor.render", _editorHost, _content, _selectedPath); }
+            catch (JSException) { }
+        }
+    }
+
+    private async Task SelectFileAsync(string path)
+    {
+        if (_repository is null || path == _selectedPath)
+            return;
+        var currentPath = _selectedPath ?? string.Empty;
+        if (_dirty && await DialogService.ShowMessageBoxAsync(L.T("Discard unsaved changes?"),
+                L.T("Your changes to {0} have not been saved.", currentPath), yesText: L.T("Discard"), cancelText: L.T("Cancel")) != true)
+            return;
+
+        _loading = true;
+        _selectedPath = path;
+        _dirty = false;
+        StateHasChanged();
+        try
+        {
+            _content = await EditorService.ReadFileAsync(_repository.Path, path);
+            _originalContent = _content;
+            _language = GetLanguage(path);
+        }
+        catch (Exception exception)
+        {
+            _selectedPath = null;
+            Snackbar.Add(L.T("Could not open file: {0}", exception.Message), Severity.Error);
+        }
+        finally
+        {
+            _loading = false;
+        }
+    }
+
+    private void ContentChanged(ChangeEventArgs args)
+    {
+        _content = args.Value?.ToString() ?? string.Empty;
+        _dirty = !string.Equals(_content, _originalContent, StringComparison.Ordinal);
+    }
+
+    private async Task EditorScrolled()
+    {
+        try { await JS.InvokeVoidAsync("codeBadgerEditor.syncScroll", _editorHost); }
+        catch (JSException) { }
+    }
+
+    private async Task RefreshTree()
+    {
+        if (_repository is null)
+            return;
+        try { _tree = EditorService.GetTree(_repository.Path); }
+        catch (Exception exception) { Snackbar.Add(L.T("Could not load repository files: {0}", exception.Message), Severity.Error); }
+        await InvokeAsync(StateHasChanged);
+    }
+
+    private async Task CollapseAllFolders() => await ChangeFolderExpansionAsync("collapse");
+    private async Task ExpandAllFolders() => await ChangeFolderExpansionAsync("expand");
+
+    private async Task ChangeFolderExpansionAsync(string action)
+    {
+        try { await JS.InvokeVoidAsync("codeBadgerEditor.setFolderExpansion", _treeHost, action); }
+        catch (JSException) { }
+    }
+
+    private async Task SaveAsync()
+    {
+        if (_repository is null || _selectedPath is null || !_dirty)
+            return;
+        _saving = true;
+        try
+        {
+            await EditorService.SaveFileAsync(_repository.Path, _selectedPath, _originalContent, _content);
+            _originalContent = _content;
+            _dirty = false;
+            Snackbar.Add(L.T("File saved."), Severity.Success);
+        }
+        catch (Exception exception)
+        {
+            Snackbar.Add(L.T("Could not save file: {0}", exception.Message), Severity.Error);
+        }
+        finally { _saving = false; }
+    }
+
+    private void GoBack() => Navigation.NavigateTo($"/repository/{RepositoryId}");
+    private void OpenBuildTest() => Navigation.NavigateTo($"/repository/{RepositoryId}/build-test");
+
+    private static string GetLanguage(string path) => Path.GetExtension(path).ToLowerInvariant() switch
+    {
+        ".cs" => "C#", ".razor" => "Razor", ".html" or ".htm" => "HTML", ".js" or ".jsx" or ".mjs" or ".cjs" => "JavaScript / React",
+        ".ts" or ".tsx" or ".mts" or ".cts" => "TypeScript / React", _ => "Plain text"
+    };
+}

@@ -693,10 +693,15 @@
                                         <div class="repository-codebadger-session-info" title="@SessionAgentModelLabel(session)">
                                             <MudText Typo="Typo.caption" Color="Color.Secondary">@SessionAgentModelLabel(session)</MudText>
                                         </div>
-                                        <MudTooltip Text="@L.T("Open Build & Test")">
+                                         <MudTooltip Text="@L.T("Open Build & Test")">
                                             <MudIconButton Size="Size.Small" Icon="@Icons.Material.Filled.Terminal"
                                                            aria-label="@L.T("Open Build & Test")"
                                                            OnClick="OpenBuildTestPage" />
+                                        </MudTooltip>
+                                        <MudTooltip Text="@L.T("Open code editor")">
+                                            <MudIconButton Size="Size.Small" Icon="@Icons.Material.Filled.Code"
+                                                           aria-label="@L.T("Open code editor")"
+                                                           OnClick="OpenEditorPage" />
                                         </MudTooltip>
                                         <div class="repository-codebadger-chat-scale" aria-label="@L.T("Chat size")">
                                             <MudTooltip Text="@L.T("Decrease chat size")">
@@ -1379,6 +1384,8 @@
     });
 
     private void OpenBuildTestPage() => Navigation.NavigateTo($"/repository/{Repository.Id}/build-test");
+
+    private void OpenEditorPage() => Navigation.NavigateTo($"/repository/{Repository.Id}/editor");
 
     protected override async Task OnParametersSetAsync()
     {

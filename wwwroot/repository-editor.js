@@ -1,5 +1,5 @@
 window.codeBadgerEditor = {
-    render: function (host, source, filePath, originalSource) {
+    render: function (host, source, filePath, originalSource, options) {
         if (!host) return;
         const code = host.querySelector(".repository-code-highlight code");
         const gutter = host.querySelector(".repository-code-gutter code");
@@ -32,6 +32,7 @@ window.codeBadgerEditor = {
         result += escape(source.slice(last));
         code.innerHTML = result + (source.endsWith("\n") ? " " : "");
         host.dataset.filePath = filePath;
+        window.codeBadgerEditor.setOptions(host, options || {});
         updateCompletions(host, input, extension);
         const lineCount = Math.max(1, source.split("\n").length);
         gutter.innerHTML = Array.from({ length: lineCount }, (_, index) => `<span>${index + 1}</span>`).join("");
@@ -63,6 +64,13 @@ window.codeBadgerEditor = {
         host.dataset.originalContent = content;
         const input = host.querySelector(".repository-code-input");
         updateEditorStatus(host, input?.value ?? content);
+    },
+    setOptions: function (host, options) {
+        if (!host) return;
+        host.dataset.intelliSenseEnabled = String(options.intelliSenseEnabled !== false);
+        host.dataset.autoClosingEnabled = String(options.autoClosingEnabled !== false);
+        const input = host.querySelector(".repository-code-input");
+        if (input) updateCompletions(host, input, (host.dataset.filePath || "").split(".").pop() || "");
     },
     handleCompletionKey: function (host, key, shiftKey) {
         const input = host?.querySelector(".repository-code-input");
@@ -106,7 +114,7 @@ window.codeBadgerEditor = {
             updateCompletions(host, input, (host.dataset.filePath || "").split(".").pop() || "");
         });
         input.addEventListener("keydown", event => {
-            if (handleAutoClosing(input, event, host.dataset.filePath || "")) return;
+            if (host.dataset.autoClosingEnabled !== "false" && handleAutoClosing(input, event, host.dataset.filePath || "")) return;
             if (!["Tab", "Enter", "ArrowUp", "ArrowDown", "Escape"].includes(event.key)) return;
             const popup = host.querySelector(".repository-editor-completions");
             if (!popup || popup.hidden) {
@@ -275,7 +283,7 @@ function updateCompletions(host, input, extension) {
     const lowerExtension = extension.toLowerCase();
     const razor = lowerExtension === "razor";
     const supported = ["cs", "razor"].includes(lowerExtension);
-    if (!supported || token.length < 1) {
+    if (!supported || host.dataset.intelliSenseEnabled === "false" || token.length < 1) {
         popup.hidden = true;
         return;
     }

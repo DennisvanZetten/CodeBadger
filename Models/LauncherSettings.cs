@@ -15,6 +15,8 @@ public sealed class LauncherSettings
     public int ToastDurationSeconds { get; set; } = 1;
     public double CodeBadgerChatScale { get; set; } = 1.0;
     public int CodeBadgerPasteCollapseThreshold { get; set; } = 200;
+    public Dictionary<string, RepositoryEditorLanguageSettings> RepositoryEditorLanguages { get; set; } =
+        RepositoryEditorLanguageSettings.CreateDefaults();
     public int LogRetentionDays { get; set; } = 30;
     public string GeneralLogLevel { get; set; } = "Warning";
     public string GitLogLevel { get; set; } = "Warning";
@@ -66,6 +68,19 @@ public sealed class LauncherSettings
 
     private static LogLevel ParseLogLevel(string? value) =>
         Enum.TryParse<LogLevel>(value, true, out var level) ? level : LogLevel.Information;
+}
+
+public sealed class RepositoryEditorLanguageSettings
+{
+    public bool IntelliSenseEnabled { get; set; } = true;
+    public bool AutoClosingEnabled { get; set; } = true;
+
+    public static Dictionary<string, RepositoryEditorLanguageSettings> CreateDefaults() =>
+        new(StringComparer.OrdinalIgnoreCase)
+        {
+            ["csharp"] = new(), ["razor"] = new(), ["html"] = new(),
+            ["javascript"] = new(), ["typescript"] = new()
+        };
 }
 
 public sealed class RepositoryEntry

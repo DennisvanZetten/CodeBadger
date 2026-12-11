@@ -31,6 +31,29 @@
                        StartIcon="@Icons.Material.Filled.Terminal" OnClick="OpenBuildTest">@L.T("Build & Test")</MudButton>
             <MudButton Class="repository-editor-save-button" Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Save"
                        Disabled="@(_selectedPath is null || _saving)" OnClick="SaveAsync">@L.T("Save")</MudButton>
+            <MudMenu Icon="@Icons.Material.Filled.Settings" Size="Size.Medium" Dense="true"
+                     AnchorOrigin="Origin.BottomRight" TransformOrigin="Origin.TopRight"
+                     aria-label="@L.T("Editor settings")" Class="repository-editor-settings-menu">
+                <MudMenuItem Disabled="true" Class="repository-editor-settings-heading">@L.T("Text Editor")</MudMenuItem>
+                @foreach (var language in EditorLanguages)
+                {
+                    <MudMenuItem Class="repository-editor-language-menu-item" OnClick="@(() => ToggleLanguageMenu(language))">
+                        <span>@LanguageName(language)</span>
+                        <MudIcon Icon="@(_openLanguageMenu == language ? Icons.Material.Filled.ExpandLess : Icons.Material.Filled.ChevronRight)" Size="Size.Small" />
+                    </MudMenuItem>
+                    @if (_openLanguageMenu == language)
+                    {
+                        <MudMenuItem Class="repository-editor-language-option" OnClick="@(() => ToggleIntelliSenseAsync(language))">
+                            <MudIcon Icon="@SettingIcon(EditorSettings(language).IntelliSenseEnabled)" Size="Size.Small" />
+                            @L.T("IntelliSense")
+                        </MudMenuItem>
+                        <MudMenuItem Class="repository-editor-language-option" OnClick="@(() => ToggleAutoClosingAsync(language))">
+                            <MudIcon Icon="@SettingIcon(EditorSettings(language).AutoClosingEnabled)" Size="Size.Small" />
+                            @L.T("Automatic pair completion")
+                        </MudMenuItem>
+                    }
+                }
+            </MudMenu>
         </header>
 
         <div class="repository-editor-workspace">
@@ -106,10 +129,15 @@
     private ElementReference _treeHost;
     private bool _loading;
     private bool _saving;
+    private string? _openLanguageMenu;
+    private LauncherSettings? _settings;
+
+    private static readonly string[] EditorLanguages = ["csharp", "razor", "html", "javascript", "typescript"];
 
     protected override async Task OnParametersSetAsync()
     {
         var settings = await SettingsService.LoadAsync();
+        _settings = settings;
         _repository = settings.Repositories.FirstOrDefault(repository => repository.Id == RepositoryId);
         _title = _repository is null ? string.Empty :
             string.IsNullOrWhiteSpace(_repository.Name) ? Path.GetFileName(_repository.Path) : _repository.Name;
@@ -128,7 +156,8 @@
         {
             try
             {
-                await JS.InvokeVoidAsync("codeBadgerEditor.render", _editorHost, _content, _selectedPath, _originalContent);
+                await JS.InvokeVoidAsync("codeBadgerEditor.render", _editorHost, _content, _selectedPath, _originalContent,
+                    EditorSettingsForFile(_selectedPath));
                 await JS.InvokeVoidAsync("codeBadgerEditor.attachCompletionKeys", _editorHost);
                 _isEditorRendered = true;
             }
@@ -231,6 +260,72 @@
         catch (JSException) { return false; }
     }
     private void OpenBuildTest() => Navigation.NavigateTo($"/repository/{RepositoryId}/build-test");
+
+    private RepositoryEditorLanguageSettings EditorSettings(string language)
+    {
+        if (_settings is null)
+            return new RepositoryEditorLanguageSettings();
+        if (!_settings.RepositoryEditorLanguages.TryGetValue(language, out var options))
+        {
+            options = new RepositoryEditorLanguageSettings();
+            _settings.RepositoryEditorLanguages[language] = options;
+        }
+        return options;
+    }
+
+    private RepositoryEditorLanguageSettings EditorSettingsForFile(string? path) =>
+        EditorSettings(GetEditorLanguageKey(path));
+
+    private async Task ToggleIntelliSenseAsync(string language)
+    {
+        EditorSettings(language).IntelliSenseEnabled = !EditorSettings(language).IntelliSenseEnabled;
+        await SaveEditorSettingsAsync();
+    }
+
+    private void ToggleLanguageMenu(string language) =>
+        _openLanguageMenu = _openLanguageMenu == language ? null : language;
+
+    private async Task ToggleAutoClosingAsync(string language)
+    {
+        EditorSettings(language).AutoClosingEnabled = !EditorSettings(language).AutoClosingEnabled;
+        await SaveEditorSettingsAsync();
+    }
+
+    private async Task SaveEditorSettingsAsync()
+    {
+        if (_settings is null)
+            return;
+        await SettingsService.SaveAsync(_settings);
+        await RefreshEditorOptionsAsync();
+    }
+
+    private async Task RefreshEditorOptionsAsync()
+    {
+        if (_selectedPath is null || !_isEditorRendered)
+            return;
+        try
+        {
+            await JS.InvokeVoidAsync("codeBadgerEditor.setOptions", _editorHost, EditorSettingsForFile(_selectedPath));
+        }
+        catch (JSException) { }
+    }
+
+    private static string SettingIcon(bool enabled) => enabled
+        ? Icons.Material.Filled.CheckBox
+        : Icons.Material.Filled.CheckBoxOutlineBlank;
+
+    private string LanguageName(string language) => language switch
+    {
+        "csharp" => L.T("C#"), "razor" => L.T("Razor"), "html" => L.T("HTML"),
+        "javascript" => L.T("JavaScript"), "typescript" => L.T("TypeScript"), _ => language
+    };
+
+    private static string GetEditorLanguageKey(string? path) => Path.GetExtension(path ?? string.Empty).ToLowerInvariant() switch
+    {
+        ".cs" => "csharp", ".razor" => "razor", ".html" or ".htm" => "html",
+        ".js" or ".jsx" or ".mjs" or ".cjs" => "javascript",
+        ".ts" or ".tsx" or ".mts" or ".cts" => "typescript", _ => "html"
+    };
 
     private static string GetLanguage(string path) => Path.GetExtension(path).ToLowerInvariant() switch
     {

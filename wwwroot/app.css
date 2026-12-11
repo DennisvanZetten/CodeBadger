@@ -2578,6 +2578,11 @@ html[data-platform="macos"] .repository-activity-spinner-opencode::before {
 
 .native-titlebar-content .repository-editor-page { height: 100dvh; }
 .repository-editor-header { display: flex; align-items: center; gap: 0.65rem; min-height: 2.75rem; margin-bottom: 0.5rem; }
+.repository-editor-settings-menu .mud-icon-button { border: 1px solid var(--mud-palette-divider); border-radius: 0.35rem; }
+.repository-editor-settings-heading { font-size: 0.72rem; font-weight: 700; opacity: 0.75; pointer-events: none; }
+.repository-editor-language-menu-item { padding: 0 !important; }
+.repository-editor-language-menu-item { justify-content: space-between; min-height: 2.25rem; }
+.repository-editor-language-option { min-height: 2rem; padding-left: 2.25rem !important; }
 .repository-editor-heading { display: flex; flex-direction: column; min-width: 0; }
 .repository-editor-workspace { display: flex; flex: 1 1 0; min-width: 0; min-height: 0; gap: 0.5rem; overflow: hidden; }
 .repository-editor-main { display: flex; flex: 1 1 0; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; border: 1px solid var(--mud-palette-divider); border-radius: 0.4rem; background: var(--mud-palette-surface); }

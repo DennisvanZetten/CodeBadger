@@ -64,6 +64,9 @@ public sealed class LauncherSettingsService
             settings.ToastDurationSeconds = Math.Clamp(settings.ToastDurationSeconds, 1, 10);
             settings.CodeBadgerChatScale = NormalizeCodeBadgerChatScale(settings.CodeBadgerChatScale);
             settings.CodeBadgerPasteCollapseThreshold = NormalizeCodeBadgerPasteCollapseThreshold(settings.CodeBadgerPasteCollapseThreshold);
+            settings.RepositoryEditorLanguages ??= RepositoryEditorLanguageSettings.CreateDefaults();
+            foreach (var (language, defaults) in RepositoryEditorLanguageSettings.CreateDefaults())
+                settings.RepositoryEditorLanguages.TryAdd(language, defaults);
             NormalizeLogSettings(settings);
             settings.GitOverviewStartSize = NormalizeGitOverviewStartSize(settings.GitOverviewStartSize);
             settings.AiConflictModel = string.IsNullOrWhiteSpace(settings.AiConflictModel) ? settings.AiModel : settings.AiConflictModel;

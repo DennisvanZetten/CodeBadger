@@ -106,6 +106,7 @@ window.codeBadgerEditor = {
             updateCompletions(host, input, (host.dataset.filePath || "").split(".").pop() || "");
         });
         input.addEventListener("keydown", event => {
+            if (handleAutoClosing(input, event, host.dataset.filePath || "")) return;
             if (!["Tab", "Enter", "ArrowUp", "ArrowDown", "Escape"].includes(event.key)) return;
             const popup = host.querySelector(".repository-editor-completions");
             if (!popup || popup.hidden) {
@@ -129,6 +130,73 @@ window.codeBadgerEditor = {
         });
     }
 };
+
+function handleAutoClosing(input, event, filePath) {
+    if (event.isComposing || event.ctrlKey || event.metaKey || event.altKey || input.selectionStart !== input.selectionEnd)
+        return false;
+
+    const pairs = { "(": ")", "[": "]", "{": "}" };
+    const character = event.key;
+    const caret = input.selectionStart;
+    const text = input.value;
+
+    if (pairs[character]) {
+        event.preventDefault();
+        input.setRangeText(character + pairs[character], caret, caret, "end");
+        input.setSelectionRange(caret + 1, caret + 1);
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+        return true;
+    }
+
+    if ([")", "]", "}"].includes(character) && text[caret] === character) {
+        event.preventDefault();
+        input.setSelectionRange(caret + 1, caret + 1);
+        return true;
+    }
+
+    if (character === "\"" || character === "'") {
+        if (character === "'" && isRazorMarkupContext(text, caret, filePath)) return false;
+        if (text[caret] === character) {
+            event.preventDefault();
+            input.setSelectionRange(caret + 1, caret + 1);
+            return true;
+        }
+        event.preventDefault();
+        input.setRangeText(character + character, caret, caret, "end");
+        input.setSelectionRange(caret + 1, caret + 1);
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+        return true;
+    }
+
+    if (character === ">" && isMarkupFile(filePath)) {
+        const opening = text.slice(0, caret).match(/<([A-Za-z][\w:-]*)(?:\s[^<>]*)?$/);
+        if (!opening || /\/$/.test(opening[0]) || isVoidHtmlElement(opening[1])) return false;
+        const tagName = opening[1];
+        event.preventDefault();
+        const closing = `</${tagName}>`;
+        input.setRangeText(`>${closing}`, caret, caret, "end");
+        input.setSelectionRange(caret + 1, caret + 1);
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+        return true;
+    }
+
+    return false;
+}
+
+function isMarkupFile(filePath) {
+    return ["html", "htm", "razor"].includes((filePath.split(".").pop() || "").toLowerCase());
+}
+
+function isRazorMarkupContext(text, caret, filePath) {
+    if ((filePath.split(".").pop() || "").toLowerCase() !== "razor") return false;
+    const currentLine = text.slice(text.lastIndexOf("\n", caret - 1) + 1, caret);
+    return /(?:^|\s)[\w:-]+\s*=\s*["']?[^"']*$/.test(currentLine) || /<[^>]*$/.test(currentLine);
+}
+
+function isVoidHtmlElement(tagName) {
+    return new Set(["area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr"])
+        .has(tagName.toLowerCase());
+}
 
 function updateEditorStatus(host, source) {
     const dirty = source !== (host.dataset.originalContent ?? "");

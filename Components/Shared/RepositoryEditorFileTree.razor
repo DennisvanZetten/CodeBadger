@@ -9,6 +9,7 @@
             @if (entry.IsDirectory)
             {
                 <button type="button" class="repository-editor-folder" aria-expanded="@IsExpanded(entry.RelativePath)"
+                        data-editor-entry-path="@entry.RelativePath" data-editor-entry-directory="true"
                         @onclick="() => ToggleFolder(entry.RelativePath)" @onclick:stopPropagation="true">
                     <span class="repository-editor-chevron @(IsExpanded(entry.RelativePath) ? "is-expanded" : null)">›</span>
                     <MudIcon Icon="@Icons.Material.Filled.Folder" Size="Size.Small" Class="repository-editor-folder-icon" />
@@ -23,6 +24,7 @@
             else
             {
                 <button type="button" class="repository-editor-file @(SelectedPath == entry.RelativePath ? "is-selected" : null)"
+                        data-editor-entry-path="@entry.RelativePath" data-editor-entry-directory="false"
                         title="@entry.RelativePath" @onclick="() => FileSelected.InvokeAsync(entry.RelativePath)">
                     <span class="repository-editor-chevron repository-editor-chevron-placeholder"></span>
                     <span class="repository-editor-file-icon @FileIconClass(entry.Name)">@FileIcon(entry.Name)</span><span class="repository-editor-file-name">@entry.Name</span>

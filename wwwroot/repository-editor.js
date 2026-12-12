@@ -252,6 +252,29 @@ window.codeBadgerEditor = {
         if (!window._codeBadgerSearchShortcuts) return;
         document.removeEventListener("keydown", window._codeBadgerSearchShortcuts, true);
         delete window._codeBadgerSearchShortcuts;
+    },
+    attachExplorerClipboardShortcuts: function (dotNetReference) {
+        window.codeBadgerEditor.detachExplorerClipboardShortcuts();
+        const onKeyDown = event => {
+            if (!(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey || event.isComposing) return;
+            const key = event.key.toLowerCase();
+            if (!["x", "c", "v"].includes(key)) return;
+            const active = document.activeElement;
+            const entry = active?.closest?.("[data-editor-entry-path]");
+            if (!entry || !active.closest(".repository-editor-tree")) return;
+            event.preventDefault();
+            event.stopPropagation();
+            dotNetReference.invokeMethodAsync("ExplorerClipboardShortcutAsync", key,
+                entry.dataset.editorEntryPath, entry.dataset.editorEntryDirectory === "true");
+        };
+        document.addEventListener("keydown", onKeyDown, true);
+        window._codeBadgerExplorerClipboardShortcuts = onKeyDown;
+    },
+    detachExplorerClipboardShortcuts: function () {
+        const handler = window._codeBadgerExplorerClipboardShortcuts;
+        if (!handler) return;
+        document.removeEventListener("keydown", handler, true);
+        delete window._codeBadgerExplorerClipboardShortcuts;
     }
 };
 

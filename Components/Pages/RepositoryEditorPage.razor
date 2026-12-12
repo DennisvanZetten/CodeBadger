@@ -358,7 +358,20 @@
                 {
                     <div class="repository-editor-context-menu-divider"></div>
                     <MudButton Variant="Variant.Text" StartIcon="@Icons.Material.Filled.DriveFileRenameOutline" OnClick="RenameFromContextMenuAsync">@L.T("Rename")</MudButton>
+                    <MudButton Variant="Variant.Text" StartIcon="@Icons.Material.Filled.ContentCopy" OnClick="CopyPathFromContextMenuAsync">@L.T("Copy path")</MudButton>
+                    <MudButton Variant="Variant.Text" StartIcon="@Icons.Material.Filled.ContentCopy" OnClick="CopyEntryFromContextMenu">@L.T("Copy")</MudButton>
+                    <MudButton Variant="Variant.Text" StartIcon="@Icons.Material.Filled.ContentCut" OnClick="CutEntryFromContextMenu">@L.T("Cut")</MudButton>
+                    @if (!_explorerContextMenu.IsDirectory)
+                    {
+                        <MudButton Variant="Variant.Text" StartIcon="@Icons.Material.Filled.FileCopy" OnClick="DuplicateFromContextMenuAsync">@L.T("Duplicate")</MudButton>
+                    }
+                    <MudButton Variant="Variant.Text" StartIcon="@Icons.Material.Filled.FolderOpen" OnClick="OpenInFileManagerFromContextMenuAsync">@L.T("Show in file manager")</MudButton>
                     <MudButton Variant="Variant.Text" Color="Color.Error" StartIcon="@Icons.Material.Filled.DeleteOutline" OnClick="DeleteFromContextMenuAsync">@L.T("Delete")</MudButton>
+                }
+                @if (_explorerClipboardPath is not null)
+                {
+                    <div class="repository-editor-context-menu-divider"></div>
+                    <MudButton Variant="Variant.Text" StartIcon="@Icons.Material.Filled.ContentPaste" OnClick="PasteIntoContextMenuAsync">@L.T("Paste")</MudButton>
                 }
             </div>
         }
@@ -394,6 +407,7 @@
     private bool _searchResultsVisible = true;
     private bool _searchPreferenceInitialized;
     private bool _searchShortcutAttached;
+    private bool _explorerClipboardShortcutsAttached;
     private bool _searchClickAwayAttached;
     private bool _focusSearchNextRender;
     private string _searchQuery = string.Empty;
@@ -413,6 +427,8 @@
     private bool _explorerCollapsed;
     private bool _terminalCollapsed;
     private RepositoryEditorContextMenuRequest? _explorerContextMenu;
+    private string? _explorerClipboardPath;
+    private bool _explorerClipboardIsCut;
     private int _explorerWidth = 300;
     private int _terminalHeight = 280;
     private IJSObjectReference? _editorSplitterModule;
@@ -564,6 +580,15 @@
                 await _editorSplitterModule.InvokeVoidAsync("attach", _explorerSplitter, _terminalSplitter, _dotNetReference);
             }
             catch (JSException) { }
+            if (!_explorerClipboardShortcutsAttached)
+            {
+                try
+                {
+                    await JS.InvokeVoidAsync("codeBadgerEditor.attachExplorerClipboardShortcuts", _dotNetReference);
+                    _explorerClipboardShortcutsAttached = true;
+                }
+                catch (JSException) { }
+            }
         }
 
         // Repository data is loaded asynchronously, so the settings anchor may not exist
@@ -856,6 +881,133 @@
             await RefreshTree();
         }
         catch (Exception exception) { Snackbar.Add(L.T("Could not delete item: {0}", exception.Message), Severity.Error); }
+    }
+
+    private async Task CopyPathFromContextMenuAsync()
+    {
+        var request = _explorerContextMenu;
+        CloseExplorerContextMenu();
+        if (_repository is null || request is null) return;
+        var fullPath = Path.GetFullPath(Path.Combine(_repository.Path, request.RelativePath.Replace('/', Path.DirectorySeparatorChar)));
+        try
+        {
+            if (OperatingSystem.IsMacCatalyst())
+                await Microsoft.Maui.ApplicationModel.DataTransfer.Clipboard.Default.SetTextAsync(fullPath);
+            else
+                await JS.InvokeVoidAsync("navigator.clipboard.writeText", fullPath);
+            Snackbar.Add(L.T("Path copied."), Severity.Success);
+        }
+        catch (Exception exception) { Snackbar.Add(L.T("Could not copy to clipboard: {0}", exception.Message), Severity.Error); }
+    }
+
+    private async Task DuplicateFromContextMenuAsync()
+    {
+        var request = _explorerContextMenu;
+        CloseExplorerContextMenu();
+        if (_repository is null || request is null || request.IsDirectory) return;
+        try
+        {
+            var duplicatePath = EditorService.Duplicate(_repository.Path, request.RelativePath);
+            await RefreshTree();
+            await SelectFileAsync(duplicatePath);
+            Snackbar.Add(L.T("File duplicated."), Severity.Success);
+        }
+        catch (Exception exception) { Snackbar.Add(L.T("Could not duplicate file: {0}", exception.Message), Severity.Error); }
+    }
+
+    private async Task OpenInFileManagerFromContextMenuAsync()
+    {
+        var request = _explorerContextMenu;
+        CloseExplorerContextMenu();
+        if (_repository is null || request is null) return;
+        try
+        {
+            var fullPath = Path.GetFullPath(Path.Combine(_repository.Path, request.RelativePath.Replace('/', Path.DirectorySeparatorChar)));
+            var startInfo = new System.Diagnostics.ProcessStartInfo
+            {
+                UseShellExecute = false,
+                CreateNoWindow = true
+            };
+            if (OperatingSystem.IsWindows())
+            {
+                startInfo.FileName = "explorer.exe";
+                startInfo.ArgumentList.Add(request.IsDirectory ? fullPath : $"/select,{fullPath}");
+            }
+            else if (OperatingSystem.IsMacCatalyst() || OperatingSystem.IsMacOS())
+            {
+                startInfo.FileName = "/usr/bin/open";
+                if (!request.IsDirectory) startInfo.ArgumentList.Add("-R");
+                startInfo.ArgumentList.Add(fullPath);
+            }
+            else
+            {
+                startInfo.FileName = "xdg-open";
+                startInfo.ArgumentList.Add(request.IsDirectory ? fullPath : Path.GetDirectoryName(fullPath)!);
+            }
+            System.Diagnostics.Process.Start(startInfo);
+        }
+        catch (Exception exception) { Snackbar.Add(L.T("Could not open file manager: {0}", exception.Message), Severity.Error); }
+    }
+
+    private void CopyEntryFromContextMenu()
+    {
+        if (_explorerContextMenu is not { RelativePath.Length: > 0 } request) return;
+        _explorerClipboardPath = request.RelativePath;
+        _explorerClipboardIsCut = false;
+        CloseExplorerContextMenu();
+    }
+
+    private void CutEntryFromContextMenu()
+    {
+        if (_explorerContextMenu is not { RelativePath.Length: > 0 } request) return;
+        _explorerClipboardPath = request.RelativePath;
+        _explorerClipboardIsCut = true;
+        CloseExplorerContextMenu();
+    }
+
+    private async Task PasteIntoContextMenuAsync()
+    {
+        var request = _explorerContextMenu;
+        var source = _explorerClipboardPath;
+        CloseExplorerContextMenu();
+        if (_repository is null || request is null || source is null) return;
+        var destinationDirectory = GetContextDirectory(request);
+        if (_explorerClipboardIsCut && _selectedPath is not null && IsSameOrDescendantPath(_selectedPath, source) &&
+            !await CaptureActiveTabAsync()) return;
+        try
+        {
+            var target = CombineRepositoryPath(destinationDirectory, Path.GetFileName(source));
+            if (string.Equals(target, source, StringComparison.OrdinalIgnoreCase)) return;
+            if (_explorerClipboardIsCut)
+            {
+                EditorService.Move(_repository.Path, source, target);
+                await UpdateEditorPathsAfterMoveAsync(source, target);
+                _explorerClipboardPath = null;
+            }
+            else
+            {
+                EditorService.Copy(_repository.Path, source, target);
+            }
+            await RefreshTree();
+        }
+        catch (Exception exception) { Snackbar.Add(L.T("Could not paste item: {0}", exception.Message), Severity.Error); }
+    }
+
+    [JSInvokable]
+    public async Task ExplorerClipboardShortcutAsync(string key, string relativePath, bool isDirectory)
+    {
+        if (_repository is null || string.IsNullOrWhiteSpace(relativePath)) return;
+        if (key is "c" or "x")
+        {
+            _explorerClipboardPath = relativePath;
+            _explorerClipboardIsCut = key == "x";
+            await InvokeAsync(StateHasChanged);
+            return;
+        }
+
+        if (key != "v" || _explorerClipboardPath is null) return;
+        _explorerContextMenu = new RepositoryEditorContextMenuRequest(relativePath, isDirectory, 0, 0);
+        await PasteIntoContextMenuAsync();
     }
 
     private async Task UpdateEditorPathsAfterMoveAsync(string oldPath, string newPath)
@@ -1480,6 +1632,8 @@
         try { await JS.InvokeVoidAsync("codeBadgerEditor.detachSearchClickAway"); }
         catch (JSException) { }
         try { await JS.InvokeVoidAsync("codeBadgerEditor.detachSearchShortcuts"); }
+        catch (JSException) { }
+        try { await JS.InvokeVoidAsync("codeBadgerEditor.detachExplorerClipboardShortcuts"); }
         catch (JSException) { }
         if (TerminalService.IsRunning(_buildTerminalId))
         {

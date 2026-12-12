@@ -101,6 +101,67 @@ public sealed class RepositoryEditorService
             File.Delete(path);
     }
 
+    public string Duplicate(string repositoryPath, string relativePath)
+    {
+        var source = ResolveFileSystemEntry(repositoryPath, relativePath);
+        var parent = Path.GetDirectoryName(relativePath)?.Replace(Path.DirectorySeparatorChar, '/') ?? string.Empty;
+        var name = Path.GetFileName(relativePath);
+        var extension = Directory.Exists(source) ? string.Empty : Path.GetExtension(name);
+        var stem = extension.Length == 0 ? name : Path.GetFileNameWithoutExtension(name);
+        var suffix = 1;
+        string newName;
+        string target;
+        do
+        {
+            newName = $"{stem} copy{(suffix == 1 ? string.Empty : $" {suffix}")}{extension}";
+            target = string.IsNullOrEmpty(parent) ? newName : $"{parent}/{newName}";
+            suffix++;
+        } while (File.Exists(Path.Combine(GetRoot(repositoryPath), target.Replace('/', Path.DirectorySeparatorChar))) ||
+                 Directory.Exists(Path.Combine(GetRoot(repositoryPath), target.Replace('/', Path.DirectorySeparatorChar))));
+
+        CopyEntry(source, ResolveNewPath(repositoryPath, target));
+        return target;
+    }
+
+    public void Copy(string repositoryPath, string sourceRelativePath, string targetRelativePath)
+    {
+        var source = ResolveFileSystemEntry(repositoryPath, sourceRelativePath);
+        var target = ResolveNewPath(repositoryPath, targetRelativePath);
+        if (Directory.Exists(source) && target.StartsWith(source + Path.DirectorySeparatorChar,
+                OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
+            throw new InvalidOperationException("A folder cannot be copied into itself.");
+        CopyEntry(source, target);
+    }
+
+    public void Move(string repositoryPath, string sourceRelativePath, string targetRelativePath)
+    {
+        var source = ResolveFileSystemEntry(repositoryPath, sourceRelativePath);
+        var target = ResolveNewPath(repositoryPath, targetRelativePath);
+        if (Directory.Exists(source) && target.StartsWith(source + Path.DirectorySeparatorChar,
+                OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
+            throw new InvalidOperationException("A folder cannot be moved into itself.");
+        if (Directory.Exists(source))
+            Directory.Move(source, target);
+        else
+            File.Move(source, target);
+    }
+
+    private static void CopyEntry(string source, string target)
+    {
+        if (File.Exists(source))
+        {
+            File.Copy(source, target);
+            return;
+        }
+        Directory.CreateDirectory(target);
+        foreach (var path in Directory.EnumerateFileSystemEntries(source))
+        {
+            if ((File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0)
+                throw new InvalidOperationException("Folders containing symbolic links cannot be copied.");
+            CopyEntry(path, Path.Combine(target, Path.GetFileName(path)));
+        }
+    }
+
     public async Task<IReadOnlyList<RepositoryEditorSearchResult>> SearchAsync(string repositoryPath, string query,
         CancellationToken cancellationToken = default)
     {

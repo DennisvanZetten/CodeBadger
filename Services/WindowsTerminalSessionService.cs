@@ -228,7 +228,7 @@ public sealed class WindowsTerminalSessionService : IAsyncDisposable
         if (!IsRunning(id))
             throw new InvalidOperationException("The terminal is not running.");
 
-        var marker = "__CODEBADGER_EXIT_" + Guid.NewGuid().ToString("N") + "__";
+        var marker = new TerminalCommandMarker();
         var completion = new TaskCompletionSource<TerminalCommandExecutionResult>(TaskCreationOptions.RunContinuationsAsynchronously);
         var outputBuilder = new StringBuilder();
         var outputLock = new object();
@@ -244,12 +244,7 @@ public sealed class WindowsTerminalSessionService : IAsyncDisposable
                     outputBuilder.Remove(0, outputBuilder.Length - 300_000);
                 captured = outputBuilder.ToString();
             }
-            var markerIndex = captured.LastIndexOf(marker, StringComparison.Ordinal);
-            if (markerIndex < 0)
-                return;
-            var status = System.Text.RegularExpressions.Regex.Match(captured[(markerIndex + marker.Length)..], @"(?:\u001b\[[0-9;]*m)*\s*(-?\d+)",
-                System.Text.RegularExpressions.RegexOptions.CultureInvariant);
-            if (status.Success && int.TryParse(status.Groups[1].Value, out var exitCode))
+            if (marker.TryReadExitCode(captured, out var exitCode))
                 completion.TrySetResult(new TerminalCommandExecutionResult(exitCode, captured));
         }
 
@@ -263,9 +258,7 @@ public sealed class WindowsTerminalSessionService : IAsyncDisposable
         SessionExited += HandleExit;
         try
         {
-            var wrappedCommand = OperatingSystem.IsWindows()
-                ? $"{command}; $code = $LASTEXITCODE; if ($null -eq $code) {{ $code = 0 }}; Write-Output '{marker}'; Write-Output $code"
-                : $"{command}; __codebadger_status=$?; printf '\\n{marker}\\n%s\\n' \"$__codebadger_status\"";
+            var wrappedCommand = marker.Wrap(command, OperatingSystem.IsWindows());
             await WriteInputAsync(id, wrappedCommand + "\r");
             return await completion.Task.WaitAsync(TimeSpan.FromHours(24), cancellationToken);
         }

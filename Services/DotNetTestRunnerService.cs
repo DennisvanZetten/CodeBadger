@@ -23,16 +23,16 @@ public sealed class DotNetTestRunnerService
                 throw new InvalidOperationException("The build terminal is not running.");
             var outputPath = Path.Combine(resultsDirectory, "output.log");
             var dotnetCommand = "dotnet " + string.Join(' ', arguments.Select(QuoteArgument));
-            var shellCommand = OperatingSystem.IsWindows()
-                ? $"{dotnetCommand} *> {QuotePowerShellArgument(outputPath)}; $code = $LASTEXITCODE; if ($null -eq $code) {{ $code = 0 }}; Get-Content -Path {QuotePowerShellArgument(outputPath)}"
-                : $"{dotnetCommand} > {QuoteArgument(outputPath)} 2>&1; __codebadger_test_status=$?; cat {QuoteArgument(outputPath)}; test $__codebadger_test_status -eq 0";
+            var shellCommand = DotNetTestShellCommand.Create(dotnetCommand, outputPath, OperatingSystem.IsWindows());
             var execution = await terminalService.RunCommandAndWaitAsync(terminalId, shellCommand, cancellationToken);
 
             var testCases = new List<DotNetTestCaseResult>();
             foreach (var trxPath in Directory.EnumerateFiles(resultsDirectory, "*.trx", SearchOption.AllDirectories))
                 testCases.AddRange(ReadTestCases(trxPath));
 
-            var outputText = File.Exists(outputPath) ? await File.ReadAllTextAsync(outputPath, cancellationToken) : execution.Output;
+            var outputText = File.Exists(outputPath)
+                ? await File.ReadAllTextAsync(outputPath, cancellationToken)
+                : "Test output was not written to the expected output file. Terminal output:" + Environment.NewLine + execution.Output;
             if (outputText.Length > MaximumOutputLength)
                 outputText = outputText[^MaximumOutputLength..];
             var failed = testCases.Any(test => test.Outcome == DotNetTestOutcome.Failed) || execution.ExitCode != 0;

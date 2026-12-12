@@ -62,6 +62,12 @@ export function write(id, text) {
     terminals.get(id)?.terminal.write(text);
 }
 
+export function flush(id) {
+    const entry = terminals.get(id);
+    if (!entry) return Promise.resolve();
+    return new Promise(resolve => entry.terminal.write('', resolve));
+}
+
 export function setVisible(id, visible) {
     const entry = terminals.get(id);
     if (visible && entry) entry.fitWhenVisible();

@@ -31,6 +31,10 @@
     private bool _displayReady;
     private bool _starting;
     private bool _sessionReady;
+    private Task _outputQueue = Task.CompletedTask;
+    private readonly object _outputQueueLock = new();
+    private readonly System.Collections.Concurrent.ConcurrentQueue<string> _pendingOutput = new();
+    private bool _outputPumpRunning;
     private string TerminalElementId => $"repository-terminal-{SessionId:N}";
 
     protected override void OnInitialized()
@@ -72,6 +76,7 @@
                 _startupError = exception is TimeoutException
                     ? L.T("The terminal display did not respond within 10 seconds.")
                     : L.T("Terminal failed to start: {0}", exception.Message);
+                await SessionReadyChanged.InvokeAsync(false);
                 await InvokeAsync(StateHasChanged);
                 return;
             }
@@ -103,6 +108,7 @@
                 _startupFailed = true;
                 _startupError = L.T("Terminal failed to start: {0}", exception.Message);
                 await WriteTerminalAsync($"\r\n\x1b[31m{_startupError}\x1b[0m\r\n");
+                await SessionReadyChanged.InvokeAsync(false);
                 await InvokeAsync(StateHasChanged);
             }
             finally { _starting = false; }
@@ -123,7 +129,59 @@
     private void HandleOutput(Guid id, string text)
     {
         if (id == SessionId)
-            _ = ForwardOutputAsync(text);
+        {
+            lock (_outputQueueLock)
+            {
+                _pendingOutput.Enqueue(text);
+                if (!_outputPumpRunning)
+                {
+                    _outputPumpRunning = true;
+                    _outputQueue = Task.Run(ForwardPendingOutputAsync);
+                }
+            }
+        }
+    }
+
+    private async Task ForwardPendingOutputAsync()
+    {
+        while (true)
+        {
+            string text;
+            lock (_outputQueueLock)
+            {
+                if (_pendingOutput.IsEmpty)
+                {
+                    _outputPumpRunning = false;
+                    return;
+                }
+            }
+            var batch = new System.Text.StringBuilder();
+            while (batch.Length < 65_536 && _pendingOutput.TryDequeue(out var chunk)) batch.Append(chunk);
+            text = batch.ToString();
+            try { await ForwardOutputAsync(text); }
+            catch (JSException) { }
+            catch (ObjectDisposedException) { }
+            catch (InvalidOperationException) { }
+        }
+    }
+
+    public async Task FlushOutputAsync()
+    {
+        while (true)
+        {
+            Task queued;
+            lock (_outputQueueLock) queued = _outputQueue;
+            try { await queued; }
+            catch (JSException) { }
+            catch (ObjectDisposedException) { }
+            lock (_outputQueueLock)
+                if (!_outputPumpRunning && _pendingOutput.IsEmpty) break;
+        }
+        if (_disposed || _module is null) return;
+        try { await _module.InvokeVoidAsync("flush", SessionId.ToString()); }
+        catch (JSDisconnectedException) { }
+        catch (JSException) { }
+        catch (ObjectDisposedException) { }
     }
 
     private async Task ForwardOutputAsync(string text)
@@ -180,6 +238,8 @@
                 await _module.DisposeAsync();
             }
             catch (JSDisconnectedException) { }
+            catch (JSException) { }
+            catch (ObjectDisposedException) { }
         }
         _selfReference?.Dispose();
     }

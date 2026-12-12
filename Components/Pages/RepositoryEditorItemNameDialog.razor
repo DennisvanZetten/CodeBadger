@@ -2,8 +2,11 @@
 
 <MudDialog>
     <DialogContent>
-        <MudTextField T="string" @bind-Value="_name" Label="@L.T(Label)" Variant="Variant.Outlined"
-                      AutoFocus="true" Immediate="true" />
+        <div class="repository-editor-item-name-field">
+            <label for="repository-editor-item-name">@L.T(Label)</label>
+            <input id="repository-editor-item-name" type="text" @bind="_name" @bind:event="oninput"
+                   aria-label="@L.T(Label)" autocomplete="off" autofocus />
+        </div>
     </DialogContent>
     <DialogActions>
         <MudButton OnClick="Cancel">@L.T("Cancel")</MudButton>

@@ -196,9 +196,10 @@ window.codeBadgerEditor = {
         anchor.dataset.clickAwayAttached = "true";
         const onPointerDown = event => {
             const path = event.composedPath?.() || [];
-            const targetInsidePopover = event.target?.closest?.(".repository-editor-settings-popover, .repository-editor-settings-paper, .repository-editor-settings-nav");
+            const settingsSelector = ".repository-editor-settings-popover, .repository-editor-settings-paper, .repository-editor-settings-nav, .repository-editor-settings-select-popover";
+            const targetInsidePopover = event.target?.closest?.(settingsSelector);
             const insideSettings = path.includes(anchor) || path.includes(content) ||
-                path.some(node => node instanceof Element && node.matches?.(".repository-editor-settings-popover, .repository-editor-settings-paper")) ||
+                path.some(node => node instanceof Element && node.matches?.(settingsSelector)) ||
                 !!targetInsidePopover || anchor.contains(event.target) || !!content?.contains(event.target);
             if (!insideSettings)
                 dotNetReference.invokeMethodAsync("CloseSettingsPopoverAsync");

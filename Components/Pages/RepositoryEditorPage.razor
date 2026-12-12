@@ -63,8 +63,9 @@
                                    ValueChanged="@(value => SetSearchFeatureAsync(value, false))" Color="Color.Primary" Label="@L.T("Enable Find (⌘F)")" />
                         <MudSwitch T="bool" Value="@(_settings?.RepositoryEditorSearchAllEnabled ?? true)"
                                    ValueChanged="@(value => SetSearchFeatureAsync(value, true))" Color="Color.Primary" Label="@L.T("Enable Find in Files (⌘⇧F)")" />
-                        <MudSelect T="string" Value="@(_settings?.RepositoryEditorSyntaxTheme ?? "app")"
+                        <MudSelect T="string" Value="@_editorSyntaxTheme"
                                    ValueChanged="SetEditorSyntaxThemeAsync" Label="@L.T("Syntax colors")"
+                                   ToStringFunc="EditorSyntaxThemeName" PopoverClass="repository-editor-settings-select-popover"
                                    Margin="Margin.Dense" Variant="Variant.Outlined">
                             <MudSelectItem T="string" Value="@("app")"><span class="editor-syntax-palette"><span class="syntax-swatch swatch-app-1"></span><span class="syntax-swatch swatch-app-2"></span><span class="syntax-swatch swatch-app-3"></span>@L.T("Match app theme")</span></MudSelectItem>
                             <MudSelectItem T="string" Value="@("classic")"><span class="editor-syntax-palette"><span class="syntax-swatch swatch-classic-1"></span><span class="syntax-swatch swatch-classic-2"></span><span class="syntax-swatch swatch-classic-3"></span>@L.T("Classic")</span></MudSelectItem>
@@ -196,6 +197,7 @@
     private RepositoryEditorSearchResult? _activeSearchResult;
     private int _searchInstanceKey;
     private LauncherSettings? _settings;
+    private string _editorSyntaxTheme = "app";
     private Guid? _restoredRepositoryId;
     private bool _disposed;
 
@@ -228,6 +230,7 @@
     {
         var settings = await SettingsService.LoadAsync();
         _settings = settings;
+        _editorSyntaxTheme = settings.RepositoryEditorSyntaxTheme;
         if (!_searchPreferenceInitialized)
         {
             _searchOpen = settings.ShowRepositoryEditorSearchBar;
@@ -680,10 +683,22 @@
     private async Task SetEditorSyntaxThemeAsync(string syntaxTheme)
     {
         if (_settings is null) return;
+        _editorSyntaxTheme = syntaxTheme;
         _settings.RepositoryEditorSyntaxTheme = syntaxTheme;
         await SettingsService.SaveAsync(_settings);
         await InvokeAsync(StateHasChanged);
     }
+
+    private string EditorSyntaxThemeName(string? theme) => L.T(theme switch
+    {
+        "classic" => "Classic",
+        "ocean" => "Ocean",
+        "forest" => "Forest",
+        "sunset" => "Sunset",
+        "violet" => "Violet",
+        "high-contrast" => "High contrast",
+        _ => "Match app theme"
+    });
 
     private string EditorSyntaxStyle
     {

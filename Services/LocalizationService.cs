@@ -53,6 +53,8 @@ public sealed class LocalizationService
         ["Open code editor"] = ["Open code editor", "Code-editor openen", "Code-Editor öffnen", "Ouvrir l’éditeur de code"],
         ["Code editor"] = ["Code editor", "Code-editor", "Code-Editor", "Éditeur de code"],
         ["Open files"] = ["Open files", "Geopende bestanden", "Geöffnete Dateien", "Fichiers ouverts"],
+        ["Could not restore editor tabs: {0}"] = ["Could not restore editor tabs: {0}", "Editortabs herstellen is mislukt: {0}", "Editor-Tabs konnten nicht wiederhergestellt werden: {0}", "Impossible de restaurer les onglets de l’éditeur : {0}"],
+        ["Could not remember editor tabs: {0}"] = ["Could not remember editor tabs: {0}", "Editortabs onthouden is mislukt: {0}", "Editor-Tabs konnten nicht gespeichert werden: {0}", "Impossible de mémoriser les onglets de l’éditeur : {0}"],
         ["Close {0}"] = ["Close {0}", "{0} sluiten", "{0} schließen", "Fermer {0}"],
         ["Could not switch files. Please try again."] = ["Could not switch files. Please try again.", "Wisselen van bestand is mislukt. Probeer opnieuw.", "Dateiwechsel fehlgeschlagen. Bitte erneut versuchen.", "Impossible de changer de fichier. Réessayez."],
         ["There are unsaved changes in {0} open file(s)."] = ["There are unsaved changes in {0} open file(s).", "Er zijn niet-opgeslagen wijzigingen in {0} open bestand(en).", "In {0} geöffneten Dateien gibt es ungespeicherte Änderungen.", "Des modifications ne sont pas enregistrées dans {0} fichier(s) ouvert(s)."],

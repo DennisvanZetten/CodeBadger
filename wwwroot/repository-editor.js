@@ -192,14 +192,14 @@ window.codeBadgerEditor = {
         });
     },
     attachSettingsClickAway: function (anchor, content, dotNetReference) {
-        if (!anchor || !content || !dotNetReference || anchor.dataset.clickAwayAttached) return;
+        if (!anchor || !dotNetReference || anchor.dataset.clickAwayAttached) return;
         anchor.dataset.clickAwayAttached = "true";
         const onPointerDown = event => {
             const path = event.composedPath?.() || [];
             const targetInsidePopover = event.target?.closest?.(".repository-editor-settings-popover, .repository-editor-settings-paper, .repository-editor-settings-nav");
             const insideSettings = path.includes(anchor) || path.includes(content) ||
                 path.some(node => node instanceof Element && node.matches?.(".repository-editor-settings-popover, .repository-editor-settings-paper")) ||
-                !!targetInsidePopover || anchor.contains(event.target) || content.contains(event.target);
+                !!targetInsidePopover || anchor.contains(event.target) || !!content?.contains(event.target);
             if (!insideSettings)
                 dotNetReference.invokeMethodAsync("CloseSettingsPopoverAsync");
         };

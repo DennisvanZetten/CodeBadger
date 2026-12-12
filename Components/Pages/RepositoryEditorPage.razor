@@ -2,6 +2,7 @@
 @implements IAsyncDisposable
 @inject LauncherSettingsService SettingsService
 @inject RepositoryEditorService EditorService
+@inject RepositoryEditorSessionService EditorSessions
 @inject LocalizationService L
 @inject NavigationManager Navigation
 @inject ISnackbar Snackbar
@@ -170,6 +171,7 @@
     private bool _opening;
     private bool _saving;
     private bool _settingsOpen;
+    private bool _settingsClickAwayAttached;
     private bool _searchOpen = true;
     private bool _searchResultsVisible = true;
     private bool _searchPreferenceInitialized;
@@ -183,6 +185,8 @@
     private RepositoryEditorSearchResult? _activeSearchResult;
     private int _searchInstanceKey;
     private LauncherSettings? _settings;
+    private Guid? _restoredRepositoryId;
+    private bool _disposed;
 
     private static readonly string[] EditorLanguages = ["csharp", "razor", "html", "javascript", "typescript"];
 
@@ -225,6 +229,70 @@
         {
             try { _tree = EditorService.GetTree(_repository.Path); }
             catch (Exception exception) { Snackbar.Add(L.T("Could not load repository files: {0}", exception.Message), Severity.Error); }
+            if (_restoredRepositoryId != RepositoryId)
+            {
+                _restoredRepositoryId = RepositoryId;
+                _tabs.Clear();
+                _selectedPath = null;
+                _isEditorRendered = false;
+                await RestoreTabsAsync(_repository);
+            }
+        }
+    }
+
+    private async Task RestoreTabsAsync(RepositoryEntry repository)
+    {
+        try
+        {
+            var session = await EditorSessions.LoadAsync(repository.Id);
+            if (session is null || string.IsNullOrWhiteSpace(session.RepositoryPath) ||
+                !string.Equals(Path.TrimEndingDirectorySeparator(Path.GetFullPath(session.RepositoryPath)),
+                    Path.TrimEndingDirectorySeparator(Path.GetFullPath(repository.Path)),
+                    OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal)) return;
+
+            foreach (var saved in session.Tabs ?? [])
+            {
+                if (string.IsNullOrWhiteSpace(saved.Path) || _tabs.Any(tab => tab.Path == saved.Path)) continue;
+                try
+                {
+                    var content = await EditorService.ReadFileAsync(repository.Path, saved.Path);
+                    _tabs.Add(new EditorTab
+                    {
+                        Path = saved.Path, Content = content, OriginalContent = content,
+                        SelectionStart = Math.Clamp(saved.SelectionStart, 0, content.Length),
+                        SelectionEnd = Math.Clamp(saved.SelectionEnd, 0, content.Length),
+                        SelectionDirection = saved.SelectionDirection is "forward" or "backward" ? saved.SelectionDirection : "none",
+                        ScrollTop = Math.Max(0, saved.ScrollTop), ScrollLeft = Math.Max(0, saved.ScrollLeft)
+                    });
+                }
+                catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidOperationException or ArgumentException) { }
+            }
+            var active = _tabs.FirstOrDefault(tab => tab.Path == session.ActivePath) ?? _tabs.FirstOrDefault();
+            if (active is not null) ActivateTab(active);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or System.Text.Json.JsonException or ArgumentException or NotSupportedException)
+        {
+            Snackbar.Add(L.T("Could not restore editor tabs: {0}", exception.Message), Severity.Warning);
+        }
+    }
+
+    private async Task SaveTabsAsync()
+    {
+        if (_repository is null) return;
+        var session = new RepositoryEditorSession
+        {
+            RepositoryPath = _repository.Path,
+            ActivePath = _selectedPath,
+            Tabs = _tabs.Select(tab => new RepositoryEditorSessionTab
+            {
+                Path = tab.Path, SelectionStart = tab.SelectionStart, SelectionEnd = tab.SelectionEnd,
+                SelectionDirection = tab.SelectionDirection, ScrollTop = tab.ScrollTop, ScrollLeft = tab.ScrollLeft
+            }).ToList()
+        };
+        try { await EditorSessions.SaveAsync(_repository.Id, session); }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or System.Text.Json.JsonException)
+        {
+            Snackbar.Add(L.T("Could not remember editor tabs: {0}", exception.Message), Severity.Warning);
         }
     }
 
@@ -237,9 +305,16 @@
         {
             _dotNetReference = DotNetObjectReference.Create(this);
             _searchShortcutReference = DotNetObjectReference.Create(this);
+        }
+
+        // Repository data is loaded asynchronously, so the settings anchor may not exist
+        // during the first render. Attach as soon as Razor has actually rendered it.
+        if (!_settingsClickAwayAttached && _dotNetReference is not null && _repository is not null && Directory.Exists(_repository.Path))
+        {
             try
             {
-                await JS.InvokeVoidAsync("codeBadgerEditor.attachSettingsClickAway", _settingsAnchor, _settingsContent, _dotNetReference);
+                await JS.InvokeVoidAsync("codeBadgerEditor.attachSettingsClickAway", _settingsAnchor, null, _dotNetReference);
+                _settingsClickAwayAttached = true;
             }
             catch (JSException) { }
         }
@@ -318,6 +393,7 @@
                 _tabs.Add(tab);
             }
             ActivateTab(tab);
+            await SaveTabsAsync();
         }
         catch (Exception exception)
         {
@@ -373,15 +449,18 @@
                 return;
             var index = _tabs.IndexOf(tab);
             _tabs.Remove(tab);
-            if (_selectedPath != tab.Path) return;
-            if (_tabs.Count > 0)
-                ActivateTab(_tabs[Math.Min(index, _tabs.Count - 1)]);
-            else
+            if (_selectedPath == tab.Path)
             {
-                _selectedPath = null;
-                _content = _originalContent = string.Empty;
-                _isEditorRendered = false;
+                if (_tabs.Count > 0)
+                    ActivateTab(_tabs[Math.Min(index, _tabs.Count - 1)]);
+                else
+                {
+                    _selectedPath = null;
+                    _content = _originalContent = string.Empty;
+                    _isEditorRendered = false;
+                }
             }
+            await SaveTabsAsync();
         }
         finally { _opening = false; }
     }
@@ -603,6 +682,7 @@
                 L.T("There are unsaved changes in {0} open file(s).", dirty.Count),
                 yesText: L.T("Discard"), cancelText: L.T("Cancel")) != true) return;
 
+        await SaveTabsAsync();
         Navigation.NavigateTo("/");
     }
 
@@ -712,6 +792,15 @@
 
     public async ValueTask DisposeAsync()
     {
+        if (!_disposed)
+        {
+            _disposed = true;
+            try
+            {
+                if (await CaptureActiveTabAsync()) await SaveTabsAsync();
+            }
+            catch (JSException) { }
+        }
         try { await JS.InvokeVoidAsync("codeBadgerEditor.detachSettingsClickAway", _settingsAnchor); }
         catch (JSException) { }
         try { await JS.InvokeVoidAsync("codeBadgerEditor.detachSearchClickAway"); }

@@ -67,6 +67,7 @@ public sealed class LauncherSettingsService
             settings.RepositoryEditorLanguages ??= RepositoryEditorLanguageSettings.CreateDefaults();
             foreach (var (language, defaults) in RepositoryEditorLanguageSettings.CreateDefaults())
                 settings.RepositoryEditorLanguages.TryAdd(language, defaults);
+            settings.RepositoryEditorSyntaxTheme = NormalizeRepositoryEditorSyntaxTheme(settings.RepositoryEditorSyntaxTheme);
             NormalizeLogSettings(settings);
             settings.GitOverviewStartSize = NormalizeGitOverviewStartSize(settings.GitOverviewStartSize);
             settings.AiConflictModel = string.IsNullOrWhiteSpace(settings.AiConflictModel) ? settings.AiModel : settings.AiConflictModel;
@@ -137,6 +138,7 @@ public sealed class LauncherSettingsService
             settings.ToastDurationSeconds = Math.Clamp(settings.ToastDurationSeconds, 1, 10);
             settings.CodeBadgerChatScale = NormalizeCodeBadgerChatScale(settings.CodeBadgerChatScale);
             settings.CodeBadgerPasteCollapseThreshold = NormalizeCodeBadgerPasteCollapseThreshold(settings.CodeBadgerPasteCollapseThreshold);
+            settings.RepositoryEditorSyntaxTheme = NormalizeRepositoryEditorSyntaxTheme(settings.RepositoryEditorSyntaxTheme);
             NormalizeLogSettings(settings);
             settings.GitOverviewStartSize = NormalizeGitOverviewStartSize(settings.GitOverviewStartSize);
             settings.AiConflictModel = string.IsNullOrWhiteSpace(settings.AiConflictModel) ? settings.AiModel : settings.AiConflictModel;
@@ -368,5 +370,16 @@ public sealed class LauncherSettingsService
         "small" => "Small",
         "medium" => "Medium",
         _ => "Large"
+    };
+
+    private static string NormalizeRepositoryEditorSyntaxTheme(string? value) => value?.Trim().ToLowerInvariant() switch
+    {
+        "classic" => "classic",
+        "ocean" => "ocean",
+        "forest" => "forest",
+        "sunset" => "sunset",
+        "violet" => "violet",
+        "high-contrast" => "high-contrast",
+        _ => "app"
     };
 }

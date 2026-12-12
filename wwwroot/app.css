@@ -2653,12 +2653,113 @@ html[data-platform="macos"] .repository-activity-spinner-opencode::before {
 .repository-code-gutter code > span { display: block; height: 20px; line-height: 20px !important; }
 .repository-code-input { resize: none; background: transparent; color: transparent; caret-color: var(--mud-palette-text-primary); -webkit-text-fill-color: transparent; outline: none; }
 .repository-code-input::selection { background: color-mix(in srgb, var(--mud-palette-primary) 38%, transparent); }
-.syntax-keyword { color: #c586c0; }
-.syntax-string { color: #ce9178; }
-.syntax-comment { color: #6a9955; }
-.syntax-number { color: #b5cea8; }
-.syntax-tag { color: #569cd6; }
-.syntax-type { color: #4ec9b0; }
+.syntax-theme-app.theme-dark .syntax-keyword { color: var(--mud-palette-primary); }
+.syntax-theme-app.theme-dark .syntax-string { color: #e9a080; }
+.syntax-theme-app.theme-dark .syntax-comment { color: #8fbc8f; }
+.syntax-theme-app.theme-dark .syntax-number { color: var(--mud-palette-secondary); }
+.syntax-theme-app.theme-dark .syntax-tag { color: color-mix(in srgb, var(--mud-palette-primary) 72%, #ffffff); }
+.syntax-theme-app.theme-dark .syntax-type { color: var(--mud-palette-secondary); }
+.syntax-theme-app.theme-light .syntax-keyword { color: var(--mud-palette-primary); }
+.syntax-theme-app.theme-light .syntax-string { color: #9a3412; }
+.syntax-theme-app.theme-light .syntax-comment { color: #4b6f52; }
+.syntax-theme-app.theme-light .syntax-number { color: #6d4c91; }
+.syntax-theme-app.theme-light .syntax-tag { color: #176b8a; }
+.syntax-theme-app.theme-light .syntax-type { color: var(--mud-palette-secondary); }
+.syntax-theme-classic.theme-dark .syntax-keyword { color: #c586c0; }
+.syntax-theme-classic.theme-dark .syntax-string { color: #ce9178; }
+.syntax-theme-classic.theme-dark .syntax-comment { color: #6a9955; }
+.syntax-theme-classic.theme-dark .syntax-number { color: #b5cea8; }
+.syntax-theme-classic.theme-dark .syntax-tag { color: #569cd6; }
+.syntax-theme-classic.theme-dark .syntax-type { color: #4ec9b0; }
+.syntax-theme-classic.theme-light .syntax-keyword { color: #7b2e83; }
+.syntax-theme-classic.theme-light .syntax-string { color: #a33b12; }
+.syntax-theme-classic.theme-light .syntax-comment { color: #3f6b3c; }
+.syntax-theme-classic.theme-light .syntax-number { color: #536c1b; }
+.syntax-theme-classic.theme-light .syntax-tag { color: #075b9a; }
+.syntax-theme-classic.theme-light .syntax-type { color: #08705e; }
+.syntax-theme-ocean.theme-dark .syntax-keyword { color: #6fdcff; }
+.syntax-theme-ocean.theme-dark .syntax-string { color: #ffd166; }
+.syntax-theme-ocean.theme-dark .syntax-comment { color: #83d6b5; }
+.syntax-theme-ocean.theme-dark .syntax-number { color: #f4a6ff; }
+.syntax-theme-ocean.theme-dark .syntax-tag { color: #66aaff; }
+.syntax-theme-ocean.theme-dark .syntax-type { color: #64ead8; }
+.syntax-theme-ocean.theme-light .syntax-keyword { color: #005f83; }
+.syntax-theme-ocean.theme-light .syntax-string { color: #865500; }
+.syntax-theme-ocean.theme-light .syntax-comment { color: #27634d; }
+.syntax-theme-ocean.theme-light .syntax-number { color: #773c91; }
+.syntax-theme-ocean.theme-light .syntax-tag { color: #13569a; }
+.syntax-theme-ocean.theme-light .syntax-type { color: #006b70; }
+.syntax-theme-forest.theme-dark .syntax-keyword { color: #a8e063; }
+.syntax-theme-forest.theme-dark .syntax-string { color: #ffd479; }
+.syntax-theme-forest.theme-dark .syntax-comment { color: #79d5a2; }
+.syntax-theme-forest.theme-dark .syntax-number { color: #ff9a78; }
+.syntax-theme-forest.theme-dark .syntax-tag { color: #85c9ff; }
+.syntax-theme-forest.theme-dark .syntax-type { color: #74e0d0; }
+.syntax-theme-forest.theme-light .syntax-keyword { color: #416b00; }
+.syntax-theme-forest.theme-light .syntax-string { color: #805300; }
+.syntax-theme-forest.theme-light .syntax-comment { color: #24623f; }
+.syntax-theme-forest.theme-light .syntax-number { color: #a23b1c; }
+.syntax-theme-forest.theme-light .syntax-tag { color: #145d82; }
+.syntax-theme-forest.theme-light .syntax-type { color: #006c61; }
+.syntax-theme-sunset.theme-dark .syntax-keyword { color: #ff8c82; }
+.syntax-theme-sunset.theme-dark .syntax-string { color: #ffd166; }
+.syntax-theme-sunset.theme-dark .syntax-comment { color: #a8d879; }
+.syntax-theme-sunset.theme-dark .syntax-number { color: #ffb36b; }
+.syntax-theme-sunset.theme-dark .syntax-tag { color: #77cfff; }
+.syntax-theme-sunset.theme-dark .syntax-type { color: #e6a5ff; }
+.syntax-theme-sunset.theme-light .syntax-keyword { color: #a83245; }
+.syntax-theme-sunset.theme-light .syntax-string { color: #815000; }
+.syntax-theme-sunset.theme-light .syntax-comment { color: #4d6d26; }
+.syntax-theme-sunset.theme-light .syntax-number { color: #a14b00; }
+.syntax-theme-sunset.theme-light .syntax-tag { color: #075d83; }
+.syntax-theme-sunset.theme-light .syntax-type { color: #733f91; }
+.syntax-theme-violet.theme-dark .syntax-keyword { color: #e6a0ff; }
+.syntax-theme-violet.theme-dark .syntax-string { color: #ffb878; }
+.syntax-theme-violet.theme-dark .syntax-comment { color: #a9dc91; }
+.syntax-theme-violet.theme-dark .syntax-number { color: #ffd56b; }
+.syntax-theme-violet.theme-dark .syntax-tag { color: #82c9ff; }
+.syntax-theme-violet.theme-dark .syntax-type { color: #73e0d1; }
+.syntax-theme-violet.theme-light .syntax-keyword { color: #762b91; }
+.syntax-theme-violet.theme-light .syntax-string { color: #9a4510; }
+.syntax-theme-violet.theme-light .syntax-comment { color: #456b36; }
+.syntax-theme-violet.theme-light .syntax-number { color: #805800; }
+.syntax-theme-violet.theme-light .syntax-tag { color: #145c91; }
+.syntax-theme-violet.theme-light .syntax-type { color: #006d63; }
+.syntax-theme-high-contrast.theme-dark .syntax-keyword { color: #ff8aff; }
+.syntax-theme-high-contrast.theme-dark .syntax-string { color: #ffc27a; }
+.syntax-theme-high-contrast.theme-dark .syntax-comment { color: #a8e6a3; }
+.syntax-theme-high-contrast.theme-dark .syntax-number { color: #e5e56b; }
+.syntax-theme-high-contrast.theme-dark .syntax-tag { color: #79c9ff; }
+.syntax-theme-high-contrast.theme-dark .syntax-type { color: #67ead2; }
+.syntax-theme-high-contrast.theme-light .syntax-keyword { color: #710078; }
+.syntax-theme-high-contrast.theme-light .syntax-string { color: #852600; }
+.syntax-theme-high-contrast.theme-light .syntax-comment { color: #285d20; }
+.syntax-theme-high-contrast.theme-light .syntax-number { color: #555000; }
+.syntax-theme-high-contrast.theme-light .syntax-tag { color: #004e8a; }
+.syntax-theme-high-contrast.theme-light .syntax-type { color: #005c4a; }
+.editor-syntax-palette { display: inline-flex; align-items: center; gap: 0.2rem; }
+.syntax-swatch { width: 0.55rem; height: 0.9rem; border-radius: 2px; }
+.swatch-app-1 { background: #65c8ff; }
+.swatch-app-2 { background: #a9e5a2; }
+.swatch-app-3 { background: #ffc27a; }
+.swatch-classic-1 { background: #c586c0; }
+.swatch-classic-2 { background: #ce9178; }
+.swatch-classic-3 { background: #569cd6; }
+.swatch-ocean-1 { background: #6fdcff; }
+.swatch-ocean-2 { background: #ffd166; }
+.swatch-ocean-3 { background: #64ead8; }
+.swatch-forest-1 { background: #a8e063; }
+.swatch-forest-2 { background: #ffd479; }
+.swatch-forest-3 { background: #79d5a2; }
+.swatch-sunset-1 { background: #ff8c82; }
+.swatch-sunset-2 { background: #ffd166; }
+.swatch-sunset-3 { background: #77cfff; }
+.swatch-violet-1 { background: #e6a0ff; }
+.swatch-violet-2 { background: #ffb878; }
+.swatch-violet-3 { background: #73e0d1; }
+.swatch-contrast-1 { background: #ff8aff; }
+.swatch-contrast-2 { background: #e5e56b; }
+.swatch-contrast-3 { background: #79c9ff; }
 .repository-search-match { border-radius: 2px; background: color-mix(in srgb, var(--mud-palette-warning) 48%, transparent); color: inherit; }
 .repository-search-match.is-active { outline: 1px solid var(--mud-palette-warning); background: color-mix(in srgb, var(--mud-palette-warning) 78%, transparent); color: var(--mud-palette-text-primary); }
 .repository-editor-statusbar { display: flex; justify-content: space-between; gap: 1rem; padding: 0.3rem 0.75rem; border-top: 1px solid var(--mud-palette-divider); color: var(--mud-palette-text-secondary); font-size: 0.72rem; }

@@ -63,6 +63,17 @@
                                    ValueChanged="@(value => SetSearchFeatureAsync(value, false))" Color="Color.Primary" Label="@L.T("Enable Find (⌘F)")" />
                         <MudSwitch T="bool" Value="@(_settings?.RepositoryEditorSearchAllEnabled ?? true)"
                                    ValueChanged="@(value => SetSearchFeatureAsync(value, true))" Color="Color.Primary" Label="@L.T("Enable Find in Files (⌘⇧F)")" />
+                        <MudSelect T="string" Value="@(_settings?.RepositoryEditorSyntaxTheme ?? "app")"
+                                   ValueChanged="SetEditorSyntaxThemeAsync" Label="@L.T("Syntax colors")"
+                                   Margin="Margin.Dense" Variant="Variant.Outlined">
+                            <MudSelectItem T="string" Value="@("app")"><span class="editor-syntax-palette"><span class="syntax-swatch swatch-app-1"></span><span class="syntax-swatch swatch-app-2"></span><span class="syntax-swatch swatch-app-3"></span>@L.T("Match app theme")</span></MudSelectItem>
+                            <MudSelectItem T="string" Value="@("classic")"><span class="editor-syntax-palette"><span class="syntax-swatch swatch-classic-1"></span><span class="syntax-swatch swatch-classic-2"></span><span class="syntax-swatch swatch-classic-3"></span>@L.T("Classic")</span></MudSelectItem>
+                            <MudSelectItem T="string" Value="@("ocean")"><span class="editor-syntax-palette"><span class="syntax-swatch swatch-ocean-1"></span><span class="syntax-swatch swatch-ocean-2"></span><span class="syntax-swatch swatch-ocean-3"></span>@L.T("Ocean")</span></MudSelectItem>
+                            <MudSelectItem T="string" Value="@("forest")"><span class="editor-syntax-palette"><span class="syntax-swatch swatch-forest-1"></span><span class="syntax-swatch swatch-forest-2"></span><span class="syntax-swatch swatch-forest-3"></span>@L.T("Forest")</span></MudSelectItem>
+                            <MudSelectItem T="string" Value="@("sunset")"><span class="editor-syntax-palette"><span class="syntax-swatch swatch-sunset-1"></span><span class="syntax-swatch swatch-sunset-2"></span><span class="syntax-swatch swatch-sunset-3"></span>@L.T("Sunset")</span></MudSelectItem>
+                            <MudSelectItem T="string" Value="@("violet")"><span class="editor-syntax-palette"><span class="syntax-swatch swatch-violet-1"></span><span class="syntax-swatch swatch-violet-2"></span><span class="syntax-swatch swatch-violet-3"></span>@L.T("Violet")</span></MudSelectItem>
+                            <MudSelectItem T="string" Value="@("high-contrast")"><span class="editor-syntax-palette"><span class="syntax-swatch swatch-contrast-1"></span><span class="syntax-swatch swatch-contrast-2"></span><span class="syntax-swatch swatch-contrast-3"></span>@L.T("High contrast")</span></MudSelectItem>
+                        </MudSelect>
                         <MudNavMenu Dense="true" Class="repository-editor-settings-nav">
                             @foreach (var language in EditorLanguages)
                             {
@@ -111,7 +122,7 @@
                         <span class="repository-editor-unsaved" data-editor-unsaved title="@L.T("Unsaved changes")" hidden>●</span>
                         <MudSpacer /><span class="repository-editor-language">@_language</span>
                     </div>
-                <div class="repository-code-editor" @key="_selectedPath" @ref="_editorHost"
+                <div class="repository-code-editor syntax-theme-@(_settings?.RepositoryEditorSyntaxTheme ?? "app") @(_settings is null || LauncherThemes.Get(_settings.Theme).IsDark ? "theme-dark" : "theme-light")" @key="_selectedPath" @ref="_editorHost"
                      data-unsaved-label="@L.T("Unsaved changes")" data-saved-label="@L.T("All changes saved")">
                             <div class="repository-editor-completions" role="listbox" aria-label="@L.T("Code completions")" hidden></div>
                             <pre class="repository-code-gutter" aria-hidden="true"><code></code></pre>
@@ -664,6 +675,22 @@
             }
         }
         catch (JSException) { }
+    }
+
+    private async Task SetEditorSyntaxThemeAsync(string syntaxTheme)
+    {
+        if (_settings is null) return;
+        _settings.RepositoryEditorSyntaxTheme = syntaxTheme;
+        await SettingsService.SaveAsync(_settings);
+        if (_isEditorRendered)
+        {
+            try
+            {
+                await JS.InvokeVoidAsync("codeBadgerEditor.setSyntaxTheme", _editorHost,
+                    _settings.RepositoryEditorSyntaxTheme, LauncherThemes.Get(_settings.Theme).IsDark);
+            }
+            catch (JSException) { }
+        }
     }
 
     [JSInvokable]

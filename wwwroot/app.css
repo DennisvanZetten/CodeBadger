@@ -2767,6 +2767,8 @@ body.repository-editor-resizing-y, body.repository-editor-resizing-y * { cursor:
 .repository-editor-explorer-toolbar .mud-icon-button { width: 1.85rem; height: 1.85rem; color: var(--mud-palette-text-secondary); }
 .repository-editor-tree-scroll { flex: 1 1 0; overflow: auto; padding: 0.45rem; }
 .repository-editor-tree { list-style: none; margin: 0; color: var(--mud-palette-text-primary); font-size: 0.8rem; }
+.repository-editor-tree li { position: relative; }
+.repository-editor-tree li:has(> .repository-editor-folder:hover), .repository-editor-tree li:has(> .repository-editor-file:hover) { background: transparent; }
 .repository-editor-tree-root { padding: 0; }
 .repository-editor-tree-nested { padding: 0 0 0 1rem; }
 .repository-editor-tree > li { margin: 0; padding: 0; }
@@ -2776,7 +2778,7 @@ body.repository-editor-resizing-y, body.repository-editor-resizing-y * { cursor:
 .repository-editor-file.is-selected { background: color-mix(in srgb, var(--mud-palette-primary) 18%, transparent); color: var(--mud-palette-primary); }
 .repository-editor-chevron { display: inline-flex; flex: 0 0 0.7rem; justify-content: center; color: var(--mud-palette-text-secondary); font-size: 1.1rem; line-height: 1; transition: transform 100ms ease; }
 .repository-editor-chevron-placeholder { visibility: hidden; }
-.repository-editor-folder-icon { flex: 0 0 1rem; color: #dcb67a; font-size: 1.05rem; }
+.repository-editor-folder-icon { display: inline-flex; flex: 0 0 1.7rem; justify-content: center; color: #dcb67a; font-size: 1.05rem; }
 .repository-editor-file-icon { display: inline-flex; flex: 0 0 1.7rem; justify-content: center; color: var(--mud-palette-text-secondary); font-size: 0.63rem; font-weight: 700; }
 .repository-editor-file-name { display: block; flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .repository-editor-file-icon.file-csharp { color: #9b78c7; }
@@ -2785,6 +2787,10 @@ body.repository-editor-resizing-y, body.repository-editor-resizing-y * { cursor:
 .repository-editor-file-icon.file-html { color: #e88b55; }
 .repository-editor-file-icon.file-razor { color: #b878c7; }
 .repository-editor-file-icon.file-json { color: #8dbb76; }
+.repository-editor-context-menu-backdrop { position: fixed; z-index: 1498; inset: 0; background: transparent; }
+.repository-editor-context-menu { position: fixed; z-index: 1499; top: min(var(--context-menu-y), calc(100vh - 12rem)); left: min(var(--context-menu-x), calc(100vw - 14rem)); display: flex; min-width: 13rem; flex-direction: column; padding: 0.3rem; border: 1px solid var(--mud-palette-divider); border-radius: 0.4rem; background: var(--mud-palette-surface); box-shadow: 0 8px 24px #0006; }
+.repository-editor-context-menu .mud-button-root { justify-content: flex-start; min-height: 2.25rem; padding-inline: 0.6rem; text-transform: none; }
+.repository-editor-context-menu-divider { height: 1px; margin: 0.25rem 0; background: var(--mud-palette-divider); }
 
 @media (max-width: 700px) {
     .repository-editor-header { flex-wrap: wrap; }

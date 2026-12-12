@@ -301,7 +301,8 @@
                 </div>
                 @if (_tree is not null)
                 {
-                <div class="repository-editor-tree-scroll"><RepositoryEditorFileTree Entries="_tree" SelectedPath="_selectedPath" FileSelected="SelectFileAsync" /></div>
+                <div class="repository-editor-tree-scroll"><RepositoryEditorFileTree Entries="_tree" SelectedPath="_selectedPath"
+                    FileSelected="SelectFileAsync" ContextMenuRequested="ShowExplorerContextMenu" /></div>
             }
                 }
             </aside>
@@ -346,6 +347,21 @@
             </div>
         }
         </div>
+        @if (_explorerContextMenu is not null)
+        {
+            <div class="repository-editor-context-menu-backdrop" @onclick="CloseExplorerContextMenu" @oncontextmenu:preventDefault="true"></div>
+            <div class="repository-editor-context-menu" role="menu" style="--context-menu-x:@(_explorerContextMenu.ClientX)px;--context-menu-y:@(_explorerContextMenu.ClientY)px"
+                 @oncontextmenu:preventDefault="true">
+                <MudButton Variant="Variant.Text" StartIcon="@Icons.Material.Filled.NoteAdd" OnClick="CreateFileFromContextMenuAsync">@L.T("New file")</MudButton>
+                <MudButton Variant="Variant.Text" StartIcon="@Icons.Material.Filled.CreateNewFolder" OnClick="CreateFolderFromContextMenuAsync">@L.T("New folder")</MudButton>
+                @if (!string.IsNullOrEmpty(_explorerContextMenu.RelativePath))
+                {
+                    <div class="repository-editor-context-menu-divider"></div>
+                    <MudButton Variant="Variant.Text" StartIcon="@Icons.Material.Filled.DriveFileRenameOutline" OnClick="RenameFromContextMenuAsync">@L.T("Rename")</MudButton>
+                    <MudButton Variant="Variant.Text" Color="Color.Error" StartIcon="@Icons.Material.Filled.DeleteOutline" OnClick="DeleteFromContextMenuAsync">@L.T("Delete")</MudButton>
+                }
+            </div>
+        }
     }
 </MudContainer>
 
@@ -396,6 +412,7 @@
     private bool _buildTerminalReady;
     private bool _explorerCollapsed;
     private bool _terminalCollapsed;
+    private RepositoryEditorContextMenuRequest? _explorerContextMenu;
     private int _explorerWidth = 300;
     private int _terminalHeight = 280;
     private IJSObjectReference? _editorSplitterModule;
@@ -422,7 +439,7 @@
 
     private sealed class EditorTab
     {
-        public required string Path { get; init; }
+        public required string Path { get; set; }
         public required string Content { get; set; }
         public required string OriginalContent { get; set; }
         public int SelectionStart { get; set; }
@@ -727,6 +744,141 @@
         catch (Exception exception) { Snackbar.Add(L.T("Could not load repository files: {0}", exception.Message), Severity.Error); }
         await InvokeAsync(StateHasChanged);
     }
+
+    private Task ShowExplorerContextMenu(RepositoryEditorContextMenuRequest request)
+    {
+        _explorerContextMenu = request;
+        return InvokeAsync(StateHasChanged);
+    }
+
+    private void CloseExplorerContextMenu() => _explorerContextMenu = null;
+
+    [JSInvokable]
+    public Task CloseExplorerContextMenuAsync()
+    {
+        if (_explorerContextMenu is null) return Task.CompletedTask;
+        _explorerContextMenu = null;
+        return InvokeAsync(StateHasChanged);
+    }
+
+    private async Task CreateFileFromContextMenuAsync() => await CreateEntryFromContextMenuAsync(isDirectory: false);
+    private async Task CreateFolderFromContextMenuAsync() => await CreateEntryFromContextMenuAsync(isDirectory: true);
+
+    private async Task CreateEntryFromContextMenuAsync(bool isDirectory)
+    {
+        var request = _explorerContextMenu;
+        CloseExplorerContextMenu();
+        if (_repository is null || request is null) return;
+        var result = await DialogService.ShowAsync<RepositoryEditorItemNameDialog>(
+            L.T(isDirectory ? "New folder" : "New file"),
+            new DialogParameters<RepositoryEditorItemNameDialog>
+            {
+                { dialog => dialog.Label, isDirectory ? "Folder name" : "File name" },
+                { dialog => dialog.ConfirmLabel, "Create" }
+            }, new DialogOptions { CloseButton = true, CloseOnEscapeKey = true, MaxWidth = MaxWidth.Small, FullWidth = true });
+        var dialogResult = await result.Result;
+        if (dialogResult is not { Canceled: false, Data: string name }) return;
+        try
+        {
+            var relativePath = CombineRepositoryPath(GetContextDirectory(request), name);
+            if (isDirectory) EditorService.CreateDirectory(_repository.Path, relativePath);
+            else EditorService.CreateFile(_repository.Path, relativePath);
+            await RefreshTree();
+            if (isDirectory)
+                Snackbar.Add(L.T("Folder created."), Severity.Success);
+            else
+            {
+                await SelectFileAsync(relativePath);
+                Snackbar.Add(L.T("File created."), Severity.Success);
+            }
+        }
+        catch (Exception exception) { Snackbar.Add(L.T("Could not create item: {0}", exception.Message), Severity.Error); }
+    }
+
+    private async Task RenameFromContextMenuAsync()
+    {
+        var request = _explorerContextMenu;
+        CloseExplorerContextMenu();
+        if (_repository is null || request is null || string.IsNullOrEmpty(request.RelativePath)) return;
+        var oldName = Path.GetFileName(request.RelativePath);
+        var dialog = await DialogService.ShowAsync<RepositoryEditorItemNameDialog>(L.T("Rename"),
+            new DialogParameters<RepositoryEditorItemNameDialog>
+            {
+                { component => component.Label, "Name" },
+                { component => component.ConfirmLabel, "Rename" },
+                { component => component.InitialName, oldName }
+            }, new DialogOptions { CloseButton = true, CloseOnEscapeKey = true, MaxWidth = MaxWidth.Small, FullWidth = true });
+        var result = await dialog.Result;
+        if (result is not { Canceled: false, Data: string newName } || string.Equals(oldName, newName, StringComparison.Ordinal)) return;
+        if (_selectedPath is not null && IsSameOrDescendantPath(_selectedPath, request.RelativePath) && !await CaptureActiveTabAsync())
+            return;
+        try
+        {
+            var parent = Path.GetDirectoryName(request.RelativePath)?.Replace(Path.DirectorySeparatorChar, '/') ?? string.Empty;
+            var targetPath = CombineRepositoryPath(parent, newName);
+            EditorService.Rename(_repository.Path, request.RelativePath, newName);
+            await UpdateEditorPathsAfterMoveAsync(request.RelativePath, targetPath);
+            await RefreshTree();
+        }
+        catch (Exception exception) { Snackbar.Add(L.T("Could not rename item: {0}", exception.Message), Severity.Error); }
+    }
+
+    private async Task DeleteFromContextMenuAsync()
+    {
+        var request = _explorerContextMenu;
+        CloseExplorerContextMenu();
+        if (_repository is null || request is null || string.IsNullOrEmpty(request.RelativePath)) return;
+        var openTabs = _tabs.Where(tab => IsSameOrDescendantPath(tab.Path, request.RelativePath)).ToArray();
+        if (_selectedPath is not null && openTabs.Any(tab => tab.Path == _selectedPath) && !await CaptureActiveTabAsync()) return;
+        var unsaved = openTabs.Any(tab => tab.IsDirty);
+        var message = unsaved
+            ? L.T("This permanently deletes {0} and its contents. There are unsaved changes in open files.", Path.GetFileName(request.RelativePath))
+            : L.T("This permanently deletes {0}{1}.", Path.GetFileName(request.RelativePath), request.IsDirectory ? L.T(" and all its contents") : string.Empty);
+        if (await DialogService.ShowMessageBoxAsync(L.T("Delete item?"), message,
+                yesText: L.T("Delete"), cancelText: L.T("Cancel"), options: new DialogOptions { CloseOnEscapeKey = true }) != true)
+            return;
+        try
+        {
+            EditorService.Delete(_repository.Path, request.RelativePath);
+            foreach (var tab in openTabs) _tabs.Remove(tab);
+            if (_selectedPath is not null && openTabs.Any(tab => tab.Path == _selectedPath))
+            {
+                var next = _tabs.FirstOrDefault();
+                if (next is null)
+                {
+                    _selectedPath = null;
+                    _content = _originalContent = string.Empty;
+                    _isEditorRendered = false;
+                }
+                else ActivateTab(next);
+            }
+            await SaveTabsAsync();
+            await RefreshTree();
+        }
+        catch (Exception exception) { Snackbar.Add(L.T("Could not delete item: {0}", exception.Message), Severity.Error); }
+    }
+
+    private async Task UpdateEditorPathsAfterMoveAsync(string oldPath, string newPath)
+    {
+        foreach (var tab in _tabs.Where(tab => IsSameOrDescendantPath(tab.Path, oldPath)))
+            tab.Path = newPath + tab.Path[oldPath.Length..];
+        if (_selectedPath is not null && IsSameOrDescendantPath(_selectedPath, oldPath))
+            _selectedPath = newPath + _selectedPath[oldPath.Length..];
+        var selected = _tabs.FirstOrDefault(tab => tab.Path == _selectedPath);
+        if (selected is not null) ActivateTab(selected);
+        await SaveTabsAsync();
+    }
+
+    private static bool IsSameOrDescendantPath(string path, string parent) =>
+        string.Equals(path, parent, StringComparison.OrdinalIgnoreCase) ||
+        path.StartsWith(parent.TrimEnd('/') + "/", StringComparison.OrdinalIgnoreCase);
+
+    private static string CombineRepositoryPath(string directory, string name) =>
+        string.IsNullOrEmpty(directory) ? name : $"{directory.TrimEnd('/')}/{name}";
+
+    private static string GetContextDirectory(RepositoryEditorContextMenuRequest request) =>
+        request.IsDirectory ? request.RelativePath :
+        Path.GetDirectoryName(request.RelativePath)?.Replace(Path.DirectorySeparatorChar, '/') ?? string.Empty;
 
     private async Task CollapseAllFolders() => await ChangeFolderExpansionAsync("collapse");
     private async Task ExpandAllFolders() => await ChangeFolderExpansionAsync("expand");

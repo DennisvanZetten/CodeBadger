@@ -66,6 +66,41 @@ public sealed class RepositoryEditorService
         await File.WriteAllTextAsync(path, content, new System.Text.UTF8Encoding(false), cancellationToken);
     }
 
+    public void CreateFile(string repositoryPath, string relativePath)
+    {
+        var path = ResolveNewPath(repositoryPath, relativePath);
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        using (File.Create(path)) { }
+    }
+
+    public void CreateDirectory(string repositoryPath, string relativePath)
+    {
+        var path = ResolveNewPath(repositoryPath, relativePath);
+        Directory.CreateDirectory(path);
+    }
+
+    public void Rename(string repositoryPath, string relativePath, string newName)
+    {
+        var path = ResolveFileSystemEntry(repositoryPath, relativePath);
+        ValidateEntryName(newName);
+        var target = Path.Combine(Path.GetDirectoryName(path)!, newName);
+        if (File.Exists(target) || Directory.Exists(target))
+            throw new IOException("An item with that name already exists.");
+        if (Directory.Exists(path))
+            Directory.Move(path, target);
+        else
+            File.Move(path, target);
+    }
+
+    public void Delete(string repositoryPath, string relativePath)
+    {
+        var path = ResolveFileSystemEntry(repositoryPath, relativePath);
+        if (Directory.Exists(path))
+            Directory.Delete(path, recursive: true);
+        else
+            File.Delete(path);
+    }
+
     public async Task<IReadOnlyList<RepositoryEditorSearchResult>> SearchAsync(string repositoryPath, string query,
         CancellationToken cancellationToken = default)
     {
@@ -220,9 +255,68 @@ public sealed class RepositoryEditorService
             throw new FileNotFoundException("The selected file no longer exists.", path);
         return path;
     }
+
+    private static string ResolveNewPath(string repositoryPath, string relativePath)
+    {
+        var root = GetRoot(repositoryPath);
+        if (string.IsNullOrWhiteSpace(relativePath) || Path.IsPathRooted(relativePath))
+            throw new InvalidOperationException("Select a location inside the repository.");
+        var path = Path.GetFullPath(Path.Combine(root, relativePath.Replace('/', Path.DirectorySeparatorChar)));
+        EnsureInsideRoot(root, path);
+        var parent = Path.GetDirectoryName(path)!;
+        var current = root;
+        foreach (var segment in Path.GetRelativePath(root, parent).Split(Path.DirectorySeparatorChar, StringSplitOptions.RemoveEmptyEntries))
+        {
+            current = Path.Combine(current, segment);
+            if (!Directory.Exists(current) || (File.GetAttributes(current) & FileAttributes.ReparsePoint) != 0)
+                throw new InvalidOperationException("The selected location is not a regular directory inside the repository.");
+        }
+        ValidateEntryName(Path.GetFileName(path));
+        if (File.Exists(path) || Directory.Exists(path))
+            throw new IOException("An item with that name already exists.");
+        return path;
+    }
+
+    private static string ResolveFileSystemEntry(string repositoryPath, string relativePath)
+    {
+        var root = GetRoot(repositoryPath);
+        if (string.IsNullOrWhiteSpace(relativePath) || Path.IsPathRooted(relativePath))
+            throw new InvalidOperationException("Select an item inside the repository.");
+        var path = Path.GetFullPath(Path.Combine(root, relativePath.Replace('/', Path.DirectorySeparatorChar)));
+        EnsureInsideRoot(root, path);
+        if (!File.Exists(path) && !Directory.Exists(path))
+            throw new FileNotFoundException("The selected item no longer exists.", path);
+
+        var current = root;
+        foreach (var segment in Path.GetRelativePath(root, path).Split(Path.DirectorySeparatorChar))
+        {
+            current = Path.Combine(current, segment);
+            if ((File.GetAttributes(current) & FileAttributes.ReparsePoint) != 0)
+                throw new InvalidOperationException("Items reached through symbolic links cannot be modified.");
+        }
+        return path;
+    }
+
+    private static void EnsureInsideRoot(string root, string path)
+    {
+        var relative = Path.GetRelativePath(root, path);
+        if (relative == "." || relative == ".." || relative.StartsWith(".." + Path.DirectorySeparatorChar,
+                OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
+            throw new InvalidOperationException("The selected item is outside the repository.");
+    }
+
+    private static void ValidateEntryName(string name)
+    {
+        if (string.IsNullOrWhiteSpace(name) || name is "." or ".." ||
+            name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 || name.Contains(Path.DirectorySeparatorChar) ||
+            name.Contains(Path.AltDirectorySeparatorChar))
+            throw new InvalidOperationException("Enter a valid file or folder name.");
+    }
 }
 
 public sealed record RepositoryEditorEntry(string Name, string RelativePath, bool IsDirectory,
     IReadOnlyList<RepositoryEditorEntry> Children);
 
 public sealed record RepositoryEditorSearchResult(string RelativePath, int Line, int Index, string Snippet, int Column = 0);
+
+public sealed record RepositoryEditorContextMenuRequest(string RelativePath, bool IsDirectory, double ClientX, double ClientY);

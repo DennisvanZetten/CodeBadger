@@ -1,0 +1,27 @@
+@inject LocalizationService L
+
+<MudDialog>
+    <DialogContent>
+        <MudTextField T="string" @bind-Value="_name" Label="@L.T(Label)" Variant="Variant.Outlined"
+                      AutoFocus="true" Immediate="true" />
+    </DialogContent>
+    <DialogActions>
+        <MudButton OnClick="Cancel">@L.T("Cancel")</MudButton>
+        <MudButton Color="Color.Primary" Variant="Variant.Filled" Disabled="@string.IsNullOrWhiteSpace(_name)"
+                   OnClick="Save">@L.T(ConfirmLabel)</MudButton>
+    </DialogActions>
+</MudDialog>
+
+@code {
+    [CascadingParameter] private IMudDialogInstance MudDialog { get; set; } = null!;
+    [Parameter] public string Label { get; set; } = "Name";
+    [Parameter] public string ConfirmLabel { get; set; } = "Create";
+    [Parameter] public string InitialName { get; set; } = string.Empty;
+
+    private string _name = string.Empty;
+
+    protected override void OnInitialized() => _name = InitialName;
+
+    private void Save() => MudDialog.Close(DialogResult.Ok(_name.Trim()));
+    private void Cancel() => MudDialog.Cancel();
+}

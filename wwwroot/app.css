@@ -2635,6 +2635,7 @@ html[data-platform="macos"] .repository-activity-spinner-opencode::before {
 .repository-editor-tab-item { display: flex; flex: 0 0 auto; align-items: center; gap: 0.3rem; min-width: 0; max-width: 16rem; padding: 0 0.35rem 0 0.7rem; border-right: 1px solid var(--mud-palette-divider); border-bottom: 2px solid transparent; color: var(--mud-palette-text-secondary); }
 .repository-editor-tab-item.is-active { border-bottom-color: var(--mud-palette-primary); background: var(--mud-palette-surface); color: var(--mud-palette-text-primary); }
 .repository-editor-tab-select { overflow: hidden; padding: 0.55rem 0; border: 0; background: transparent; color: inherit; text-overflow: ellipsis; white-space: nowrap; font: 0.78rem var(--mud-typography-default-family); cursor: pointer; }
+.repository-editor-tests-tab { display: inline-flex; align-items: center; gap: 0.3rem; padding-inline: 0.25rem; }
 .repository-editor-tab-close { width: 1.4rem; height: 1.4rem; padding: 0; border: 0; border-radius: 0.2rem; background: transparent; color: inherit; font-size: 1rem; cursor: pointer; }
 .repository-editor-tab-close:hover { background: var(--mud-palette-action-default-hover); }
 .repository-editor-test-results { display: flex; flex: 1 1 0; flex-direction: column; gap: 0.65rem; min-height: 0; overflow: auto; padding: 1rem; background: var(--mud-palette-background); }

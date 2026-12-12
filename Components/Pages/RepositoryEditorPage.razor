@@ -49,9 +49,9 @@
             <MudButton Class="repository-editor-build-button" Variant="Variant.Outlined" Color="Color.Primary"
                        StartIcon="@Icons.Material.Filled.Build" Disabled="@(!CanRunBuild || _isRunningBuildTest)"
                        OnClick="RunBuildAsync">@L.T(_isRunningBuildTest ? "Running..." : "Build")</MudButton>
-            <MudButton Class="repository-editor-tests-button" Variant="@(_testsTabActive ? Variant.Filled : Variant.Outlined)"
+            <MudButton Class="repository-editor-tests-button" Variant="@(_unitTestsTabOpen ? Variant.Filled : Variant.Outlined)"
                        Color="Color.Primary" StartIcon="@Icons.Material.Filled.Science"
-                       aria-pressed="@_testsTabActive" OnClick="ToggleUnitTestsView">@L.T("Unit tests")</MudButton>
+                       aria-pressed="@_unitTestsTabOpen" OnClick="OpenUnitTestsView">@L.T("Unit tests")</MudButton>
             <MudButton Class="repository-editor-save-button" Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Save"
                        Disabled="@(_selectedPath is null || _saving)" OnClick="SaveAsync">@L.T("Save")</MudButton>
             <div class="repository-editor-settings-anchor" @ref="_settingsAnchor">
@@ -107,7 +107,7 @@
         <div class="repository-editor-content">
         <div class="repository-editor-workspace">
             <section class="repository-editor-main" aria-label="@L.T("Code editor")">
-                @if (_tabs.Count > 0)
+                @if (_tabs.Count > 0 || _unitTestsTabOpen)
                 {
                     <div class="repository-editor-tabs" role="tablist" aria-label="@L.T("Open files")">
                         @foreach (var tab in _tabs)
@@ -118,6 +118,17 @@
                                 <span class="repository-editor-unsaved" data-tab-unsaved title="@L.T("Unsaved changes")" hidden="@(!tab.IsDirty)">●</span>
                                 <button type="button" class="repository-editor-tab-close" aria-label="@L.T("Close {0}", tab.Path)"
                                         title="@L.T("Close {0}", tab.Path)" @onclick="() => CloseTabAsync(tab)">×</button>
+                            </div>
+                        }
+                        @if (_unitTestsTabOpen)
+                        {
+                            <div class="repository-editor-tab-item @(_testsTabActive ? "is-active" : null)">
+                                <button type="button" class="repository-editor-tab-select repository-editor-tests-tab" role="tab"
+                                        aria-selected="@_testsTabActive" @onclick="ShowUnitTestsView">
+                                    <MudIcon Icon="@Icons.Material.Filled.Science" Size="Size.Small" /> @L.T("Unit tests")
+                                </button>
+                                <button type="button" class="repository-editor-tab-close" aria-label="@L.T("Close unit tests")"
+                                        title="@L.T("Close unit tests")" @onclick="CloseUnitTestsView">×</button>
                             </div>
                         }
                     </div>
@@ -139,8 +150,6 @@
                                     <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.PlayArrow"
                                                Disabled="@(_isRunningBuildTest || !CanRunTests)" OnClick="RunUnitTestsAsync">@L.T("Run tests")</MudButton>
                                 }
-                                <MudIconButton Icon="@Icons.Material.Filled.Close" Size="Size.Small" Title="@L.T("Close unit tests")"
-                                               aria-label="@L.T("Close unit tests")" OnClick="CloseUnitTestsView" Disabled="@(_isRunningBuildTest && _pendingCommandsAreTests)" />
                             </div>
                         </header>
                         @if (_testCommandsTotal > 0)
@@ -346,6 +355,7 @@
     private bool _buildTerminalOpen;
     private bool _buildTerminalReady;
     private bool _testsTabActive;
+    private bool _unitTestsTabOpen;
     private bool _isRunningBuildTest;
     private IReadOnlyList<RepositoryBuildCommand>? _pendingBuildTestCommands;
     private bool _pendingCommandsAreTests;
@@ -946,6 +956,7 @@
     {
         if (_isRunningBuildTest || !CanRunTests)
             return;
+        _unitTestsTabOpen = true;
         _testsTabActive = true;
         await QueueBuildTestCommandsAsync(UnitTestCommands, areTests: true);
     }
@@ -954,6 +965,8 @@
     {
         if (_isRunningBuildTest || !IsRunnable(command))
             return;
+        _unitTestsTabOpen = true;
+        _testsTabActive = true;
         await QueueBuildTestCommandsAsync([command], areTests: true);
     }
 
@@ -1094,9 +1107,19 @@
         _buildTestCancellation.Cancel();
     }
 
-    private void ToggleUnitTestsView() => _testsTabActive = !_testsTabActive;
+    private void OpenUnitTestsView()
+    {
+        _unitTestsTabOpen = true;
+        _testsTabActive = true;
+    }
 
-    private void CloseUnitTestsView() => _testsTabActive = false;
+    private void ShowUnitTestsView() => _testsTabActive = true;
+
+    private void CloseUnitTestsView()
+    {
+        _unitTestsTabOpen = false;
+        _testsTabActive = false;
+    }
 
     private void CloseBuildTerminal() => _buildTerminalOpen = false;
 

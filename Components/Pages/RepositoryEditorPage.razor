@@ -107,7 +107,7 @@
         </header>
 
         <div class="repository-editor-content" style="@($"--repository-editor-terminal-height: {_terminalHeight}px")">
-        <div class="repository-editor-workspace" style="@($"--repository-editor-explorer-width: {_explorerWidth}px")">
+        <div class="repository-editor-workspace @(_explorerCollapsed ? "is-explorer-collapsed" : null)" style="@($"--repository-editor-explorer-width: {_explorerWidth}px")">
             <section class="repository-editor-main" aria-label="@L.T("Code editor")">
                 @if (_tabs.Count > 0 || _unitTestsTabOpen)
                 {
@@ -274,8 +274,21 @@
                  aria-label="@L.T("Resize explorer")" aria-valuemin="208" aria-valuemax="520" aria-valuenow="@_explorerWidth"
                  tabindex="0" @ref="_explorerSplitter"></div>
             <aside class="repository-editor-sidebar" aria-label="@L.T("Repository files")" @ref="_treeHost">
-                <div class="repository-editor-sidebar-heading"><MudText Typo="Typo.subtitle2">@L.T("Explorer")</MudText>
+                @if (_explorerCollapsed)
+                {
+                    <div class="repository-editor-explorer-collapsed-rail">
+                        <MudIconButton Icon="@Icons.Material.Filled.ChevronRight" aria-label="@L.T("Expand explorer")"
+                                       title="@L.T("Expand explorer")" OnClick="ExpandExplorer" />
+                        <MudIcon Icon="@Icons.Material.Filled.FolderOpen" Size="Size.Small" title="@L.T("Explorer")" />
+                    </div>
+                }
+                else
+                {
+                <div class="repository-editor-sidebar-heading"><div><MudText Typo="Typo.subtitle2">@L.T("Explorer")</MudText>
                     <MudText Typo="Typo.caption" Color="Color.Secondary">@_title</MudText></div>
+                    <MudIconButton Icon="@Icons.Material.Filled.ChevronLeft" aria-label="@L.T("Collapse explorer")"
+                                   title="@L.T("Collapse explorer")" OnClick="CollapseExplorer" />
+                </div>
                 <div class="repository-editor-explorer-toolbar" aria-hidden="true">
                     <MudIconButton Size="Size.Small" Icon="@Icons.Material.Filled.FolderOpen" aria-label="@L.T("Expand all folders")"
                                    title="@L.T("Expand all folders")" OnClick="ExpandAllFolders" />
@@ -290,16 +303,29 @@
                 {
                 <div class="repository-editor-tree-scroll"><RepositoryEditorFileTree Entries="_tree" SelectedPath="_selectedPath" FileSelected="SelectFileAsync" /></div>
             }
+                }
             </aside>
         </div>
         @if (_buildTerminalOpen)
         {
-            <div class="repository-editor-terminal-dock">
+            <div class="repository-editor-terminal-dock @(_terminalCollapsed ? "is-terminal-collapsed" : null)">
             <div class="repository-editor-terminal-splitter" role="separator" aria-orientation="horizontal"
                  aria-label="@L.T("Resize terminal")" aria-valuemin="144" aria-valuemax="720" aria-valuenow="@_terminalHeight"
                  tabindex="0" @ref="_terminalSplitter"></div>
             <section class="repository-editor-bottom-panel" aria-label="@L.T("Build terminal")">
-                <header class="repository-editor-bottom-header">
+                @if (_terminalCollapsed)
+                {
+                    <div class="repository-editor-terminal-collapsed-rail">
+                        <MudIconButton Icon="@Icons.Material.Filled.ExpandLess" aria-label="@L.T("Expand terminal")"
+                                       title="@L.T("Expand terminal")" OnClick="ExpandTerminal" />
+                        <MudIcon Icon="@Icons.Material.Filled.Terminal" Size="Size.Small" title="@L.T("Terminal")" />
+                        <MudText Typo="Typo.caption">@L.T("Terminal")</MudText>
+                        <MudSpacer />
+                        <MudIconButton Icon="@Icons.Material.Filled.Close" Size="Size.Small" aria-label="@L.T("Hide terminal")"
+                                       title="@L.T("Hide terminal")" OnClick="CloseBuildTerminal" />
+                    </div>
+                }
+                <header class="repository-editor-bottom-header" hidden="@_terminalCollapsed">
                     <div class="repository-editor-bottom-tabs" role="tablist">
                         <span class="repository-editor-bottom-tab is-active" role="tab" aria-selected="true">
                             <MudIcon Icon="@Icons.Material.Filled.Terminal" Size="Size.Small" /> @L.T("Terminal")
@@ -307,10 +333,12 @@
                     </div>
                     <MudText Typo="Typo.caption" Color="Color.Secondary">@_repository.Path</MudText>
                     <MudSpacer />
+                    <MudIconButton Icon="@Icons.Material.Filled.ExpandMore" Size="Size.Small" Title="@L.T("Collapse terminal")"
+                                   aria-label="@L.T("Collapse terminal")" OnClick="CollapseTerminal" />
                     <MudIconButton Icon="@Icons.Material.Filled.Close" Size="Size.Small" Title="@L.T("Hide terminal")"
                                    aria-label="@L.T("Hide terminal")" OnClick="CloseBuildTerminal" />
                 </header>
-                <div class="repository-editor-terminal-host">
+                <div class="repository-editor-terminal-host" hidden="@_terminalCollapsed">
                     <RepositoryTerminal @key="_buildTerminalId" @ref="_buildTerminal" SessionId="_buildTerminalId" RepositoryPath="@_repository.Path"
                                         Command="" IsVisible="true" PreserveSession="true" SessionReadyChanged="SetBuildTerminalReady" />
                 </div>
@@ -366,6 +394,8 @@
     private RepositoryTerminal? _buildTerminal;
     private bool _buildTerminalOpen;
     private bool _buildTerminalReady;
+    private bool _explorerCollapsed;
+    private bool _terminalCollapsed;
     private int _explorerWidth = 300;
     private int _terminalHeight = 280;
     private IJSObjectReference? _editorSplitterModule;
@@ -1004,6 +1034,7 @@
         _isRunningBuildTest = true;
         _pendingBuildTestCommands = commands;
         _pendingCommandsAreTests = areTests;
+        _terminalCollapsed = false;
         if (areTests)
         {
             _testRuns.Clear();
@@ -1148,6 +1179,14 @@
     }
 
     private void CloseBuildTerminal() => _buildTerminalOpen = false;
+
+    private void CollapseExplorer() => _explorerCollapsed = true;
+
+    private void ExpandExplorer() => _explorerCollapsed = false;
+
+    private void CollapseTerminal() => _terminalCollapsed = true;
+
+    private void ExpandTerminal() => _terminalCollapsed = false;
 
     [JSInvokable]
     public Task SetExplorerWidth(int width)

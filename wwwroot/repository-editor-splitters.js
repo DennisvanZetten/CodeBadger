@@ -50,8 +50,8 @@ export function attach(explorerSplitter, terminalSplitter, dotnet) {
             document.addEventListener('pointercancel', finish, true);
         };
         const keydown = event => {
-            const negative = axis === 'x' ? 'ArrowLeft' : 'ArrowDown';
-            const positive = axis === 'x' ? 'ArrowRight' : 'ArrowUp';
+            const negative = axis === 'x' ? 'ArrowRight' : 'ArrowDown';
+            const positive = axis === 'x' ? 'ArrowLeft' : 'ArrowUp';
             let current = parseFloat(getComputedStyle(parent).getPropertyValue(cssProperty));
             if (!Number.isFinite(current)) current = axis === 'x' ? 300 : 280;
             if (event.key === 'Home') current = min;

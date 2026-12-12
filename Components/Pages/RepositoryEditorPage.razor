@@ -50,7 +50,16 @@
             <MudButton Class="repository-editor-run-button" Variant="Variant.Filled" Color="@(_isRunningProject ? Color.Error : Color.Success)"
                        StartIcon="@(_isRunningProject ? Icons.Material.Filled.Stop : Icons.Material.Filled.PlayArrow)"
                        Disabled="@(_selectedRunCommand is null || _isRunningBuildTest)"
-                       OnClick="ToggleProjectRunAsync">@L.T(_isRunningProject ? "Stop" : "Run")</MudButton>
+                       OnClick="ToggleProjectRunAsync" Title="@(_selectedRunCommand?.Command ?? L.T("Select startup project"))">
+                @if (_isRunningProject)
+                {
+                    @L.T("Stop") <span class="repository-editor-run-target-name">@ShortRunTargetName(_selectedRunCommand?.Name)</span>
+                }
+                else
+                {
+                    <span class="repository-editor-run-target-name">@ShortRunTargetName(_selectedRunCommand?.Name)</span>
+                }
+            </MudButton>
             <MudMenu Icon="@Icons.Material.Filled.ArrowDropDown" Size="Size.Small" Dense="true"
                      Class="repository-editor-run-menu" Disabled="@(!RunCommands.Any() || _isRunningProject || _isRunningBuildTest)"
                      aria-label="@L.T("Select startup project or profile")" Title="@(_selectedRunCommand?.Name ?? L.T("Select startup project or profile"))">
@@ -465,6 +474,13 @@
     private IReadOnlyList<RepositoryBuildCommand> BuildCommands => _repository?.BuildCommands?.Where(command =>
         RepositoryBuildCommandCategories.Resolve(command) == RepositoryBuildCommandCategories.Build && IsRunnable(command)).ToArray() ?? [];
     private IReadOnlyList<RepositoryBuildCommand> RunCommands => _runCommands;
+    private static string ShortRunTargetName(string? name)
+    {
+        if (string.IsNullOrWhiteSpace(name))
+            return "Run";
+        var parenthesis = name.IndexOf(" (", StringComparison.Ordinal);
+        return parenthesis >= 0 ? name[..parenthesis].TrimEnd() : name;
+    }
     private IReadOnlyList<RepositoryBuildCommand> UnitTestCommands => _repository?.BuildCommands?.Where(command =>
         RepositoryBuildCommandCategories.Resolve(command) == RepositoryBuildCommandCategories.UnitTests && IsRunnable(command)).ToArray() ?? [];
     private bool HasUnitTestCommands => UnitTestCommands.Count > 0;

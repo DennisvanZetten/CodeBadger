@@ -24,6 +24,8 @@ namespace ProjectDetection
             {
                 Add(root, "src/App/App.csproj", "<Project><PropertyGroup><OutputType>Exe</OutputType></PropertyGroup></Project>");
                 Add(root, "src/App/Properties/launchSettings.json", "{\"profiles\":{\"App\":{\"commandName\":\"Project\"},\"IIS Express\":{\"commandName\":\"IISExpress\"}}}");
+                Add(root, "RootApp.csproj", "<Project><PropertyGroup><OutputType>Exe</OutputType></PropertyGroup></Project>");
+                Add(root, "Properties/launchSettings.json", "{\"profiles\":{\"Windows Machine\":{\"commandName\":\"MsixPackage\"}}}");
                 Add(root, "deploy/docker-compose.yml", "services: {}");
                 Add(root, "src/App/Dockerfile", "FROM scratch");
                 Add(root, "tests/Unit Tests/Unit.csproj", "<Project><PropertyGroup><IsTestProject>true</IsTestProject></PropertyGroup></Project>");
@@ -38,7 +40,11 @@ namespace ProjectDetection
                 Expect(actions, $"dotnet run --project \"{Path.Combine("tests", "Runner", "Runner.csproj")}\"");
                 Expect(actions, $"dotnet run --project \"{Path.Combine("src", "App", "App.csproj")}\"");
                 Expect(actions, $"dotnet run --project \"{Path.Combine("src", "App", "App.csproj")}\" --launch-profile \"App\"");
-                Expect(actions, "docker compose -f \"deploy/docker-compose.yml\" up --build");
+                if (OperatingSystem.IsMacOS())
+                    Expect(actions, "dotnet run --project \"RootApp.csproj\" -f net11.0-maccatalyst");
+                else if (OperatingSystem.IsWindows())
+                    Expect(actions, "dotnet run --project \"RootApp.csproj\" --launch-profile \"Windows Machine\"");
+                Expect(actions, "docker compose -f \"docker-compose.yml\" up --build --project-directory \"deploy\"");
                 Expect(actions, "docker build -t \"app\" -f \"src/App/Dockerfile\" \"src/App\" && docker run --rm -P \"app\"");
                 ExpectCategory(actions, $"dotnet run --project \"{Path.Combine("src", "App", "App.csproj")}\"", CodeBadger.Models.RepositoryBuildCommandCategories.Run);
                 ExpectCategory(actions, $"dotnet test \"{Path.Combine("tests", "Unit Tests", "Unit.csproj")}\"", CodeBadger.Models.RepositoryBuildCommandCategories.UnitTests);

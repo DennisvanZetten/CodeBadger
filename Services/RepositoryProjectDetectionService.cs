@@ -64,10 +64,23 @@ public sealed class RepositoryProjectDetectionService
                 });
                 foreach (var profile in DetectLaunchProfiles(project))
                 {
+                    var profileArgument = profile.CommandName switch
+                    {
+                        "Project" => $"--launch-profile \"{profile.Name}\"",
+                        "MsixPackage" when OperatingSystem.IsWindows() => $"--launch-profile \"{profile.Name}\"",
+                        "MsixPackage" when OperatingSystem.IsMacCatalyst() || OperatingSystem.IsMacOS() => "-f net11.0-maccatalyst",
+                        "Docker" => "--launch-profile Docker",
+                        _ => null
+                    };
+                    if (profileArgument is null)
+                        continue;
+                    var profileName = profile.CommandName == "MsixPackage" && (OperatingSystem.IsMacCatalyst() || OperatingSystem.IsMacOS())
+                        ? "Mac Catalyst"
+                        : profile.Name;
                     results.Add(new RepositoryBuildCommand
                     {
-                        Name = $"{projectName}: {profile}",
-                        Command = $"dotnet run --project \"{runRelative}\" --launch-profile \"{profile}\"",
+                        Name = $"{projectName}: {profileName}",
+                        Command = $"dotnet run --project \"{runRelative}\" {profileArgument}",
                         ProjectType = ".NET",
                         Category = RepositoryBuildCommandCategories.Run
                     });
@@ -91,10 +104,14 @@ public sealed class RepositoryProjectDetectionService
         foreach (var composeFile in files.Where(IsDockerComposeFile).OrderBy(path => path, StringComparer.OrdinalIgnoreCase))
         {
             var relative = Path.GetRelativePath(repositoryPath, composeFile);
+            var composeDirectory = Path.GetDirectoryName(relative);
+            var command = string.IsNullOrEmpty(composeDirectory) || composeDirectory == "."
+                ? $"docker compose -f \"{relative}\" up --build"
+                : $"docker compose -f \"{Path.GetFileName(relative)}\" up --build --project-directory \"{composeDirectory}\"";
             results.Add(new RepositoryBuildCommand
             {
                 Name = $"Docker Compose ({relative})",
-                Command = $"docker compose -f \"{relative}\" up --build",
+                Command = command,
                 ProjectType = "Docker",
                 Category = RepositoryBuildCommandCategories.Run
             });
@@ -180,7 +197,7 @@ public sealed class RepositoryProjectDetectionService
     private static bool HasScript(JsonElement scripts, string name) => scripts.TryGetProperty(name, out var value) &&
         value.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(value.GetString());
 
-    private static IReadOnlyList<string> DetectLaunchProfiles(string projectPath)
+    private static IReadOnlyList<(string Name, string CommandName)> DetectLaunchProfiles(string projectPath)
     {
         var launchSettingsPath = Path.Combine(Path.GetDirectoryName(projectPath)!, "Properties", "launchSettings.json");
         if (!File.Exists(launchSettingsPath))
@@ -194,8 +211,8 @@ public sealed class RepositoryProjectDetectionService
                 .Where(profile => profile.Value.ValueKind == JsonValueKind.Object &&
                                   profile.Value.TryGetProperty("commandName", out var commandName) &&
                                   commandName.ValueKind == JsonValueKind.String &&
-                                  commandName.GetString() == "Project")
-                .Select(profile => profile.Name)
+                                  commandName.GetString() is "Project" or "MsixPackage" or "Docker")
+                .Select(profile => (profile.Name, profile.Value.GetProperty("commandName").GetString()!))
                 .ToArray();
         }
         catch (Exception exception) when (exception is JsonException or IOException or UnauthorizedAccessException)

@@ -69,6 +69,8 @@
                                    ValueChanged="@(value => SetSearchFeatureAsync(value, false))" Color="Color.Primary" Label="@L.T("Enable Find (⌘F)")" />
                         <MudSwitch T="bool" Value="@(_settings?.RepositoryEditorSearchAllEnabled ?? true)"
                                    ValueChanged="@(value => SetSearchFeatureAsync(value, true))" Color="Color.Primary" Label="@L.T("Enable Find in Files (⌘⇧F)")" />
+                        <MudSwitch T="bool" Value="@(_settings?.RepositoryEditorTerminalOpenByDefault ?? true)"
+                                   ValueChanged="SetTerminalOpenByDefaultAsync" Color="Color.Primary" Label="@L.T("Open terminal by default")" />
                         <MudSelect T="string" Value="@_editorSyntaxTheme"
                                    ValueChanged="SetEditorSyntaxThemeAsync" Label="@L.T("Syntax colors")"
                                    ToStringFunc="EditorSyntaxThemeName" PopoverClass="repository-editor-settings-select-popover"
@@ -104,8 +106,8 @@
             </div>
         </header>
 
-        <div class="repository-editor-content">
-        <div class="repository-editor-workspace">
+        <div class="repository-editor-content" style="@($"--repository-editor-terminal-height: {_terminalHeight}px")">
+        <div class="repository-editor-workspace" style="@($"--repository-editor-explorer-width: {_explorerWidth}px")">
             <section class="repository-editor-main" aria-label="@L.T("Code editor")">
                 @if (_tabs.Count > 0 || _unitTestsTabOpen)
                 {
@@ -268,6 +270,9 @@
                 </div>
             </section>
 
+            <div class="repository-editor-explorer-splitter" role="separator" aria-orientation="vertical"
+                 aria-label="@L.T("Resize explorer")" aria-valuemin="208" aria-valuemax="520" aria-valuenow="@_explorerWidth"
+                 tabindex="0" @ref="_explorerSplitter"></div>
             <aside class="repository-editor-sidebar" aria-label="@L.T("Repository files")" @ref="_treeHost">
                 <div class="repository-editor-sidebar-heading"><MudText Typo="Typo.subtitle2">@L.T("Explorer")</MudText>
                     <MudText Typo="Typo.caption" Color="Color.Secondary">@_title</MudText></div>
@@ -283,12 +288,16 @@
                 </div>
                 @if (_tree is not null)
                 {
-                    <div class="repository-editor-tree-scroll"><RepositoryEditorFileTree Entries="_tree" SelectedPath="_selectedPath" FileSelected="SelectFileAsync" /></div>
-                }
+                <div class="repository-editor-tree-scroll"><RepositoryEditorFileTree Entries="_tree" SelectedPath="_selectedPath" FileSelected="SelectFileAsync" /></div>
+            }
             </aside>
         </div>
         @if (_buildTerminalOpen)
         {
+            <div class="repository-editor-terminal-dock">
+            <div class="repository-editor-terminal-splitter" role="separator" aria-orientation="horizontal"
+                 aria-label="@L.T("Resize terminal")" aria-valuemin="144" aria-valuemax="720" aria-valuenow="@_terminalHeight"
+                 tabindex="0" @ref="_terminalSplitter"></div>
             <section class="repository-editor-bottom-panel" aria-label="@L.T("Build terminal")">
                 <header class="repository-editor-bottom-header">
                     <div class="repository-editor-bottom-tabs" role="tablist">
@@ -306,6 +315,7 @@
                                         Command="" IsVisible="true" PreserveSession="true" SessionReadyChanged="SetBuildTerminalReady" />
                 </div>
             </section>
+            </div>
         }
         </div>
     }
@@ -327,6 +337,8 @@
     private ElementReference _settingsAnchor;
     private ElementReference _settingsContent;
     private ElementReference _searchHost;
+    private ElementReference _explorerSplitter;
+    private ElementReference _terminalSplitter;
     private RepositoryEditorSearch? _searchComponent;
     private DotNetObjectReference<RepositoryEditorPage>? _searchShortcutReference;
     private DotNetObjectReference<RepositoryEditorPage>? _dotNetReference;
@@ -354,6 +366,9 @@
     private RepositoryTerminal? _buildTerminal;
     private bool _buildTerminalOpen;
     private bool _buildTerminalReady;
+    private int _explorerWidth = 300;
+    private int _terminalHeight = 280;
+    private IJSObjectReference? _editorSplitterModule;
     private bool _testsTabActive;
     private bool _unitTestsTabOpen;
     private bool _isRunningBuildTest;
@@ -418,6 +433,7 @@
             if (_restoredRepositoryId != RepositoryId)
             {
                 _restoredRepositoryId = RepositoryId;
+                _buildTerminalOpen = settings.RepositoryEditorTerminalOpenByDefault;
                 _tabs.Clear();
                 _selectedPath = null;
                 _isEditorRendered = false;
@@ -491,6 +507,16 @@
         {
             _dotNetReference = DotNetObjectReference.Create(this);
             _searchShortcutReference = DotNetObjectReference.Create(this);
+        }
+
+        if (_dotNetReference is not null && _repository is not null && Directory.Exists(_repository.Path))
+        {
+            try
+            {
+                _editorSplitterModule ??= await JS.InvokeAsync<IJSObjectReference>("import", "./repository-editor-splitters.js");
+                await _editorSplitterModule.InvokeVoidAsync("attach", _explorerSplitter, _terminalSplitter, _dotNetReference);
+            }
+            catch (JSException) { }
         }
 
         // Repository data is loaded asynchronously, so the settings anchor may not exist
@@ -1123,6 +1149,29 @@
 
     private void CloseBuildTerminal() => _buildTerminalOpen = false;
 
+    [JSInvokable]
+    public Task SetExplorerWidth(int width)
+    {
+        _explorerWidth = Math.Clamp(width, 208, 520);
+        return InvokeAsync(StateHasChanged);
+    }
+
+    [JSInvokable]
+    public Task SetTerminalHeight(int height)
+    {
+        _terminalHeight = Math.Clamp(height, 144, 720);
+        return InvokeAsync(StateHasChanged);
+    }
+
+    private async Task SetTerminalOpenByDefaultAsync(bool open)
+    {
+        if (_settings is null)
+            return;
+        _settings.RepositoryEditorTerminalOpenByDefault = open;
+        _buildTerminalOpen = open;
+        await SettingsService.SaveAsync(_settings);
+    }
+
     private void OpenBuildTestSettings()
     {
         _settingsOpen = false;
@@ -1248,5 +1297,12 @@
         }
         _dotNetReference?.Dispose();
         _searchShortcutReference?.Dispose();
+        if (_editorSplitterModule is not null)
+        {
+            try { await _editorSplitterModule.InvokeVoidAsync("detach"); }
+            catch (JSException) { }
+            try { await _editorSplitterModule.DisposeAsync(); }
+            catch (JSException) { }
+        }
     }
 }

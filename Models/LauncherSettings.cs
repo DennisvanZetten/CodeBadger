@@ -20,6 +20,7 @@ public sealed class LauncherSettings
     public bool ShowRepositoryEditorSearchBar { get; set; } = true;
     public bool RepositoryEditorFindEnabled { get; set; } = true;
     public bool RepositoryEditorSearchAllEnabled { get; set; } = true;
+    public bool RepositoryEditorTerminalOpenByDefault { get; set; } = true;
     public string RepositoryEditorSyntaxTheme { get; set; } = "app";
     public int LogRetentionDays { get; set; } = 30;
     public string GeneralLogLevel { get; set; } = "Warning";

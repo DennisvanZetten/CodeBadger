@@ -108,17 +108,19 @@ export function attachHistorySplitter(root = document) {
                 groups.style.setProperty(heightProperties[boundary + 1], `${secondSize}px`);
             };
             const onPointerMove = event => {
-                if (dragging)
+                if (dragging) {
+                    event.preventDefault();
                     setBoundary(event.clientY + pointerOffset);
+                }
             };
             const stopDragging = () => {
                 if (!dragging)
                     return;
                 dragging = false;
                 document.body.classList.remove("git-branch-groups-resizing");
-                window.removeEventListener("pointermove", onPointerMove);
-                window.removeEventListener("pointerup", stopDragging);
-                window.removeEventListener("pointercancel", stopDragging);
+                document.removeEventListener("pointermove", onPointerMove, true);
+                document.removeEventListener("pointerup", stopDragging, true);
+                document.removeEventListener("pointercancel", stopDragging, true);
             };
             const startDragging = event => {
                 if (event.button !== 0)
@@ -128,13 +130,10 @@ export function attachHistorySplitter(root = document) {
                 const splitterBounds = splitter.getBoundingClientRect();
                 pointerOffset = (splitterBounds.top + splitterBounds.bottom) / 2 - event.clientY;
                 dragging = true;
-                if (document.documentElement.dataset.platform === "macos") {
-                    try { splitter.setPointerCapture(event.pointerId); } catch { }
-                }
                 document.body.classList.add("git-branch-groups-resizing");
-                window.addEventListener("pointermove", onPointerMove);
-                window.addEventListener("pointerup", stopDragging);
-                window.addEventListener("pointercancel", stopDragging);
+                document.addEventListener("pointermove", onPointerMove, true);
+                document.addEventListener("pointerup", stopDragging, true);
+                document.addEventListener("pointercancel", stopDragging, true);
             };
             const onKeyDown = event => {
                 const decrease = event.key === "ArrowUp" || event.key === "ArrowLeft";
@@ -181,8 +180,10 @@ export function attachHistorySplitter(root = document) {
                 panel.style.setProperty("--git-commit-file-list-height", `${height}px`);
             };
             const onPointerMove = event => {
-                if (dragging)
+                if (dragging) {
+                    event.preventDefault();
                     setBoundary(event.clientY);
+                }
             };
             const stopDragging = () => {
                 if (!dragging)
@@ -198,12 +199,8 @@ export function attachHistorySplitter(root = document) {
                     return;
                 event.preventDefault();
                 dragging = true;
-                if (document.documentElement.dataset.platform === "macos") {
-                    try { splitter.setPointerCapture(event.pointerId); } catch { }
-                }
                 document.body.classList.add("git-commit-file-resizing");
-                // Capture-phase document listeners keep drag updates working in macOS WebViews
-                // when pointer capture retargets events to the splitter.
+                // Capture-phase document listeners keep drag updates working in macOS WebViews.
                 document.addEventListener("pointermove", onPointerMove, true);
                 document.addEventListener("pointerup", stopDragging, true);
                 document.addEventListener("pointercancel", stopDragging, true);
@@ -262,6 +259,7 @@ export function attachHistorySplitter(root = document) {
         const onPointerMove = event => {
             if (!dragging)
                 return;
+            event.preventDefault();
 
             const bounds = workspace.getBoundingClientRect();
             if (isNarrow()) {
@@ -288,9 +286,9 @@ export function attachHistorySplitter(root = document) {
                 return;
             dragging = false;
             document.body.classList.remove(resizingClass);
-            window.removeEventListener("pointermove", onPointerMove);
-            window.removeEventListener("pointerup", stopDragging);
-            window.removeEventListener("pointercancel", stopDragging);
+            document.removeEventListener("pointermove", onPointerMove, true);
+            document.removeEventListener("pointerup", stopDragging, true);
+            document.removeEventListener("pointercancel", stopDragging, true);
         };
 
         const startDragging = event => {
@@ -298,13 +296,10 @@ export function attachHistorySplitter(root = document) {
                 return;
             event.preventDefault();
             dragging = true;
-            if (document.documentElement.dataset.platform === "macos") {
-                try { splitter.setPointerCapture(event.pointerId); } catch { }
-            }
             document.body.classList.add(resizingClass);
-            window.addEventListener("pointermove", onPointerMove);
-            window.addEventListener("pointerup", stopDragging);
-            window.addEventListener("pointercancel", stopDragging);
+            document.addEventListener("pointermove", onPointerMove, true);
+            document.addEventListener("pointerup", stopDragging, true);
+            document.addEventListener("pointercancel", stopDragging, true);
         };
 
         const onKeyDown = event => {

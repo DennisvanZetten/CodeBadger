@@ -316,11 +316,11 @@
                 @if (_terminalCollapsed)
                 {
                     <div class="repository-editor-terminal-collapsed-rail">
-                        <MudIconButton Icon="@Icons.Material.Filled.ExpandLess" aria-label="@L.T("Expand terminal")"
-                                       title="@L.T("Expand terminal")" OnClick="ExpandTerminal" />
                         <MudIcon Icon="@Icons.Material.Filled.Terminal" Size="Size.Small" title="@L.T("Terminal")" />
                         <MudText Typo="Typo.caption">@L.T("Terminal")</MudText>
                         <MudSpacer />
+                        <MudIconButton Icon="@Icons.Material.Filled.ExpandLess" aria-label="@L.T("Expand terminal")"
+                                       title="@L.T("Expand terminal")" OnClick="ExpandTerminal" />
                         <MudIconButton Icon="@Icons.Material.Filled.Close" Size="Size.Small" aria-label="@L.T("Hide terminal")"
                                        title="@L.T("Hide terminal")" OnClick="CloseBuildTerminal" />
                     </div>

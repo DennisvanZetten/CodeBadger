@@ -3,7 +3,7 @@ namespace CodeBadger.Services;
 public sealed class RepositoryEditorService
 {
     private const int MaxFileSize = 2 * 1024 * 1024;
-    private const int MaxTreeEntries = 2_000;
+    private const int MaxTreeEntries = 20_000;
     private static readonly HashSet<string> IgnoredDirectories = new(StringComparer.OrdinalIgnoreCase)
     {
         ".git", "node_modules", "bin", "obj", ".vs", ".idea"
@@ -13,7 +13,30 @@ public sealed class RepositoryEditorService
     {
         var root = GetRoot(repositoryPath);
         var count = 0;
-        return ReadDirectory(root, root, ref count);
+        var entries = ReadDirectoryEntries(root, root);
+        count += entries.Count;
+        var pending = new Queue<(RepositoryEditorEntryBuilder Entry, string Path)>();
+        foreach (var entry in entries)
+            if (entry.IsDirectory)
+                pending.Enqueue((entry, Path.Combine(root, entry.Name)));
+
+        // Walk breadth-first so a large or generated subtree cannot consume the
+        // entry budget before sibling project folders have been added.
+        while (pending.Count > 0 && count < MaxTreeEntries)
+        {
+            var (parent, directory) = pending.Dequeue();
+            foreach (var child in ReadDirectoryEntries(root, directory))
+            {
+                if (count >= MaxTreeEntries)
+                    break;
+                parent.Children.Add(child);
+                count++;
+                if (child.IsDirectory)
+                    pending.Enqueue((child, Path.Combine(directory, child.Name)));
+            }
+        }
+
+        return entries.Select(entry => entry.ToEntry()).ToArray();
     }
 
     public async Task<string> ReadFileAsync(string repositoryPath, string relativePath, CancellationToken cancellationToken = default)
@@ -117,18 +140,15 @@ public sealed class RepositoryEditorService
         }
     }
 
-    private static IReadOnlyList<RepositoryEditorEntry> ReadDirectory(string root, string directory, ref int count)
+    private static IReadOnlyList<RepositoryEditorEntryBuilder> ReadDirectoryEntries(string root, string directory)
     {
-        var entries = new List<RepositoryEditorEntry>();
+        var entries = new List<RepositoryEditorEntryBuilder>();
         try
         {
             foreach (var path in Directory.EnumerateFileSystemEntries(directory)
                          .OrderBy(path => Directory.Exists(path) ? 0 : 1)
                          .ThenBy(path => Path.GetFileName(path), StringComparer.OrdinalIgnoreCase))
             {
-                if (++count > MaxTreeEntries)
-                    break;
-
                 FileAttributes attributes;
                 try { attributes = File.GetAttributes(path); }
                 catch (IOException) { continue; }
@@ -137,17 +157,17 @@ public sealed class RepositoryEditorService
                     continue;
 
                 var name = Path.GetFileName(path);
-                var relativePath = Path.GetRelativePath(root, path).Replace(Path.DirectorySeparatorChar, '/');
                 if ((attributes & FileAttributes.Directory) != 0)
                 {
                     if (IgnoredDirectories.Contains(name))
                         continue;
-                    entries.Add(new RepositoryEditorEntry(name, relativePath, true,
-                        ReadDirectory(root, path, ref count)));
+                    entries.Add(new RepositoryEditorEntryBuilder(name,
+                        Path.GetRelativePath(root, path).Replace(Path.DirectorySeparatorChar, '/'), true));
                 }
                 else
                 {
-                    entries.Add(new RepositoryEditorEntry(name, relativePath, false, []));
+                    entries.Add(new RepositoryEditorEntryBuilder(name,
+                        Path.GetRelativePath(root, path).Replace(Path.DirectorySeparatorChar, '/'), false));
                 }
             }
         }
@@ -155,6 +175,17 @@ public sealed class RepositoryEditorService
         catch (UnauthorizedAccessException) { }
 
         return entries;
+    }
+
+    private sealed class RepositoryEditorEntryBuilder(string name, string relativePath, bool isDirectory)
+    {
+        public string Name { get; } = name;
+        public string RelativePath { get; } = relativePath;
+        public bool IsDirectory { get; } = isDirectory;
+        public List<RepositoryEditorEntryBuilder> Children { get; } = [];
+
+        public RepositoryEditorEntry ToEntry() => new(Name, RelativePath, IsDirectory,
+            Children.Select(child => child.ToEntry()).ToArray());
     }
 
     private static string GetRoot(string repositoryPath)

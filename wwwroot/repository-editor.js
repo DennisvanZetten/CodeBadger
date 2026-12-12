@@ -124,15 +124,6 @@ window.codeBadgerEditor = {
         const input = host.querySelector(".repository-code-input");
         if (input) updateCompletions(host, input, (host.dataset.filePath || "").split(".").pop() || "");
     },
-    setSyntaxTheme: function (host, syntaxTheme, isDark) {
-        if (!host) return;
-        for (const className of [...host.classList])
-            if (/^syntax-theme-/.test(className) || className === "theme-dark" || className === "theme-light")
-                host.classList.remove(className);
-        host.classList.add(`syntax-theme-${syntaxTheme || "app"}`, isDark ? "theme-dark" : "theme-light");
-        const input = host.querySelector(".repository-code-input");
-        if (input) renderEditorHighlight(host, input.value);
-    },
     handleCompletionKey: function (host, key, shiftKey) {
         const input = host?.querySelector(".repository-code-input");
         const popup = host?.querySelector(".repository-editor-completions");

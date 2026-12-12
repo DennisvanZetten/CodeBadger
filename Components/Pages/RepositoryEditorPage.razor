@@ -122,11 +122,11 @@
                         <span class="repository-editor-unsaved" data-editor-unsaved title="@L.T("Unsaved changes")" hidden>●</span>
                         <MudSpacer /><span class="repository-editor-language">@_language</span>
                     </div>
-                <div class="repository-code-editor syntax-theme-@(_settings?.RepositoryEditorSyntaxTheme ?? "app") @(_settings is null || LauncherThemes.Get(_settings.Theme).IsDark ? "theme-dark" : "theme-light")" @key="_selectedPath" @ref="_editorHost"
+                <div class="repository-code-editor" @key="_selectedPath" @ref="_editorHost"
                      data-unsaved-label="@L.T("Unsaved changes")" data-saved-label="@L.T("All changes saved")">
                             <div class="repository-editor-completions" role="listbox" aria-label="@L.T("Code completions")" hidden></div>
                             <pre class="repository-code-gutter" aria-hidden="true"><code></code></pre>
-                            <pre class="repository-code-highlight" aria-hidden="true"><code></code></pre>
+                            <pre class="repository-code-highlight" style="@EditorSyntaxStyle" aria-hidden="true"><code></code></pre>
                             <textarea class="repository-code-input" spellcheck="false" autocomplete="off" autocapitalize="off"
                                       aria-label="@L.T("Code editor")"
                                       @onscroll="EditorScrolled"></textarea>
@@ -682,14 +682,33 @@
         if (_settings is null) return;
         _settings.RepositoryEditorSyntaxTheme = syntaxTheme;
         await SettingsService.SaveAsync(_settings);
-        if (_isEditorRendered)
+        await InvokeAsync(StateHasChanged);
+    }
+
+    private string EditorSyntaxStyle
+    {
+        get
         {
-            try
+            var isDark = _settings is null || LauncherThemes.Get(_settings.Theme).IsDark;
+            var palette = _settings?.RepositoryEditorSyntaxTheme ?? "app";
+            var colors = (palette, isDark) switch
             {
-                await JS.InvokeVoidAsync("codeBadgerEditor.setSyntaxTheme", _editorHost,
-                    _settings.RepositoryEditorSyntaxTheme, LauncherThemes.Get(_settings.Theme).IsDark);
-            }
-            catch (JSException) { }
+                ("classic", true) => ("#c586c0", "#ce9178", "#6a9955", "#b5cea8", "#569cd6", "#4ec9b0"),
+                ("classic", false) => ("#7b2e83", "#a33b12", "#3f6b3c", "#536c1b", "#075b9a", "#08705e"),
+                ("ocean", true) => ("#6fdcff", "#ffd166", "#83d6b5", "#f4a6ff", "#66aaff", "#64ead8"),
+                ("ocean", false) => ("#005f83", "#865500", "#27634d", "#773c91", "#13569a", "#006b70"),
+                ("forest", true) => ("#a8e063", "#ffd479", "#79d5a2", "#ff9a78", "#85c9ff", "#74e0d0"),
+                ("forest", false) => ("#416b00", "#805300", "#24623f", "#a23b1c", "#145d82", "#006c61"),
+                ("sunset", true) => ("#ff8c82", "#ffd166", "#a8d879", "#ffb36b", "#77cfff", "#e6a5ff"),
+                ("sunset", false) => ("#a83245", "#815000", "#4d6d26", "#a14b00", "#075d83", "#733f91"),
+                ("violet", true) => ("#e6a0ff", "#ffb878", "#a9dc91", "#ffd56b", "#82c9ff", "#73e0d1"),
+                ("violet", false) => ("#762b91", "#9a4510", "#456b36", "#805800", "#145c91", "#006d63"),
+                ("high-contrast", true) => ("#ff8aff", "#ffc27a", "#a8e6a3", "#e5e56b", "#79c9ff", "#67ead2"),
+                ("high-contrast", false) => ("#710078", "#852600", "#285d20", "#555000", "#004e8a", "#005c4a"),
+                _ when isDark => ("#80baff", "#e9a080", "#8fbc8f", "#c4d98a", "#a8d8ff", "#c4d98a"),
+                _ => ("#3457a4", "#9a3412", "#4b6f52", "#7450a8", "#176b8a", "#7450a8")
+            };
+            return $"--editor-syntax-keyword:{colors.Item1};--editor-syntax-string:{colors.Item2};--editor-syntax-comment:{colors.Item3};--editor-syntax-number:{colors.Item4};--editor-syntax-tag:{colors.Item5};--editor-syntax-type:{colors.Item6};";
         }
     }
 

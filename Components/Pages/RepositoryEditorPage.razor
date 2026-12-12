@@ -83,6 +83,21 @@
 
         <div class="repository-editor-workspace">
             <section class="repository-editor-main" aria-label="@L.T("Code editor")">
+                @if (_tabs.Count > 0)
+                {
+                    <div class="repository-editor-tabs" role="tablist" aria-label="@L.T("Open files")">
+                        @foreach (var tab in _tabs)
+                        {
+                            <div class="repository-editor-tab-item @(tab.Path == _selectedPath ? "is-active" : null)" data-tab-path="@tab.Path" @key="tab.Path">
+                                <button type="button" class="repository-editor-tab-select" role="tab" aria-selected="@(tab.Path == _selectedPath)"
+                                        title="@tab.Path" @onclick="() => SelectFileAsync(tab.Path)">@Path.GetFileName(tab.Path)</button>
+                                <span class="repository-editor-unsaved" data-tab-unsaved title="@L.T("Unsaved changes")" hidden="@(!tab.IsDirty)">●</span>
+                                <button type="button" class="repository-editor-tab-close" aria-label="@L.T("Close {0}", tab.Path)"
+                                        title="@L.T("Close {0}", tab.Path)" @onclick="() => CloseTabAsync(tab)">×</button>
+                            </div>
+                        }
+                    </div>
+                }
                 @if (_selectedPath is null)
                 {
                     <div class="repository-editor-empty"><MudIcon Icon="@Icons.Material.Filled.Code" Size="Size.Large" />
@@ -95,13 +110,7 @@
                         <span class="repository-editor-unsaved" data-editor-unsaved title="@L.T("Unsaved changes")" hidden>●</span>
                         <MudSpacer /><span class="repository-editor-language">@_language</span>
                     </div>
-                    @if (_loading)
-                    {
-                        <MudProgressLinear Indeterminate="true" Color="Color.Primary" />
-                    }
-                    else
-                    {
-                <div class="repository-code-editor" @ref="_editorHost"
+                <div class="repository-code-editor" @key="_selectedPath" @ref="_editorHost"
                      data-unsaved-label="@L.T("Unsaved changes")" data-saved-label="@L.T("All changes saved")">
                             <div class="repository-editor-completions" role="listbox" aria-label="@L.T("Code completions")" hidden></div>
                             <pre class="repository-code-gutter" aria-hidden="true"><code></code></pre>
@@ -114,7 +123,6 @@
                             <span data-editor-status>@L.T("All changes saved")</span>
                             <span>@L.T("UTF-8") · @L.T("Lines") <span data-editor-line-count>@Math.Max(1, _content.Count(character => character == '\n') + 1)</span></span>
                         </footer>
-                    }
                 }
             </section>
 
@@ -147,6 +155,7 @@
     private string _title = string.Empty;
     private IReadOnlyList<RepositoryEditorEntry>? _tree;
     private string? _selectedPath;
+    private readonly List<EditorTab> _tabs = [];
     private string _content = string.Empty;
     private string _originalContent = string.Empty;
     private string _language = "Plain text";
@@ -158,7 +167,7 @@
     private RepositoryEditorSearch? _searchComponent;
     private DotNetObjectReference<RepositoryEditorPage>? _searchShortcutReference;
     private DotNetObjectReference<RepositoryEditorPage>? _dotNetReference;
-    private bool _loading;
+    private bool _opening;
     private bool _saving;
     private bool _settingsOpen;
     private bool _searchOpen = true;
@@ -176,6 +185,29 @@
     private LauncherSettings? _settings;
 
     private static readonly string[] EditorLanguages = ["csharp", "razor", "html", "javascript", "typescript"];
+
+    private sealed class EditorTab
+    {
+        public required string Path { get; init; }
+        public required string Content { get; set; }
+        public required string OriginalContent { get; set; }
+        public int SelectionStart { get; set; }
+        public int SelectionEnd { get; set; }
+        public string SelectionDirection { get; set; } = "none";
+        public double ScrollTop { get; set; }
+        public double ScrollLeft { get; set; }
+        public bool IsDirty => !string.Equals(Content, OriginalContent, StringComparison.Ordinal);
+    }
+
+    public sealed class EditorSnapshot
+    {
+        public string Content { get; set; } = string.Empty;
+        public int SelectionStart { get; set; }
+        public int SelectionEnd { get; set; }
+        public string SelectionDirection { get; set; } = "none";
+        public double ScrollTop { get; set; }
+        public double ScrollLeft { get; set; }
+    }
 
     protected override async Task OnParametersSetAsync()
     {
@@ -240,13 +272,17 @@
             catch (JSException) { }
         }
 
-        if (_selectedPath is not null && !_loading && !_isEditorRendered)
+        if (_selectedPath is not null && !_isEditorRendered)
         {
             try
             {
                 await JS.InvokeVoidAsync("codeBadgerEditor.render", _editorHost, _content, _selectedPath, _originalContent,
                     EditorSettingsForFile(_selectedPath));
                 await JS.InvokeVoidAsync("codeBadgerEditor.attachCompletionKeys", _editorHost);
+                var tab = _tabs.FirstOrDefault(item => item.Path == _selectedPath);
+                if (tab is not null)
+                    await JS.InvokeVoidAsync("codeBadgerEditor.restoreView", _editorHost, tab.SelectionStart, tab.SelectionEnd,
+                        tab.SelectionDirection, tab.ScrollTop, tab.ScrollLeft);
                 _isEditorRendered = true;
             }
             catch (JSException) { }
@@ -268,32 +304,86 @@
 
     private async Task SelectFileAsync(string path)
     {
-        if (_repository is null || path == _selectedPath)
+        if (_repository is null || path == _selectedPath || _opening || _saving)
             return;
-        var currentPath = _selectedPath ?? string.Empty;
-        if (await HasUnsavedChangesAsync() && await DialogService.ShowMessageBoxAsync(L.T("Discard unsaved changes?"),
-                L.T("Your changes to {0} have not been saved.", currentPath), yesText: L.T("Discard"), cancelText: L.T("Cancel")) != true)
-            return;
-
-        _loading = true;
-        _isEditorRendered = false;
-        _selectedPath = path;
-        StateHasChanged();
+        _opening = true;
         try
         {
-            _content = await EditorService.ReadFileAsync(_repository.Path, path);
-            _originalContent = _content;
-            _language = GetLanguage(path);
+            if (!await CaptureActiveTabAsync()) return;
+            var tab = _tabs.FirstOrDefault(item => item.Path == path);
+            if (tab is null)
+            {
+                var content = await EditorService.ReadFileAsync(_repository.Path, path);
+                tab = new EditorTab { Path = path, Content = content, OriginalContent = content };
+                _tabs.Add(tab);
+            }
+            ActivateTab(tab);
         }
         catch (Exception exception)
         {
-            _selectedPath = null;
             Snackbar.Add(L.T("Could not open file: {0}", exception.Message), Severity.Error);
         }
         finally
         {
-            _loading = false;
+            _opening = false;
         }
+    }
+
+    private void ActivateTab(EditorTab tab)
+    {
+        _selectedPath = tab.Path;
+        _content = tab.Content;
+        _originalContent = tab.OriginalContent;
+        _language = GetLanguage(tab.Path);
+        _isEditorRendered = false;
+    }
+
+    private async Task<bool> CaptureActiveTabAsync()
+    {
+        if (_selectedPath is null || !_isEditorRendered) return true;
+        var tab = _tabs.FirstOrDefault(item => item.Path == _selectedPath);
+        if (tab is null) return true;
+        try
+        {
+            var snapshot = await JS.InvokeAsync<EditorSnapshot>("codeBadgerEditor.getSnapshot", _editorHost);
+            tab.Content = snapshot.Content;
+            tab.SelectionStart = snapshot.SelectionStart;
+            tab.SelectionEnd = snapshot.SelectionEnd;
+            tab.SelectionDirection = snapshot.SelectionDirection;
+            tab.ScrollTop = snapshot.ScrollTop;
+            tab.ScrollLeft = snapshot.ScrollLeft;
+            return true;
+        }
+        catch (JSException)
+        {
+            Snackbar.Add(L.T("Could not switch files. Please try again."), Severity.Error);
+            return false;
+        }
+    }
+
+    private async Task CloseTabAsync(EditorTab tab)
+    {
+        if (_opening || _saving) return;
+        _opening = true;
+        try
+        {
+            if (!await CaptureActiveTabAsync()) return;
+            if (tab.IsDirty && await DialogService.ShowMessageBoxAsync(L.T("Discard unsaved changes?"),
+                    L.T("Your changes to {0} have not been saved.", tab.Path), yesText: L.T("Discard"), cancelText: L.T("Cancel")) != true)
+                return;
+            var index = _tabs.IndexOf(tab);
+            _tabs.Remove(tab);
+            if (_selectedPath != tab.Path) return;
+            if (_tabs.Count > 0)
+                ActivateTab(_tabs[Math.Min(index, _tabs.Count - 1)]);
+            else
+            {
+                _selectedPath = null;
+                _content = _originalContent = string.Empty;
+                _isEditorRendered = false;
+            }
+        }
+        finally { _opening = false; }
     }
 
     private async Task EditorScrolled()
@@ -322,18 +412,21 @@
 
     private async Task SaveAsync()
     {
-        if (_repository is null || _selectedPath is null)
+        if (_repository is null || _selectedPath is null || _opening || _saving)
             return;
-        try { _content = await JS.InvokeAsync<string>("codeBadgerEditor.getContent", _editorHost); }
-        catch (JSException) { return; }
-        if (string.Equals(_content, _originalContent, StringComparison.Ordinal))
+        if (!await CaptureActiveTabAsync()) return;
+        var tab = _tabs.FirstOrDefault(item => item.Path == _selectedPath);
+        if (tab is null || !tab.IsDirty)
             return;
+        var savingContent = tab.Content;
         _saving = true;
         try
         {
-            await EditorService.SaveFileAsync(_repository.Path, _selectedPath, _originalContent, _content);
-            _originalContent = _content;
-            await JS.InvokeVoidAsync("codeBadgerEditor.markSaved", _editorHost, _originalContent);
+            await EditorService.SaveFileAsync(_repository.Path, tab.Path, tab.OriginalContent, savingContent);
+            tab.OriginalContent = savingContent;
+            _originalContent = savingContent;
+            await JS.InvokeVoidAsync("codeBadgerEditor.markSaved", _editorHost, savingContent);
+            await CaptureActiveTabAsync();
             Snackbar.Add(L.T("File saved."), Severity.Success);
         }
         catch (Exception exception)
@@ -504,10 +597,11 @@
 
     private async Task GoBackAsync()
     {
-        if (await HasUnsavedChangesAsync() && await DialogService.ShowMessageBoxAsync(L.T("Discard unsaved changes?"),
-                L.T("Your changes to {0} have not been saved.", _selectedPath ?? string.Empty),
-                yesText: L.T("Discard"), cancelText: L.T("Cancel")) != true)
-            return;
+        if (_opening || _saving || !await CaptureActiveTabAsync()) return;
+        var dirty = _tabs.Where(tab => tab.IsDirty).ToList();
+        if (dirty.Count > 0 && await DialogService.ShowMessageBoxAsync(L.T("Discard unsaved changes?"),
+                L.T("There are unsaved changes in {0} open file(s).", dirty.Count),
+                yesText: L.T("Discard"), cancelText: L.T("Cancel")) != true) return;
 
         Navigation.NavigateTo("/");
     }

@@ -55,6 +55,26 @@ window.codeBadgerEditor = {
     getContent: function (host) {
         return host?.querySelector(".repository-code-input")?.value ?? "";
     },
+    getSnapshot: function (host) {
+        const input = host?.querySelector(".repository-code-input");
+        if (!input) throw new Error("Editor input is unavailable");
+        return {
+            content: input.value,
+            selectionStart: input.selectionStart,
+            selectionEnd: input.selectionEnd,
+            selectionDirection: input.selectionDirection || "none",
+            scrollTop: input.scrollTop,
+            scrollLeft: input.scrollLeft
+        };
+    },
+    restoreView: function (host, start, end, direction, top, left) {
+        const input = host?.querySelector(".repository-code-input");
+        if (!input) return;
+        input.setSelectionRange(start, end, direction || "none");
+        input.scrollTop = top;
+        input.scrollLeft = left;
+        window.codeBadgerEditor.syncScroll(host);
+    },
     getCaret: function (host) {
         return host?.querySelector(".repository-code-input")?.selectionEnd ?? 0;
     },
@@ -307,6 +327,10 @@ function updateEditorStatus(host, source) {
     const status = host.closest(".repository-editor-main")?.querySelector("[data-editor-status]");
     const lineCount = host.closest(".repository-editor-main")?.querySelector("[data-editor-line-count]");
     const saveButton = document.querySelector(".repository-editor-save-button");
+    const activeTab = [...(host.closest(".repository-editor-main")?.querySelectorAll("[data-tab-path]") || [])]
+        .find(tab => tab.dataset.tabPath === host.dataset.filePath);
+    const tabIndicator = activeTab?.querySelector("[data-tab-unsaved]");
+    if (tabIndicator) tabIndicator.hidden = !dirty;
     if (indicator) indicator.hidden = !dirty;
     if (status) status.textContent = dirty ? (host.dataset.unsavedLabel || "Unsaved changes") : (host.dataset.savedLabel || "All changes saved");
     if (lineCount) lineCount.textContent = String(Math.max(1, source.split("\n").length));

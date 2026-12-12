@@ -2629,6 +2629,12 @@ html[data-platform="macos"] .repository-activity-spinner-opencode::before {
 .repository-editor-heading { display: flex; flex-direction: column; min-width: 0; }
 .repository-editor-workspace { display: flex; flex: 1 1 0; min-width: 0; min-height: 0; gap: 0.5rem; overflow: hidden; }
 .repository-editor-main { display: flex; flex: 1 1 0; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; border: 1px solid var(--mud-palette-divider); border-radius: 0.4rem; background: var(--mud-palette-surface); }
+.repository-editor-tabs { display: flex; flex: 0 0 auto; min-width: 0; overflow-x: auto; overflow-y: hidden; border-bottom: 1px solid var(--mud-palette-divider); background: var(--mud-palette-background); }
+.repository-editor-tab-item { display: flex; flex: 0 0 auto; align-items: center; gap: 0.3rem; min-width: 0; max-width: 16rem; padding: 0 0.35rem 0 0.7rem; border-right: 1px solid var(--mud-palette-divider); border-bottom: 2px solid transparent; color: var(--mud-palette-text-secondary); }
+.repository-editor-tab-item.is-active { border-bottom-color: var(--mud-palette-primary); background: var(--mud-palette-surface); color: var(--mud-palette-text-primary); }
+.repository-editor-tab-select { overflow: hidden; padding: 0.55rem 0; border: 0; background: transparent; color: inherit; text-overflow: ellipsis; white-space: nowrap; font: 0.78rem var(--mud-typography-default-family); cursor: pointer; }
+.repository-editor-tab-close { width: 1.4rem; height: 1.4rem; padding: 0; border: 0; border-radius: 0.2rem; background: transparent; color: inherit; font-size: 1rem; cursor: pointer; }
+.repository-editor-tab-close:hover { background: var(--mud-palette-action-default-hover); }
 .repository-editor-tab, .repository-editor-sidebar-heading { display: flex; align-items: center; gap: 0.5rem; min-height: 2.5rem; padding: 0 0.8rem; border-bottom: 1px solid var(--mud-palette-divider); }
 .repository-editor-tab { font-family: var(--mud-typography-default-family); font-size: 0.82rem; }
 .repository-editor-unsaved { color: var(--mud-palette-warning); font-size: 0.8rem; }

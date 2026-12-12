@@ -379,6 +379,8 @@ public sealed class LauncherSettingsService
         "forest" => "forest",
         "sunset" => "sunset",
         "violet" => "violet",
+        "one-dark-pro" => "one-dark-pro",
+        "dracula" => "dracula",
         "high-contrast" => "high-contrast",
         _ => "app"
     };

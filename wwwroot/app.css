@@ -2679,6 +2679,12 @@ html[data-platform="macos"] .repository-activity-spinner-opencode::before {
 .swatch-violet-1 { background: #e6a0ff; }
 .swatch-violet-2 { background: #ffb878; }
 .swatch-violet-3 { background: #73e0d1; }
+.swatch-one-dark-1 { background: #61afef; }
+.swatch-one-dark-2 { background: #e5c07b; }
+.swatch-one-dark-3 { background: #c678dd; }
+.swatch-dracula-1 { background: #bd93f9; }
+.swatch-dracula-2 { background: #ff79c6; }
+.swatch-dracula-3 { background: #8be9fd; }
 .swatch-contrast-1 { background: #ff8aff; }
 .swatch-contrast-2 { background: #e5e56b; }
 .swatch-contrast-3 { background: #79c9ff; }

@@ -73,6 +73,8 @@
                             <MudSelectItem T="string" Value="@("forest")"><span class="editor-syntax-palette"><span class="syntax-swatch swatch-forest-1"></span><span class="syntax-swatch swatch-forest-2"></span><span class="syntax-swatch swatch-forest-3"></span>@L.T("Forest")</span></MudSelectItem>
                             <MudSelectItem T="string" Value="@("sunset")"><span class="editor-syntax-palette"><span class="syntax-swatch swatch-sunset-1"></span><span class="syntax-swatch swatch-sunset-2"></span><span class="syntax-swatch swatch-sunset-3"></span>@L.T("Sunset")</span></MudSelectItem>
                             <MudSelectItem T="string" Value="@("violet")"><span class="editor-syntax-palette"><span class="syntax-swatch swatch-violet-1"></span><span class="syntax-swatch swatch-violet-2"></span><span class="syntax-swatch swatch-violet-3"></span>@L.T("Violet")</span></MudSelectItem>
+                            <MudSelectItem T="string" Value="@("one-dark-pro")"><span class="editor-syntax-palette"><span class="syntax-swatch swatch-one-dark-1"></span><span class="syntax-swatch swatch-one-dark-2"></span><span class="syntax-swatch swatch-one-dark-3"></span>One Dark Pro</span></MudSelectItem>
+                            <MudSelectItem T="string" Value="@("dracula")"><span class="editor-syntax-palette"><span class="syntax-swatch swatch-dracula-1"></span><span class="syntax-swatch swatch-dracula-2"></span><span class="syntax-swatch swatch-dracula-3"></span>Dracula</span></MudSelectItem>
                             <MudSelectItem T="string" Value="@("high-contrast")"><span class="editor-syntax-palette"><span class="syntax-swatch swatch-contrast-1"></span><span class="syntax-swatch swatch-contrast-2"></span><span class="syntax-swatch swatch-contrast-3"></span>@L.T("High contrast")</span></MudSelectItem>
                         </MudSelect>
                         <MudNavMenu Dense="true" Class="repository-editor-settings-nav">
@@ -696,6 +698,8 @@
         "forest" => "Forest",
         "sunset" => "Sunset",
         "violet" => "Violet",
+        "one-dark-pro" => "One Dark Pro",
+        "dracula" => "Dracula",
         "high-contrast" => "High contrast",
         _ => "Match app theme"
     });
@@ -718,6 +722,10 @@
                 ("sunset", false) => ("#a83245", "#815000", "#4d6d26", "#a14b00", "#075d83", "#733f91"),
                 ("violet", true) => ("#e6a0ff", "#ffb878", "#a9dc91", "#ffd56b", "#82c9ff", "#73e0d1"),
                 ("violet", false) => ("#762b91", "#9a4510", "#456b36", "#805800", "#145c91", "#006d63"),
+                ("one-dark-pro", true) => ("#61afef", "#e5c07b", "#98c379", "#d19a66", "#56b6c2", "#c678dd"),
+                ("one-dark-pro", false) => ("#0066b3", "#8a5a00", "#356b26", "#995700", "#007580", "#8a3ca0"),
+                ("dracula", true) => ("#bd93f9", "#f1fa8c", "#8be9a0", "#ffb86c", "#8be9fd", "#ff79c6"),
+                ("dracula", false) => ("#7040a0", "#6f6100", "#287044", "#965000", "#006b80", "#a12b70"),
                 ("high-contrast", true) => ("#ff8aff", "#ffc27a", "#a8e6a3", "#e5e56b", "#79c9ff", "#67ead2"),
                 ("high-contrast", false) => ("#710078", "#852600", "#285d20", "#555000", "#004e8a", "#005c4a"),
                 _ when isDark => ("#80baff", "#e9a080", "#8fbc8f", "#c4d98a", "#a8d8ff", "#c4d98a"),

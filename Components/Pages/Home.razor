@@ -195,6 +195,19 @@
         {
             <div class="repository-dock-drop-hint" role="status">@L.T("Drop tab here to dock")</div>
         }
+        @if (EditorRepositoryId is { } editorId && _activeRepositories.Any(repository => repository.Id == editorId))
+        {
+            <div class="repository-editor-overlay">
+                <RepositoryEditorPage @key="editorId" RepositoryId="@editorId" OnClose="CloseRepositoryOverlay"
+                                      OnOpenBuildTest="OpenBuildTestOverlay" />
+            </div>
+        }
+        @if (_showBuildTestOverlay && _buildTestOverlayRepositoryId is { } buildTestRepositoryId)
+        {
+            <div class="repository-editor-overlay repository-build-test-overlay">
+                <RepositoryBuildTestPage @key="buildTestRepositoryId" RepositoryId="@buildTestRepositoryId" OnClose="CloseBuildTestOverlay" />
+            </div>
+        }
     }
 </MudContainer>
 
@@ -238,6 +251,9 @@
     private DotNetObjectReference<Home>? _selfReference;
 
     [CascadingParameter] public LauncherSettings? StartupSettings { get; set; }
+    [SupplyParameterFromQuery(Name = "editor")] public Guid? EditorRepositoryId { get; set; }
+    private bool _showBuildTestOverlay;
+    private Guid? _buildTestOverlayRepositoryId;
 
     protected override async Task OnInitializedAsync()
     {
@@ -294,6 +310,8 @@
 
     protected override void OnParametersSet()
     {
+        if (EditorRepositoryId is null || _buildTestOverlayRepositoryId != EditorRepositoryId)
+            _showBuildTestOverlay = false;
         if (_activeRepositories.Count > 0 && SelectLinkedSessionFromUri())
             StateHasChanged();
     }
@@ -487,6 +505,27 @@
         if (!_gitSnapshots.ContainsKey(repository))
             _ = LoadRepositoryStatusAsync(repository, _statusMonitorCancellation.Token);
         ScheduleGroupPreload();
+    }
+
+    private void CloseRepositoryOverlay()
+    {
+        _showBuildTestOverlay = false;
+        _buildTestOverlayRepositoryId = null;
+        Navigation.NavigateTo("/");
+    }
+
+    private void CloseBuildTestOverlay()
+    {
+        _showBuildTestOverlay = false;
+        StateHasChanged();
+    }
+
+    private Task OpenBuildTestOverlay()
+    {
+        _buildTestOverlayRepositoryId = EditorRepositoryId;
+        _showBuildTestOverlay = true;
+        StateHasChanged();
+        return Task.CompletedTask;
     }
 
     private async Task OpenSavedTerminalSessionAsync(RepositoryWorkspace.TerminalSessionSearchResult result)

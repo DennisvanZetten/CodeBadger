@@ -27,7 +27,7 @@
     else
     {
         <header class="repository-editor-header">
-            <MudButton Variant="Variant.Text" StartIcon="@Icons.Material.Filled.ArrowBack" OnClick="GoBackAsync">@L.T("Back to repositories")</MudButton>
+                <MudButton Variant="Variant.Text" StartIcon="@Icons.Material.Filled.ArrowBack" OnClick="GoBackAsync">@L.T("Back to repository")</MudButton>
             @if (_searchOpen)
             {
                 <div class="repository-editor-search-host" @ref="_searchHost">
@@ -380,6 +380,8 @@
 
 @code {
     [Parameter] public Guid RepositoryId { get; set; }
+    [Parameter] public EventCallback OnClose { get; set; }
+    [Parameter] public EventCallback OnOpenBuildTest { get; set; }
 
     private RepositoryEntry? _repository;
     private string _title = string.Empty;
@@ -481,6 +483,13 @@
         var settings = await SettingsService.LoadAsync();
         _settings = settings;
         _editorSyntaxTheme = settings.RepositoryEditorSyntaxTheme;
+        if (_repository is not null && _repository.Id == RepositoryId &&
+            !string.Equals(_repository.Path, settings.Repositories.FirstOrDefault(repository => repository.Id == RepositoryId)?.Path,
+                OperatingSystem.IsWindows() || OperatingSystem.IsMacOS() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
+        {
+            _tree = null;
+            _restoredRepositoryId = null;
+        }
         if (!_searchPreferenceInitialized)
         {
             _searchOpen = settings.ShowRepositoryEditorSearchBar;
@@ -1288,7 +1297,10 @@
                 yesText: L.T("Discard"), cancelText: L.T("Cancel")) != true) return;
 
         await SaveTabsAsync();
-        Navigation.NavigateTo("/");
+        if (OnClose.HasDelegate)
+            await OnClose.InvokeAsync();
+        else
+            Navigation.NavigateTo("/");
     }
 
     private async Task<bool> HasUnsavedChangesAsync()
@@ -1515,10 +1527,13 @@
         await SettingsService.SaveAsync(_settings);
     }
 
-    private void OpenBuildTestSettings()
+    private async Task OpenBuildTestSettings()
     {
         _settingsOpen = false;
-        Navigation.NavigateTo($"/repository/{RepositoryId}/build-test");
+        if (OnOpenBuildTest.HasDelegate)
+            await OnOpenBuildTest.InvokeAsync();
+        else
+            Navigation.NavigateTo($"/repository/{RepositoryId}/build-test");
     }
 
     private RepositoryEditorLanguageSettings EditorSettings(string language)

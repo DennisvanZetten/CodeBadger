@@ -14,7 +14,7 @@
     else
     {
         <div class="repository-build-test-page-header">
-            <MudButton Variant="Variant.Text" StartIcon="@Icons.Material.Filled.ArrowBack" OnClick="GoBack">
+            <MudButton Variant="Variant.Text" StartIcon="@Icons.Material.Filled.ArrowBack" OnClick="GoBackAsync">
                 @L.T("Back to editor")
             </MudButton>
             <MudText Typo="Typo.subtitle1">@_title</MudText>
@@ -27,13 +27,14 @@
         }
         else
         {
-            <RepositoryBuildTestWorkspace @key="_repository.Id" Repository="_repository" RepositoryPath="@_repository.Path" OnClose="GoBack" />
+            <RepositoryBuildTestWorkspace @key="_repository.Id" Repository="_repository" RepositoryPath="@_repository.Path" OnClose="GoBackAsync" />
         }
     }
 </MudContainer>
 
 @code {
     [Parameter] public Guid RepositoryId { get; set; }
+    [Parameter] public EventCallback OnClose { get; set; }
 
     private RepositoryEntry? _repository;
     private string _title = string.Empty;
@@ -46,5 +47,11 @@
             string.IsNullOrWhiteSpace(_repository.Name) ? Path.GetFileName(_repository.Path) : _repository.Name;
     }
 
-    private void GoBack() => Navigation.NavigateTo($"/repository/{RepositoryId}/editor");
+    private async Task GoBackAsync()
+    {
+        if (OnClose.HasDelegate)
+            await OnClose.InvokeAsync();
+        else
+            Navigation.NavigateTo($"/repository/{RepositoryId}/editor");
+    }
 }

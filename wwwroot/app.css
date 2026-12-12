@@ -2143,6 +2143,14 @@ html[data-platform="macos"] .git-commit-splitter::before {
     box-sizing: border-box;
 }
 
+.repository-editor-overlay { position: fixed; z-index: 1300; inset: 0; display: flex; padding: 0.5rem; background: var(--mud-palette-background); }
+.repository-build-test-overlay { z-index: 1301; }
+.repository-editor-overlay-screen { display: flex; flex: 1 1 auto; min-width: 0; min-height: 0; }
+.repository-editor-overlay-screen[hidden] { display: none !important; }
+.repository-editor-overlay .repository-editor-page { width: 100%; height: 100%; max-width: none; }
+.repository-editor-overlay-screen > .repository-editor-page,
+.repository-editor-overlay-screen > .repository-build-test-page { width: 100%; height: 100%; max-width: none; }
+
 .native-titlebar-content .repository-home {
     height: 100dvh;
 }

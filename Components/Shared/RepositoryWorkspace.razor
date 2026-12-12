@@ -1378,7 +1378,7 @@
         StateHasChanged();
     });
 
-    private void OpenEditorPage() => Navigation.NavigateTo($"/repository/{Repository.Id}/editor");
+    private void OpenEditorPage() => Navigation.NavigateTo($"/?editor={Repository.Id}");
 
     protected override async Task OnParametersSetAsync()
     {

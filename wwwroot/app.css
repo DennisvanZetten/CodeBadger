@@ -2642,6 +2642,13 @@ html[data-platform="macos"] .repository-activity-spinner-opencode::before {
 .repository-editor-test-header { justify-content: space-between; padding-bottom: 0.5rem; border-bottom: 1px solid var(--mud-palette-divider); }
 .repository-editor-test-header > div { display: flex; flex-direction: column; }
 .repository-editor-test-header-actions { display: flex; align-items: center; gap: 0.35rem; }
+.repository-editor-test-actions { display: flex; flex-direction: column; gap: 0.5rem; min-width: 0; }
+.repository-editor-test-action-details { display: flex; align-items: center; gap: 0.75rem; min-width: 0; padding: 0.4rem; }
+.repository-editor-test-action-details code { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; color: var(--mud-palette-text-secondary); font-size: 0.75rem; }
+.repository-editor-test-progress { position: sticky; top: -1rem; z-index: 2; padding: 0.55rem 0; background: var(--mud-palette-background); }
+.repository-editor-test-progress-heading { display: flex; flex-wrap: wrap; align-items: center; gap: 0.65rem; padding-bottom: 0.4rem; }
+.repository-editor-inline-test-results { max-height: none; overflow: visible; padding: 0.25rem 0; }
+.repository-editor-inline-test-results .repository-test-result-run { padding: 0.25rem; border: 0; }
 .repository-editor-bottom-panel { display: flex; flex: 0 0 clamp(11rem, 28vh, 22rem); flex-direction: column; min-height: 0; overflow: hidden; border: 1px solid var(--mud-palette-divider); border-radius: 0.4rem; background: var(--mud-palette-surface); }
 .repository-editor-bottom-header { display: flex; flex: 0 0 auto; align-items: center; gap: 0.7rem; min-height: 2.35rem; padding: 0 0.35rem 0 0.65rem; border-bottom: 1px solid var(--mud-palette-divider); }
 .repository-editor-bottom-tabs { display: flex; align-self: stretch; }

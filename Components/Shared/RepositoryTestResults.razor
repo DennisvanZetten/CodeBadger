@@ -1,6 +1,8 @@
 @inject LocalizationService L
 
 <section class="repository-test-results @Class" aria-label="@L.T("Test results")" aria-live="polite">
+    @if (ShowSummary)
+    {
     <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="1" Class="repository-test-summary">
         <MudText Typo="Typo.body2">@L.T("Test results")</MudText>
         @if (IsRunning)
@@ -17,6 +19,7 @@
             @L.T("{0} projects · {1} passed · {2} failed · {3} skipped", Runs.Select(GetProjectName).Distinct(StringComparer.OrdinalIgnoreCase).Count(), PassedCount, FailedCount, SkippedCount)
         </MudText>
     </MudStack>
+    }
     @foreach (var projectGroup in Runs.GroupBy(GetProjectName, StringComparer.OrdinalIgnoreCase))
     {
         var runs = projectGroup.ToArray();
@@ -26,7 +29,9 @@
         var skipped = tests.Count(test => test.Outcome == DotNetTestOutcome.Skipped);
         var running = runs.Any(run => run.IsRunning);
         <MudPaper Outlined="true" Class="repository-test-result-run" @key="projectGroup.Key">
-            <details class="repository-test-project-details">
+            <details class="repository-test-project-details" open="@ExpandProjects">
+                @if (!ExpandProjects)
+                {
                 <summary class="repository-test-project-toggle">
                     <MudIcon Icon="@Icons.Material.Filled.ExpandMore" Size="Size.Small" Class="repository-test-expand-icon" />
                     <MudIcon Icon="@(failed > 0 ? Icons.Material.Filled.ErrorOutline : running ? Icons.Material.Filled.HourglassEmpty : Icons.Material.Filled.CheckCircleOutline)"
@@ -45,6 +50,7 @@
                         </span>
                     }
                 </summary>
+                }
                 @foreach (var run in runs)
                 {
                     @if (!string.IsNullOrWhiteSpace(run.Result.Error))
@@ -87,6 +93,8 @@
     [Parameter] public int Completed { get; set; }
     [Parameter] public bool IsRunning { get; set; }
     [Parameter] public bool WaitingForTerminal { get; set; }
+    [Parameter] public bool ShowSummary { get; set; } = true;
+    [Parameter] public bool ExpandProjects { get; set; }
     [Parameter] public string? Class { get; set; }
 
     private int PassedCount => Runs.Sum(run => run.Result.Tests.Count(test => test.Outcome == DotNetTestOutcome.Passed));

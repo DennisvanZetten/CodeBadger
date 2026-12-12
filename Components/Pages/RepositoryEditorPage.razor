@@ -137,6 +137,30 @@
                                                aria-label="@L.T("Close unit tests")" OnClick="CloseUnitTestsView" />
                             </div>
                         </header>
+                        @if (_testCommandsTotal > 0)
+                        {
+                            var failedRuns = _testRuns.Count(run => !run.IsRunning && run.Result.Failed);
+                            var successfulRuns = _testRuns.Count(run => !run.IsRunning && !run.Result.Failed);
+                            <div class="repository-editor-test-progress" role="status" aria-live="polite">
+                                <div class="repository-editor-test-progress-heading">
+                                    <MudText Typo="Typo.body2">@L.T("Test results")</MudText>
+                                    <MudText Typo="Typo.caption">
+                                        @if (_isRunningBuildTest && _pendingCommandsAreTests)
+                                        {
+                                            @( _pendingBuildTestCommands is not null ? L.T("Waiting for the build terminal to start...") : L.T("Running projects: {0} of {1}", Math.Min(_testCommandsCompleted + 1, _testCommandsTotal), _testCommandsTotal))
+                                        }
+                                        else
+                                        {
+                                            @L.T("{0} projects completed", _testCommandsCompleted)
+                                        }
+                                    </MudText>
+                                    <MudText Typo="Typo.caption">@L.T("{0} projects succeeded · {1} failed", successfulRuns, failedRuns)</MudText>
+                                    <MudText Typo="Typo.caption">@L.T("{0} passed · {1} failed · {2} skipped", _testRuns.Sum(run => run.Result.Tests.Count(test => test.Outcome == DotNetTestOutcome.Passed)), _testRuns.Sum(run => run.Result.Tests.Count(test => test.Outcome == DotNetTestOutcome.Failed) + (run.Result.Failed && run.Result.Tests.Count == 0 ? 1 : 0)), _testRuns.Sum(run => run.Result.Tests.Count(test => test.Outcome == DotNetTestOutcome.Skipped)))</MudText>
+                                </div>
+                                <MudProgressLinear Value="@(100d * _testCommandsCompleted / _testCommandsTotal)" Color="Color.Primary" Size="Size.Small"
+                                                   Indeterminate="@(_isRunningBuildTest && _pendingCommandsAreTests && _pendingBuildTestCommands is not null)" />
+                            </div>
+                        }
                         @if (!HasUnitTestCommands)
                         {
                             <MudAlert Severity="Severity.Info" Variant="Variant.Outlined">
@@ -146,15 +170,56 @@
                                 </MudButton>
                             </MudAlert>
                         }
-                        else if (_testRuns.Count == 0)
+                        else
                         {
-                            <MudText Typo="Typo.body2" Color="Color.Secondary">@L.T("Run the saved unit-test actions to see results here.")</MudText>
-                        }
-                        @if (_testRuns.Count > 0 || _testCommandsTotal > 0)
-                        {
-                            <RepositoryTestResults Runs="_testRuns" Total="_testCommandsTotal" Completed="_testCommandsCompleted"
-                                                   IsRunning="@(_isRunningBuildTest && _pendingCommandsAreTests)" WaitingForTerminal="@(_pendingBuildTestCommands is not null)"
-                                                   Class="repository-editor-grouped-test-results" />
+                            <div class="repository-editor-test-actions" aria-label="@L.T("Unit tests")">
+                                @foreach (var command in UnitTestCommands)
+                                {
+                                    var run = _testRuns.LastOrDefault(item => item.Result.Command == command.Command && item.Name == command.Name);
+                                    var isQueued = run is null && _isRunningBuildTest && _pendingCommandsAreTests && _testRunCommands.Contains(command);
+                                    var passed = run?.Result.Tests.Count(test => test.Outcome == DotNetTestOutcome.Passed) ?? 0;
+                                    var failed = (run?.Result.Tests.Count(test => test.Outcome == DotNetTestOutcome.Failed) ?? 0) + (run is { Result.Failed: true, Result.Tests.Count: 0 } ? 1 : 0);
+                                    var skipped = run?.Result.Tests.Count(test => test.Outcome == DotNetTestOutcome.Skipped) ?? 0;
+                                    <MudPaper Outlined="true" Class="repository-test-result-run" @key="command">
+                                        <details class="repository-test-project-details">
+                                            <summary class="repository-test-project-toggle">
+                                                <MudIcon Icon="@Icons.Material.Filled.ExpandMore" Size="Size.Small" Class="repository-test-expand-icon" />
+                                                <MudIcon Icon="@(run is null ? Icons.Material.Filled.Science : run.IsRunning ? Icons.Material.Filled.HourglassEmpty : run.Result.Failed ? Icons.Material.Filled.ErrorOutline : Icons.Material.Filled.CheckCircleOutline)"
+                                                         Color="@(run is null ? Color.Default : run.IsRunning ? Color.Warning : run.Result.Failed ? Color.Error : Color.Success)" Size="Size.Small" />
+                                                <span class="repository-test-project-name">@command.Name</span>
+                                                @if (run is { IsRunning: true })
+                                                {
+                                                    <span class="repository-test-project-counts">@L.T("Running tests...")</span>
+                                                }
+                                                else if (run is not null)
+                                                {
+                                                    <span class="repository-test-project-counts">
+                                                        <span class="repository-test-count-passed">@L.T("Passed"): @passed</span>
+                                                        <span class="repository-test-count-failed">@L.T("Failed"): @failed</span>
+                                                        <span class="repository-test-count-skipped">@L.T("Skipped"): @skipped</span>
+                                                    </span>
+                                                }
+                                                else if (isQueued)
+                                                {
+                                                    <span class="repository-test-project-counts">@L.T("Waiting")</span>
+                                                }
+                                            </summary>
+                                            <div class="repository-editor-test-action-details">
+                                                <code>@command.Command</code>
+                                                <MudButton Variant="Variant.Outlined" Color="Color.Primary" Size="Size.Small"
+                                                           StartIcon="@Icons.Material.Filled.PlayArrow" Disabled="@_isRunningBuildTest"
+                                                           OnClick="() => RunUnitTestAsync(command)">@L.T("Run")</MudButton>
+                                            </div>
+                                            @if (run is not null && !run.IsRunning)
+                                            {
+                                                <RepositoryTestResults Runs="@(new[] { run })" Total="1" Completed="1"
+                                                                       ShowSummary="false" ExpandProjects="true"
+                                                                       Class="repository-editor-inline-test-results" />
+                                            }
+                                        </details>
+                                    </MudPaper>
+                                }
+                            </div>
                         }
                     </section>
                 }
@@ -279,13 +344,13 @@
     private IReadOnlyList<RepositoryBuildCommand>? _pendingBuildTestCommands;
     private bool _pendingCommandsAreTests;
     private readonly List<RepositoryTestRun> _testRuns = [];
+    private IReadOnlyList<RepositoryBuildCommand> _testRunCommands = [];
     private int _testCommandsTotal;
     private int _testCommandsCompleted;
     private IReadOnlyList<RepositoryBuildCommand> BuildCommands => _repository?.BuildCommands?.Where(command =>
         RepositoryBuildCommandCategories.Resolve(command) == RepositoryBuildCommandCategories.Build && IsRunnable(command)).ToArray() ?? [];
     private IReadOnlyList<RepositoryBuildCommand> UnitTestCommands => _repository?.BuildCommands?.Where(command =>
-        (RepositoryBuildCommandCategories.Resolve(command) == RepositoryBuildCommandCategories.UnitTests ||
-         command.Command.TrimStart().StartsWith("dotnet test", StringComparison.OrdinalIgnoreCase)) && IsRunnable(command)).ToArray() ?? [];
+        RepositoryBuildCommandCategories.Resolve(command) == RepositoryBuildCommandCategories.UnitTests && IsRunnable(command)).ToArray() ?? [];
     private bool HasUnitTestCommands => UnitTestCommands.Count > 0;
     private bool CanRunBuild => BuildCommands.Count > 0;
     private bool CanRunTests => UnitTestCommands.Count > 0;
@@ -877,6 +942,13 @@
         await QueueBuildTestCommandsAsync(UnitTestCommands, areTests: true);
     }
 
+    private async Task RunUnitTestAsync(RepositoryBuildCommand command)
+    {
+        if (_isRunningBuildTest || !IsRunnable(command))
+            return;
+        await QueueBuildTestCommandsAsync([command], areTests: true);
+    }
+
     private async Task QueueBuildTestCommandsAsync(IReadOnlyList<RepositoryBuildCommand> commands, bool areTests)
     {
         _isRunningBuildTest = true;
@@ -885,6 +957,7 @@
         if (areTests)
         {
             _testRuns.Clear();
+            _testRunCommands = commands.ToArray();
             _testCommandsTotal = commands.Count;
             _testCommandsCompleted = 0;
             _testRuns.Add(new RepositoryTestRun(commands[0].Name,

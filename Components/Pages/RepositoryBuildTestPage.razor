@@ -15,7 +15,7 @@
     {
         <div class="repository-build-test-page-header">
             <MudButton Variant="Variant.Text" StartIcon="@Icons.Material.Filled.ArrowBack" OnClick="GoBack">
-                @L.T("Back to repository")
+                @L.T("Back to editor")
             </MudButton>
             <MudText Typo="Typo.subtitle1">@_title</MudText>
         </div>
@@ -46,5 +46,5 @@
             string.IsNullOrWhiteSpace(_repository.Name) ? Path.GetFileName(_repository.Path) : _repository.Name;
     }
 
-    private void GoBack() => Navigation.NavigateTo("/");
+    private void GoBack() => Navigation.NavigateTo($"/repository/{RepositoryId}/editor");
 }

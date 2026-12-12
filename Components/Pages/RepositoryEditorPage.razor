@@ -293,6 +293,7 @@
                         <MudSpacer /><span class="repository-editor-language">@_language</span>
                     </div>
                 <div class="repository-code-editor" @key="_selectedPath" @ref="_editorHost"
+                     style="@($"--repository-editor-font-size: {_editorFontSize}px")"
                      data-unsaved-label="@L.T("Unsaved changes")" data-saved-label="@L.T("All changes saved")">
                             <div class="repository-editor-completions" role="listbox" aria-label="@L.T("Code completions")" hidden></div>
                             <pre class="repository-code-gutter" aria-hidden="true"><code></code></pre>
@@ -303,7 +304,14 @@
                         </div>
                         <footer class="repository-editor-statusbar">
                             <span data-editor-status>@L.T("All changes saved")</span>
-                            <span>@L.T("UTF-8") · @L.T("Lines") <span data-editor-line-count>@Math.Max(1, _content.Count(character => character == '\n') + 1)</span></span>
+                            <div class="repository-editor-statusbar-details">
+                                <MudText Typo="Typo.caption">@L.T("Font size")</MudText>
+                                <MudSlider T="int" Value="@_editorFontSize" ValueChanged="SetEditorFontSizeAsync"
+                                           Min="10" Max="24" Step="1" Color="Color.Primary"
+                                           aria-label="@L.T("Font size")" Class="repository-editor-font-slider" />
+                                <span class="repository-editor-font-size">@_editorFontSize px</span>
+                                <span>@L.T("UTF-8") · @L.T("Lines") <span data-editor-line-count>@Math.Max(1, _content.Count(character => character == '\n') + 1)</span></span>
+                            </div>
                         </footer>
                 }
                 </div>
@@ -461,6 +469,8 @@
     private int _searchInstanceKey;
     private LauncherSettings? _settings;
     private string _editorSyntaxTheme = "app";
+    private int _editorFontSize = 13;
+    private CancellationTokenSource? _editorFontSizeSaveCancellation;
     private Guid? _restoredRepositoryId;
     private bool _disposed;
     private readonly Guid _buildTerminalId = Guid.NewGuid();
@@ -536,6 +546,7 @@
         var settings = await SettingsService.LoadAsync();
         _settings = settings;
         _editorSyntaxTheme = settings.RepositoryEditorSyntaxTheme;
+        _editorFontSize = settings.RepositoryEditorFontSize;
         if (_repository is not null && _repository.Id == RepositoryId &&
             !string.Equals(_repository.Path, settings.Repositories.FirstOrDefault(repository => repository.Id == RepositoryId)?.Path,
                 OperatingSystem.IsWindows() || OperatingSystem.IsMacOS() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
@@ -1298,6 +1309,29 @@
         await InvokeAsync(StateHasChanged);
     }
 
+    private Task SetEditorFontSizeAsync(int fontSize)
+    {
+        if (_settings is null) return Task.CompletedTask;
+        _editorFontSize = Math.Clamp(fontSize, 10, 24);
+        _settings.RepositoryEditorFontSize = _editorFontSize;
+        _editorFontSizeSaveCancellation?.Cancel();
+        _editorFontSizeSaveCancellation?.Dispose();
+        _editorFontSizeSaveCancellation = new CancellationTokenSource();
+        _ = SaveEditorFontSizeAfterDelayAsync(_editorFontSizeSaveCancellation.Token);
+        return Task.CompletedTask;
+    }
+
+    private async Task SaveEditorFontSizeAfterDelayAsync(CancellationToken cancellationToken)
+    {
+        try
+        {
+            await Task.Delay(500, cancellationToken);
+            if (_settings is not null && !cancellationToken.IsCancellationRequested)
+                await SettingsService.SaveAsync(_settings);
+        }
+        catch (OperationCanceledException) { }
+    }
+
     private string EditorSyntaxThemeName(string? theme) => L.T(theme switch
     {
         "classic" => "Classic",
@@ -1908,6 +1942,8 @@
 
     public async ValueTask DisposeAsync()
     {
+        _editorFontSizeSaveCancellation?.Cancel();
+        _editorFontSizeSaveCancellation?.Dispose();
         if (!_disposed)
         {
             _disposed = true;

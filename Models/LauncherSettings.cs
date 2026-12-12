@@ -23,6 +23,7 @@ public sealed class LauncherSettings
     public bool RepositoryEditorTerminalOpenByDefault { get; set; } = true;
     public Dictionary<string, string> RepositoryEditorRunCommands { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     public string RepositoryEditorSyntaxTheme { get; set; } = "app";
+    public int RepositoryEditorFontSize { get; set; } = 13;
     public int LogRetentionDays { get; set; } = 30;
     public string GeneralLogLevel { get; set; } = "Warning";
     public string GitLogLevel { get; set; } = "Warning";

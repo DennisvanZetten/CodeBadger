@@ -142,6 +142,7 @@ public sealed class LocalizationService
         ["Code completions"] = ["Code completions", "Codesuggesties", "Codevervollständigungen", "Suggestions de code"],
         ["Editor settings"] = ["Editor settings", "Editorinstellingen", "Editor-Einstellungen", "Paramètres de l’éditeur"],
         ["Text Editor"] = ["Text Editor", "Teksteditor", "Text-Editor", "Éditeur de texte"],
+        ["Font size"] = ["Font size", "Tekstgrootte", "Schriftgröße", "Taille de police"],
         ["Syntax colors"] = ["Syntax colors", "Syntaxis kleuren", "Syntaxfarben", "Couleurs de syntaxe"],
         ["Match app theme"] = ["Match app theme", "App-thema volgen", "App-Design folgen", "Suivre le thème de l’application"],
         ["Classic"] = ["Classic", "Klassiek", "Klassisch", "Classique"],

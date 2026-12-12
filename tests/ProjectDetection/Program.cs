@@ -28,6 +28,8 @@ namespace ProjectDetection
                 Add(root, "RootApp.csproj", "<Project><PropertyGroup><OutputType>Exe</OutputType></PropertyGroup></Project>");
                 Add(root, "Properties/launchSettings.json", "{\"profiles\":{\"Windows Machine\":{\"commandName\":\"MsixPackage\"}}}");
                 Add(root, "deploy/docker-compose.yml", "services: {}");
+                Add(root, "deploy/docker-compose.vs.debug.yml", "services:\n  test:\n    image: alpine");
+                Add(root, "Docker/compose-build-up.sh", "export VSS_NUGET_ACCESSTOKEN=$(az keyvault secret show)\ndocker compose up --no-build");
                 Add(root, "src/App/Dockerfile", "FROM scratch");
                 Add(root, "tests/Unit Tests/Unit.csproj", "<Project><PropertyGroup><IsTestProject>true</IsTestProject></PropertyGroup></Project>");
                 Add(root, "tests/Runner/Runner.csproj", "<Project><PropertyGroup><OutputType>Exe</OutputType></PropertyGroup></Project>");
@@ -46,6 +48,15 @@ namespace ProjectDetection
                 else if (OperatingSystem.IsWindows())
                     Expect(actions, "dotnet run --project \"RootApp.csproj\" --launch-profile \"Windows Machine\"");
                 Expect(actions, "docker compose --project-directory \"deploy\" -f \"deploy/docker-compose.yml\" up --build");
+                Expect(actions, "docker compose --project-directory \"deploy\" -f \"deploy/docker-compose.yml\" -f \"deploy/docker-compose.vs.debug.yml\" up --build");
+                if (OperatingSystem.IsMacOS())
+                {
+                    Expect(actions, "docker --context orbstack compose --project-directory \"deploy\" -f \"deploy/docker-compose.yml\" up --build");
+                    Expect(actions, "bash \"Docker/compose-build-up.sh\"");
+                    Expect(actions, "DOCKER_CONTEXT=orbstack bash \"Docker/compose-build-up.sh\"");
+                }
+                if (actions.Any(action => action.Name.Contains("docker-compose.vs.debug.yml", StringComparison.Ordinal)))
+                    throw new InvalidOperationException("Visual Studio override file was incorrectly offered as a standalone Compose target.");
                 Expect(actions, "docker build -t \"app\" -f \"src/App/Dockerfile\" \"src/App\" && docker run --rm -P \"app\"");
                 ExpectCategory(actions, $"dotnet run --project \"{Path.Combine("src", "App", "App.csproj")}\"", CodeBadger.Models.RepositoryBuildCommandCategories.Run);
                 ExpectCategory(actions, $"dotnet test \"{Path.Combine("tests", "Unit Tests", "Unit.csproj")}\"", CodeBadger.Models.RepositoryBuildCommandCategories.UnitTests);

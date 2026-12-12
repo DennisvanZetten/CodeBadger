@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text;
 using System.Xml;
 using System.Xml.Linq;
 using CodeBadger.Models;
@@ -101,21 +102,34 @@ public sealed class RepositoryProjectDetectionService
             });
         }
 
-        foreach (var composeFile in files.Where(IsDockerComposeFile).OrderBy(path => path, StringComparer.OrdinalIgnoreCase))
+        var composeFiles = files.Where(IsDockerComposeFile).OrderBy(path => path, StringComparer.OrdinalIgnoreCase).ToArray();
+        foreach (var composeFile in composeFiles)
         {
             var relative = Path.GetRelativePath(repositoryPath, composeFile);
+            var fileName = Path.GetFileName(relative);
+            if (IsComposeOverride(fileName))
+                continue;
             var composeDirectory = Path.GetDirectoryName(relative);
-            var command = string.IsNullOrEmpty(composeDirectory) || composeDirectory == "."
-                ? $"docker compose -f \"{relative}\" up --build"
-                : $"docker compose --project-directory \"{composeDirectory}\" -f \"{relative}\" up --build";
-            results.Add(new RepositoryBuildCommand
+            AddComposeRunTargets(results, composeDirectory, [relative], $"Docker Compose ({relative})");
+
+            var directoryAbsolute = Path.GetDirectoryName(composeFile)!;
+            var siblingOverrides = composeFiles.Where(path =>
             {
-                Name = $"Docker Compose ({relative})",
-                Command = command,
-                ProjectType = "Docker",
-                Category = RepositoryBuildCommandCategories.Run
+                var candidateName = Path.GetFileName(path);
+                return string.Equals(Path.GetDirectoryName(path), directoryAbsolute, OperatingSystem.IsWindows() || OperatingSystem.IsMacOS()
+                           ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal) &&
+                       IsComposeOverride(candidateName) && IsComposeOverrideForBase(fileName, candidateName);
             });
+            foreach (var overrideFile in siblingOverrides)
+            {
+                var relativeOverride = Path.GetRelativePath(repositoryPath, overrideFile);
+                var profileName = GetComposeOverrideLabel(Path.GetFileName(overrideFile));
+                AddComposeRunTargets(results, composeDirectory, [relative, relativeOverride],
+                    $"Docker Compose {profileName} ({relative})");
+            }
         }
+
+        AddRepositoryDockerHelperTargets(repositoryPath, files, results);
 
         foreach (var dockerfile in files.Where(path => Path.GetFileName(path).Equals("Dockerfile", StringComparison.OrdinalIgnoreCase) ||
                                                        Path.GetFileName(path).StartsWith("Dockerfile.", StringComparison.OrdinalIgnoreCase))
@@ -249,6 +263,103 @@ public sealed class RepositoryProjectDetectionService
                name.Equals("docker-compose.yaml", StringComparison.OrdinalIgnoreCase) ||
                name.StartsWith("docker-compose.", StringComparison.OrdinalIgnoreCase) &&
                (name.EndsWith(".yml", StringComparison.OrdinalIgnoreCase) || name.EndsWith(".yaml", StringComparison.OrdinalIgnoreCase));
+    }
+
+    private static bool IsComposeOverride(string fileName) =>
+        fileName.Contains(".vs.", StringComparison.OrdinalIgnoreCase) ||
+        fileName.Contains(".debug.", StringComparison.OrdinalIgnoreCase) ||
+        fileName.Contains(".release.", StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsComposeOverrideForBase(string baseFileName, string overrideFileName)
+    {
+        var baseName = Path.GetFileNameWithoutExtension(baseFileName);
+        return overrideFileName.StartsWith(baseName + ".", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static string GetComposeOverrideLabel(string fileName)
+    {
+        if (fileName.Contains(".vs.", StringComparison.OrdinalIgnoreCase))
+            return "(Visual Studio Debug)";
+        if (fileName.Contains(".debug.", StringComparison.OrdinalIgnoreCase))
+            return "(Debug)";
+        if (fileName.Contains(".release.", StringComparison.OrdinalIgnoreCase))
+            return "(Release)";
+        return "(Override)";
+    }
+
+    private static void AddComposeRunTargets(List<RepositoryBuildCommand> results, string? composeDirectory,
+        IReadOnlyList<string> composeFiles, string name)
+    {
+        var args = new StringBuilder("docker compose");
+        if (!string.IsNullOrEmpty(composeDirectory) && composeDirectory != ".")
+            args.Append($" --project-directory \"{composeDirectory}\"");
+        foreach (var composeFile in composeFiles)
+            args.Append($" -f \"{composeFile}\"");
+        args.Append(" up --build");
+        var command = args.ToString();
+        results.Add(new RepositoryBuildCommand
+        {
+            Name = name,
+            Command = command,
+            ProjectType = "Docker",
+            Category = RepositoryBuildCommandCategories.Run
+        });
+
+        if (OperatingSystem.IsMacOS() || OperatingSystem.IsMacCatalyst())
+        {
+            results.Add(new RepositoryBuildCommand
+            {
+                Name = name.Replace("Docker Compose", "OrbStack Compose", StringComparison.Ordinal),
+                Command = command.Replace("docker compose", "docker --context orbstack compose", StringComparison.Ordinal),
+                ProjectType = "OrbStack",
+                Category = RepositoryBuildCommandCategories.Run
+            });
+        }
+    }
+
+    private static void AddRepositoryDockerHelperTargets(string repositoryPath, IReadOnlyCollection<string> files,
+        List<RepositoryBuildCommand> results)
+    {
+        if (!OperatingSystem.IsMacOS() && !OperatingSystem.IsMacCatalyst())
+            return;
+
+        var helper = files.FirstOrDefault(path =>
+            string.Equals(Path.GetRelativePath(repositoryPath, path).Replace(Path.DirectorySeparatorChar, '/'),
+                "Docker/compose-build-up.sh", StringComparison.OrdinalIgnoreCase));
+        if (helper is null)
+            return;
+
+        try
+        {
+            var contents = File.ReadAllText(helper);
+            // This project helper obtains the Azure Artifacts token before builds and,
+            // by default, pulls prebuilt images instead of rebuilding every service.
+            if (!contents.Contains("VSS_NUGET_ACCESSTOKEN", StringComparison.Ordinal) ||
+                !contents.Contains("--no-build", StringComparison.Ordinal))
+                return;
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            return;
+        }
+
+        var repoName = Path.GetFileName(Path.TrimEndingDirectorySeparator(repositoryPath));
+        var relativeHelper = Path.GetRelativePath(repositoryPath, helper).Replace(Path.DirectorySeparatorChar, '/');
+        var scriptCommand = $"bash \"{relativeHelper}\"";
+        results.Add(new RepositoryBuildCommand
+        {
+            Name = $"{repoName} (pull prebuilt containers)",
+            Command = scriptCommand,
+            ProjectType = "Docker",
+            Category = RepositoryBuildCommandCategories.Run
+        });
+        results.Add(new RepositoryBuildCommand
+        {
+            Name = $"OrbStack ({repoName}, pull prebuilt containers)",
+            Command = $"DOCKER_CONTEXT=orbstack {scriptCommand}",
+            ProjectType = "OrbStack",
+            Category = RepositoryBuildCommandCategories.Run
+        });
     }
 
     private enum TestProjectKind { None, Standard, Executable }

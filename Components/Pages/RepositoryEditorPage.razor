@@ -277,7 +277,7 @@
                 @if (_explorerCollapsed)
                 {
                     <div class="repository-editor-explorer-collapsed-rail">
-                        <MudIconButton Icon="@Icons.Material.Filled.ChevronRight" aria-label="@L.T("Expand explorer")"
+                        <MudIconButton Icon="@Icons.Material.Filled.ChevronLeft" aria-label="@L.T("Expand explorer")"
                                        title="@L.T("Expand explorer")" OnClick="ExpandExplorer" />
                         <MudIcon Icon="@Icons.Material.Filled.FolderOpen" Size="Size.Small" title="@L.T("Explorer")" />
                     </div>
@@ -286,7 +286,7 @@
                 {
                 <div class="repository-editor-sidebar-heading"><div><MudText Typo="Typo.subtitle2">@L.T("Explorer")</MudText>
                     <MudText Typo="Typo.caption" Color="Color.Secondary">@_title</MudText></div>
-                    <MudIconButton Icon="@Icons.Material.Filled.ChevronLeft" aria-label="@L.T("Collapse explorer")"
+                    <MudIconButton Icon="@Icons.Material.Filled.ChevronRight" aria-label="@L.T("Collapse explorer")"
                                    title="@L.T("Collapse explorer")" OnClick="CollapseExplorer" />
                 </div>
                 <div class="repository-editor-explorer-toolbar" aria-hidden="true">

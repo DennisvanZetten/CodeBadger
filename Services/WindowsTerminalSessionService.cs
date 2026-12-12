@@ -220,6 +220,8 @@ public sealed class WindowsTerminalSessionService : IAsyncDisposable
             await StopAsync(id);
     }
 
+    public Task InterruptAsync(Guid id) => WriteInputAsync(id, "\u0003");
+
     /// <summary>Runs a single-line command in an already running interactive terminal and completes when its exit marker is observed.</summary>
     public async Task<TerminalCommandExecutionResult> RunCommandAndWaitAsync(Guid id, string command, CancellationToken cancellationToken = default)
     {
@@ -260,7 +262,18 @@ public sealed class WindowsTerminalSessionService : IAsyncDisposable
         {
             var wrappedCommand = marker.Wrap(command, OperatingSystem.IsWindows());
             await WriteInputAsync(id, wrappedCommand + "\r");
-            return await completion.Task.WaitAsync(TimeSpan.FromHours(24), cancellationToken);
+            try
+            {
+                return await completion.Task.WaitAsync(TimeSpan.FromHours(24), cancellationToken);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested && IsRunning(id))
+            {
+                await InterruptAsync(id);
+                try { await completion.Task.WaitAsync(TimeSpan.FromSeconds(5)); }
+                catch (TimeoutException) { }
+                catch (InvalidOperationException) { }
+                throw;
+            }
         }
         finally
         {

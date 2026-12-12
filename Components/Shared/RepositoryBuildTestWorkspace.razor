@@ -16,6 +16,11 @@
             </MudText>
         </div>
         <MudStack Row="true" Spacing="1">
+            @if (_isRunningBatch && _testCancellation is not null)
+            {
+                <MudButton Size="Size.Small" Variant="Variant.Filled" Color="Color.Error" StartIcon="@Icons.Material.Filled.Stop"
+                           OnClick="StopTestsAsync">@L.T("Stop tests")</MudButton>
+            }
             <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Refresh" OnClick="RefreshDetectionAsync">
                 @L.T("Rescan project")
             </MudButton>
@@ -124,6 +129,8 @@
     private bool _isDisposed;
     private bool _terminalReady;
     private bool _isRunningBatch;
+    private CancellationTokenSource? _testCancellation;
+    private bool _cancelRequested;
     private bool _showBuildTerminal;
     private int _testCommandsTotal;
     private int _testCommandsCompleted;
@@ -206,6 +213,9 @@
         _dotNetResults.Clear();
         _testCommandsCompleted = 0;
         _testCommandsTotal = commands.Count;
+        _testCancellation?.Dispose();
+        _testCancellation = new CancellationTokenSource();
+        _cancelRequested = false;
         _isRunningBatch = true;
         try
         {
@@ -218,7 +228,8 @@
                 await InvokeAsync(StateHasChanged);
                 try
                 {
-                    var result = await DotNetTestRunner.RunAsync(TerminalService, _terminalId, command.Command.Trim());
+                    var result = await DotNetTestRunner.RunAsync(TerminalService, _terminalId, command.Command.Trim(),
+                        _testCancellation.Token);
                     if (_terminal is not null)
                         await _terminal.FlushOutputAsync();
                     _dotNetResults[resultIndex] = new RepositoryTestRun(command.Name, result);
@@ -227,18 +238,41 @@
                 }
                 catch (Exception exception)
                 {
+                    var cancelled = exception is OperationCanceledException || _cancelRequested;
                     _dotNetResults[resultIndex] = new RepositoryTestRun(command.Name,
-                        new DotNetTestRunResult(command.Command, -1, [], string.Empty, true, exception.Message));
+                        new DotNetTestRunResult(command.Command, exception is OperationCanceledException ? -1 : 1, [], string.Empty, !cancelled,
+                            cancelled ? L.T("Test run stopped.") : exception.Message));
                     _testCommandsCompleted++;
                     await InvokeAsync(StateHasChanged);
+                    if (cancelled)
+                    {
+                        for (var pendingIndex = resultIndex + 1; pendingIndex < _dotNetResults.Count; pendingIndex++)
+                        {
+                            var pending = _dotNetResults[pendingIndex];
+                            _dotNetResults[pendingIndex] = new RepositoryTestRun(pending.Name,
+                                new DotNetTestRunResult(pending.Result.Command, -1, [], string.Empty, false, L.T("Not run.")));
+                            _testCommandsCompleted++;
+                        }
+                        break;
+                    }
                 }
             }
         }
         finally
         {
             _isRunningBatch = false;
+            _testCancellation?.Dispose();
+            _testCancellation = null;
             await InvokeAsync(StateHasChanged);
         }
+    }
+
+    private async Task StopTestsAsync()
+    {
+        if (_testCancellation is null)
+            return;
+        _cancelRequested = true;
+        _testCancellation.Cancel();
     }
 
     private void ToggleBuildTerminal() => _showBuildTerminal = !_showBuildTerminal;
@@ -335,6 +369,7 @@
         if (_isDisposed)
             return;
         _isDisposed = true;
+        _testCancellation?.Cancel();
         await TerminalService.StopAsync(_terminalId);
         TerminalService.ClearRecentOutput(_terminalId);
     }

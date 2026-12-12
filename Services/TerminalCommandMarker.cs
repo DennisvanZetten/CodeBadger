@@ -10,7 +10,7 @@ internal sealed class TerminalCommandMarker
     private readonly string _id = Guid.NewGuid().ToString("N");
     private string Marker => Prefix + _id + "__";
 
-    public string Wrap(string command, bool windows) => windows
+    public string Wrap(string command, bool windows, bool interruptOnCancel = true) => windows
         ? $"{command}; $code = $LASTEXITCODE; if ($null -eq $code) {{ $code = 0 }}; Write-Output ('{Prefix}' + '{_id}__'); Write-Output $code"
         : $"{command}; __codebadger_status=$?; printf '\\n%s%s\\n%s\\n' '{Prefix}' '{_id}__' \"$__codebadger_status\"";
 

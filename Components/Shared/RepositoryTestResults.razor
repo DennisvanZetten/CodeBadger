@@ -34,8 +34,8 @@
                 {
                 <summary class="repository-test-project-toggle">
                     <MudIcon Icon="@Icons.Material.Filled.ExpandMore" Size="Size.Small" Class="repository-test-expand-icon" />
-                    <MudIcon Icon="@(failed > 0 ? Icons.Material.Filled.ErrorOutline : running ? Icons.Material.Filled.HourglassEmpty : Icons.Material.Filled.CheckCircleOutline)"
-                             Color="@(failed > 0 ? Color.Error : running ? Color.Warning : Color.Success)" />
+                    <MudIcon Icon="@(failed > 0 ? Icons.Material.Filled.ErrorOutline : running ? Icons.Material.Filled.HourglassEmpty : runs.All(run => run.Result.ExitCode < 0) ? Icons.Material.Filled.StopCircle : Icons.Material.Filled.CheckCircleOutline)"
+                             Color="@(failed > 0 ? Color.Error : running ? Color.Warning : runs.All(run => run.Result.ExitCode < 0) ? Color.Secondary : Color.Success)" />
                     <span class="repository-test-project-name">@projectGroup.Key</span>
                     @if (running)
                     {

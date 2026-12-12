@@ -129,12 +129,18 @@
                             <div><MudText Typo="Typo.h6">@L.T("Unit tests")</MudText>
                                 <MudText Typo="Typo.caption" Color="Color.Secondary">@L.T("Saved unit-test actions: {0}", UnitTestCommands.Count)</MudText></div>
                             <div class="repository-editor-test-header-actions">
-                                <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.PlayArrow"
-                                           Disabled="@(_isRunningBuildTest || !CanRunTests)" OnClick="RunUnitTestsAsync">
-                                    @L.T(_isRunningBuildTest ? "Running..." : "Run tests")
-                                </MudButton>
+                                @if (_isRunningBuildTest && _pendingCommandsAreTests)
+                                {
+                                    <MudButton Variant="Variant.Filled" Color="Color.Error" StartIcon="@Icons.Material.Filled.Stop"
+                                               OnClick="StopUnitTestsAsync">@L.T("Stop tests")</MudButton>
+                                }
+                                else
+                                {
+                                    <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.PlayArrow"
+                                               Disabled="@(_isRunningBuildTest || !CanRunTests)" OnClick="RunUnitTestsAsync">@L.T("Run tests")</MudButton>
+                                }
                                 <MudIconButton Icon="@Icons.Material.Filled.Close" Size="Size.Small" Title="@L.T("Close unit tests")"
-                                               aria-label="@L.T("Close unit tests")" OnClick="CloseUnitTestsView" />
+                                               aria-label="@L.T("Close unit tests")" OnClick="CloseUnitTestsView" Disabled="@(_isRunningBuildTest && _pendingCommandsAreTests)" />
                             </div>
                         </header>
                         @if (_testCommandsTotal > 0)
@@ -345,6 +351,8 @@
     private bool _pendingCommandsAreTests;
     private readonly List<RepositoryTestRun> _testRuns = [];
     private IReadOnlyList<RepositoryBuildCommand> _testRunCommands = [];
+    private CancellationTokenSource? _buildTestCancellation;
+    private bool _cancelRequested;
     private int _testCommandsTotal;
     private int _testCommandsCompleted;
     private IReadOnlyList<RepositoryBuildCommand> BuildCommands => _repository?.BuildCommands?.Where(command =>
@@ -951,6 +959,9 @@
 
     private async Task QueueBuildTestCommandsAsync(IReadOnlyList<RepositoryBuildCommand> commands, bool areTests)
     {
+        _buildTestCancellation?.Dispose();
+        _buildTestCancellation = new CancellationTokenSource();
+        _cancelRequested = false;
         _isRunningBuildTest = true;
         _pendingBuildTestCommands = commands;
         _pendingCommandsAreTests = areTests;
@@ -960,8 +971,9 @@
             _testRunCommands = commands.ToArray();
             _testCommandsTotal = commands.Count;
             _testCommandsCompleted = 0;
-            _testRuns.Add(new RepositoryTestRun(commands[0].Name,
-                new DotNetTestRunResult(commands[0].Command, -1, [], string.Empty, false, null), IsRunning: true));
+                foreach (var command in commands)
+                    _testRuns.Add(new RepositoryTestRun(command.Name,
+                        new DotNetTestRunResult(command.Command, -1, [], string.Empty, false, null), IsRunning: true));
         }
         _buildTerminalOpen = true;
         await InvokeAsync(StateHasChanged);
@@ -980,7 +992,7 @@
             {
                 var run = _testRuns[0];
                 _testRuns[0] = new RepositoryTestRun(run.Name,
-                    new DotNetTestRunResult(run.Result.Command, -1, [], string.Empty, true, L.T("The build terminal is not running.")));
+                    new DotNetTestRunResult(run.Result.Command, 1, [], string.Empty, true, L.T("The build terminal is not running.")));
             }
             _pendingBuildTestCommands = null;
             _isRunningBuildTest = false;
@@ -1003,11 +1015,10 @@
             for (var index = 0; index < commands.Count; index++)
             {
                 var command = commands[index];
+                if (_buildTestCancellation?.IsCancellationRequested == true)
+                    break;
                 if (_pendingCommandsAreTests)
                 {
-                    if (index > 0)
-                        _testRuns.Add(new RepositoryTestRun(command.Name,
-                            new DotNetTestRunResult(command.Command, -1, [], string.Empty, false, null), IsRunning: true));
                     await InvokeAsync(StateHasChanged);
                 }
                 try
@@ -1015,8 +1026,9 @@
                     if (_pendingCommandsAreTests)
                     {
                         var result = command.Command.TrimStart().StartsWith("dotnet test", StringComparison.OrdinalIgnoreCase)
-                            ? await DotNetTestRunner.RunAsync(TerminalService, _buildTerminalId, command.Command.Trim())
-                            : await RunGenericTestCommandAsync(command);
+                            ? await DotNetTestRunner.RunAsync(TerminalService, _buildTerminalId, command.Command.Trim(),
+                                _buildTestCancellation?.Token ?? CancellationToken.None)
+                            : await RunGenericTestCommandAsync(command, _buildTestCancellation?.Token ?? CancellationToken.None);
                         if (_buildTerminalOpen && _buildTerminal is not null)
                             await _buildTerminal.FlushOutputAsync();
                         _testRuns[index] = new RepositoryTestRun(command.Name, result);
@@ -1030,8 +1042,22 @@
                 {
                     if (_pendingCommandsAreTests)
                     {
+                        var cancelled = exception is OperationCanceledException || _cancelRequested;
                         _testRuns[index] = new RepositoryTestRun(command.Name,
-                            new DotNetTestRunResult(command.Command, -1, [], string.Empty, true, exception.Message));
+                            new DotNetTestRunResult(command.Command, exception is OperationCanceledException ? -1 : 1, [], string.Empty, !cancelled,
+                                cancelled ? L.T("Test run stopped.") : exception.Message));
+                        _testCommandsCompleted++;
+                        if (cancelled)
+                        {
+                            for (var pendingIndex = index + 1; pendingIndex < _testRuns.Count; pendingIndex++)
+                            {
+                                var pendingRun = _testRuns[pendingIndex];
+                                _testRuns[pendingIndex] = new RepositoryTestRun(pendingRun.Name,
+                                    new DotNetTestRunResult(pendingRun.Result.Command, -1, [], string.Empty, false, L.T("Not run.")));
+                                _testCommandsCompleted++;
+                            }
+                            break;
+                        }
                     }
                     else
                     {
@@ -1047,15 +1073,25 @@
         finally
         {
             _isRunningBuildTest = false;
+            _buildTestCancellation?.Dispose();
+            _buildTestCancellation = null;
             await InvokeAsync(StateHasChanged);
         }
     }
 
-    private async Task<DotNetTestRunResult> RunGenericTestCommandAsync(RepositoryBuildCommand command)
+    private async Task<DotNetTestRunResult> RunGenericTestCommandAsync(RepositoryBuildCommand command, CancellationToken cancellationToken)
     {
-        var result = await TerminalService.RunCommandAndWaitAsync(_buildTerminalId, command.Command.Trim());
+        var result = await TerminalService.RunCommandAndWaitAsync(_buildTerminalId, command.Command.Trim(), cancellationToken);
         return new DotNetTestRunResult(command.Command, result.ExitCode, [], result.Output, result.ExitCode != 0,
             result.ExitCode == 0 ? null : L.T("The test command exited with code {0}.", result.ExitCode));
+    }
+
+    private async Task StopUnitTestsAsync()
+    {
+        if (_buildTestCancellation is null || !_pendingCommandsAreTests)
+            return;
+        _cancelRequested = true;
+        _buildTestCancellation.Cancel();
     }
 
     private void ToggleUnitTestsView() => _testsTabActive = !_testsTabActive;

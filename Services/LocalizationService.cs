@@ -143,6 +143,8 @@ public sealed class LocalizationService
         ["Editor settings"] = ["Editor settings", "Editorinstellingen", "Editor-Einstellungen", "Paramètres de l’éditeur"],
         ["Text Editor"] = ["Text Editor", "Teksteditor", "Text-Editor", "Éditeur de texte"],
         ["Font size"] = ["Font size", "Tekstgrootte", "Schriftgröße", "Taille de police"],
+        ["Problems"] = ["Problems", "Problemen", "Probleme", "Problèmes"],
+        ["No problems detected in the current file."] = ["No problems detected in the current file.", "Geen problemen gevonden in het huidige bestand.", "Keine Probleme in der aktuellen Datei gefunden.", "Aucun problème détecté dans le fichier actuel."],
         ["Syntax colors"] = ["Syntax colors", "Syntaxis kleuren", "Syntaxfarben", "Couleurs de syntaxe"],
         ["Match app theme"] = ["Match app theme", "App-thema volgen", "App-Design folgen", "Suivre le thème de l’application"],
         ["Classic"] = ["Classic", "Klassiek", "Klassisch", "Classique"],

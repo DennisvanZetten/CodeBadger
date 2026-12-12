@@ -4,6 +4,12 @@ public sealed class RepositoryEditorService
 {
     private const int MaxFileSize = 2 * 1024 * 1024;
     private const int MaxTreeEntries = 20_000;
+    private const int MaxDiagnosticFiles = 500;
+    private const int MaxDiagnosticCharacters = 8 * 1024 * 1024;
+    private static readonly HashSet<string> DiagnosticExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".cs", ".razor", ".html", ".htm", ".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts"
+    };
     private static readonly HashSet<string> IgnoredDirectories = new(StringComparer.OrdinalIgnoreCase)
     {
         ".git", "node_modules", "bin", "obj", ".vs", ".idea"
@@ -50,6 +56,34 @@ public sealed class RepositoryEditorService
         if (content.Contains('\0'))
             throw new InvalidOperationException("Binary files cannot be opened in the editor.");
         return content;
+    }
+
+    public async Task<IReadOnlyList<RepositoryEditorDiagnosticSource>> ReadDiagnosticSourcesAsync(
+        string repositoryPath, CancellationToken cancellationToken = default)
+    {
+        var sources = new List<RepositoryEditorDiagnosticSource>();
+        var totalCharacters = 0;
+        foreach (var entry in FlattenFiles(GetTree(repositoryPath)))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!DiagnosticExtensions.Contains(Path.GetExtension(entry.RelativePath)))
+                continue;
+            if (sources.Count >= MaxDiagnosticFiles || totalCharacters >= MaxDiagnosticCharacters)
+                break;
+            try
+            {
+                var content = await ReadFileAsync(repositoryPath, entry.RelativePath, cancellationToken);
+                if (content.Length > MaxDiagnosticCharacters - totalCharacters)
+                    continue;
+                totalCharacters += content.Length;
+                sources.Add(new RepositoryEditorDiagnosticSource(entry.RelativePath, content));
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidOperationException)
+            {
+                // Skip files that cannot be read as regular source text.
+            }
+        }
+        return sources;
     }
 
     public async Task SaveFileAsync(string repositoryPath, string relativePath, string expectedContent, string content,
@@ -379,5 +413,7 @@ public sealed record RepositoryEditorEntry(string Name, string RelativePath, boo
     IReadOnlyList<RepositoryEditorEntry> Children);
 
 public sealed record RepositoryEditorSearchResult(string RelativePath, int Line, int Index, string Snippet, int Column = 0);
+
+public sealed record RepositoryEditorDiagnosticSource(string FilePath, string Content);
 
 public sealed record RepositoryEditorContextMenuRequest(string RelativePath, bool IsDirectory, double ClientX, double ClientY);

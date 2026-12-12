@@ -2700,6 +2700,18 @@ html[data-platform="macos"] .repository-activity-spinner-opencode::before {
 .repository-editor-bottom-header { display: flex; flex: 0 0 auto; align-items: center; gap: 0.7rem; min-height: 2.35rem; padding: 0 0.35rem 0 0.65rem; border-bottom: 1px solid var(--mud-palette-divider); }
 .repository-editor-bottom-tabs { display: flex; align-self: stretch; }
 .repository-editor-bottom-tab { display: inline-flex; align-items: center; gap: 0.35rem; padding: 0 0.6rem; border-bottom: 2px solid var(--mud-palette-primary); color: var(--mud-palette-text-primary); font-size: 0.75rem; }
+.repository-editor-bottom-tabs > button.repository-editor-bottom-tab { border: 0; border-bottom: 2px solid transparent; background: transparent; color: var(--mud-palette-text-secondary); cursor: pointer; }
+.repository-editor-bottom-tabs > button.repository-editor-bottom-tab.is-active { border-bottom-color: var(--mud-palette-primary); color: var(--mud-palette-text-primary); }
+.repository-editor-problem-count { min-width: 1.1rem; padding: 0.05rem 0.25rem; border-radius: 999px; background: color-mix(in srgb, var(--mud-palette-error) 20%, transparent); color: var(--mud-palette-error); font-size: 0.65rem; text-align: center; }
+.repository-editor-problems { flex: 1 1 0; min-height: 0; overflow: auto; padding: 0.35rem; }
+.repository-editor-problems[hidden] { display: none !important; }
+.repository-editor-problems-empty { padding: 0.6rem; color: var(--mud-palette-text-secondary); font-size: 0.8rem; }
+.repository-editor-problem { display: flex; align-items: center; gap: 0.55rem; width: 100%; padding: 0.35rem 0.5rem; border: 0; border-radius: 0.2rem; background: transparent; color: var(--mud-palette-text-primary); text-align: left; cursor: pointer; }
+.repository-editor-problem:hover { background: var(--mud-palette-action-default-hover); }
+.repository-editor-problem-message { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 0.78rem; }
+.repository-editor-problem-file { flex: 0 1 14rem; min-width: 4rem; overflow: hidden; color: var(--mud-palette-text-secondary); text-overflow: ellipsis; white-space: nowrap; font: 0.72rem ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+.repository-editor-problem-location { color: var(--mud-palette-text-secondary); font: 0.72rem ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+.repository-editor-terminal-host[hidden] { display: none !important; }
 .repository-editor-terminal-host { flex: 1 1 0; min-height: 0; padding: 0.25rem; }
 .repository-editor-terminal-host .repository-terminal { height: 100%; min-height: 0; padding-bottom: 1rem; }
 .repository-editor-explorer-splitter, .repository-editor-terminal-splitter { position: relative; z-index: 3; flex: 0 0 8px; touch-action: none; outline: none; }
@@ -2729,6 +2741,8 @@ body.repository-editor-resizing-y, body.repository-editor-resizing-y * { cursor:
 .repository-code-highlight, .repository-code-input, .repository-code-gutter { position: absolute; inset: 0; box-sizing: border-box; height: 100%; margin: 0; padding: 12px 16px; border: 0; white-space: pre; overflow: auto; font: inherit; line-height: 1.54 !important; tab-size: inherit; }
 .repository-code-highlight, .repository-code-input { left: 3.7rem; width: calc(100% - 3.7rem); }
 .repository-code-highlight { color: var(--mud-palette-text-primary); pointer-events: none; }
+.repository-code-diagnostic { text-decoration-line: underline; text-decoration-style: wavy; text-decoration-color: var(--mud-palette-error); text-decoration-thickness: 1.5px; text-underline-offset: 2px; }
+.repository-code-diagnostic-warning { text-decoration-color: var(--mud-palette-warning); }
 .repository-code-gutter { z-index: 1; right: auto; width: 3.7rem; overflow: hidden; border-right: 1px solid var(--mud-palette-divider); background: var(--mud-palette-surface); color: var(--mud-palette-text-secondary); text-align: right; user-select: none; pointer-events: none; }
 .repository-code-highlight code, .repository-code-gutter code { display: block; font: inherit; line-height: 1.54 !important; }
 .repository-code-gutter code > span { display: block; height: 1.54em; line-height: 1.54 !important; }

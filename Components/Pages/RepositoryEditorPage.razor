@@ -373,11 +373,20 @@
                                        title="@L.T("Hide terminal")" OnClick="CloseBuildTerminal" />
                     </div>
                 }
-                <header class="repository-editor-bottom-header" hidden="@_terminalCollapsed">
+        <header class="repository-editor-bottom-header" hidden="@_terminalCollapsed">
                     <div class="repository-editor-bottom-tabs" role="tablist">
-                        <span class="repository-editor-bottom-tab is-active" role="tab" aria-selected="true">
+                        <button type="button" class="repository-editor-bottom-tab @(!_diagnosticsTabActive ? "is-active" : null)" role="tab"
+                                aria-selected="@(!_diagnosticsTabActive)" @onclick="ShowTerminalTab">
                             <MudIcon Icon="@Icons.Material.Filled.Terminal" Size="Size.Small" /> @L.T("Terminal")
-                        </span>
+                        </button>
+                        <button type="button" class="repository-editor-bottom-tab @(_diagnosticsTabActive ? "is-active" : null)" role="tab"
+                                aria-selected="@_diagnosticsTabActive" @onclick="ShowDiagnosticsTab">
+                            <MudIcon Icon="@Icons.Material.Filled.ErrorOutline" Size="Size.Small" /> @L.T("Problems")
+                            @if (_diagnostics.Count > 0)
+                            {
+                                <span class="repository-editor-problem-count">@_diagnostics.Count(problem => problem.Severity == "error")</span>
+                            }
+                        </button>
                     </div>
                     <MudText Typo="Typo.caption" Color="Color.Secondary">@_repository.Path</MudText>
                     <MudSpacer />
@@ -388,10 +397,31 @@
                     <MudIconButton Icon="@Icons.Material.Filled.Close" Size="Size.Small" Title="@L.T("Hide terminal")"
                                    aria-label="@L.T("Hide terminal")" OnClick="CloseBuildTerminal" />
                 </header>
-                <div class="repository-editor-terminal-host" hidden="@_terminalCollapsed">
+                <div class="repository-editor-terminal-host" hidden="@(_terminalCollapsed || _diagnosticsTabActive)">
                     <RepositoryTerminal @key="_buildTerminalId" @ref="_buildTerminal" SessionId="_buildTerminalId" RepositoryPath="@_repository.Path"
                                         Command="" IsVisible="true" PreserveSession="true" SessionReadyChanged="SetBuildTerminalReady" />
                 </div>
+                <section class="repository-editor-problems" hidden="@(_terminalCollapsed || !_diagnosticsTabActive)"
+                         aria-label="@L.T("Problems")">
+                    @if (_diagnostics.Count == 0)
+                    {
+                        <div class="repository-editor-problems-empty">@L.T("No problems detected in the current file.")</div>
+                    }
+                    else
+                    {
+                        @foreach (var diagnostic in _diagnostics)
+                        {
+                            <button type="button" class="repository-editor-problem" @key="diagnostic.Start"
+                                    @onclick="() => NavigateToDiagnosticAsync(diagnostic)">
+                                <MudIcon Icon="@(diagnostic.Severity == "warning" ? Icons.Material.Filled.WarningAmber : Icons.Material.Filled.ErrorOutline)"
+                                         Color="@(diagnostic.Severity == "warning" ? Color.Warning : Color.Error)" Size="Size.Small" />
+                                <span class="repository-editor-problem-file">@diagnostic.FilePath</span>
+                                <span class="repository-editor-problem-message">@diagnostic.Message</span>
+                                <span class="repository-editor-problem-location">@diagnostic.Line:@diagnostic.Column</span>
+                            </button>
+                        }
+                    }
+                </section>
             </section>
             </div>
         }
@@ -479,6 +509,12 @@
     private bool _buildTerminalReady;
     private bool _explorerCollapsed;
     private bool _terminalCollapsed;
+    private bool _diagnosticsTabActive;
+    private List<RepositoryEditorDiagnostic> _diagnostics = [];
+    private Dictionary<string, List<RepositoryEditorDiagnostic>> _diagnosticsByFile = new(StringComparer.Ordinal);
+    private bool _projectDiagnosticsLoaded;
+    private bool _projectDiagnosticsLoading;
+    private RepositoryEditorDiagnostic? _pendingDiagnosticNavigation;
     private RepositoryEditorContextMenuRequest? _explorerContextMenu;
     private string? _explorerClipboardPath;
     private bool _explorerClipboardIsCut;
@@ -539,6 +575,17 @@
         public string SelectionDirection { get; set; } = "none";
         public double ScrollTop { get; set; }
         public double ScrollLeft { get; set; }
+    }
+
+    public sealed class RepositoryEditorDiagnostic
+    {
+        public string FilePath { get; set; } = string.Empty;
+        public string Severity { get; set; } = "error";
+        public string Message { get; set; } = string.Empty;
+        public int Start { get; set; }
+        public int End { get; set; }
+        public int Line { get; set; }
+        public int Column { get; set; }
     }
 
     protected override async Task OnParametersSetAsync()
@@ -720,6 +767,9 @@
                 await JS.InvokeVoidAsync("codeBadgerEditor.render", _editorHost, _content, _selectedPath, _originalContent,
                     EditorSettingsForFile(_selectedPath));
                 await JS.InvokeVoidAsync("codeBadgerEditor.attachCompletionKeys", _editorHost);
+                await JS.InvokeVoidAsync("codeBadgerEditor.attachDiagnostics", _editorHost, _dotNetReference);
+                if (!_projectDiagnosticsLoaded && !_projectDiagnosticsLoading)
+                    _ = LoadProjectDiagnosticsAsync();
                 var tab = _tabs.FirstOrDefault(item => item.Path == _selectedPath);
                 if (tab is not null)
                     await JS.InvokeVoidAsync("codeBadgerEditor.restoreView", _editorHost, tab.SelectionStart, tab.SelectionEnd,
@@ -740,6 +790,16 @@
             _pendingSearchResult = null;
             try { await JS.InvokeVoidAsync("codeBadgerEditor.goToSearchResult", _editorHost, result.Index, _searchQuery.Length, true); }
             catch (JSException) { }
+        }
+
+        if (_isEditorRendered && _pendingDiagnosticNavigation is { } diagnostic)
+        {
+            if (string.Equals(diagnostic.FilePath, _selectedPath, StringComparison.Ordinal))
+            {
+                _pendingDiagnosticNavigation = null;
+                try { await JS.InvokeVoidAsync("codeBadgerEditor.goToDiagnostic", _editorHost, diagnostic.Start, diagnostic.End); }
+                catch (JSException) { }
+            }
         }
     }
 
@@ -783,7 +843,83 @@
         _content = tab.Content;
         _originalContent = tab.OriginalContent;
         _language = GetLanguage(tab.Path);
+        _diagnostics.Clear();
+        _diagnosticsTabActive = false;
         _isEditorRendered = false;
+    }
+
+    [JSInvokable]
+    public Task UpdateDiagnostics(string filePath, string diagnosticsJson)
+    {
+        if (_disposed)
+            return Task.CompletedTask;
+        try
+        {
+            var updated = System.Text.Json.JsonSerializer.Deserialize<List<RepositoryEditorDiagnostic>>(diagnosticsJson) ?? [];
+            foreach (var diagnostic in updated)
+                diagnostic.FilePath = filePath;
+            _diagnosticsByFile[filePath] = updated;
+            RefreshDiagnostics();
+            return InvokeAsync(StateHasChanged);
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            return Task.CompletedTask;
+        }
+    }
+
+    private void ShowTerminalTab() => _diagnosticsTabActive = false;
+    private void ShowDiagnosticsTab() => _diagnosticsTabActive = true;
+
+    private async Task LoadProjectDiagnosticsAsync()
+    {
+        if (_repository is null || _projectDiagnosticsLoading || _projectDiagnosticsLoaded)
+            return;
+        _projectDiagnosticsLoading = true;
+        try
+        {
+            var sources = await EditorService.ReadDiagnosticSourcesAsync(_repository.Path);
+            foreach (var source in sources)
+            {
+                if (string.Equals(source.FilePath, _selectedPath, StringComparison.Ordinal))
+                    continue; // Keep the live diagnostics generated from the editor buffer.
+                var json = await JS.InvokeAsync<string>("codeBadgerEditor.getBasicDiagnostics", source.Content, source.FilePath);
+                var diagnostics = System.Text.Json.JsonSerializer.Deserialize<List<RepositoryEditorDiagnostic>>(json) ?? [];
+                foreach (var diagnostic in diagnostics)
+                    diagnostic.FilePath = source.FilePath;
+                _diagnosticsByFile[source.FilePath] = diagnostics;
+            }
+            _projectDiagnosticsLoaded = true;
+            RefreshDiagnostics();
+        }
+        catch (Exception exception) when (exception is JSException or IOException or UnauthorizedAccessException or InvalidOperationException)
+        {
+            // The current editor buffer remains live-checked if repository-wide scanning fails.
+        }
+        finally
+        {
+            _projectDiagnosticsLoading = false;
+            if (!_disposed)
+                await InvokeAsync(StateHasChanged);
+        }
+    }
+
+    private void RefreshDiagnostics()
+    {
+        _diagnostics = _diagnosticsByFile.Values.SelectMany(items => items)
+            .OrderBy(item => item.FilePath, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(item => item.Line)
+            .ThenBy(item => item.Column)
+            .ToList();
+    }
+
+    private async Task NavigateToDiagnosticAsync(RepositoryEditorDiagnostic diagnostic)
+    {
+        if (!string.Equals(diagnostic.FilePath, _selectedPath, StringComparison.Ordinal))
+            await SelectFileAsync(diagnostic.FilePath);
+        _diagnosticsTabActive = true;
+        _pendingDiagnosticNavigation = diagnostic;
+        await InvokeAsync(StateHasChanged);
     }
 
     private async Task<bool> CaptureActiveTabAsync()

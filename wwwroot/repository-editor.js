@@ -31,6 +31,7 @@ window.codeBadgerEditor = {
         }
         result += escape(source.slice(last));
         host.dataset.filePath = filePath;
+        host._diagnostics = [];
         renderEditorHighlight(host, source);
         window.codeBadgerEditor.setOptions(host, options || {});
         updateCompletions(host, input, extension);
@@ -182,6 +183,37 @@ window.codeBadgerEditor = {
             event.preventDefault();
             window.codeBadgerEditor.handleCompletionKey(host, event.key, event.shiftKey);
         });
+    },
+    attachDiagnostics: function (host, dotNetReference) {
+        const input = host?.querySelector(".repository-code-input");
+        if (!input || !dotNetReference || input.dataset.diagnosticsAttached) return;
+        input.dataset.diagnosticsAttached = "true";
+        let timer = 0;
+        const check = () => {
+            window.clearTimeout(timer);
+            timer = window.setTimeout(() => {
+                if (!host.isConnected) return;
+                const diagnostics = findBasicDiagnostics(input.value, host.dataset.filePath || "");
+                host._diagnostics = diagnostics;
+                renderEditorHighlight(host, input.value);
+                dotNetReference.invokeMethodAsync("UpdateDiagnostics", host.dataset.filePath || "", JSON.stringify(diagnostics));
+            }, 450);
+        };
+        input.addEventListener("input", check);
+        check();
+    },
+    getBasicDiagnostics: function (source, filePath) {
+        return JSON.stringify(findBasicDiagnostics(source || "", filePath || ""));
+    },
+    goToDiagnostic: function (host, start, end) {
+        const input = host?.querySelector(".repository-code-input");
+        if (!input) return;
+        input.focus();
+        input.setSelectionRange(start, end);
+        const lineHeight = parseFloat(getComputedStyle(input).lineHeight) || 20;
+        const line = input.value.slice(0, start).split("\n").length - 1;
+        input.scrollTop = Math.max(0, line * lineHeight - input.clientHeight / 2);
+        window.codeBadgerEditor.syncScroll(host);
     },
     setFolderExpansion: function (host, action) {
         if (!host) return;
@@ -391,17 +423,157 @@ function renderEditorHighlight(host, source) {
     const matches = host._searchMatches || [];
     let html = "";
     let last = 0;
+    const diagnostics = (host._diagnostics || []).filter(item => item.End > item.Start && item.Start >= 0 && item.End <= source.length)
+        .sort((left, right) => left.Start - right.Start);
     if (queryLength > 0 && matches.length) {
         matches.forEach((index, matchIndex) => {
             if (index < last || index + queryLength > source.length) return;
-            html += highlightSource(source.slice(last, index), filePath);
+            html += renderDiagnosticSource(source.slice(last, index), last, diagnostics, filePath);
             const active = matchIndex === host._activeSearchMatch;
-            html += `<mark class="repository-search-match${active ? " is-active" : ""}">${highlightSource(source.slice(index, index + queryLength), filePath)}</mark>`;
+            html += `<mark class="repository-search-match${active ? " is-active" : ""}">${renderDiagnosticSource(source.slice(index, index + queryLength), index, diagnostics, filePath)}</mark>`;
             last = index + queryLength;
         });
     }
-    html += highlightSource(source.slice(last), filePath);
+    html += renderDiagnosticSource(source.slice(last), last, diagnostics, filePath);
     code.innerHTML = html + (source.endsWith("\n") ? " " : "");
+}
+
+function renderDiagnosticSource(source, offset, diagnostics, filePath) {
+    let html = "";
+    let cursor = offset;
+    const end = offset + source.length;
+    for (const diagnostic of diagnostics) {
+        if (diagnostic.End <= cursor || diagnostic.Start >= end) continue;
+        const start = Math.max(cursor, diagnostic.Start);
+        const stop = Math.min(end, diagnostic.End);
+        if (start > cursor) html += highlightSource(source.slice(cursor - offset, start - offset), filePath);
+        html += `<span class="repository-code-diagnostic repository-code-diagnostic-${diagnostic.Severity || "error"}" title="${escapeAttribute(diagnostic.Message || "")}">${highlightSource(source.slice(start - offset, stop - offset), filePath)}</span>`;
+        cursor = stop;
+    }
+    if (cursor < end) html += highlightSource(source.slice(cursor - offset), filePath);
+    return html;
+}
+
+function findBasicDiagnostics(source, filePath) {
+    const extension = (filePath.split(".").pop() || "").toLowerCase();
+    if (!["cs", "razor", "html", "htm", "js", "jsx", "mjs", "cjs", "ts", "tsx", "mts", "cts"].includes(extension)) return [];
+    const isMarkup = ["razor", "html", "htm"].includes(extension);
+    const diagnostics = [];
+    const add = (start, end, message, severity = "error") => {
+        const lineStart = source.lastIndexOf("\n", Math.max(0, start - 1)) + 1;
+        const line = source.slice(0, start).split("\n").length;
+        diagnostics.push({ Start: start, End: Math.max(start + 1, end), Message: message, Severity: severity,
+            Line: line, Column: start - lineStart + 1 });
+    };
+    const stack = [];
+    let quote = "";
+    let quoteStart = -1;
+    let verbatimString = false;
+    let lineComment = false;
+    let blockComment = false;
+    let blockCommentStart = -1;
+    for (let i = 0; i < source.length; i++) {
+        const c = source[i];
+        const next = source[i + 1];
+        if (isMarkup) {
+            if (c === "<" && source.startsWith("<!--", i)) {
+                const close = source.indexOf("-->", i + 4);
+                if (close < 0) { add(i, source.length, "Unterminated HTML comment."); break; }
+                i = close + 2;
+            } else if (c === "<" && /[A-Za-z]/.test(next || "")) {
+                const tagEnd = source.indexOf(">", i + 1);
+                if (tagEnd < 0) { add(i, source.length, "Unterminated HTML tag."); break; }
+                const openingTag = source.slice(i, tagEnd + 1);
+                const tagName = openingTag.match(/^<\s*\/?\s*([A-Za-z][\w:-]*)/)?.[1];
+                if (tagName && !/^<\s*\//.test(openingTag) && !/\/\s*>$/.test(openingTag) &&
+                    !["area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr"].includes(tagName.toLowerCase()))
+                    stack.push({ char: tagName.toLowerCase(), index: i });
+                else if (tagName && /^<\s*\//.test(openingTag)) {
+                    const opening = stack.pop();
+                    if (!opening || opening.char !== tagName.toLowerCase()) add(i, tagEnd + 1, `Unexpected closing tag '</${tagName}>'.`);
+                }
+                i = tagEnd;
+            }
+            continue;
+        }
+        if (lineComment) {
+            if (c === "\n") lineComment = false;
+            continue;
+        }
+        if (blockComment) {
+            if (c === "*" && next === "/") { blockComment = false; i++; }
+            continue;
+        }
+        if (quote) {
+            if (verbatimString && c === "\"" && next === "\"") { i++; continue; }
+            if (c === "\\") { i++; continue; }
+            if (c === quote) { quote = ""; quoteStart = -1; verbatimString = false; continue; }
+            if (c === "\n" && quote !== "`") {
+                add(quoteStart, i, "Unterminated string literal.");
+                quote = "";
+                quoteStart = -1;
+                verbatimString = false;
+            }
+            continue;
+        }
+        if (c === "/" && next === "/") { lineComment = true; i++; continue; }
+        if (c === "/" && next === "*") { blockComment = true; blockCommentStart = i; i++; continue; }
+        if (c === "\"" && extension === "cs") {
+            let delimiterLength = 1;
+            while (source[i + delimiterLength] === "\"") delimiterLength++;
+            if (delimiterLength >= 3) {
+                const delimiter = "\"".repeat(delimiterLength);
+                const close = source.indexOf(delimiter, i + delimiterLength);
+                if (close < 0) add(i, source.length, "Unterminated raw string literal.");
+                else i = close + delimiterLength - 1;
+                continue;
+            }
+        }
+        if (["\"", "'", "`"].includes(c)) {
+            quote = c;
+            quoteStart = i;
+            verbatimString = extension === "cs" && c === "\"" && /@\$?$/.test(source.slice(Math.max(0, i - 2), i));
+            continue;
+        }
+        if (["(", "[", "{"].includes(c)) stack.push({ char: c, index: i });
+        else if (")]}".includes(c)) {
+            const expected = ({ ")": "(", "]": "[", "}": "{" })[c];
+            const opening = stack.pop();
+            if (!opening || opening.char !== expected) add(i, i + 1, `Unexpected closing '${c}'.`);
+        }
+    }
+    if (quote && !isMarkup) add(quoteStart, source.length, "Unterminated string literal.");
+    if (blockComment) add(blockCommentStart, Math.min(source.length, blockCommentStart + 2), "Unterminated block comment.");
+    for (const opening of stack)
+        add(opening.index, Math.min(source.length, opening.index + 1), isMarkup ? `Unclosed tag '<${opening.char}>'.` : `Unclosed '${opening.char}'.`);
+    const incompleteAssignment = /(?:\b(?:const|let|var|int|string|bool|double|float|decimal)\s+[\w$]+\s*=\s*;|=\s*;)/g;
+    for (const match of source.matchAll(incompleteAssignment)) {
+        const equals = match.index + match[0].lastIndexOf("=");
+        add(equals, equals + 1, "Expected an expression after '='.");
+    }
+    if (extension === "cs") {
+        const declaredNames = new Set();
+        const declaration = /\b(?:var|bool|byte|char|decimal|double|float|int|long|object|sbyte|short|string|uint|ulong|ushort|Task(?:\s*<[^;{}]+>)?|[A-Z][\w.]*(?:\s*<[^;{}]+>)?)\s+([A-Za-z_]\w*)\s*(?=[=;,):({])/g;
+        for (const match of source.matchAll(declaration)) declaredNames.add(match[1]);
+        for (const match of source.matchAll(/\b(?:class|interface|struct|enum|record)\s+([A-Za-z_]\w*)/g)) declaredNames.add(match[1]);
+        const reserved = new Set("if else while for foreach switch case return throw using lock fixed checked unchecked sizeof typeof nameof new this base true false null default is as await yield break continue do try catch finally get set init add remove where select from in out ref params public private protected internal static readonly const var void bool byte char decimal double float int long object sbyte short string uint ulong ushort dynamic".split(" "));
+        const simpleCondition = /\bif\s*\(\s*([A-Za-z_]\w*)\s*\)/g;
+        for (const match of source.matchAll(simpleCondition)) {
+            const name = match[1];
+            if (!reserved.has(name) && !declaredNames.has(name)) {
+                const start = match.index + match[0].lastIndexOf(name);
+                add(start, start + name.length, `Name '${name}' is not declared in this file.`);
+            }
+        }
+        const bareIdentifier = /^\s*([A-Za-z_]\w*)\s*;?\s*$/gm;
+        for (const match of source.matchAll(bareIdentifier)) {
+            const name = match[1];
+            if (reserved.has(name)) continue;
+            const start = match.index + match[0].indexOf(name);
+            add(start, start + name.length, `Invalid standalone identifier '${name}'.`);
+        }
+    }
+    return diagnostics.sort((left, right) => left.Start - right.Start);
 }
 
 function highlightSource(source, filePath) {

@@ -201,6 +201,57 @@ public sealed class RepositoryProjectDetectionService
         return services.Order(StringComparer.OrdinalIgnoreCase).ToArray();
     }
 
+    public IReadOnlyList<RepositoryProjectTarget> DetectProjects(string repositoryPath)
+    {
+        if (!Directory.Exists(repositoryPath))
+            return [];
+        var files = EnumerateFiles(repositoryPath).ToArray();
+        var projectPaths = files.Where(path => path.EndsWith(".csproj", StringComparison.OrdinalIgnoreCase)).ToArray();
+        var solutionProjects = new HashSet<string>(OperatingSystem.IsWindows() || OperatingSystem.IsMacOS()
+            ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+        foreach (var solution in files.Where(path => path.EndsWith(".sln", StringComparison.OrdinalIgnoreCase) ||
+                                                      path.EndsWith(".slnx", StringComparison.OrdinalIgnoreCase)))
+        {
+            try
+            {
+                if (solution.EndsWith(".sln", StringComparison.OrdinalIgnoreCase))
+                {
+                    foreach (Match match in Regex.Matches(File.ReadAllText(solution), "\\\"([^\\\"]+\\.csproj)\\\"", RegexOptions.IgnoreCase))
+                    {
+                        var candidate = Path.GetFullPath(Path.Combine(Path.GetDirectoryName(solution)!, match.Groups[1].Value));
+                        if (File.Exists(candidate)) solutionProjects.Add(candidate);
+                    }
+                }
+                else
+                {
+                    using var reader = XmlReader.Create(solution, new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null });
+                    var document = XDocument.Load(reader);
+                    foreach (var project in document.Descendants().Where(element => element.Name.LocalName == "Project"))
+                    {
+                        var relativePath = project.Attribute("Path")?.Value ?? project.Attribute("Include")?.Value;
+                        if (string.IsNullOrWhiteSpace(relativePath)) continue;
+                        var candidate = Path.GetFullPath(Path.Combine(Path.GetDirectoryName(solution)!, relativePath));
+                        if (File.Exists(candidate)) solutionProjects.Add(candidate);
+                    }
+                }
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or XmlException or ArgumentException)
+            {
+            }
+        }
+        IEnumerable<string> includedProjects = solutionProjects.Count > 0 ? solutionProjects : projectPaths;
+        return includedProjects
+            .Select(path =>
+            {
+                var relative = Path.GetRelativePath(repositoryPath, path).Replace(Path.DirectorySeparatorChar, '/');
+                var name = Path.GetFileNameWithoutExtension(path);
+                var directory = Path.GetDirectoryName(relative)?.Replace(Path.DirectorySeparatorChar, '/');
+                return new RepositoryProjectTarget(string.IsNullOrWhiteSpace(directory) ? name : $"{name} — {directory}", relative);
+            })
+            .OrderBy(project => project.Name, StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+    }
+
     private static IEnumerable<string> EnumerateFiles(string root)
     {
         var pending = new Stack<(string Directory, int Depth)>();

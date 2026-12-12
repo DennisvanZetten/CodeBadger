@@ -10,6 +10,7 @@ namespace CodeBadger.Models
         public string ProjectType { get; set; } = string.Empty;
         public string Category { get; set; } = string.Empty;
     }
+    public sealed record RepositoryProjectTarget(string Name, string RelativePath);
 }
 
 namespace ProjectDetection
@@ -39,6 +40,8 @@ namespace ProjectDetection
                 Add(root, "src/SmokeTest/SmokeTest.csproj", "<Project><PropertyGroup><OutputType>Exe</OutputType></PropertyGroup></Project>");
                 var actions = new RepositoryProjectDetectionService().Detect(root);
                 var detectedServices = new RepositoryProjectDetectionService().DetectComposeServices(root);
+                Add(root, "App.sln", "Project(\"{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}\") = \"App\", \"src/App/App.csproj\", \"{11111111-1111-1111-1111-111111111111}\"\nEndProject");
+                var projectTargets = new RepositoryProjectDetectionService().DetectProjects(root);
                 Expect(actions, $"dotnet test \"{Path.Combine("tests", "Unit Tests", "Unit.csproj")}\"");
                 Expect(actions, $"dotnet test \"{Path.Combine("tests", "Sdk", "Sdk.csproj")}\"");
                 Expect(actions, $"dotnet run --project \"{Path.Combine("tests", "Runner", "Runner.csproj")}\"");
@@ -51,6 +54,8 @@ namespace ProjectDetection
                 Expect(actions, "docker compose --project-directory \"deploy\" -f \"deploy/docker-compose.yml\" up --build");
                 if (!detectedServices.Contains("api", StringComparer.OrdinalIgnoreCase))
                     throw new InvalidOperationException("Compose services were not detected for the multi-service configuration picker.");
+                if (!projectTargets.Any(project => project.RelativePath == "src/App/App.csproj") || projectTargets.Any(project => project.RelativePath == "RootApp.csproj"))
+                    throw new InvalidOperationException("The solution project picker did not return only projects included in the solution.");
                 Expect(actions, "docker compose --project-directory \"deploy\" -f \"deploy/docker-compose.yml\" -f \"deploy/docker-compose.vs.debug.yml\" up --build");
                 if (OperatingSystem.IsMacOS())
                 {
@@ -79,7 +84,6 @@ namespace ProjectDetection
                     actions.Any(action => action.Command.Contains("node_modules", StringComparison.Ordinal)))
                     throw new InvalidOperationException("Incorrect project classified as a test.");
 
-                Add(root, "App.sln", "");
                 actions = new RepositoryProjectDetectionService().Detect(root);
                 Expect(actions, "dotnet build \"App.sln\"");
                 Expect(actions, $"dotnet run --project \"{Path.Combine("tests", "Runner", "Runner.csproj")}\"");

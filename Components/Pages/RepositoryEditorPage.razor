@@ -1433,8 +1433,17 @@
         if (!string.IsNullOrWhiteSpace(configuration.Arguments))
             command += " " + configuration.Arguments.Trim();
         var targets = configuration.Targets.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-        if (targets.Length > 0)
+        if (targets.Length > 0 && command.Contains("{project}", StringComparison.OrdinalIgnoreCase))
+        {
+            var commands = targets.Select(target => command.Replace("{project}", QuoteShellArgument(target), StringComparison.OrdinalIgnoreCase));
+            command = OperatingSystem.IsWindows()
+                ? string.Join("; ", commands.Select(item => $"Start-Process powershell -ArgumentList '-NoExit','-Command',\"{item.Replace("\"", "`\"", StringComparison.Ordinal)}\""))
+                : "( " + string.Join(" & ", commands) + " & wait )";
+        }
+        else if (targets.Length > 0)
+        {
             command += " " + string.Join(' ', targets.Select(QuoteShellArgument));
+        }
         if (workingDirectory == ".")
             return command;
         var quotedDirectory = "\"" + workingDirectory.Replace("\"", "\\\"", StringComparison.Ordinal) + "\"";
@@ -1455,7 +1464,7 @@
         var dialog = await DialogService.ShowAsync<RepositoryRunConfigurationDialog>(L.T("New run configuration"),
             new DialogParameters<RepositoryRunConfigurationDialog>
             {
-                { component => component.ComposeServices, EditorProjectDetection.DetectComposeServices(_repository.Path) }
+                { component => component.Projects, EditorProjectDetection.DetectProjects(_repository.Path) }
             }, options);
         var result = await dialog.Result;
         if (result is null || result.Canceled || result.Data is not RepositoryRunConfiguration configuration)
@@ -1484,7 +1493,7 @@
             new DialogParameters<RepositoryRunConfigurationDialog>
             {
                 { component => component.Configuration, configuration },
-                { component => component.ComposeServices, EditorProjectDetection.DetectComposeServices(_repository.Path) }
+                { component => component.Projects, EditorProjectDetection.DetectProjects(_repository.Path) }
             },
             new DialogOptions { FullWidth = true, MaxWidth = MaxWidth.Medium, CloseButton = true, CloseOnEscapeKey = true });
         var result = await dialog.Result;

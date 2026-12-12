@@ -2608,6 +2608,11 @@ html[data-platform="macos"] .repository-activity-spinner-opencode::before {
 .repository-editor-run-button { flex: 0 0 auto; }
 .repository-editor-run-menu { flex: 0 0 auto; margin-left: -0.45rem; }
 .repository-editor-run-target-name { max-width: 12rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.repository-run-configuration-services { max-height: 18rem; overflow: auto; padding: 0.65rem; }
+.repository-run-project-list { display: flex; flex-direction: column; align-items: stretch; gap: 0.1rem; padding-top: 0.35rem; }
+.repository-run-project-checkbox { display: flex; width: 100%; min-height: 2rem; margin: 0; }
+.repository-run-project-checkbox .mud-checkbox { flex: 0 0 auto; }
+.repository-run-project-checkbox .mud-typography { overflow-wrap: anywhere; }
 .repository-editor-search-host { display: flex; flex: 0 1 24rem; min-width: 15rem; max-width: 24rem; }
 .repository-editor-search-host > .repository-editor-search-panel:not(.is-overlay) { flex: 1 1 auto; min-width: 0; }
 .repository-editor-search-panel { position: relative; z-index: 5; display: flex; flex: 0 1 29rem; align-items: center; min-width: 15rem; height: 2.15rem; padding: 0 0.4rem 0 0.6rem; border: 1px solid var(--mud-palette-divider); border-radius: 0.4rem; background: var(--mud-palette-surface); color: var(--mud-palette-text-primary); }

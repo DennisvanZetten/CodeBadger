@@ -135,12 +135,14 @@ public sealed class RepositoryRunConfiguration
 {
     public Guid Id { get; set; } = Guid.NewGuid();
     public string Name { get; set; } = string.Empty;
-    public string WorkingDirectory { get; set; } = ".";
+    public string WorkingDirectory { get; set; } = string.Empty;
     public string Command { get; set; } = string.Empty;
     public string Arguments { get; set; } = string.Empty;
     public string Targets { get; set; } = string.Empty;
     public bool IsBuiltIn { get; set; }
 }
+
+public sealed record RepositoryProjectTarget(string Name, string RelativePath);
 
 public sealed class RepositoryGroup
 {

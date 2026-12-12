@@ -22,6 +22,7 @@ export function create(id, element, dotnet) {
 
     const terminal = new Terminal({
         cursorBlink: true,
+        rightClickSelectsWord: false,
         fontFamily: 'Consolas, "Cascadia Mono", monospace',
         fontSize: 14,
         convertEol: false,
@@ -30,6 +31,18 @@ export function create(id, element, dotnet) {
     const fitAddon = new FitAddon.FitAddon();
     terminal.loadAddon(fitAddon);
     terminal.open(element);
+    terminal.attachCustomKeyEventHandler(event => {
+        if (event.type === 'keydown' && (event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'c' && terminal.hasSelection()) {
+            event.preventDefault();
+            event.stopPropagation();
+            event.stopImmediatePropagation();
+            dotnet.invokeMethodAsync('CopySelectionToClipboardAsync', terminal.getSelection()).catch(error => {
+                console.error('Could not copy terminal selection to the native clipboard.', error);
+            });
+            return false;
+        }
+        return true;
+    });
     const focusOnPointerDown = () => terminal.focus();
     const focusOnClick = () => terminal.focus();
     element.addEventListener('pointerdown', focusOnPointerDown, true);
@@ -66,6 +79,11 @@ export function flush(id) {
     const entry = terminals.get(id);
     if (!entry) return Promise.resolve();
     return new Promise(resolve => entry.terminal.write('', resolve));
+}
+
+export function getSelection(id) {
+    const entry = terminals.get(id);
+    return entry?.terminal.hasSelection() ? entry.terminal.getSelection() : '';
 }
 
 export function setVisible(id, visible) {

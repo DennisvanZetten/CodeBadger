@@ -107,7 +107,7 @@ public sealed class RepositoryProjectDetectionService
             var composeDirectory = Path.GetDirectoryName(relative);
             var command = string.IsNullOrEmpty(composeDirectory) || composeDirectory == "."
                 ? $"docker compose -f \"{relative}\" up --build"
-                : $"docker compose -f \"{Path.GetFileName(relative)}\" up --build --project-directory \"{composeDirectory}\"";
+                : $"docker compose --project-directory \"{composeDirectory}\" -f \"{relative}\" up --build";
             results.Add(new RepositoryBuildCommand
             {
                 Name = $"Docker Compose ({relative})",

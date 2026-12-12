@@ -124,6 +124,24 @@
     public Task SendInput(string input) => TerminalService.WriteInputAsync(SessionId, input);
 
     [JSInvokable]
+    public async Task CopySelectionToClipboardAsync(string text)
+    {
+        if (OperatingSystem.IsMacCatalyst())
+            await Microsoft.Maui.ApplicationModel.DataTransfer.Clipboard.Default.SetTextAsync(text);
+        else
+            await JS.InvokeVoidAsync("navigator.clipboard.writeText", text);
+    }
+
+    public async Task<string> GetSelectionAsync()
+    {
+        if (_module is null || _disposed)
+            return string.Empty;
+        try { return await _module.InvokeAsync<string>("getSelection", SessionId.ToString()); }
+        catch (JSException) { return string.Empty; }
+        catch (ObjectDisposedException) { return string.Empty; }
+    }
+
+    [JSInvokable]
     public void Resize(int columns, int rows) => TerminalService.Resize(SessionId, columns, rows);
 
     private void HandleOutput(Guid id, string text)

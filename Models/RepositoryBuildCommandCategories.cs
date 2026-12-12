@@ -3,12 +3,13 @@ namespace CodeBadger.Models;
 public static class RepositoryBuildCommandCategories
 {
     public const string Build = "Build";
+    public const string Run = "Run";
     public const string UnitTests = "UnitTests";
     public const string TestPrograms = "TestPrograms";
     public const string Tests = "Tests";
     public const string Custom = "Custom";
 
-    public static readonly string[] All = [Build, UnitTests, TestPrograms, Tests, Custom];
+    public static readonly string[] All = [Build, Run, UnitTests, TestPrograms, Tests, Custom];
 
     public static string Resolve(RepositoryBuildCommand command)
     {

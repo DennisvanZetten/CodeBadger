@@ -21,6 +21,7 @@ public sealed class LauncherSettings
     public bool RepositoryEditorFindEnabled { get; set; } = true;
     public bool RepositoryEditorSearchAllEnabled { get; set; } = true;
     public bool RepositoryEditorTerminalOpenByDefault { get; set; } = true;
+    public Dictionary<string, string> RepositoryEditorRunCommands { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     public string RepositoryEditorSyntaxTheme { get; set; } = "app";
     public int LogRetentionDays { get; set; } = 30;
     public string GeneralLogLevel { get; set; } = "Warning";

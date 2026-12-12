@@ -51,6 +51,28 @@ public sealed class RepositoryProjectDetectionService
         foreach (var project in csproj)
         {
             var kind = projectKinds[project];
+            if (kind == TestProjectKind.None && IsRunnableProject(project))
+            {
+                var runRelative = Path.GetRelativePath(repositoryPath, project);
+                var projectName = Path.GetFileNameWithoutExtension(project);
+                results.Add(new RepositoryBuildCommand
+                {
+                    Name = $"{projectName}",
+                    Command = $"dotnet run --project \"{runRelative}\"",
+                    ProjectType = ".NET",
+                    Category = RepositoryBuildCommandCategories.Run
+                });
+                foreach (var profile in DetectLaunchProfiles(project))
+                {
+                    results.Add(new RepositoryBuildCommand
+                    {
+                        Name = $"{projectName}: {profile}",
+                        Command = $"dotnet run --project \"{runRelative}\" --launch-profile \"{profile}\"",
+                        ProjectType = ".NET",
+                        Category = RepositoryBuildCommandCategories.Run
+                    });
+                }
+            }
             if (kind == TestProjectKind.None)
                 continue;
             var relative = Path.GetRelativePath(repositoryPath, project);
@@ -63,6 +85,37 @@ public sealed class RepositoryProjectDetectionService
                 Command = command,
                 ProjectType = ".NET",
                 Category = kind == TestProjectKind.Standard ? RepositoryBuildCommandCategories.UnitTests : RepositoryBuildCommandCategories.TestPrograms
+            });
+        }
+
+        foreach (var composeFile in files.Where(IsDockerComposeFile).OrderBy(path => path, StringComparer.OrdinalIgnoreCase))
+        {
+            var relative = Path.GetRelativePath(repositoryPath, composeFile);
+            results.Add(new RepositoryBuildCommand
+            {
+                Name = $"Docker Compose ({relative})",
+                Command = $"docker compose -f \"{relative}\" up --build",
+                ProjectType = "Docker",
+                Category = RepositoryBuildCommandCategories.Run
+            });
+        }
+
+        foreach (var dockerfile in files.Where(path => Path.GetFileName(path).Equals("Dockerfile", StringComparison.OrdinalIgnoreCase) ||
+                                                       Path.GetFileName(path).StartsWith("Dockerfile.", StringComparison.OrdinalIgnoreCase))
+                     .OrderBy(path => path, StringComparer.OrdinalIgnoreCase))
+        {
+            var relative = Path.GetRelativePath(repositoryPath, dockerfile);
+            var context = Path.GetDirectoryName(relative);
+            if (string.IsNullOrEmpty(context)) context = ".";
+            var imageName = Path.GetFileName(context.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+            if (string.IsNullOrWhiteSpace(imageName) || imageName == ".") imageName = Path.GetFileName(repositoryPath);
+            imageName = new string(imageName.ToLowerInvariant().Select(character => char.IsAsciiLetterOrDigit(character) || character is '-' or '_' or '.' ? character : '-').ToArray());
+            results.Add(new RepositoryBuildCommand
+            {
+                Name = $"Docker ({relative})",
+                Command = $"docker build -t \"{imageName}\" -f \"{relative}\" \"{context}\" && docker run --rm -P \"{imageName}\"",
+                ProjectType = "Docker",
+                Category = RepositoryBuildCommandCategories.Run
             });
         }
 
@@ -126,6 +179,60 @@ public sealed class RepositoryProjectDetectionService
 
     private static bool HasScript(JsonElement scripts, string name) => scripts.TryGetProperty(name, out var value) &&
         value.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(value.GetString());
+
+    private static IReadOnlyList<string> DetectLaunchProfiles(string projectPath)
+    {
+        var launchSettingsPath = Path.Combine(Path.GetDirectoryName(projectPath)!, "Properties", "launchSettings.json");
+        if (!File.Exists(launchSettingsPath))
+            return [];
+        try
+        {
+            using var document = JsonDocument.Parse(File.ReadAllText(launchSettingsPath));
+            if (!document.RootElement.TryGetProperty("profiles", out var profiles) || profiles.ValueKind != JsonValueKind.Object)
+                return [];
+            return profiles.EnumerateObject()
+                .Where(profile => profile.Value.ValueKind == JsonValueKind.Object &&
+                                  profile.Value.TryGetProperty("commandName", out var commandName) &&
+                                  commandName.ValueKind == JsonValueKind.String &&
+                                  commandName.GetString() == "Project")
+                .Select(profile => profile.Name)
+                .ToArray();
+        }
+        catch (Exception exception) when (exception is JsonException or IOException or UnauthorizedAccessException)
+        {
+            return [];
+        }
+    }
+
+    private static bool IsRunnableProject(string projectPath)
+    {
+        try
+        {
+            using var reader = XmlReader.Create(projectPath, new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null });
+            var project = XDocument.Load(reader);
+            var sdk = project.Root?.Attribute("Sdk")?.Value ?? string.Empty;
+            return sdk.Split(';', StringSplitOptions.RemoveEmptyEntries).Any(value =>
+                       value.EndsWith(".Web", StringComparison.OrdinalIgnoreCase)) ||
+                   project.Descendants().Any(element => element.Name.LocalName == "OutputType" &&
+                       (element.Value.Trim().Equals("Exe", StringComparison.OrdinalIgnoreCase) ||
+                        element.Value.Trim().Equals("WinExe", StringComparison.OrdinalIgnoreCase)));
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or XmlException)
+        {
+            return false;
+        }
+    }
+
+    private static bool IsDockerComposeFile(string path)
+    {
+        var name = Path.GetFileName(path);
+        return name.Equals("compose.yml", StringComparison.OrdinalIgnoreCase) ||
+               name.Equals("compose.yaml", StringComparison.OrdinalIgnoreCase) ||
+               name.Equals("docker-compose.yml", StringComparison.OrdinalIgnoreCase) ||
+               name.Equals("docker-compose.yaml", StringComparison.OrdinalIgnoreCase) ||
+               name.StartsWith("docker-compose.", StringComparison.OrdinalIgnoreCase) &&
+               (name.EndsWith(".yml", StringComparison.OrdinalIgnoreCase) || name.EndsWith(".yaml", StringComparison.OrdinalIgnoreCase));
+    }
 
     private enum TestProjectKind { None, Standard, Executable }
 

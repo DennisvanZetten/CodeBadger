@@ -65,6 +65,7 @@ public sealed class LauncherSettingsService
             settings.CodeBadgerChatScale = NormalizeCodeBadgerChatScale(settings.CodeBadgerChatScale);
             settings.CodeBadgerPasteCollapseThreshold = NormalizeCodeBadgerPasteCollapseThreshold(settings.CodeBadgerPasteCollapseThreshold);
             settings.RepositoryEditorLanguages ??= RepositoryEditorLanguageSettings.CreateDefaults();
+            settings.RepositoryEditorRunCommands ??= new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             foreach (var (language, defaults) in RepositoryEditorLanguageSettings.CreateDefaults())
                 settings.RepositoryEditorLanguages.TryAdd(language, defaults);
             settings.RepositoryEditorSyntaxTheme = NormalizeRepositoryEditorSyntaxTheme(settings.RepositoryEditorSyntaxTheme);

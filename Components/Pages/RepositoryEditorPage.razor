@@ -10,6 +10,7 @@
 @inject IJSRuntime JS
 @inject WindowsTerminalSessionService TerminalService
 @inject DotNetTestRunnerService DotNetTestRunner
+@inject RepositoryProjectDetectionService EditorProjectDetection
 
 <PageTitle>@L.T("Code editor") - @_title</PageTitle>
 
@@ -46,8 +47,20 @@
                         @onclick="() => OpenSearchAsync(_searchAll)"><MudIcon Icon="@Icons.Material.Filled.Search" Size="Size.Small" /></button>
             }
             <MudSpacer />
+            <MudButton Class="repository-editor-run-button" Variant="Variant.Filled" Color="@(_isRunningProject ? Color.Error : Color.Success)"
+                       StartIcon="@(_isRunningProject ? Icons.Material.Filled.Stop : Icons.Material.Filled.PlayArrow)"
+                       Disabled="@(_selectedRunCommand is null || _isRunningBuildTest)"
+                       OnClick="ToggleProjectRunAsync">@L.T(_isRunningProject ? "Stop" : "Run")</MudButton>
+            <MudMenu Icon="@Icons.Material.Filled.ArrowDropDown" Size="Size.Small" Dense="true"
+                     Class="repository-editor-run-menu" Disabled="@(!RunCommands.Any() || _isRunningProject || _isRunningBuildTest)"
+                     aria-label="@L.T("Select startup project or profile")" Title="@(_selectedRunCommand?.Name ?? L.T("Select startup project or profile"))">
+                @foreach (var command in RunCommands)
+                {
+                    <MudMenuItem OnClick="@(() => SelectRunCommandAsync(command))">@command.Name</MudMenuItem>
+                }
+            </MudMenu>
             <MudButton Class="repository-editor-build-button" Variant="Variant.Outlined" Color="Color.Primary"
-                       StartIcon="@Icons.Material.Filled.Build" Disabled="@(!CanRunBuild || _isRunningBuildTest)"
+                        StartIcon="@Icons.Material.Filled.Build" Disabled="@(!CanRunBuild || _isRunningBuildTest || _isRunningProject)"
                        OnClick="RunBuildAsync">@L.T(_isRunningBuildTest ? "Running..." : "Build")</MudButton>
             <MudButton Class="repository-editor-tests-button" Variant="@(_unitTestsTabOpen ? Variant.Filled : Variant.Outlined)"
                        Color="Color.Primary" StartIcon="@Icons.Material.Filled.Science"
@@ -437,6 +450,10 @@
     private bool _testsTabActive;
     private bool _unitTestsTabOpen;
     private bool _isRunningBuildTest;
+    private bool _isRunningProject;
+    private RepositoryBuildCommand? _selectedRunCommand;
+    private string? _pendingRunCommand;
+    private IReadOnlyList<RepositoryBuildCommand> _runCommands = [];
     private IReadOnlyList<RepositoryBuildCommand>? _pendingBuildTestCommands;
     private bool _pendingCommandsAreTests;
     private readonly List<RepositoryTestRun> _testRuns = [];
@@ -447,6 +464,7 @@
     private int _testCommandsCompleted;
     private IReadOnlyList<RepositoryBuildCommand> BuildCommands => _repository?.BuildCommands?.Where(command =>
         RepositoryBuildCommandCategories.Resolve(command) == RepositoryBuildCommandCategories.Build && IsRunnable(command)).ToArray() ?? [];
+    private IReadOnlyList<RepositoryBuildCommand> RunCommands => _runCommands;
     private IReadOnlyList<RepositoryBuildCommand> UnitTestCommands => _repository?.BuildCommands?.Where(command =>
         RepositoryBuildCommandCategories.Resolve(command) == RepositoryBuildCommandCategories.UnitTests && IsRunnable(command)).ToArray() ?? [];
     private bool HasUnitTestCommands => UnitTestCommands.Count > 0;
@@ -500,6 +518,11 @@
             string.IsNullOrWhiteSpace(_repository.Name) ? Path.GetFileName(_repository.Path) : _repository.Name;
         if (_repository is not null && Directory.Exists(_repository.Path))
         {
+            _runCommands = EditorProjectDetection.Detect(_repository.Path).Where(command =>
+                RepositoryBuildCommandCategories.Resolve(command) == RepositoryBuildCommandCategories.Run && IsRunnable(command)).ToArray();
+            var rememberedCommand = settings.RepositoryEditorRunCommands.GetValueOrDefault(RepositoryId.ToString("N"));
+            _selectedRunCommand = _runCommands.FirstOrDefault(command => command.Command == rememberedCommand)
+                                  ?? _runCommands.FirstOrDefault();
             try { _tree = EditorService.GetTree(_repository.Path); }
             catch (Exception exception) { Snackbar.Add(L.T("Could not load repository files: {0}", exception.Message), Severity.Error); }
             if (_restoredRepositoryId != RepositoryId)
@@ -1324,6 +1347,70 @@
         await QueueBuildTestCommandsAsync(BuildCommands, areTests: false);
     }
 
+    private async Task SelectRunCommandAsync(RepositoryBuildCommand command)
+    {
+        if (_isRunningProject || _isRunningBuildTest || !RunCommands.Contains(command))
+            return;
+        _selectedRunCommand = command;
+        if (_settings is null)
+            return;
+        _settings.RepositoryEditorRunCommands[RepositoryId.ToString("N")] = command.Command;
+        try { await SettingsService.SaveAsync(_settings); }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or System.Text.Json.JsonException)
+        {
+            Snackbar.Add(L.T("Could not remember the selected run target: {0}", exception.Message), Severity.Warning);
+        }
+    }
+
+    private async Task ToggleProjectRunAsync()
+    {
+        if (_isRunningProject)
+        {
+            await TerminalService.InterruptAsync(_buildTerminalId);
+            return;
+        }
+        if (_selectedRunCommand is null || _isRunningBuildTest)
+            return;
+
+        _pendingRunCommand = _selectedRunCommand.Command;
+        _terminalCollapsed = false;
+        _buildTerminalOpen = true;
+        await InvokeAsync(StateHasChanged);
+        if (_buildTerminalReady && TerminalService.IsRunning(_buildTerminalId))
+            await StartPendingProjectAsync();
+    }
+
+    private async Task StartPendingProjectAsync()
+    {
+        var command = _pendingRunCommand;
+        if (command is null || _isRunningProject)
+            return;
+        _pendingRunCommand = null;
+        _isRunningProject = true;
+        await InvokeAsync(StateHasChanged);
+        _ = MonitorProjectRunAsync(command);
+    }
+
+    private async Task MonitorProjectRunAsync(string command)
+    {
+        try
+        {
+            var result = await TerminalService.RunCommandAndWaitAsync(_buildTerminalId, command);
+            if (result.ExitCode != 0)
+                Snackbar.Add(L.T("Run command exited with code {0}.", result.ExitCode), Severity.Warning);
+        }
+        catch (Exception exception)
+        {
+            if (TerminalService.IsRunning(_buildTerminalId))
+                Snackbar.Add(L.T("Could not run project: {0}", exception.Message), Severity.Error);
+        }
+        finally
+        {
+            _isRunningProject = false;
+            await InvokeAsync(StateHasChanged);
+        }
+    }
+
     private async Task RunUnitTestsAsync()
     {
         if (_isRunningBuildTest || !CanRunTests)
@@ -1370,7 +1457,9 @@
     private async Task SetBuildTerminalReady(bool ready)
     {
         _buildTerminalReady = ready;
-        if (ready && _pendingBuildTestCommands is not null)
+        if (ready && _pendingRunCommand is not null)
+            await StartPendingProjectAsync();
+        else if (ready && _pendingBuildTestCommands is not null)
             await RunPendingCommandsAsync();
         else if (!ready && _pendingBuildTestCommands is not null)
         {

@@ -23,6 +23,9 @@ namespace ProjectDetection
             try
             {
                 Add(root, "src/App/App.csproj", "<Project><PropertyGroup><OutputType>Exe</OutputType></PropertyGroup></Project>");
+                Add(root, "src/App/Properties/launchSettings.json", "{\"profiles\":{\"App\":{\"commandName\":\"Project\"},\"IIS Express\":{\"commandName\":\"IISExpress\"}}}");
+                Add(root, "deploy/docker-compose.yml", "services: {}");
+                Add(root, "src/App/Dockerfile", "FROM scratch");
                 Add(root, "tests/Unit Tests/Unit.csproj", "<Project><PropertyGroup><IsTestProject>true</IsTestProject></PropertyGroup></Project>");
                 Add(root, "tests/Runner/Runner.csproj", "<Project><PropertyGroup><OutputType>Exe</OutputType></PropertyGroup></Project>");
                 Add(root, "tests/Sdk/Sdk.csproj", "<Project><ItemGroup><PackageReference Include=\"Microsoft.NET.Test.Sdk\" /></ItemGroup></Project>");
@@ -33,6 +36,11 @@ namespace ProjectDetection
                 Expect(actions, $"dotnet test \"{Path.Combine("tests", "Unit Tests", "Unit.csproj")}\"");
                 Expect(actions, $"dotnet test \"{Path.Combine("tests", "Sdk", "Sdk.csproj")}\"");
                 Expect(actions, $"dotnet run --project \"{Path.Combine("tests", "Runner", "Runner.csproj")}\"");
+                Expect(actions, $"dotnet run --project \"{Path.Combine("src", "App", "App.csproj")}\"");
+                Expect(actions, $"dotnet run --project \"{Path.Combine("src", "App", "App.csproj")}\" --launch-profile \"App\"");
+                Expect(actions, "docker compose -f \"deploy/docker-compose.yml\" up --build");
+                Expect(actions, "docker build -t \"app\" -f \"src/App/Dockerfile\" \"src/App\" && docker run --rm -P \"app\"");
+                ExpectCategory(actions, $"dotnet run --project \"{Path.Combine("src", "App", "App.csproj")}\"", CodeBadger.Models.RepositoryBuildCommandCategories.Run);
                 ExpectCategory(actions, $"dotnet test \"{Path.Combine("tests", "Unit Tests", "Unit.csproj")}\"", CodeBadger.Models.RepositoryBuildCommandCategories.UnitTests);
                 ExpectCategory(actions, $"dotnet run --project \"{Path.Combine("tests", "Runner", "Runner.csproj")}\"", CodeBadger.Models.RepositoryBuildCommandCategories.TestPrograms);
                 var legacy = new CodeBadger.Models.RepositoryBuildCommand { Name = "Build .NET", Command = "dotnet build" };
@@ -45,7 +53,7 @@ namespace ProjectDetection
                 if (CodeBadger.Models.RepositoryBuildCommandCategories.Resolve(renamed) != CodeBadger.Models.RepositoryBuildCommandCategories.UnitTests)
                     throw new InvalidOperationException("Renamed action lost its category.");
                 if (actions.Any(action => action.Command.StartsWith("dotnet test", StringComparison.Ordinal) && action.Command.Contains("NotTest.csproj", StringComparison.Ordinal)) ||
-                    actions.Any(action => action.Command.StartsWith("dotnet run", StringComparison.Ordinal) && action.Command.Contains("SmokeTest.csproj", StringComparison.Ordinal)) ||
+                    actions.Any(action => CodeBadger.Models.RepositoryBuildCommandCategories.Resolve(action) == CodeBadger.Models.RepositoryBuildCommandCategories.TestPrograms && action.Command.Contains("SmokeTest.csproj", StringComparison.Ordinal)) ||
                     actions.Any(action => action.Command.Contains("node_modules", StringComparison.Ordinal)))
                     throw new InvalidOperationException("Incorrect project classified as a test.");
 

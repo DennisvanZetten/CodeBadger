@@ -8,6 +8,8 @@
 @inject ISnackbar Snackbar
 @inject IDialogService DialogService
 @inject IJSRuntime JS
+@inject WindowsTerminalSessionService TerminalService
+@inject DotNetTestRunnerService DotNetTestRunner
 
 <PageTitle>@L.T("Code editor") - @_title</PageTitle>
 
@@ -45,11 +47,12 @@
             }
             <MudSpacer />
             <MudButton Class="repository-editor-build-button" Variant="Variant.Outlined" Color="Color.Primary"
-                       StartIcon="@Icons.Material.Filled.Terminal" OnClick="OpenBuildTest">@L.T("Build & Test")</MudButton>
+                       StartIcon="@Icons.Material.Filled.Build" Disabled="@(!CanRunBuild || _isRunningBuildTest)"
+                       OnClick="RunBuildAsync">@L.T(_isRunningBuildTest ? "Running..." : "Build")</MudButton>
             <MudButton Class="repository-editor-save-button" Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Save"
                        Disabled="@(_selectedPath is null || _saving)" OnClick="SaveAsync">@L.T("Save")</MudButton>
             <div class="repository-editor-settings-anchor" @ref="_settingsAnchor">
-                <MudIconButton Icon="@Icons.Material.Filled.Settings" Size="Size.Medium"
+            <MudIconButton Icon="@Icons.Material.Filled.Settings" Size="Size.Medium"
                                aria-label="@L.T("Editor settings")" title="@L.T("Editor settings")"
                                aria-expanded="@_settingsOpen" OnClick="ToggleSettingsPopover" />
                 <MudPopover Open="@_settingsOpen" Fixed="true" Class="repository-editor-settings-popover"
@@ -78,6 +81,8 @@
                             <MudSelectItem T="string" Value="@("high-contrast")"><span class="editor-syntax-palette"><span class="syntax-swatch swatch-contrast-1"></span><span class="syntax-swatch swatch-contrast-2"></span><span class="syntax-swatch swatch-contrast-3"></span>@L.T("High contrast")</span></MudSelectItem>
                         </MudSelect>
                         <MudNavMenu Dense="true" Class="repository-editor-settings-nav">
+                            <MudButton Variant="Variant.Text" StartIcon="@Icons.Material.Filled.Build" Class="repository-editor-build-settings-link"
+                                       OnClick="OpenBuildTestSettings">@L.T("Build & Test settings")</MudButton>
                             @foreach (var language in EditorLanguages)
                             {
                                 <MudNavGroup Title="@LanguageName(language)" Expanded="false">
@@ -96,23 +101,92 @@
             </div>
         </header>
 
+        <div class="repository-editor-content">
         <div class="repository-editor-workspace">
             <section class="repository-editor-main" aria-label="@L.T("Code editor")">
-                @if (_tabs.Count > 0)
+                @if (_tabs.Count > 0 || HasUnitTestCommands)
                 {
                     <div class="repository-editor-tabs" role="tablist" aria-label="@L.T("Open files")">
                         @foreach (var tab in _tabs)
                         {
-                            <div class="repository-editor-tab-item @(tab.Path == _selectedPath ? "is-active" : null)" data-tab-path="@tab.Path" @key="tab.Path">
-                                <button type="button" class="repository-editor-tab-select" role="tab" aria-selected="@(tab.Path == _selectedPath)"
+                            <div class="repository-editor-tab-item @(tab.Path == _selectedPath && !_testsTabActive ? "is-active" : null)" data-tab-path="@tab.Path" @key="tab.Path">
+                                <button type="button" class="repository-editor-tab-select" role="tab" aria-selected="@(!_testsTabActive && tab.Path == _selectedPath)"
                                         title="@tab.Path" @onclick="() => SelectFileAsync(tab.Path)">@Path.GetFileName(tab.Path)</button>
                                 <span class="repository-editor-unsaved" data-tab-unsaved title="@L.T("Unsaved changes")" hidden="@(!tab.IsDirty)">●</span>
                                 <button type="button" class="repository-editor-tab-close" aria-label="@L.T("Close {0}", tab.Path)"
                                         title="@L.T("Close {0}", tab.Path)" @onclick="() => CloseTabAsync(tab)">×</button>
                             </div>
                         }
+                        @if (HasUnitTestCommands)
+                        {
+                            <button type="button" class="repository-editor-tab-select repository-editor-tests-tab @(_testsTabActive ? "is-active" : null)"
+                                    role="tab" aria-selected="@_testsTabActive" @onclick="ShowUnitTestsTab">
+                                <MudIcon Icon="@Icons.Material.Filled.Science" Size="Size.Small" /> @L.T("Unit tests")
+                            </button>
+                        }
                     </div>
                 }
+                @if (_testsTabActive)
+                {
+                    <section class="repository-editor-test-results" aria-label="@L.T("Unit tests")">
+                        <header class="repository-editor-test-header">
+                            <div><MudText Typo="Typo.h6">@L.T("Unit tests")</MudText>
+                                <MudText Typo="Typo.caption" Color="Color.Secondary">@L.T("Saved unit-test actions: {0}", UnitTestCommands.Count)</MudText></div>
+                            <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.PlayArrow"
+                                       Disabled="@(_isRunningBuildTest || !CanRunTests)" OnClick="RunUnitTestsAsync">
+                                @L.T(_isRunningBuildTest ? "Running..." : "Run tests")
+                            </MudButton>
+                        </header>
+                        @if (_testRuns.Count == 0)
+                        {
+                            <MudText Typo="Typo.body2" Color="Color.Secondary">@L.T("Run the saved unit-test actions to see results here.")</MudText>
+                        }
+                        @foreach (var run in _testRuns)
+                        {
+                            <MudPaper Outlined="true" Class="repository-editor-test-run" @key="run.Name">
+                                <div class="repository-editor-test-run-heading">
+                                    <MudIcon Icon="@(run.IsRunning ? Icons.Material.Filled.HourglassEmpty : run.Failed ? Icons.Material.Filled.ErrorOutline : Icons.Material.Filled.CheckCircleOutline)"
+                                             Color="@(run.IsRunning ? Color.Warning : run.Failed ? Color.Error : Color.Success)" />
+                                    <MudText Typo="Typo.subtitle2">@run.Name</MudText>
+                                    @if (!run.IsRunning && run.ExitCode.HasValue)
+                                    {
+                                        <MudText Typo="Typo.caption" Color="@(run.Failed ? Color.Error : Color.Success)">@L.T("Exit code: {0}", run.ExitCode.Value)</MudText>
+                                    }
+                                </div>
+                                @if (!string.IsNullOrWhiteSpace(run.Error))
+                                {
+                                    <MudText Typo="Typo.body2" Color="Color.Error">@run.Error</MudText>
+                                }
+                                @if (run.Tests.Count > 0)
+                                {
+                                    <MudText Typo="Typo.caption">@L.T("{0} passed · {1} failed · {2} skipped", run.Tests.Count(test => test.Outcome == DotNetTestOutcome.Passed), run.Tests.Count(test => test.Outcome == DotNetTestOutcome.Failed), run.Tests.Count(test => test.Outcome == DotNetTestOutcome.Skipped))</MudText>
+                                    <div class="repository-editor-test-case-list">
+                                        @foreach (var test in run.Tests)
+                                        {
+                                            <div class="repository-editor-test-case" @key="test.Name">
+                                                <MudIcon Icon="@(test.Outcome == DotNetTestOutcome.Passed ? Icons.Material.Filled.CheckCircleOutline : test.Outcome == DotNetTestOutcome.Failed ? Icons.Material.Filled.ErrorOutline : Icons.Material.Filled.RemoveCircleOutline)"
+                                                         Color="@(test.Outcome == DotNetTestOutcome.Passed ? Color.Success : test.Outcome == DotNetTestOutcome.Failed ? Color.Error : Color.Warning)" Size="Size.Small" />
+                                                <span>@test.Name</span>
+                                                @if (!string.IsNullOrWhiteSpace(test.Error))
+                                                {
+                                                    <details><summary>@L.T("Show failure details")</summary><pre>@test.Error</pre></details>
+                                                }
+                                            </div>
+                                        }
+                                    </div>
+                                }
+                                @if (!string.IsNullOrWhiteSpace(run.Output))
+                                {
+                                    <details class="repository-editor-test-output">
+                                        <summary>@L.T("Show full output")</summary>
+                                        <pre>@run.Output</pre>
+                                    </details>
+                                }
+                            </MudPaper>
+                        }
+                    </section>
+                }
+                <div class="repository-editor-file-view" hidden="@_testsTabActive">
                 @if (_selectedPath is null)
                 {
                     <div class="repository-editor-empty"><MudIcon Icon="@Icons.Material.Filled.Code" Size="Size.Large" />
@@ -139,6 +213,7 @@
                             <span>@L.T("UTF-8") · @L.T("Lines") <span data-editor-line-count>@Math.Max(1, _content.Count(character => character == '\n') + 1)</span></span>
                         </footer>
                 }
+                </div>
             </section>
 
             <aside class="repository-editor-sidebar" aria-label="@L.T("Repository files")" @ref="_treeHost">
@@ -159,6 +234,27 @@
                     <div class="repository-editor-tree-scroll"><RepositoryEditorFileTree Entries="_tree" SelectedPath="_selectedPath" FileSelected="SelectFileAsync" /></div>
                 }
             </aside>
+        </div>
+        @if (_buildTerminalOpen)
+        {
+            <section class="repository-editor-bottom-panel" aria-label="@L.T("Build terminal")">
+                <header class="repository-editor-bottom-header">
+                    <div class="repository-editor-bottom-tabs" role="tablist">
+                        <span class="repository-editor-bottom-tab is-active" role="tab" aria-selected="true">
+                            <MudIcon Icon="@Icons.Material.Filled.Terminal" Size="Size.Small" /> @L.T("Terminal")
+                        </span>
+                    </div>
+                    <MudText Typo="Typo.caption" Color="Color.Secondary">@_repository.Path</MudText>
+                    <MudSpacer />
+                    <MudIconButton Icon="@Icons.Material.Filled.Close" Size="Size.Small" Title="@L.T("Hide terminal")"
+                                   aria-label="@L.T("Hide terminal")" OnClick="CloseBuildTerminal" />
+                </header>
+                <div class="repository-editor-terminal-host">
+                    <RepositoryTerminal @key="_buildTerminalId" SessionId="_buildTerminalId" RepositoryPath="@_repository.Path"
+                                        Command="" IsVisible="true" PreserveSession="true" SessionReadyChanged="SetBuildTerminalReady" />
+                </div>
+            </section>
+        }
         </div>
     }
 </MudContainer>
@@ -202,6 +298,32 @@
     private string _editorSyntaxTheme = "app";
     private Guid? _restoredRepositoryId;
     private bool _disposed;
+    private readonly Guid _buildTerminalId = Guid.NewGuid();
+    private bool _buildTerminalOpen;
+    private bool _buildTerminalReady;
+    private bool _testsTabActive;
+    private bool _isRunningBuildTest;
+    private IReadOnlyList<RepositoryBuildCommand>? _pendingBuildTestCommands;
+    private bool _pendingCommandsAreTests;
+    private readonly List<EditorTestRun> _testRuns = [];
+    private IReadOnlyList<RepositoryBuildCommand> BuildCommands => _repository?.BuildCommands?.Where(command =>
+        RepositoryBuildCommandCategories.Resolve(command) == RepositoryBuildCommandCategories.Build && IsRunnable(command)).ToArray() ?? [];
+    private IReadOnlyList<RepositoryBuildCommand> UnitTestCommands => _repository?.BuildCommands?.Where(command =>
+        RepositoryBuildCommandCategories.Resolve(command) == RepositoryBuildCommandCategories.UnitTests && IsRunnable(command)).ToArray() ?? [];
+    private bool HasUnitTestCommands => UnitTestCommands.Count > 0;
+    private bool CanRunBuild => BuildCommands.Count > 0;
+    private bool CanRunTests => UnitTestCommands.Count > 0;
+
+    private sealed class EditorTestRun
+    {
+        public required string Name { get; init; }
+        public bool IsRunning { get; set; }
+        public bool Failed { get; set; }
+        public int? ExitCode { get; set; }
+        public string? Error { get; set; }
+        public string Output { get; set; } = string.Empty;
+        public IReadOnlyList<DotNetTestCaseResult> Tests { get; set; } = [];
+    }
 
     private static readonly string[] EditorLanguages = ["csharp", "razor", "html", "javascript", "typescript"];
 
@@ -395,8 +517,13 @@
 
     private async Task SelectFileAsync(string path)
     {
-        if (_repository is null || path == _selectedPath || _opening || _saving)
+        if (_repository is null || _opening || _saving)
             return;
+        if (path == _selectedPath)
+        {
+            _testsTabActive = false;
+            return;
+        }
         _opening = true;
         try
         {
@@ -423,6 +550,7 @@
 
     private void ActivateTab(EditorTab tab)
     {
+        _testsTabActive = false;
         _selectedPath = tab.Path;
         _content = tab.Content;
         _originalContent = tab.OriginalContent;
@@ -762,7 +890,124 @@
         try { return await JS.InvokeAsync<bool>("codeBadgerEditor.isDirty", _editorHost); }
         catch (JSException) { return false; }
     }
-    private void OpenBuildTest() => Navigation.NavigateTo($"/repository/{RepositoryId}/build-test");
+    private static bool IsRunnable(RepositoryBuildCommand command)
+    {
+        var text = command.Command.Trim();
+        return !string.IsNullOrWhiteSpace(text) && !text.Contains('\0') && !text.Contains('\r') && !text.Contains('\n');
+    }
+
+    private async Task RunBuildAsync()
+    {
+        if (_isRunningBuildTest || !CanRunBuild)
+            return;
+        _testsTabActive = false;
+        await QueueBuildTestCommandsAsync(BuildCommands, areTests: false);
+    }
+
+    private async Task RunUnitTestsAsync()
+    {
+        if (_isRunningBuildTest || !CanRunTests)
+            return;
+        _testsTabActive = true;
+        await QueueBuildTestCommandsAsync(UnitTestCommands, areTests: true);
+    }
+
+    private async Task QueueBuildTestCommandsAsync(IReadOnlyList<RepositoryBuildCommand> commands, bool areTests)
+    {
+        _isRunningBuildTest = true;
+        _pendingBuildTestCommands = commands;
+        _pendingCommandsAreTests = areTests;
+        _buildTerminalOpen = true;
+        if (_buildTerminalReady && TerminalService.IsRunning(_buildTerminalId))
+            await RunPendingCommandsAsync();
+    }
+
+    private async Task SetBuildTerminalReady(bool ready)
+    {
+        _buildTerminalReady = ready;
+        if (ready && _pendingBuildTestCommands is not null)
+            await RunPendingCommandsAsync();
+        else
+            await InvokeAsync(StateHasChanged);
+    }
+
+    private async Task RunPendingCommandsAsync()
+    {
+        var commands = _pendingBuildTestCommands;
+        if (commands is null)
+            return;
+        _pendingBuildTestCommands = null;
+        if (_pendingCommandsAreTests)
+        {
+            _testRuns.Clear();
+            foreach (var command in commands)
+                _testRuns.Add(new EditorTestRun { Name = command.Name, IsRunning = true });
+        }
+        await InvokeAsync(StateHasChanged);
+        try
+        {
+            for (var index = 0; index < commands.Count; index++)
+            {
+                var command = commands[index];
+                try
+                {
+                    if (_pendingCommandsAreTests)
+                    {
+                        var result = command.Command.TrimStart().StartsWith("dotnet test", StringComparison.OrdinalIgnoreCase)
+                            ? await DotNetTestRunner.RunAsync(TerminalService, _buildTerminalId, command.Command.Trim())
+                            : await RunGenericTestCommandAsync(command);
+                        _testRuns[index].IsRunning = false;
+                        _testRuns[index].Failed = result.Failed;
+                        _testRuns[index].ExitCode = result.ExitCode;
+                        _testRuns[index].Error = result.Error;
+                        _testRuns[index].Output = result.Output;
+                        _testRuns[index].Tests = result.Tests;
+                    }
+                    else
+                    {
+                        await TerminalService.RunCommandAndWaitAsync(_buildTerminalId, command.Command.Trim());
+                    }
+                }
+                catch (Exception exception)
+                {
+                    if (_pendingCommandsAreTests)
+                    {
+                        _testRuns[index].IsRunning = false;
+                        _testRuns[index].Failed = true;
+                        _testRuns[index].Error = exception.Message;
+                    }
+                    else
+                    {
+                        Snackbar.Add(L.T("Could not run build command: {0}", exception.Message), Severity.Error);
+                        break;
+                    }
+                }
+                await InvokeAsync(StateHasChanged);
+            }
+        }
+        finally
+        {
+            _isRunningBuildTest = false;
+            await InvokeAsync(StateHasChanged);
+        }
+    }
+
+    private async Task<DotNetTestRunResult> RunGenericTestCommandAsync(RepositoryBuildCommand command)
+    {
+        var result = await TerminalService.RunCommandAndWaitAsync(_buildTerminalId, command.Command.Trim());
+        return new DotNetTestRunResult(command.Command, result.ExitCode, [], result.Output, result.ExitCode != 0,
+            result.ExitCode == 0 ? null : L.T("The test command exited with code {0}.", result.ExitCode));
+    }
+
+    private void ShowUnitTestsTab() => _testsTabActive = true;
+
+    private void CloseBuildTerminal() => _buildTerminalOpen = false;
+
+    private void OpenBuildTestSettings()
+    {
+        _settingsOpen = false;
+        Navigation.NavigateTo($"/repository/{RepositoryId}/build-test");
+    }
 
     private RepositoryEditorLanguageSettings EditorSettings(string language)
     {
@@ -876,6 +1121,11 @@
         catch (JSException) { }
         try { await JS.InvokeVoidAsync("codeBadgerEditor.detachSearchShortcuts"); }
         catch (JSException) { }
+        if (TerminalService.IsRunning(_buildTerminalId))
+        {
+            await TerminalService.StopAsync(_buildTerminalId);
+            TerminalService.ClearRecentOutput(_buildTerminalId);
+        }
         _dotNetReference?.Dispose();
         _searchShortcutReference?.Dispose();
     }

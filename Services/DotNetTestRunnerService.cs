@@ -24,8 +24,8 @@ public sealed class DotNetTestRunnerService
             var outputPath = Path.Combine(resultsDirectory, "output.log");
             var dotnetCommand = "dotnet " + string.Join(' ', arguments.Select(QuoteArgument));
             var shellCommand = OperatingSystem.IsWindows()
-                ? $"{dotnetCommand} *> {QuotePowerShellArgument(outputPath)}; $code = $LASTEXITCODE; if ($null -eq $code) {{ $code = 0 }}"
-                : $"{dotnetCommand} > {QuoteArgument(outputPath)} 2>&1";
+                ? $"{dotnetCommand} *> {QuotePowerShellArgument(outputPath)}; $code = $LASTEXITCODE; if ($null -eq $code) {{ $code = 0 }}; Get-Content -Path {QuotePowerShellArgument(outputPath)}"
+                : $"{dotnetCommand} > {QuoteArgument(outputPath)} 2>&1; __codebadger_test_status=$?; cat {QuoteArgument(outputPath)}; test $__codebadger_test_status -eq 0";
             var execution = await terminalService.RunCommandAndWaitAsync(terminalId, shellCommand, cancellationToken);
 
             var testCases = new List<DotNetTestCaseResult>();

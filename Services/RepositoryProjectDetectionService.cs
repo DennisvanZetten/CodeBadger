@@ -2,6 +2,7 @@ using System.Text.Json;
 using System.Text;
 using System.Xml;
 using System.Xml.Linq;
+using System.Text.RegularExpressions;
 using CodeBadger.Models;
 
 namespace CodeBadger.Services;
@@ -131,25 +132,6 @@ public sealed class RepositoryProjectDetectionService
 
         AddRepositoryDockerHelperTargets(repositoryPath, files, results);
 
-        foreach (var dockerfile in files.Where(path => Path.GetFileName(path).Equals("Dockerfile", StringComparison.OrdinalIgnoreCase) ||
-                                                       Path.GetFileName(path).StartsWith("Dockerfile.", StringComparison.OrdinalIgnoreCase))
-                     .OrderBy(path => path, StringComparer.OrdinalIgnoreCase))
-        {
-            var relative = Path.GetRelativePath(repositoryPath, dockerfile);
-            var context = Path.GetDirectoryName(relative);
-            if (string.IsNullOrEmpty(context)) context = ".";
-            var imageName = Path.GetFileName(context.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
-            if (string.IsNullOrWhiteSpace(imageName) || imageName == ".") imageName = Path.GetFileName(repositoryPath);
-            imageName = new string(imageName.ToLowerInvariant().Select(character => char.IsAsciiLetterOrDigit(character) || character is '-' or '_' or '.' ? character : '-').ToArray());
-            results.Add(new RepositoryBuildCommand
-            {
-                Name = $"Docker ({relative})",
-                Command = $"docker build -t \"{imageName}\" -f \"{relative}\" \"{context}\" && docker run --rm -P \"{imageName}\"",
-                ProjectType = "Docker",
-                Category = RepositoryBuildCommandCategories.Run
-            });
-        }
-
         foreach (var packagePath in files.Where(path => Path.GetFileName(path).Equals("package.json", StringComparison.OrdinalIgnoreCase)))
         {
             try
@@ -182,6 +164,41 @@ public sealed class RepositoryProjectDetectionService
         }
 
         return results;
+    }
+
+    public IReadOnlyList<string> DetectComposeServices(string repositoryPath)
+    {
+        if (!Directory.Exists(repositoryPath))
+            return [];
+        var services = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var file in EnumerateFiles(repositoryPath).Where(IsDockerComposeFile))
+        {
+            var fileName = Path.GetFileName(file);
+            if (IsComposeOverride(fileName))
+                continue;
+            try
+            {
+                var lines = File.ReadAllLines(file);
+                var inServices = false;
+                foreach (var line in lines)
+                {
+                    if (line.Length > 0 && !char.IsWhiteSpace(line[0]))
+                    {
+                        inServices = line.TrimEnd().Equals("services:", StringComparison.Ordinal);
+                        continue;
+                    }
+                    if (!inServices)
+                        continue;
+                    var match = Regex.Match(line, @"^ {2}([A-Za-z0-9_.-]+):\s*(?:#.*)?$");
+                    if (match.Success)
+                        services.Add(match.Groups[1].Value);
+                }
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+            }
+        }
+        return services.Order(StringComparer.OrdinalIgnoreCase).ToArray();
     }
 
     private static IEnumerable<string> EnumerateFiles(string root)

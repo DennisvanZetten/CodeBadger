@@ -1,0 +1,71 @@
+@inject LocalizationService L
+
+<MudDialog Class="repository-run-configuration-dialog">
+    <TitleContent>
+        <MudText Typo="Typo.h6">@L.T("Run configuration")</MudText>
+    </TitleContent>
+    <DialogContent>
+        <MudStack Spacing="2">
+            <MudTextField T="string" @bind-Value="_configuration.Name" Label="@L.T("Name")" Variant="Variant.Outlined" Required="true" />
+            <MudTextField T="string" @bind-Value="_configuration.WorkingDirectory" Label="@L.T("Working directory (relative to repository)")"
+                          Variant="Variant.Outlined" />
+            <MudTextField T="string" @bind-Value="_configuration.Command" Label="@L.T("Command")" Variant="Variant.Outlined"
+                          Required="true" />
+            <MudTextField T="string" @bind-Value="_configuration.Arguments" Label="@L.T("Arguments")" Variant="Variant.Outlined"
+                          />
+            @if (ComposeServices.Count > 0)
+            {
+                <MudPaper Outlined="true" Class="repository-run-configuration-services">
+                    <MudText Typo="Typo.subtitle2">@L.T("Compose services")</MudText>
+                    <MudStack Row="true" Wrap="Wrap.Wrap" Spacing="1">
+                        @foreach (var service in ComposeServices)
+                        {
+                            <MudCheckBox T="bool" Label="@service" Value="@_selectedServices.Contains(service)"
+                                         ValueChanged="@(checkedValue => ToggleService(service, checkedValue))" />
+                        }
+                    </MudStack>
+                </MudPaper>
+            }
+            <MudText Typo="Typo.caption" Color="Color.Secondary">
+                @L.T("The selected working directory is applied before the command runs. Selected Compose services are appended to the command.")
+            </MudText>
+        </MudStack>
+    </DialogContent>
+    <DialogActions>
+        <MudButton OnClick="Cancel">@L.T("Cancel")</MudButton>
+        <MudButton Color="Color.Primary" Variant="Variant.Filled" StartIcon="@Icons.Material.Filled.Save"
+                   Disabled="@(string.IsNullOrWhiteSpace(_configuration.Name) || string.IsNullOrWhiteSpace(_configuration.Command))"
+                   OnClick="Save">@L.T("Save")</MudButton>
+    </DialogActions>
+</MudDialog>
+
+@code {
+    [CascadingParameter] private IMudDialogInstance MudDialog { get; set; } = null!;
+    [Parameter] public RepositoryRunConfiguration? Configuration { get; set; }
+    [Parameter] public IReadOnlyList<string> ComposeServices { get; set; } = [];
+
+    private RepositoryRunConfiguration _configuration = new();
+    private readonly HashSet<string> _selectedServices = new(StringComparer.OrdinalIgnoreCase);
+
+    protected override void OnInitialized()
+    {
+        if (Configuration is not null)
+            _configuration = System.Text.Json.JsonSerializer.Deserialize<RepositoryRunConfiguration>(
+                System.Text.Json.JsonSerializer.Serialize(Configuration)) ?? new RepositoryRunConfiguration();
+        foreach (var service in _configuration.Targets.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+            _selectedServices.Add(service);
+    }
+
+    private void ToggleService(string service, bool selected)
+    {
+        if (selected) _selectedServices.Add(service);
+        else _selectedServices.Remove(service);
+    }
+
+    private void Save()
+    {
+        _configuration.Targets = string.Join(Environment.NewLine, ComposeServices.Where(_selectedServices.Contains));
+        MudDialog.Close(DialogResult.Ok(_configuration));
+    }
+    private void Cancel() => MudDialog.Cancel();
+}

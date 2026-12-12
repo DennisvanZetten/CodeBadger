@@ -120,6 +120,7 @@ public sealed class RepositoryEntry
     public bool ShowCommitSha { get; set; } = true;
     public bool AutoSyncSubmodules { get; set; }
     public List<RepositoryBuildCommand> BuildCommands { get; set; } = [];
+    public List<RepositoryRunConfiguration> RunConfigurations { get; set; } = [];
 }
 
 public sealed class RepositoryBuildCommand
@@ -128,6 +129,17 @@ public sealed class RepositoryBuildCommand
     public string Command { get; set; } = string.Empty;
     public string ProjectType { get; set; } = string.Empty;
     public string Category { get; set; } = string.Empty;
+}
+
+public sealed class RepositoryRunConfiguration
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public string Name { get; set; } = string.Empty;
+    public string WorkingDirectory { get; set; } = ".";
+    public string Command { get; set; } = string.Empty;
+    public string Arguments { get; set; } = string.Empty;
+    public string Targets { get; set; } = string.Empty;
+    public bool IsBuiltIn { get; set; }
 }
 
 public sealed class RepositoryGroup

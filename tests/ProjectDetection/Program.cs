@@ -27,7 +27,7 @@ namespace ProjectDetection
                 Add(root, "src/App/Properties/launchSettings.json", "{\"profiles\":{\"App\":{\"commandName\":\"Project\"},\"IIS Express\":{\"commandName\":\"IISExpress\"}}}");
                 Add(root, "RootApp.csproj", "<Project><PropertyGroup><OutputType>Exe</OutputType></PropertyGroup></Project>");
                 Add(root, "Properties/launchSettings.json", "{\"profiles\":{\"Windows Machine\":{\"commandName\":\"MsixPackage\"}}}");
-                Add(root, "deploy/docker-compose.yml", "services: {}");
+                Add(root, "deploy/docker-compose.yml", "services:\n  api:\n    image: alpine");
                 Add(root, "deploy/docker-compose.vs.debug.yml", "services:\n  test:\n    image: alpine");
                 Add(root, "Docker/compose-build-up.sh", "export VSS_NUGET_ACCESSTOKEN=$(az keyvault secret show)\ndocker compose up --no-build");
                 Add(root, "src/App/Dockerfile", "FROM scratch");
@@ -38,6 +38,7 @@ namespace ProjectDetection
                 Add(root, "src/Other/NotTest.csproj", "<Project><PropertyGroup><IsTestProject>false</IsTestProject></PropertyGroup><ItemGroup><PackageReference Include=\"Microsoft.NET.Test.Sdk\" /></ItemGroup></Project>");
                 Add(root, "src/SmokeTest/SmokeTest.csproj", "<Project><PropertyGroup><OutputType>Exe</OutputType></PropertyGroup></Project>");
                 var actions = new RepositoryProjectDetectionService().Detect(root);
+                var detectedServices = new RepositoryProjectDetectionService().DetectComposeServices(root);
                 Expect(actions, $"dotnet test \"{Path.Combine("tests", "Unit Tests", "Unit.csproj")}\"");
                 Expect(actions, $"dotnet test \"{Path.Combine("tests", "Sdk", "Sdk.csproj")}\"");
                 Expect(actions, $"dotnet run --project \"{Path.Combine("tests", "Runner", "Runner.csproj")}\"");
@@ -48,6 +49,8 @@ namespace ProjectDetection
                 else if (OperatingSystem.IsWindows())
                     Expect(actions, "dotnet run --project \"RootApp.csproj\" --launch-profile \"Windows Machine\"");
                 Expect(actions, "docker compose --project-directory \"deploy\" -f \"deploy/docker-compose.yml\" up --build");
+                if (!detectedServices.Contains("api", StringComparer.OrdinalIgnoreCase))
+                    throw new InvalidOperationException("Compose services were not detected for the multi-service configuration picker.");
                 Expect(actions, "docker compose --project-directory \"deploy\" -f \"deploy/docker-compose.yml\" -f \"deploy/docker-compose.vs.debug.yml\" up --build");
                 if (OperatingSystem.IsMacOS())
                 {
@@ -57,7 +60,8 @@ namespace ProjectDetection
                 }
                 if (actions.Any(action => action.Name.Contains("docker-compose.vs.debug.yml", StringComparison.Ordinal)))
                     throw new InvalidOperationException("Visual Studio override file was incorrectly offered as a standalone Compose target.");
-                Expect(actions, "docker build -t \"app\" -f \"src/App/Dockerfile\" \"src/App\" && docker run --rm -P \"app\"");
+                if (actions.Any(action => action.Name.Contains("Docker (src/App/Dockerfile)", StringComparison.Ordinal)))
+                    throw new InvalidOperationException("Individual Dockerfiles should not be listed as startup targets.");
                 ExpectCategory(actions, $"dotnet run --project \"{Path.Combine("src", "App", "App.csproj")}\"", CodeBadger.Models.RepositoryBuildCommandCategories.Run);
                 ExpectCategory(actions, $"dotnet test \"{Path.Combine("tests", "Unit Tests", "Unit.csproj")}\"", CodeBadger.Models.RepositoryBuildCommandCategories.UnitTests);
                 ExpectCategory(actions, $"dotnet run --project \"{Path.Combine("tests", "Runner", "Runner.csproj")}\"", CodeBadger.Models.RepositoryBuildCommandCategories.TestPrograms);

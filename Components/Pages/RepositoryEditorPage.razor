@@ -60,12 +60,29 @@
                     <span class="repository-editor-run-target-name">@ShortRunTargetName(_selectedRunCommand?.Name)</span>
                 }
             </MudButton>
-            <MudMenu Icon="@Icons.Material.Filled.ArrowDropDown" Size="Size.Small" Dense="true"
-                     Class="repository-editor-run-menu" Disabled="@(!RunCommands.Any() || _isRunningProject || _isRunningBuildTest)"
+             <MudMenu Icon="@Icons.Material.Filled.ArrowDropDown" Size="Size.Small" Dense="true"
+                      Class="repository-editor-run-menu" Disabled="@(!RunCommands.Any() && !(_repository?.RunConfigurations.Count > 0) || _isRunningProject || _isRunningBuildTest)"
                      aria-label="@L.T("Select startup project or profile")" Title="@(_selectedRunCommand?.Name ?? L.T("Select startup project or profile"))">
+                 <MudMenuItem Icon="@Icons.Material.Filled.Add" OnClick="OpenRunConfigurationManagerAsync">@L.T("Add run configuration...")</MudMenuItem>
+                <MudDivider />
+                @if (RunCommands.Count > 0)
+                {
+                    <MudMenuItem Disabled="true">@L.T("Detected targets")</MudMenuItem>
+                }
                 @foreach (var command in RunCommands)
                 {
                     <MudMenuItem OnClick="@(() => SelectRunCommandAsync(command))">@command.Name</MudMenuItem>
+                }
+                @if (_repository?.RunConfigurations is { Count: > 0 })
+                {
+                    <MudDivider />
+                    <MudMenuItem Disabled="true">@L.T("My configurations")</MudMenuItem>
+                    @foreach (var configuration in _repository.RunConfigurations)
+                    {
+                        <MudMenuItem Icon="@Icons.Material.Filled.Tune" OnClick="@(() => SelectConfigurationAsync(configuration))">@configuration.Name</MudMenuItem>
+                        <MudMenuItem Icon="@Icons.Material.Filled.Edit" OnClick="@(() => EditRunConfigurationAsync(configuration))">@L.T("Edit {0}", configuration.Name)</MudMenuItem>
+                        <MudMenuItem Icon="@Icons.Material.Filled.Delete" OnClick="@(() => DeleteRunConfigurationAsync(configuration))">@L.T("Delete {0}", configuration.Name)</MudMenuItem>
+                    }
                 }
             </MudMenu>
             <MudButton Class="repository-editor-build-button" Variant="Variant.Outlined" Color="Color.Primary"
@@ -539,8 +556,12 @@
             _runCommands = EditorProjectDetection.Detect(_repository.Path).Where(command =>
                 RepositoryBuildCommandCategories.Resolve(command) == RepositoryBuildCommandCategories.Run && IsRunnable(command)).ToArray();
             var rememberedCommand = settings.RepositoryEditorRunCommands.GetValueOrDefault(RepositoryId.ToString("N"));
+            _repository.RunConfigurations ??= [];
             _selectedRunCommand = _runCommands.FirstOrDefault(command => command.Command == rememberedCommand)
                                   ?? _runCommands.FirstOrDefault();
+            if (rememberedCommand is not null &&
+                _repository.RunConfigurations.FirstOrDefault(configuration => ComposeConfigurationCommand(configuration) == rememberedCommand) is { } selectedConfiguration)
+                _selectedRunCommand = new RepositoryBuildCommand { Name = selectedConfiguration.Name, Command = rememberedCommand, Category = RepositoryBuildCommandCategories.Run };
             try { _tree = EditorService.GetTree(_repository.Path); }
             catch (Exception exception) { Snackbar.Add(L.T("Could not load repository files: {0}", exception.Message), Severity.Error); }
             if (_restoredRepositoryId != RepositoryId)
@@ -1394,9 +1415,123 @@
         if (_isRunningProject || _isRunningBuildTest || !RunCommands.Contains(command))
             return;
         _selectedRunCommand = command;
+        await RememberRunCommandAsync(command.Command);
+    }
+
+    private async Task SelectConfigurationAsync(RepositoryRunConfiguration configuration)
+    {
+        if (_repository is null || _isRunningProject || _isRunningBuildTest)
+            return;
+        _selectedRunCommand = new RepositoryBuildCommand { Name = configuration.Name, Command = ComposeConfigurationCommand(configuration), Category = RepositoryBuildCommandCategories.Run };
+        await RememberRunCommandAsync(_selectedRunCommand.Command);
+    }
+
+    private static string ComposeConfigurationCommand(RepositoryRunConfiguration configuration)
+    {
+        var workingDirectory = string.IsNullOrWhiteSpace(configuration.WorkingDirectory) ? "." : configuration.WorkingDirectory.Trim();
+        var command = configuration.Command.Trim();
+        if (!string.IsNullOrWhiteSpace(configuration.Arguments))
+            command += " " + configuration.Arguments.Trim();
+        var targets = configuration.Targets.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        if (targets.Length > 0)
+            command += " " + string.Join(' ', targets.Select(QuoteShellArgument));
+        if (workingDirectory == ".")
+            return command;
+        var quotedDirectory = "\"" + workingDirectory.Replace("\"", "\\\"", StringComparison.Ordinal) + "\"";
+        return OperatingSystem.IsWindows()
+            ? $"Set-Location -LiteralPath {quotedDirectory}; {command}"
+            : $"cd {quotedDirectory} && {command}";
+    }
+
+    private static string QuoteShellArgument(string argument) => OperatingSystem.IsWindows()
+        ? "\"" + argument.Replace("\"", "`\"", StringComparison.Ordinal) + "\""
+        : "'" + argument.Replace("'", "'\\''", StringComparison.Ordinal) + "'";
+
+    private async Task OpenRunConfigurationManagerAsync()
+    {
+        if (_repository is null || _isRunningProject || _isRunningBuildTest)
+            return;
+        var options = new DialogOptions { FullWidth = true, MaxWidth = MaxWidth.Medium, CloseButton = true, CloseOnEscapeKey = true };
+        var dialog = await DialogService.ShowAsync<RepositoryRunConfigurationDialog>(L.T("New run configuration"),
+            new DialogParameters<RepositoryRunConfigurationDialog>
+            {
+                { component => component.ComposeServices, EditorProjectDetection.DetectComposeServices(_repository.Path) }
+            }, options);
+        var result = await dialog.Result;
+        if (result is null || result.Canceled || result.Data is not RepositoryRunConfiguration configuration)
+            return;
+
+        _repository.RunConfigurations ??= [];
+        var existing = _repository.RunConfigurations.FirstOrDefault(item => item.Id == configuration.Id ||
+            string.Equals(item.Name, configuration.Name, StringComparison.OrdinalIgnoreCase));
+        if (existing is null)
+            _repository.RunConfigurations.Add(configuration);
+        else
+        {
+            configuration.Id = existing.Id;
+            _repository.RunConfigurations[_repository.RunConfigurations.IndexOf(existing)] = configuration;
+        }
+        _selectedRunCommand = new RepositoryBuildCommand { Name = configuration.Name, Command = ComposeConfigurationCommand(configuration), Category = RepositoryBuildCommandCategories.Run };
+        await PersistRepositoryRunConfigurationsAsync();
+        await RememberRunCommandAsync(_selectedRunCommand.Command);
+    }
+
+    private async Task EditRunConfigurationAsync(RepositoryRunConfiguration configuration)
+    {
+        if (_repository is null || _isRunningProject || _isRunningBuildTest)
+            return;
+        var dialog = await DialogService.ShowAsync<RepositoryRunConfigurationDialog>(L.T("Edit run configuration"),
+            new DialogParameters<RepositoryRunConfigurationDialog>
+            {
+                { component => component.Configuration, configuration },
+                { component => component.ComposeServices, EditorProjectDetection.DetectComposeServices(_repository.Path) }
+            },
+            new DialogOptions { FullWidth = true, MaxWidth = MaxWidth.Medium, CloseButton = true, CloseOnEscapeKey = true });
+        var result = await dialog.Result;
+        if (result is null || result.Canceled || result.Data is not RepositoryRunConfiguration updated)
+            return;
+        updated.Id = configuration.Id;
+        _repository.RunConfigurations[_repository.RunConfigurations.IndexOf(configuration)] = updated;
+        _selectedRunCommand = new RepositoryBuildCommand { Name = updated.Name, Command = ComposeConfigurationCommand(updated), Category = RepositoryBuildCommandCategories.Run };
+        await PersistRepositoryRunConfigurationsAsync();
+        await RememberRunCommandAsync(_selectedRunCommand.Command);
+    }
+
+    private async Task DeleteRunConfigurationAsync(RepositoryRunConfiguration configuration)
+    {
+        if (_repository is null || _isRunningProject || _isRunningBuildTest)
+            return;
+        _repository.RunConfigurations.Remove(configuration);
+        await PersistRepositoryRunConfigurationsAsync();
+        if (_selectedRunCommand?.Name == configuration.Name)
+        {
+            _selectedRunCommand = RunCommands.FirstOrDefault();
+            if (_selectedRunCommand is not null)
+                await RememberRunCommandAsync(_selectedRunCommand.Command);
+            else if (_settings is not null)
+            {
+                _settings.RepositoryEditorRunCommands.Remove(RepositoryId.ToString("N"));
+                await SettingsService.SaveAsync(_settings);
+            }
+        }
+    }
+
+    private async Task PersistRepositoryRunConfigurationsAsync()
+    {
+        if (_settings is null || _repository is null)
+            return;
+        var storedRepository = _settings.Repositories.FirstOrDefault(item => item.Id == _repository.Id);
+        if (storedRepository is null)
+            return;
+        storedRepository.RunConfigurations = _repository.RunConfigurations;
+        await SettingsService.SaveAsync(_settings);
+    }
+
+    private async Task RememberRunCommandAsync(string command)
+    {
         if (_settings is null)
             return;
-        _settings.RepositoryEditorRunCommands[RepositoryId.ToString("N")] = command.Command;
+        _settings.RepositoryEditorRunCommands[RepositoryId.ToString("N")] = command;
         try { await SettingsService.SaveAsync(_settings); }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or System.Text.Json.JsonException)
         {

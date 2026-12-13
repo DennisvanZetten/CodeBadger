@@ -327,6 +327,11 @@
                                 <span class="repository-editor-font-size">@_editorFontSize px</span>
                                 <span>@L.T("UTF-8") · @L.T("Lines") <span data-editor-line-count>@Math.Max(1, _content.Count(character => character == '\n') + 1)</span></span>
                             </div>
+                            @if (_navigationBusy)
+                            {
+                                <div class="repository-editor-operation-progress" role="progressbar"
+                                     aria-label="@L.T("Code navigation in progress")" aria-valuetext="@L.T("Code navigation in progress")"></div>
+                            }
                         </footer>
                 }
                 </div>
@@ -1300,18 +1305,30 @@
 
     private async Task PeekDefinitionAsync()
     {
+        if (_navigationBusy) return;
+        _navigationBusy = true;
+        await InvokeAsync(StateHasChanged);
         try
         {
             var anchor = await JS.InvokeAsync<double[]>("codeBadgerEditor.getSymbolAnchor", _editorHost);
             if (anchor.Length >= 2) { _peekAnchorX = anchor[0]; _peekAnchorY = anchor[1]; }
         }
         catch (JSException) { }
-        await NavigateToSymbolAsync("textDocument/definition", peek: true);
+        try
+        {
+            await NavigateToSymbolCoreAsync("textDocument/definition", peek: true);
+        }
+        finally
+        {
+            _navigationBusy = false;
+            await InvokeAsync(StateHasChanged);
+        }
     }
 
     private async Task FindReferencesAsync()
     {
         if (_navigationBusy) return;
+        _navigationBusy = true;
         _buildTerminalOpen = true;
         _terminalCollapsed = false;
         _referencesTabActive = true;
@@ -1351,6 +1368,22 @@
     }
 
     private async Task NavigateToSymbolAsync(string method, bool peek)
+    {
+        if (_navigationBusy) return;
+        _navigationBusy = true;
+        await InvokeAsync(StateHasChanged);
+        try
+        {
+            await NavigateToSymbolCoreAsync(method, peek);
+        }
+        finally
+        {
+            _navigationBusy = false;
+            await InvokeAsync(StateHasChanged);
+        }
+    }
+
+    private async Task NavigateToSymbolCoreAsync(string method, bool peek)
     {
         try
         {
@@ -1401,9 +1434,7 @@
             throw new InvalidOperationException(L.T("Code navigation is not available for this file."));
         if (!await ConfirmWebProjectTrustAsync()) throw new OperationCanceledException("Repository trust was declined.");
 
-        _navigationBusy = true;
         _navigationError = null;
-        await InvokeAsync(StateHasChanged);
         using var requestTimeout = CancellationTokenSource.CreateLinkedTokenSource(_editorDiagnosticLifetime.Token);
         requestTimeout.CancelAfter(TimeSpan.FromSeconds(45));
         try
@@ -1447,10 +1478,6 @@
         catch (OperationCanceledException) when (!_editorDiagnosticLifetime.IsCancellationRequested)
         {
             throw new TimeoutException(L.T("Code navigation timed out. Please try again."));
-        }
-        finally
-        {
-            _navigationBusy = false;
         }
     }
 

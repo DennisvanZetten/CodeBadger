@@ -17,6 +17,7 @@ public sealed class LocalizationService
         ["References"] = ["References", "Verwijzingen", "Verweise", "Références"],
         ["Metadata source"] = ["Metadata source", "Metadatabron", "Metadatenquelle", "Source des métadonnées"],
         ["Searching references…"] = ["Searching references…", "Verwijzingen zoeken…", "Verweise werden gesucht…", "Recherche des références…"],
+        ["Code navigation in progress"] = ["Code navigation in progress", "Codenavigatie bezig", "Codenavigation läuft", "Navigation dans le code en cours"],
         ["Resize filename column"] = ["Resize filename column", "Bestandsnaamkolom verbreden", "Spalte für Dateinamen verbreitern", "Redimensionner la colonne des noms de fichiers"],
         ["File"] = ["File", "Bestand", "Datei", "Fichier"],
         ["Content"] = ["Content", "Inhoud", "Inhalt", "Contenu"],

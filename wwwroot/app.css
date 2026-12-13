@@ -2805,6 +2805,10 @@ body.repository-editor-resizing-y, body.repository-editor-resizing-y * { cursor:
 .repository-search-match { border-radius: 2px; background: color-mix(in srgb, var(--mud-palette-warning) 48%, transparent); color: inherit; }
 .repository-search-match.is-active { outline: 1px solid var(--mud-palette-warning); background: color-mix(in srgb, var(--mud-palette-warning) 78%, transparent); color: var(--mud-palette-text-primary); }
 .repository-editor-statusbar { display: flex; justify-content: space-between; gap: 1rem; padding: 0.3rem 0.75rem; border-top: 1px solid var(--mud-palette-divider); color: var(--mud-palette-text-secondary); font-size: 0.72rem; }
+.repository-editor-statusbar:has(.repository-editor-operation-progress) { position: relative; }
+.repository-editor-operation-progress { position: absolute; right: 0; bottom: 0; left: 0; height: 2px; overflow: hidden; background: color-mix(in srgb, var(--mud-palette-primary) 18%, transparent); }
+.repository-editor-operation-progress::after { position: absolute; top: 0; bottom: 0; left: -35%; width: 35%; background: var(--mud-palette-primary); content: ""; animation: repository-editor-progress-slide 1.1s ease-in-out infinite; }
+@keyframes repository-editor-progress-slide { from { transform: translateX(0); } to { transform: translateX(385%); } }
 .repository-editor-statusbar-details { display: flex; align-items: center; gap: 0.55rem; }
 .repository-editor-font-slider { width: 8rem; margin: 0; }
 .repository-editor-font-size { min-width: 2.4rem; }

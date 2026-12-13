@@ -136,68 +136,51 @@ window.codeBadgerEditor = {
         const lineHeight = parseFloat(style.lineHeight) || 20;
         element.scrollTop = Math.max(0, line * lineHeight - element.clientHeight / 2);
     },
-    attachSearchResultsResize: function (splitter, panel, dotNetReference, width) {
-        if (!splitter || !panel || !dotNetReference || splitter._searchResizeCleanup) return;
-        let dragging = false;
+    attachReferenceColumnResize: function (splitter, table, dotNetReference) {
+        if (!splitter || !table || !dotNetReference || splitter._referenceResizeAttached) return;
+        splitter._referenceResizeAttached = true;
         let pointerId = null;
+        let width = 0;
         const setWidth = value => {
-            const max = Math.min(1200, Math.max(320, window.innerWidth - 32));
-            const next = Math.round(Math.max(320, Math.min(max, value)));
-            panel.style.setProperty("--repository-editor-search-results-width", `${next}px`);
-            splitter.setAttribute("aria-valuenow", String(next));
-            return next;
+            width = Math.round(Math.max(120, Math.min(900, table.clientWidth * 0.7, value)));
+            table.style.setProperty("--reference-file-width", `${width}px`);
+            splitter.setAttribute("aria-valuenow", String(width));
         };
-        setWidth(width);
         const move = event => {
-            if (!dragging || event.pointerId !== pointerId) return;
+            if (event.pointerId !== pointerId) return;
             event.preventDefault();
-            setWidth(event.clientX - panel.getBoundingClientRect().left);
+            setWidth(event.clientX - table.getBoundingClientRect().left);
         };
         const finish = event => {
-            if (!dragging || (event?.pointerId != null && event.pointerId !== pointerId)) return;
-            const finalWidth = event?.type === "pointerup" ? setWidth(event.clientX - panel.getBoundingClientRect().left) : null;
-            dragging = false;
+            if (pointerId === null || (event?.pointerId != null && event.pointerId !== pointerId)) return;
+            const commit = event?.type === "pointerup" && splitter.isConnected;
             pointerId = null;
             document.body.classList.remove("repository-editor-resizing-x");
             document.removeEventListener("pointermove", move, true);
             document.removeEventListener("pointerup", finish, true);
             document.removeEventListener("pointercancel", finish, true);
-            if (finalWidth !== null)
-                dotNetReference.invokeMethodAsync("SearchResultsWidthChanged", finalWidth).catch(() => {});
+            if (commit) dotNetReference.invokeMethodAsync("SetReferenceFileWidth", width).catch(() => {});
         };
-        const start = event => {
+        splitter.addEventListener("pointerdown", event => {
             if (event.button !== 0) return;
             event.preventDefault();
-            dragging = true;
             pointerId = event.pointerId;
+            width = parseFloat(getComputedStyle(table).getPropertyValue("--reference-file-width")) || 300;
             document.body.classList.add("repository-editor-resizing-x");
             document.addEventListener("pointermove", move, true);
             document.addEventListener("pointerup", finish, true);
             document.addEventListener("pointercancel", finish, true);
-        };
-        const keydown = event => {
-            const current = panel.getBoundingClientRect().width;
-            let next;
-            if (event.key === "Home") next = 320;
-            else if (event.key === "End") next = 1200;
-            else if (event.key === "ArrowLeft") next = current - 24;
-            else if (event.key === "ArrowRight") next = current + 24;
+        });
+        splitter.addEventListener("keydown", event => {
+            const current = parseFloat(getComputedStyle(table).getPropertyValue("--reference-file-width")) || 300;
+            if (event.key === "ArrowLeft") setWidth(current - 20);
+            else if (event.key === "ArrowRight") setWidth(current + 20);
+            else if (event.key === "Home") setWidth(120);
+            else if (event.key === "End") setWidth(900);
             else return;
             event.preventDefault();
-            const actualWidth = setWidth(next);
-            dotNetReference.invokeMethodAsync("SearchResultsWidthChanged", actualWidth).catch(() => {});
-        };
-        splitter.addEventListener("pointerdown", start);
-        splitter.addEventListener("keydown", keydown);
-        splitter._searchResizeCleanup = () => {
-            finish();
-            splitter.removeEventListener("pointerdown", start);
-            splitter.removeEventListener("keydown", keydown);
-            delete splitter._searchResizeCleanup;
-        };
-    },
-    detachSearchResultsResize: function (splitter) {
-        splitter?._searchResizeCleanup?.();
+            dotNetReference.invokeMethodAsync("SetReferenceFileWidth", width).catch(() => {});
+        });
     },
     focusEditorContextMenu: function (host, editMenu) {
         const input = host?.querySelector(".repository-code-input");
@@ -239,22 +222,6 @@ window.codeBadgerEditor = {
         input.dataset.symbolShortcutsAttached = "true";
         input.addEventListener("contextmenu", event => {
             event.preventDefault();
-            const rect = input.getBoundingClientRect();
-            const style = getComputedStyle(input);
-            const lineHeight = parseFloat(style.lineHeight) || 20;
-            const canvas = document.createElement("canvas");
-            const context = canvas.getContext("2d");
-            if (context) context.font = style.font;
-            const characterWidth = context?.measureText("M").width || 8;
-            const line = Math.max(0, Math.floor((event.clientY - rect.top + input.scrollTop) / lineHeight));
-            const column = Math.max(0, Math.floor((event.clientX - rect.left + input.scrollLeft - (parseFloat(style.paddingLeft) || 0)) / characterWidth));
-            const lines = input.value.split("\n");
-            if (line < lines.length) {
-                const lineStart = lines.slice(0, line).reduce((offset, value) => offset + value.length + 1, 0);
-                const target = lineStart + Math.min(column, lines[line].length);
-                if (target < input.selectionStart || target > input.selectionEnd || input.selectionStart === input.selectionEnd)
-                    input.setSelectionRange(target, target);
-            }
             dotNetReference.invokeMethodAsync("ShowEditorContextMenu", event.clientX, event.clientY)
                 .catch(error => console.error("Could not open editor context menu.", error));
         });

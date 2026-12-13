@@ -39,8 +39,7 @@
                                         ActiveSearchResultIndexChanged="SetActiveSearchResultIndex"
                                         ResultSelected="OpenSearchResultAsync" EditorHost="@_editorHost" Closed="CloseSearch"
                                         SearchRequested="ExecuteSearchAsync" ResultsDismissed="DismissSearchResults"
-                                        ShowResults="@_searchResultsVisible" ShowResultsChanged="SetSearchResultsVisible"
-                                        ResultsWidth="@_searchResultsWidth" ResultsWidthChanged="SetSearchResultsWidth" />
+                                        ShowResults="@_searchResultsVisible" ShowResultsChanged="SetSearchResultsVisible" />
                 </div>
             }
             @if (!_searchOpen && _settings?.ShowRepositoryEditorSearchBar == true)
@@ -406,7 +405,7 @@
                         <button type="button" class="repository-editor-bottom-tab @(_referencesTabActive ? "is-active" : null)" role="tab"
                                 aria-selected="@_referencesTabActive" @onclick="ShowReferencesTab">
                             <MudIcon Icon="@Icons.Material.Filled.FindInPage" Size="Size.Small" /> @L.T("References")
-                            <span class="repository-editor-problem-count" hidden="@(_references.Count == 0)">@_references.Count</span>
+                            <span class="repository-editor-reference-count" hidden="@(_references.Count == 0)">@_references.Count</span>
                         </button>
                     </div>
                     <MudSpacer />
@@ -478,14 +477,26 @@
                         {
                             <div class="repository-editor-problems-empty">@L.T("References for {0}", _referenceSourcePath)</div>
                         }
-                        @foreach (var reference in _references)
-                        {
-                            <button type="button" class="repository-editor-problem" @onclick="() => NavigateToReferenceAsync(reference)">
-                                <span class="repository-editor-problem-file">@reference.FilePath</span>
-                                <span class="repository-editor-problem-message">@reference.Preview</span>
-                                <span class="repository-editor-problem-location">@reference.Line:@(reference.Character + 1)</span>
-                            </button>
-                        }
+                        <div class="repository-editor-reference-table" role="table" aria-label="@L.T("References")"
+                             style="--reference-file-width:@(_referenceFileWidth)px" @ref="_referenceTable">
+                            <div class="repository-editor-reference-heading" role="row">
+                                <span role="columnheader">@L.T("File")</span>
+                                <div class="repository-editor-reference-resizer" role="separator" aria-orientation="vertical"
+                                     aria-label="@L.T("Resize filename column")" aria-valuemin="120" aria-valuemax="900"
+                                     aria-valuenow="@_referenceFileWidth" tabindex="0" @ref="_referenceResizer"></div>
+                                <span role="columnheader">@L.T("Content")</span>
+                                <span role="columnheader">@L.T("Line")</span>
+                            </div>
+                            @foreach (var reference in _references)
+                            {
+                                <button type="button" class="repository-editor-reference-row" role="row" @onclick="() => NavigateToReferenceAsync(reference)">
+                                    <span class="repository-editor-reference-file" role="cell" title="@reference.FilePath">@reference.FilePath</span>
+                                    <span aria-hidden="true"></span>
+                                    <span class="repository-editor-reference-content" role="cell" title="@reference.Preview">@reference.Preview</span>
+                                    <span class="repository-editor-reference-location" role="cell">@(reference.Line + 1):@(reference.Character + 1)</span>
+                                </button>
+                            }
+                        </div>
                     }
                 </section>
             </section>
@@ -560,6 +571,8 @@
     private string _originalContent = string.Empty;
     private string _language = "Plain text";
     private ElementReference _editorHost;
+    private ElementReference _referenceTable;
+    private ElementReference _referenceResizer;
     private ElementReference _peekSourceHost;
     private ElementReference _editorContextMenuEditHost;
     private ElementReference _treeHost;
@@ -637,7 +650,7 @@
     private string? _explorerClipboardPath;
     private bool _explorerClipboardIsCut;
     private int _explorerWidth = 300;
-    private int _searchResultsWidth = 640;
+    private int _referenceFileWidth = 300;
     private int _terminalHeight = 280;
     private IJSObjectReference? _editorSplitterModule;
     private bool _testsTabActive;
@@ -908,6 +921,12 @@
                     await JS.InvokeVoidAsync("codeBadgerEditor.restoreView", _editorHost, tab.SelectionStart, tab.SelectionEnd,
                         tab.SelectionDirection, tab.ScrollTop, tab.ScrollLeft);
             }
+            catch (JSException) { }
+        }
+
+        if (_buildTerminalOpen && !_terminalCollapsed && _referencesTabActive && !_navigationBusy && _navigationError is null && _references.Count > 0 && _dotNetReference is not null)
+        {
+            try { await JS.InvokeVoidAsync("codeBadgerEditor.attachReferenceColumnResize", _referenceResizer, _referenceTable, _dotNetReference); }
             catch (JSException) { }
         }
 
@@ -1292,6 +1311,9 @@
 
     private async Task FindReferencesAsync()
     {
+        if (_navigationBusy) return;
+        _buildTerminalOpen = true;
+        _terminalCollapsed = false;
         _referencesTabActive = true;
         _diagnosticsTabActive = false;
         _navigationError = null;
@@ -2605,9 +2627,9 @@
     }
 
     [JSInvokable]
-    public Task SetSearchResultsWidth(int width)
+    public Task SetReferenceFileWidth(int width)
     {
-        _searchResultsWidth = Math.Clamp(width, 320, 1200);
+        _referenceFileWidth = Math.Clamp(width, 120, 900);
         return InvokeAsync(StateHasChanged);
     }
 

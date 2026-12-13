@@ -243,7 +243,7 @@ window.codeBadgerEditor = {
                 const source = input.value;
                 const filePath = host.dataset.filePath || "";
                 try {
-                    if (["cs", "html", "htm", "js", "jsx", "mjs", "cjs", "ts", "tsx", "mts", "cts"].includes((filePath.split(".").pop() || "").toLowerCase())) {
+                    if (["cs", "razor", "html", "htm", "js", "jsx", "mjs", "cjs", "ts", "tsx", "mts", "cts"].includes((filePath.split(".").pop() || "").toLowerCase())) {
                         await dotNetReference.invokeMethodAsync("EditorDiagnosticInput", filePath, source, currentRevision);
                         return;
                     }
@@ -255,7 +255,7 @@ window.codeBadgerEditor = {
                 } catch (error) {
                     console.error("Could not update editor diagnostics.", error);
                 }
-            }, 450);
+            }, filePath.toLowerCase().endsWith(".razor") ? 1200 : 450);
         };
         input.addEventListener("input", check);
         host._diagnosticRevisionCounter ??= 0;

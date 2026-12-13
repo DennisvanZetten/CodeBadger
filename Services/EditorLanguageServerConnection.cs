@@ -6,6 +6,11 @@ using System.Text.Json;
 
 namespace CodeBadger.Services;
 
+public sealed class EditorLanguageServerRequestException(int code, string message) : Exception(message)
+{
+    public int Code { get; } = code;
+}
+
 /// <summary>A bounded stdio JSON-RPC transport for a single editor language-server process.</summary>
 public sealed class EditorLanguageServerConnection : IAsyncDisposable
 {
@@ -24,6 +29,7 @@ public sealed class EditorLanguageServerConnection : IAsyncDisposable
     private readonly IReadOnlyDictionary<string, object>? _configuration;
 
     public event Action<string, JsonElement>? Notification;
+    public event Action? DiagnosticsRefreshRequested;
     public Task Completion => _readTask;
 
     private EditorLanguageServerConnection(Process process, IReadOnlyDictionary<string, object>? configuration)
@@ -57,13 +63,13 @@ public sealed class EditorLanguageServerConnection : IAsyncDisposable
     public async Task<JsonElement> RequestAsync(string method, object? parameters, CancellationToken cancellationToken = default)
     {
         ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
-        if (_readTask.IsCompleted) throw new EndOfStreamException("Language-server connection is closed.");
+        if (_readTask.IsCompleted) { await _readTask; throw new EndOfStreamException("Language-server connection is closed."); }
         var id = Interlocked.Increment(ref _nextId);
         var completion = new TaskCompletionSource<JsonElement>(TaskCreationOptions.RunContinuationsAsynchronously);
         if (!_pending.TryAdd(id, completion)) throw new InvalidOperationException("Duplicate language-server request ID.");
         try
         {
-            if (_readTask.IsCompleted) throw new EndOfStreamException("Language-server connection is closed.");
+            if (_readTask.IsCompleted) { await _readTask; throw new EndOfStreamException("Language-server connection is closed."); }
             await SendAsync(new { jsonrpc = "2.0", id, method, @params = parameters }, cancellationToken);
             return await completion.Task.WaitAsync(cancellationToken);
         }
@@ -105,16 +111,32 @@ public sealed class EditorLanguageServerConnection : IAsyncDisposable
                 {
                     var name = method.GetString()!;
                     if (message.TryGetProperty("id", out var requestId))
-                        await RespondToServerRequestAsync(requestId.Clone(), name, message);
-                    else if (message.TryGetProperty("params", out var parameters))
                     {
-                        try { Notification?.Invoke(name, parameters.Clone()); }
+                        if (name is "client/registerCapability" or "client/unregisterCapability")
+                        {
+                            var registration = message.TryGetProperty("params", out var value) ? value.Clone() : default;
+                            try { Notification?.Invoke(name, registration); } catch { }
+                        }
+                        if (name == "workspace/diagnostic/refresh")
+                        {
+                            try { DiagnosticsRefreshRequested?.Invoke(); } catch { }
+                        }
+                        await RespondToServerRequestAsync(requestId.Clone(), name, message);
+                    }
+                    else
+                    {
+                        var parameters = message.TryGetProperty("params", out var supplied) ? supplied.Clone() : default;
+                        try { Notification?.Invoke(name, parameters); }
                         catch { /* A consumer must not stop the protocol reader. */ }
                     }
                 }
                 else if (message.TryGetProperty("id", out var id) && id.ValueKind == JsonValueKind.Number && id.TryGetInt64(out var number) && _pending.TryRemove(number, out var completion))
                 {
-                    if (message.TryGetProperty("error", out var error)) completion.TrySetException(new InvalidOperationException(error.ToString()));
+                    if (message.TryGetProperty("error", out var error))
+                    {
+                        var code = error.ValueKind == JsonValueKind.Object && error.TryGetProperty("code", out var codeElement) && codeElement.ValueKind == JsonValueKind.Number && codeElement.TryGetInt32(out var parsedCode) ? parsedCode : 0;
+                        completion.TrySetException(new EditorLanguageServerRequestException(code, error.ToString()));
+                    }
                     else if (message.TryGetProperty("result", out var result)) completion.TrySetResult(result.Clone());
                     else completion.TrySetException(new InvalidDataException("Language-server response has no result."));
                 }

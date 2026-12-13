@@ -14,13 +14,32 @@ public sealed class EditorLanguageServerSession : IAsyncDisposable
     private int _version;
     private bool _open;
     private bool _supportsPull;
+    private bool _registeredPull;
     private int _syncKind;
     private bool _disposed;
     private bool _failed;
     private readonly bool _immutableSnapshot;
+    private readonly TaskCompletionSource _projectReady = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private readonly TaskCompletionSource _razorRegistered = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     public event Action<int, IReadOnlyList<EditorLanguageServerDiagnostic>>? Diagnostics;
+    public event Action? RefreshRequested
+    {
+        add => _connection.DiagnosticsRefreshRequested += value;
+        remove => _connection.DiagnosticsRefreshRequested -= value;
+    }
     public Task Completion => _connection.Completion;
+    public async Task WaitForProjectAsync(CancellationToken cancellationToken)
+    {
+        var ready = Task.WhenAll(_projectReady.Task, _razorRegistered.Task);
+        var winner = await Task.WhenAny(ready, _connection.Completion).WaitAsync(cancellationToken);
+        if (winner == _connection.Completion)
+        {
+            await _connection.Completion;
+            throw new EndOfStreamException("Language server exited while loading the project.");
+        }
+        await ready;
+    }
 
     private EditorLanguageServerSession(EditorLanguageServerConnection connection, string filePath, string language, bool immutableSnapshot)
     {
@@ -48,9 +67,10 @@ public sealed class EditorLanguageServerSession : IAsyncDisposable
                 capabilities = new
                 {
                     general = new { positionEncodings = new[] { "utf-16" } },
+                    window = new { workDoneProgress = true },
                     workspace = new { configuration = true },
                     textDocument = pullDiagnostics
-                        ? (object)new { publishDiagnostics = new { versionSupport = true }, diagnostic = new { dynamicRegistration = false } }
+                        ? (object)new { publishDiagnostics = new { versionSupport = true }, diagnostic = new { dynamicRegistration = true } }
                         : new { publishDiagnostics = new { versionSupport = true } }
                 }
             }, cancellationToken);
@@ -84,10 +104,12 @@ public sealed class EditorLanguageServerSession : IAsyncDisposable
             if (_failed) throw new InvalidOperationException("Language-server document synchronization failed; restart the session.");
             int version;
             bool wasOpen;
+            string? previous;
             lock (_stateGate)
             {
                 if (_open && _text == text) return _version;
                 wasOpen = _open;
+                previous = _text;
                 if (wasOpen && _immutableSnapshot)
                     throw new InvalidOperationException("An immutable language-server snapshot cannot be updated.");
                 version = checked(++_version);
@@ -100,8 +122,15 @@ public sealed class EditorLanguageServerSession : IAsyncDisposable
                     await _connection.NotifyAsync("textDocument/didOpen", new { textDocument = new { uri = _uri, languageId = _language, version, text } }, cancellationToken);
                 else if (_syncKind != 0)
                 {
-                    // A full replacement is legal for both full and incremental sync.
-                    await _connection.NotifyAsync("textDocument/didChange", new { textDocument = new { uri = _uri, version }, contentChanges = new[] { new { text } } }, cancellationToken);
+                    if (_syncKind == 2 && previous is not null)
+                    {
+                        var lines = previous.Split('\n');
+                        var endColumn = lines[^1].Length;
+                        if (endColumn > 0 && lines[^1][^1] == '\r') endColumn--;
+                        await _connection.NotifyAsync("textDocument/didChange", new { textDocument = new { uri = _uri, version },
+                            contentChanges = new[] { new { range = new { start = new { line = 0, character = 0 }, end = new { line = lines.Length - 1, character = endColumn } }, text } } }, cancellationToken);
+                    }
+                    else await _connection.NotifyAsync("textDocument/didChange", new { textDocument = new { uri = _uri, version }, contentChanges = new[] { new { text } } }, cancellationToken);
                 }
                 else throw new InvalidOperationException("Language server does not support document changes.");
             }
@@ -118,7 +147,7 @@ public sealed class EditorLanguageServerSession : IAsyncDisposable
 
     public async Task<bool> PullDiagnosticsAsync(CancellationToken cancellationToken = default)
     {
-        if (!_supportsPull) return false;
+        lock (_stateGate) if (!_supportsPull && !_registeredPull) return false;
         string text;
         int version;
         lock (_stateGate)
@@ -127,7 +156,13 @@ public sealed class EditorLanguageServerSession : IAsyncDisposable
             text = _text;
             version = _version;
         }
-        var response = await _connection.RequestAsync("textDocument/diagnostic", new { textDocument = new { uri = _uri } }, cancellationToken);
+        JsonElement response;
+        for (var attempt = 0; ; attempt++)
+        {
+            try { response = await _connection.RequestAsync("textDocument/diagnostic", new { textDocument = new { uri = _uri } }, cancellationToken); break; }
+            catch (EditorLanguageServerRequestException exception) when (exception.Code is -32800 or -32801 or -32802 && attempt < 5)
+            { await Task.Delay(250, cancellationToken); }
+        }
         if (response.ValueKind != JsonValueKind.Object || !response.TryGetProperty("kind", out var kind) || kind.ValueKind != JsonValueKind.String || kind.GetString() != "full" ||
             !response.TryGetProperty("items", out var items)) return false;
         var diagnostics = EditorLanguageServerDiagnostics.Convert(text, items);
@@ -141,6 +176,19 @@ public sealed class EditorLanguageServerSession : IAsyncDisposable
 
     private void OnNotification(string method, JsonElement parameters)
     {
+        if (method == "workspace/projectInitializationComplete" ||
+            (method == "window/logMessage" && parameters.ValueKind == JsonValueKind.Object &&
+             parameters.TryGetProperty("message", out var log) && log.ValueKind == JsonValueKind.String &&
+             (log.GetString() ?? "").Contains("[LanguageServerProjectSystem] Completed (re)load of all projects", StringComparison.Ordinal)))
+        { _projectReady.TrySetResult(); return; }
+        if (method == "client/registerCapability" && parameters.ValueKind == JsonValueKind.Object &&
+            parameters.TryGetProperty("registrations", out var registrations) && registrations.ValueKind == JsonValueKind.Array &&
+            registrations.EnumerateArray().Any(item => item.ValueKind == JsonValueKind.Object && item.TryGetProperty("method", out var name) && name.GetString() == "textDocument/diagnostic" &&
+                item.TryGetProperty("registerOptions", out var options) && options.ValueKind == JsonValueKind.Object &&
+                (!options.TryGetProperty("identifier", out var identifier) || identifier.ValueKind == JsonValueKind.Null) &&
+                options.TryGetProperty("documentSelector", out var selectors) && selectors.ValueKind == JsonValueKind.Array &&
+                selectors.EnumerateArray().Any(selector => selector.ValueKind == JsonValueKind.Object && selector.TryGetProperty("language", out var language) && language.ValueKind == JsonValueKind.String && language.GetString() == "aspnetcorerazor")))
+        { lock (_stateGate) _registeredPull = true; _razorRegistered.TrySetResult(); return; }
         if (method != "textDocument/publishDiagnostics" || parameters.ValueKind != JsonValueKind.Object ||
             !parameters.TryGetProperty("uri", out var uri) || uri.ValueKind != JsonValueKind.String || uri.GetString() != _uri ||
             !parameters.TryGetProperty("diagnostics", out var items) || items.ValueKind != JsonValueKind.Array) return;

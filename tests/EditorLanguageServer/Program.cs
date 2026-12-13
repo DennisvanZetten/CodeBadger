@@ -131,6 +131,76 @@ await using (var coordinator = new EditorDiagnosticSnapshots(
         throw new Exception("Snapshot updates were dropped or stale");
 }
 var tsServer = Environment.GetEnvironmentVariable("CODEBADGER_TEST_TS_SERVER");
+var razorServer = Environment.GetEnvironmentVariable("CODEBADGER_TEST_RAZOR_SERVER");
+var razorRoot = Environment.GetEnvironmentVariable("CODEBADGER_TEST_RAZOR_ROOT");
+var razorInstallRoot = Environment.GetEnvironmentVariable("CODEBADGER_TEST_RAZOR_INSTALL_ROOT");
+if (!string.IsNullOrEmpty(razorInstallRoot))
+{
+    using var installTimeout = new CancellationTokenSource(TimeSpan.FromMinutes(5));
+    var installer = new EditorCSharpLanguageTools(razorInstallRoot, razor: true);
+    razorServer = await installer.EnsureAsync(installTimeout.Token);
+    if (razorServer != await installer.EnsureAsync(installTimeout.Token)) throw new Exception("Razor server was not reused");
+    Console.WriteLine("Managed Razor language-server installation passed.");
+}
+if (!string.IsNullOrEmpty(razorServer) && !string.IsNullOrEmpty(razorRoot))
+{
+    using var razorTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(180));
+    await using var razor = await EditorLanguageServerSession.StartAsync(
+        EditorLanguageServerConnection.Start(razorServer, ["--stdio", "--autoLoadProjects"], razorRoot), razorRoot,
+        Path.Combine(razorRoot, "Probe.razor"), "aspnetcorerazor", razorTimeout.Token);
+    await razor.WaitForProjectAsync(razorTimeout.Token);
+    var result = new TaskCompletionSource<IReadOnlyList<EditorLanguageServerDiagnostic>>(TaskCreationOptions.RunContinuationsAsynchronously);
+    razor.Diagnostics += (_, diagnostics) => result.TrySetResult(diagnostics);
+    await razor.UpdateAsync("<h1>Test</h1>\n@code { int n = \"abc\"; }\n", razorTimeout.Token);
+    if (!await razor.PullDiagnosticsAsync(razorTimeout.Token)) throw new Exception("Razor pull not available");
+    var reported = await result.Task.WaitAsync(razorTimeout.Token);
+    if (!reported.Any(item => item.Message.Contains("Cannot implicitly convert", StringComparison.Ordinal)))
+        throw new Exception("Razor C# error missing: " + string.Join(" | ", reported.Select(x => x.Message)));
+    Console.WriteLine("Real Razor diagnostics passed.");
+    async Task<IReadOnlyList<EditorLanguageServerDiagnostic>> AnalyzeRazor(string text)
+    {
+        var pending = new TaskCompletionSource<IReadOnlyList<EditorLanguageServerDiagnostic>>(TaskCreationOptions.RunContinuationsAsynchronously);
+        void OnDiagnostics(int _, IReadOnlyList<EditorLanguageServerDiagnostic> items) => pending.TrySetResult(items);
+        razor.Diagnostics += OnDiagnostics;
+        try
+        {
+            await razor.UpdateAsync(text, razorTimeout.Token);
+            if (!await razor.PullDiagnosticsAsync(razorTimeout.Token)) throw new Exception("Razor pull failed");
+            return await pending.Task.WaitAsync(razorTimeout.Token);
+        }
+        finally { razor.Diagnostics -= OnDiagnostics; }
+    }
+    IReadOnlyList<EditorLanguageServerDiagnostic> valid;
+    try { valid = await AnalyzeRazor("<h1>Test</h1>\n@code { int n = 1; }\n"); }
+    catch (Exception exception) { Console.WriteLine("Razor second analysis failed: " + exception); throw; }
+    if (valid.Any(item => item.Severity == "error")) throw new Exception("Valid Razor reported an error: " + string.Join(" | ", valid.Select(x => x.Message)));
+    var missing = await AnalyzeRazor("<div><span>Test</div>\n");
+    if (!missing.Any(item => item.Severity == "error")) throw new Exception("Unclosed Razor tag was not detected");
+    var realistic = await AnalyzeRazor("""
+        @using System.Collections.Generic
+        @if (items.Count > 0)
+        {
+            <div title="@(items.Count > 0 ? "yes" : "no")"><span>@items.Count</span></div>
+        }
+        @code { List<string> items = new(); }
+        """);
+    if (realistic.Any(item => item.Severity == "error")) throw new Exception("Valid Razor expressions reported an error: " + string.Join(" | ", realistic.Select(x => x.Message)));
+    Console.WriteLine("Valid and malformed Razor markup tests passed.");
+    var published = new TaskCompletionSource<IReadOnlyList<EditorLanguageServerDiagnostic>>(TaskCreationOptions.RunContinuationsAsynchronously);
+    var failed = new TaskCompletionSource<Exception>(TaskCreationOptions.RunContinuationsAsynchronously);
+    await razor.DisposeAsync();
+    await using var coordinator = new EditorDiagnosticSnapshots(async token => {
+        var connection = EditorLanguageServerConnection.Start(razorServer, ["--stdio", "--autoLoadProjects"], razorRoot);
+        return await EditorLanguageServerSession.StartAsync(connection, razorRoot,
+            Path.Combine(razorRoot, "Probe.razor"), "aspnetcorerazor", token, immutableSnapshot: true);
+    },
+        (_, items) => { published.TrySetResult(items); return Task.CompletedTask; }, (_, exception) => failed.TrySetResult(exception), pull: true, projectReady: true);
+    coordinator.Schedule("<div><span>Test</div>\n", TimeSpan.Zero);
+    var completed = await Task.WhenAny(published.Task, failed.Task).WaitAsync(razorTimeout.Token);
+    if (completed == failed.Task) throw new Exception("Razor coordinator failed", await failed.Task);
+    if (!(await published.Task).Any(item => item.Severity == "error")) throw new Exception("Razor coordinator missed malformed markup");
+    Console.WriteLine("Razor editor coordinator test passed.");
+}
 var csharpServer = Environment.GetEnvironmentVariable("CODEBADGER_TEST_CSHARP_SERVER");
 var csharpRoot = Environment.GetEnvironmentVariable("CODEBADGER_TEST_CSHARP_ROOT");
 var csharpInstallRoot = Environment.GetEnvironmentVariable("CODEBADGER_TEST_CSHARP_INSTALL_ROOT");

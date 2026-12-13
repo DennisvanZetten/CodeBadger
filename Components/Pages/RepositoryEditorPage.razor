@@ -403,10 +403,6 @@
                 </div>
                 <section class="repository-editor-problems" hidden="@(_terminalCollapsed || !_diagnosticsTabActive)"
                          aria-label="@L.T("Problems")">
-                    @if (string.Equals(Path.GetExtension(_selectedPath), ".razor", StringComparison.OrdinalIgnoreCase))
-                    {
-                        <div class="repository-editor-problems-empty">@L.T("Live Razor diagnostics are not available yet. Build the project to check for Razor errors.")</div>
-                    }
                     @if (_webDiagnosticStatus is not null && IsWebDiagnosticFile(_selectedPath))
                     {
                         <div class="repository-editor-problems-empty">@L.T(_webDiagnosticStatus)</div>
@@ -417,7 +413,7 @@
                     }
                     @if (_diagnostics.Count == 0)
                     {
-                        @if (!string.Equals(Path.GetExtension(_selectedPath), ".razor", StringComparison.OrdinalIgnoreCase) && (_webDiagnosticStatus is null || _webDiagnosticStatus == "Live analysis covers the current file; project-wide diagnostics may be incomplete." || _webDiagnosticStatus == "HTML language analysis is limited; it does not validate all markup errors."))
+                        @if (_webDiagnosticStatus is null || _webDiagnosticStatus == "Live analysis covers the current file; project-wide diagnostics may be incomplete." || _webDiagnosticStatus == "HTML language analysis is limited; it does not validate all markup errors." || _webDiagnosticStatus == "Razor diagnostics are live; HTML analysis and project-wide diagnostics may be incomplete.")
                         {
                             <div class="repository-editor-problems-empty">@(IsWebDiagnosticFile(_selectedPath) ? L.T("No problems reported for the current file.") : L.T("No problems detected by the basic editor checks."))</div>
                         }
@@ -535,6 +531,8 @@
     private Task<EditorWebLanguageTools.Installation>? _webInstallTask;
     private EditorCSharpLanguageTools? _csharpTools;
     private Task<string>? _csharpInstallTask;
+    private EditorCSharpLanguageTools? _razorTools;
+    private Task<string>? _razorInstallTask;
     private string? _webDiagnosticPath;
     private string? _webDiagnosticText;
     private string? _webDiagnosticStatus;
@@ -895,7 +893,7 @@
     }
 
     private static bool IsWebDiagnosticFile(string? path) => Path.GetExtension(path ?? string.Empty).ToLowerInvariant() is
-        ".cs" or ".html" or ".htm" or ".js" or ".jsx" or ".mjs" or ".cjs" or ".ts" or ".tsx" or ".mts" or ".cts";
+        ".cs" or ".razor" or ".html" or ".htm" or ".js" or ".jsx" or ".mjs" or ".cjs" or ".ts" or ".tsx" or ".mts" or ".cts";
     private static bool IsScriptDiagnosticFile(string? path) => IsWebDiagnosticFile(path) && Path.GetExtension(path ?? string.Empty).ToLowerInvariant() is not (".html" or ".htm");
 
     private async Task TrustWebProjectAsync()
@@ -906,7 +904,7 @@
 
     private static string WebLanguage(string path) => Path.GetExtension(path).ToLowerInvariant() switch
     {
-        ".cs" => "csharp", ".html" or ".htm" => "html", ".jsx" => "javascriptreact", ".tsx" => "typescriptreact",
+        ".cs" => "csharp", ".razor" => "aspnetcorerazor", ".html" or ".htm" => "html", ".jsx" => "javascriptreact", ".tsx" => "typescriptreact",
         ".js" or ".mjs" or ".cjs" => "javascript", _ => "typescript"
     };
 
@@ -954,7 +952,14 @@
             _webDiagnosticsDrain = Task.WhenAll(_webDiagnosticsDrain, DisposeWebDiagnosticsAsync(previous));
         var drain = _webDiagnosticsDrain;
         var csharp = WebLanguage(filePath) == "csharp";
-        if (csharp)
+        var razor = WebLanguage(filePath) == "aspnetcorerazor";
+        if (razor)
+        {
+            _razorTools ??= new EditorCSharpLanguageTools(Path.Combine(FileSystem.AppDataDirectory, "editor-language-tools"), razor: true);
+            if (_razorInstallTask is null || _razorInstallTask.IsFaulted || _razorInstallTask.IsCanceled)
+                _razorInstallTask = _razorTools.EnsureAsync(_editorDiagnosticLifetime.Token);
+        }
+        else if (csharp)
         {
             _csharpTools ??= new EditorCSharpLanguageTools(Path.Combine(FileSystem.AppDataDirectory, "editor-language-tools"));
             if (_csharpInstallTask is null || _csharpInstallTask.IsFaulted || _csharpInstallTask.IsCanceled)
@@ -968,14 +973,29 @@
         }
         var installTask = _webInstallTask;
         var csharpInstallTask = _csharpInstallTask;
+        var razorInstallTask = _razorInstallTask;
         EditorDiagnosticSnapshots? coordinator = null;
         coordinator = new EditorDiagnosticSnapshots(async token =>
         {
             await drain.WaitAsync(token);
+            if (razor)
+            {
+                var executable = await razorInstallTask!.WaitAsync(token);
+                var sdkDirectory = Path.GetDirectoryName(EditorCSharpLanguageTools.FindDotnet())!;
+                var env = new Dictionary<string, string>
+                {
+                    ["PATH"] = sdkDirectory + Path.PathSeparator + (Environment.GetEnvironmentVariable("PATH") ?? string.Empty)
+                };
+                var razorConnection = EditorLanguageServerConnection.Start(executable, ["--stdio", "--autoLoadProjects", "--telemetryLevel", "off"], repository, environment: env);
+                return await EditorLanguageServerSession.StartAsync(razorConnection, repository, fullPath, "aspnetcorerazor", token,
+                    immutableSnapshot: true);
+            }
             if (csharp)
             {
                 var executable = await csharpInstallTask!.WaitAsync(token);
-                var csConnection = EditorLanguageServerConnection.Start(executable, [], repository);
+                var sdkDirectory = Path.GetDirectoryName(EditorCSharpLanguageTools.FindDotnet())!;
+                var env = new Dictionary<string, string> { ["PATH"] = sdkDirectory + Path.PathSeparator + (Environment.GetEnvironmentVariable("PATH") ?? string.Empty) };
+                var csConnection = EditorLanguageServerConnection.Start(executable, [], repository, environment: env);
                 return await EditorLanguageServerSession.StartAsync(csConnection, repository, fullPath, "csharp", token,
                     immutableSnapshot: true, pullDiagnostics: false);
             }
@@ -998,7 +1018,8 @@
             if (!await JS.InvokeAsync<bool>("codeBadgerEditor.applyLanguageDiagnostics", _editorHost, filePath, source, revision, System.Text.Json.JsonSerializer.Serialize(items))) return;
             if (_disposed || coordinator != _webDiagnostics || !coordinator!.IsCurrent(generation) || _selectedPath != filePath || _webInputRevision != revision || _webDiagnosticText != source) return;
             _diagnosticsByFile[filePath] = items;
-            _webDiagnosticStatus = html ? "HTML language analysis is limited; it does not validate all markup errors." : "Live analysis covers the current file; project-wide diagnostics may be incomplete.";
+            _webDiagnosticStatus = razor ? "Razor diagnostics are live; HTML analysis and project-wide diagnostics may be incomplete." :
+                html ? "HTML language analysis is limited; it does not validate all markup errors." : "Live analysis covers the current file; project-wide diagnostics may be incomplete.";
             RefreshDiagnostics();
             StateHasChanged();
         }), (generation, exception) => _ = InvokeAsync(async () =>
@@ -1010,10 +1031,10 @@
             foreach (var item in fallback) item.FilePath = filePath;
             _diagnosticsByFile[filePath] = fallback;
             RefreshDiagnostics();
-            _webDiagnosticStatus = "Live diagnostics unavailable; using limited basic checks.";
+            _webDiagnosticStatus = razor ? "Live Razor diagnostics are unavailable. Build the project to check Razor errors." : "Live diagnostics unavailable; using limited basic checks.";
             Console.Error.WriteLine($"Editor diagnostics unavailable: {exception.Message}");
             StateHasChanged();
-        }));
+        }), pull: razor, projectReady: razor);
         _webDiagnostics = coordinator;
         coordinator.Schedule(source, TimeSpan.Zero);
         StateHasChanged();
@@ -2300,6 +2321,11 @@
         if (_csharpInstallTask is not null)
         {
             try { await _csharpInstallTask; }
+            catch (Exception) { }
+        }
+        if (_razorInstallTask is not null)
+        {
+            try { await _razorInstallTask; }
             catch (Exception) { }
         }
         _editorDiagnosticLifetime.Dispose();

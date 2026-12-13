@@ -2702,6 +2702,13 @@ html[data-platform="macos"] .repository-activity-spinner-opencode::before {
 .repository-editor-bottom-tab { display: inline-flex; align-items: center; gap: 0.35rem; padding: 0 0.6rem; border-bottom: 2px solid var(--mud-palette-primary); color: var(--mud-palette-text-primary); font-size: 0.75rem; }
 .repository-editor-bottom-tabs > button.repository-editor-bottom-tab { position: relative; z-index: 1; min-width: 0; padding: 0 0.6rem; border: 0; border-bottom: 2px solid transparent; appearance: none; background: transparent; color: var(--mud-palette-text-secondary); font: inherit; cursor: pointer; pointer-events: auto; }
 .repository-editor-bottom-tabs > button.repository-editor-bottom-tab.is-active { border-bottom-color: var(--mud-palette-primary); color: var(--mud-palette-text-primary); }
+.repository-editor-tab-tools { display: flex; flex: 0 1 34rem; align-items: center; gap: 0.35rem; min-width: 10rem; height: 1.8rem; padding: 0 0.4rem; border: 1px solid var(--mud-palette-divider); border-radius: 0.3rem; color: var(--mud-palette-text-secondary); }
+.repository-editor-tab-filter { flex: 1 1 8rem; min-width: 4rem; border: 0; outline: 0; background: transparent; color: var(--mud-palette-text-primary); font: inherit; font-size: 0.75rem; }
+.repository-editor-tab-filter::placeholder { color: var(--mud-palette-text-secondary); }
+.repository-editor-tab-tools .mud-icon-button { width: 1.7rem; height: 1.7rem; }
+.repository-editor-severity-filters { display: flex; align-items: center; gap: 0.15rem; }
+.repository-editor-severity-filters button { padding: 0.15rem 0.35rem; border: 0; border-radius: 0.2rem; background: transparent; color: var(--mud-palette-text-secondary); font: inherit; font-size: 0.68rem; cursor: pointer; }
+.repository-editor-severity-filters button.is-active { background: var(--mud-palette-action-default-hover); color: var(--mud-palette-text-primary); }
 .repository-editor-problem-count { display: inline-flex; align-items: center; justify-content: center; min-width: 1.1rem; padding: 0.05rem 0.25rem; border-radius: 999px; background: color-mix(in srgb, var(--mud-palette-error) 20%, transparent); color: var(--mud-palette-error); font-size: 0.65rem; text-align: center; }
 .repository-editor-problem-count[hidden] { display: none; }
 .repository-editor-reference-count { display: inline-flex; align-items: center; justify-content: center; min-width: 1.1rem; padding: 0.05rem 0.25rem; border-radius: 999px; background: color-mix(in srgb, var(--mud-palette-info) 20%, transparent); color: var(--mud-palette-info); font-size: 0.65rem; }

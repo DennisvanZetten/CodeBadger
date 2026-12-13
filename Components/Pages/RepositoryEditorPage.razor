@@ -414,6 +414,33 @@
                         </button>
                     </div>
                     <MudSpacer />
+                    @if (_diagnosticsTabActive)
+                    {
+                        <div class="repository-editor-tab-tools" role="search" aria-label="@L.T("Filter problems")">
+                            <MudIcon Icon="@Icons.Material.Filled.Search" Size="Size.Small" aria-hidden="true" />
+                            <input class="repository-editor-tab-filter" type="search" @bind="_problemsFilter" @bind:event="oninput"
+                                   placeholder="@L.T("Filter problems")" aria-label="@L.T("Filter problems")" />
+                            <div class="repository-editor-severity-filters" role="group" aria-label="@L.T("Filter by severity")">
+                                <button type="button" class="@(_problemsSeverityFilter == "all" ? "is-active" : null)"
+                                        aria-pressed="@(_problemsSeverityFilter == "all")" @onclick='() => SetProblemsSeverityFilter("all")'>@L.T("All")</button>
+                                <button type="button" class="@(_problemsSeverityFilter == "error" ? "is-active" : null)"
+                                        aria-pressed="@(_problemsSeverityFilter == "error")" @onclick='() => SetProblemsSeverityFilter("error")'>@L.T("Errors")</button>
+                                <button type="button" class="@(_problemsSeverityFilter == "warning" ? "is-active" : null)"
+                                        aria-pressed="@(_problemsSeverityFilter == "warning")" @onclick='() => SetProblemsSeverityFilter("warning")'>@L.T("Warnings")</button>
+                            </div>
+                        </div>
+                    }
+                    else if (_referencesTabActive)
+                    {
+                        <div class="repository-editor-tab-tools" role="search" aria-label="@L.T("Filter references")">
+                            <MudIcon Icon="@Icons.Material.Filled.Search" Size="Size.Small" aria-hidden="true" />
+                            <input class="repository-editor-tab-filter" type="search" @bind="_referencesFilter" @bind:event="oninput"
+                                   placeholder="@L.T("Filter references")" aria-label="@L.T("Filter references")" />
+                            <MudIconButton Icon="@Icons.Material.Filled.DeleteOutline" Size="Size.Small" Title="@L.T("Clear references")"
+                                           aria-label="@L.T("Clear references")" Disabled="@(_references.Count == 0 && _navigationError is null)"
+                                           OnClick="ClearReferences" />
+                        </div>
+                    }
                     <MudIconButton Icon="@Icons.Material.Filled.ContentCopy" Size="Size.Small" Title="@L.T("Copy terminal selection")"
                                    aria-label="@L.T("Copy terminal selection")" OnClick="CopyTerminalSelectionAsync" />
                     <MudIconButton Icon="@Icons.Material.Filled.ExpandMore" Size="Size.Small" Title="@L.T("Collapse terminal")"
@@ -440,16 +467,21 @@
                             <MudButton Variant="Variant.Outlined" Size="Size.Small" OnClick="TrustWebProjectAsync">@L.T("Trust repository and enable diagnostics")</MudButton>
                         }
                     }
-                    @if (_diagnostics.Count == 0)
+                    @{ var visibleDiagnostics = FilteredDiagnostics; }
+                    @if (visibleDiagnostics.Count == 0)
                     {
-                        @if (_webDiagnosticStatus is null || _webDiagnosticStatus == "Live analysis covers the current file; project-wide diagnostics may be incomplete." || _webDiagnosticStatus == "HTML language analysis is limited; it does not validate all markup errors." || _webDiagnosticStatus == "Razor diagnostics are live; HTML analysis and project-wide diagnostics may be incomplete.")
+                        @if (_diagnostics.Count > 0)
+                        {
+                            <div class="repository-editor-problems-empty">@L.T("No problems match the filter.")</div>
+                        }
+                        else if (_webDiagnosticStatus is null || _webDiagnosticStatus == "Live analysis covers the current file; project-wide diagnostics may be incomplete." || _webDiagnosticStatus == "HTML language analysis is limited; it does not validate all markup errors." || _webDiagnosticStatus == "Razor diagnostics are live; HTML analysis and project-wide diagnostics may be incomplete.")
                         {
                             <div class="repository-editor-problems-empty">@(IsWebDiagnosticFile(_selectedPath) ? L.T("No problems reported for the current file.") : L.T("No problems detected by the basic editor checks."))</div>
                         }
                     }
                     else
                     {
-                        @foreach (var diagnostic in _diagnostics)
+                        @foreach (var diagnostic in visibleDiagnostics)
                         {
                             <button type="button" class="repository-editor-problem"
                                     @onclick="() => NavigateToDiagnosticAsync(diagnostic)">
@@ -476,6 +508,10 @@
                     {
                         <div class="repository-editor-problems-empty">@L.T("No references found.")</div>
                     }
+                    else if (FilteredReferences.Count == 0)
+                    {
+                        <div class="repository-editor-problems-empty">@L.T("No references match the filter.")</div>
+                    }
                     else
                     {
                         @if (_referenceSourcePath is not null)
@@ -492,7 +528,7 @@
                                 <span role="columnheader">@L.T("Content")</span>
                                 <span role="columnheader">@L.T("Line")</span>
                             </div>
-                            @foreach (var reference in _references)
+                            @foreach (var reference in FilteredReferences)
                             {
                                 <button type="button" class="repository-editor-reference-row" role="row" @onclick="() => NavigateToReferenceAsync(reference)">
                                     <span class="repository-editor-reference-file" role="cell" title="@reference.FilePath">@reference.FilePath</span>
@@ -623,7 +659,19 @@
     private bool _navigationBusy;
     private string? _navigationError;
     private string? _referenceSourcePath;
+    private string _problemsFilter = string.Empty;
+    private string _referencesFilter = string.Empty;
+    private string _problemsSeverityFilter = "all";
     private List<EditorNavigationReference> _references = [];
+    private List<RepositoryEditorDiagnostic> FilteredDiagnostics => _diagnostics
+        .Where(diagnostic => _problemsSeverityFilter == "all" || diagnostic.Severity.Equals(_problemsSeverityFilter, StringComparison.OrdinalIgnoreCase))
+        .Where(diagnostic => MatchesFilter(_problemsFilter, diagnostic.FilePath, diagnostic.Message, diagnostic.Severity,
+            diagnostic.Line.ToString(), diagnostic.Column.ToString()))
+        .ToList();
+    private List<EditorNavigationReference> FilteredReferences => _references
+        .Where(reference => MatchesFilter(_referencesFilter, reference.FilePath, reference.Preview,
+            (reference.Line + 1).ToString(), (reference.Character + 1).ToString()))
+        .ToList();
     private EditorNavigationReference? _peekDefinition;
     private double _peekAnchorX;
     private double _peekAnchorY;
@@ -1263,6 +1311,19 @@
         _referencesTabActive = true;
         return InvokeAsync(StateHasChanged);
     }
+
+    private void SetProblemsSeverityFilter(string severity) => _problemsSeverityFilter = severity;
+
+    private void ClearReferences()
+    {
+        _references.Clear();
+        _referencesFilter = string.Empty;
+        _referenceSourcePath = null;
+        _navigationError = null;
+    }
+
+    private static bool MatchesFilter(string filter, params string?[] values) =>
+        string.IsNullOrWhiteSpace(filter) || values.Any(value => value?.Contains(filter.Trim(), StringComparison.OrdinalIgnoreCase) == true);
 
     [JSInvokable]
     public Task ShowEditorContextMenu(double clientX, double clientY) => InvokeAsync(() =>

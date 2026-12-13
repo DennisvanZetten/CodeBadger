@@ -2748,7 +2748,6 @@ body.repository-editor-resizing-y, body.repository-editor-resizing-y * { cursor:
 .repository-code-highlight code, .repository-code-gutter code { display: block; font: inherit; line-height: 1.54 !important; }
 .repository-code-gutter code > span { display: block; height: 1.54em; line-height: 1.54 !important; }
 .repository-code-input { resize: none; background: transparent; color: transparent; caret-color: var(--mud-palette-text-primary); -webkit-text-fill-color: transparent; outline: none; }
-.repository-code-input.is-updating { background: var(--mud-palette-background); color: var(--mud-palette-text-primary); -webkit-text-fill-color: var(--mud-palette-text-primary); }
 .repository-code-input::selection { background: color-mix(in srgb, var(--mud-palette-primary) 38%, transparent); }
 .syntax-keyword { color: var(--editor-syntax-keyword, #c586c0); }
 .syntax-string { color: var(--editor-syntax-string, #ce9178); }

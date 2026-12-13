@@ -429,9 +429,10 @@ function updateGutter(gutter, source) {
 function scheduleEditorUpdate(host, input) {
     host._editorPendingSource = input.value;
     window.clearTimeout(host._editorUpdateTimer);
-    // While typing, the browser paints the textarea immediately. Expensive full-file
-    // highlighting is coalesced until input pauses, rather than blocking every key.
-    input.classList.add("is-updating");
+    // Patch just the changed text in the highlighted layer so existing colours stay
+    // visible while the complete syntax highlighting is refreshed after typing.
+    if (!patchEditorHighlight(host, input.value))
+        renderEditorHighlight(host, input.value);
     host._editorUpdateTimer = window.setTimeout(() => {
         if (!host.isConnected) return;
         const source = host._editorPendingSource;
@@ -439,9 +440,64 @@ function scheduleEditorUpdate(host, input) {
         const gutter = host.querySelector(".repository-code-gutter code");
         if (code) renderEditorHighlight(host, source);
         if (gutter) updateGutter(gutter, source);
-        input.classList.remove("is-updating");
         window.codeBadgerEditor.syncScroll(host);
     }, 120);
+}
+
+function patchEditorHighlight(host, source) {
+    const code = host.querySelector(".repository-code-highlight code");
+    const previous = host._editorRenderedSource;
+    if (!code || typeof previous !== "string") return false;
+    if (previous === source) return true;
+
+    let start = 0;
+    const commonLength = Math.min(previous.length, source.length);
+    while (start < commonLength && previous[start] === source[start]) start++;
+    let oldEnd = previous.length;
+    let newEnd = source.length;
+    while (oldEnd > start && newEnd > start && previous[oldEnd - 1] === source[newEnd - 1]) {
+        oldEnd--;
+        newEnd--;
+    }
+
+    const walker = document.createTreeWalker(code, NodeFilter.SHOW_TEXT);
+    let node;
+    let offset = 0;
+    let startNode = null, endNode = null, startOffset = 0, endOffset = 0;
+    while ((node = walker.nextNode())) {
+        const end = offset + node.length;
+        if (!startNode && start < end) { startNode = node; startOffset = start - offset; }
+        if (oldEnd <= end) {
+            endNode = node;
+            endOffset = oldEnd - offset;
+            if (!startNode) { startNode = node; startOffset = start - offset; }
+            break;
+        }
+        offset = end;
+    }
+    if (!startNode && previous.length === 0) {
+        code.textContent = source + (source.endsWith("\n") ? " " : "");
+        host._editorRenderedSource = source;
+        return true;
+    }
+    if (!startNode || !endNode) return false;
+    const range = document.createRange();
+    range.setStart(startNode, startOffset);
+    range.setEnd(endNode, endOffset);
+    range.deleteContents();
+    const inserted = source.slice(start, newEnd);
+    if (inserted) range.insertNode(document.createTextNode(inserted));
+    if (previous.endsWith("\n") && !source.endsWith("\n")) {
+        const tail = document.createTreeWalker(code, NodeFilter.SHOW_TEXT);
+        let last = null, current;
+        while ((current = tail.nextNode())) last = current;
+        if (!last || !last.textContent.endsWith(" ")) return false;
+        last.deleteData(last.length - 1, 1);
+    } else if (!previous.endsWith("\n") && source.endsWith("\n")) {
+        code.append(document.createTextNode(" "));
+    }
+    host._editorRenderedSource = source;
+    return true;
 }
 
 function renderEditorHighlight(host, source) {
@@ -465,6 +521,7 @@ function renderEditorHighlight(host, source) {
     }
     html += renderDiagnosticSource(source.slice(last), last, diagnostics, filePath);
     code.innerHTML = html + (source.endsWith("\n") ? " " : "");
+    host._editorRenderedSource = source;
 }
 
 function renderDiagnosticSource(source, offset, diagnostics, filePath) {
@@ -634,7 +691,7 @@ function highlightSource(source, filePath) {
         result += kind ? `<span class="syntax-${kind}">${escapeHtml(value)}</span>` : escapeHtml(value);
         last = match.index + value.length;
     }
-    return result + escapeHtml(source.slice(last)) + (source.endsWith("\n") ? " " : "");
+    return result + escapeHtml(source.slice(last));
 }
 
 function escapeHtml(value) {

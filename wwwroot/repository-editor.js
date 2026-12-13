@@ -136,6 +136,69 @@ window.codeBadgerEditor = {
         const lineHeight = parseFloat(style.lineHeight) || 20;
         element.scrollTop = Math.max(0, line * lineHeight - element.clientHeight / 2);
     },
+    attachSearchResultsResize: function (splitter, panel, dotNetReference, width) {
+        if (!splitter || !panel || !dotNetReference || splitter._searchResizeCleanup) return;
+        let dragging = false;
+        let pointerId = null;
+        const setWidth = value => {
+            const max = Math.min(1200, Math.max(320, window.innerWidth - 32));
+            const next = Math.round(Math.max(320, Math.min(max, value)));
+            panel.style.setProperty("--repository-editor-search-results-width", `${next}px`);
+            splitter.setAttribute("aria-valuenow", String(next));
+            return next;
+        };
+        setWidth(width);
+        const move = event => {
+            if (!dragging || event.pointerId !== pointerId) return;
+            event.preventDefault();
+            setWidth(event.clientX - panel.getBoundingClientRect().left);
+        };
+        const finish = event => {
+            if (!dragging || (event?.pointerId != null && event.pointerId !== pointerId)) return;
+            const finalWidth = event?.type === "pointerup" ? setWidth(event.clientX - panel.getBoundingClientRect().left) : null;
+            dragging = false;
+            pointerId = null;
+            document.body.classList.remove("repository-editor-resizing-x");
+            document.removeEventListener("pointermove", move, true);
+            document.removeEventListener("pointerup", finish, true);
+            document.removeEventListener("pointercancel", finish, true);
+            if (finalWidth !== null)
+                dotNetReference.invokeMethodAsync("SearchResultsWidthChanged", finalWidth).catch(() => {});
+        };
+        const start = event => {
+            if (event.button !== 0) return;
+            event.preventDefault();
+            dragging = true;
+            pointerId = event.pointerId;
+            document.body.classList.add("repository-editor-resizing-x");
+            document.addEventListener("pointermove", move, true);
+            document.addEventListener("pointerup", finish, true);
+            document.addEventListener("pointercancel", finish, true);
+        };
+        const keydown = event => {
+            const current = panel.getBoundingClientRect().width;
+            let next;
+            if (event.key === "Home") next = 320;
+            else if (event.key === "End") next = 1200;
+            else if (event.key === "ArrowLeft") next = current - 24;
+            else if (event.key === "ArrowRight") next = current + 24;
+            else return;
+            event.preventDefault();
+            const actualWidth = setWidth(next);
+            dotNetReference.invokeMethodAsync("SearchResultsWidthChanged", actualWidth).catch(() => {});
+        };
+        splitter.addEventListener("pointerdown", start);
+        splitter.addEventListener("keydown", keydown);
+        splitter._searchResizeCleanup = () => {
+            finish();
+            splitter.removeEventListener("pointerdown", start);
+            splitter.removeEventListener("keydown", keydown);
+            delete splitter._searchResizeCleanup;
+        };
+    },
+    detachSearchResultsResize: function (splitter) {
+        splitter?._searchResizeCleanup?.();
+    },
     focusEditorContextMenu: function (host, editMenu) {
         const input = host?.querySelector(".repository-code-input");
         if (!input || !editMenu) return;

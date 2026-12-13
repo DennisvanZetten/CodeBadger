@@ -17,6 +17,7 @@ public sealed class LocalizationService
         ["References"] = ["References", "Verwijzingen", "Verweise", "Références"],
         ["Metadata source"] = ["Metadata source", "Metadatabron", "Metadatenquelle", "Source des métadonnées"],
         ["Searching references…"] = ["Searching references…", "Verwijzingen zoeken…", "Verweise werden gesucht…", "Recherche des références…"],
+        ["Resize search results"] = ["Resize search results", "Zoekresultaten verbreden", "Suchergebnisse verbreitern", "Redimensionner les résultats de recherche"],
         ["No references found."] = ["No references found.", "Geen verwijzingen gevonden.", "Keine Verweise gefunden.", "Aucune référence trouvée."],
         ["References for {0}"] = ["References for {0}", "Verwijzingen voor {0}", "Verweise für {0}", "Références pour {0}"],
         ["Could not search for references: {0}"] = ["Could not search for references: {0}", "Verwijzingen zoeken is mislukt: {0}", "Verweise konnten nicht gesucht werden: {0}", "Impossible de rechercher les références : {0}"],

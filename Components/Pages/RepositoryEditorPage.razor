@@ -39,7 +39,8 @@
                                         ActiveSearchResultIndexChanged="SetActiveSearchResultIndex"
                                         ResultSelected="OpenSearchResultAsync" EditorHost="@_editorHost" Closed="CloseSearch"
                                         SearchRequested="ExecuteSearchAsync" ResultsDismissed="DismissSearchResults"
-                                        ShowResults="@_searchResultsVisible" ShowResultsChanged="SetSearchResultsVisible" />
+                                        ShowResults="@_searchResultsVisible" ShowResultsChanged="SetSearchResultsVisible"
+                                        ResultsWidth="@_searchResultsWidth" ResultsWidthChanged="SetSearchResultsWidth" />
                 </div>
             }
             @if (!_searchOpen && _settings?.ShowRepositoryEditorSearchBar == true)
@@ -636,6 +637,7 @@
     private string? _explorerClipboardPath;
     private bool _explorerClipboardIsCut;
     private int _explorerWidth = 300;
+    private int _searchResultsWidth = 640;
     private int _terminalHeight = 280;
     private IJSObjectReference? _editorSplitterModule;
     private bool _testsTabActive;
@@ -2599,6 +2601,13 @@
     public Task SetTerminalHeight(int height)
     {
         _terminalHeight = Math.Clamp(height, 144, 720);
+        return InvokeAsync(StateHasChanged);
+    }
+
+    [JSInvokable]
+    public Task SetSearchResultsWidth(int width)
+    {
+        _searchResultsWidth = Math.Clamp(width, 320, 1200);
         return InvokeAsync(StateHasChanged);
     }
 

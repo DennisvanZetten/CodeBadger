@@ -40,7 +40,11 @@
 
     @if (ShowResults && _searchAll && !string.IsNullOrWhiteSpace(_query))
     {
-        <div class="repository-editor-search-results" aria-label="@L.T("Search results")">
+        <div class="repository-editor-search-results" aria-label="@L.T("Search results")"
+             style="--repository-editor-search-results-width:@(ResultsWidth)px" @ref="_resultsPanel">
+            <div class="repository-editor-search-results-resizer" role="separator" aria-orientation="vertical"
+                 aria-label="@L.T("Resize search results")" aria-valuemin="320" aria-valuemax="1200" aria-valuenow="@ResultsWidth"
+                 tabindex="0" @ref="_resultsResizer"></div>
             @if (_searchResults is null)
             {
                 <div class="repository-editor-search-no-results">@L.T("Press Enter to search all files.")</div>
@@ -73,6 +77,8 @@
     }
 </div>
 
+@implements IAsyncDisposable
+
 @code {
     [Parameter] public string Query { get; set; } = string.Empty;
     [Parameter] public bool Overlay { get; set; }
@@ -89,8 +95,14 @@
     [Parameter] public EventCallback ResultsDismissed { get; set; }
     [Parameter] public bool ShowResults { get; set; } = true;
     [Parameter] public EventCallback<bool> ShowResultsChanged { get; set; }
+    [Parameter] public int ResultsWidth { get; set; } = 640;
+    [Parameter] public EventCallback<int> ResultsWidthChanged { get; set; }
 
     private ElementReference _input;
+    private ElementReference _resultsPanel;
+    private ElementReference _resultsResizer;
+    private DotNetObjectReference<RepositoryEditorSearch>? _resizeReference;
+    private bool _resultsResizerAttached;
     private string _query = string.Empty;
     private string _lastParameterQuery = string.Empty;
     private List<int> _findMatches = [];
@@ -117,6 +129,25 @@
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
+        var shouldAttachResizer = ShowResults && _searchAll && !string.IsNullOrWhiteSpace(_query) && _searchResults is not null;
+        if (shouldAttachResizer != _resultsResizerAttached)
+        {
+            try
+            {
+                if (shouldAttachResizer)
+                {
+                    _resizeReference ??= DotNetObjectReference.Create(this);
+                    await JS.InvokeVoidAsync("codeBadgerEditor.attachSearchResultsResize", _resultsResizer, _resultsPanel,
+                        _resizeReference, ResultsWidth);
+                }
+                else
+                {
+                    await JS.InvokeVoidAsync("codeBadgerEditor.detachSearchResultsResize", _resultsResizer);
+                }
+                _resultsResizerAttached = shouldAttachResizer;
+            }
+            catch (JSException) { }
+        }
         if (firstRender)
         {
             if (!string.IsNullOrWhiteSpace(_query)) await RefreshMatchesAsync();
@@ -130,6 +161,13 @@
             catch (JSException) { }
         }
     }
+
+    [JSInvokable]
+    public Task SearchResultsWidthChanged(int width) => InvokeAsync(async () =>
+    {
+        await ResultsWidthChanged.InvokeAsync(Math.Clamp(width, 320, 1200));
+        StateHasChanged();
+    });
 
     private async Task QueryChangedAsync()
     {
@@ -286,6 +324,16 @@
         await InvokeAsync(StateHasChanged);
         await _input.FocusAsync();
         await RefreshMatchesAsync();
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (_resultsResizerAttached)
+        {
+            try { await JS.InvokeVoidAsync("codeBadgerEditor.detachSearchResultsResize", _resultsResizer); }
+            catch (JSException) { }
+        }
+        _resizeReference?.Dispose();
     }
 
 }

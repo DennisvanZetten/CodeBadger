@@ -199,14 +199,23 @@
                 <div class="repository-sql-results-splitter" role="separator" aria-orientation="horizontal" aria-label="@L.T("Resize query and results")" tabindex="0"></div>
                 <div class="repository-sql-results">
                     <div class="repository-sql-results-header">
-                        <MudText Typo="Typo.subtitle2">@L.T("Results")</MudText>
-                        @if (_queryDuration is { } duration)
-                        {
-                            <MudText Class="repository-sql-query-duration" Typo="Typo.caption" Color="Color.Secondary">@FormatDuration(duration)</MudText>
-                        }
+                        <div class="repository-sql-results-summary">
+                            @if (_editableResult is not null)
+                            {
+                                <MudText Typo="Typo.caption" Color="Color.Secondary">@L.T("Rows: {0}", _editableResult.Rows.Count)</MudText>
+                            }
+                            else if (_result is not null && !_result.IsError)
+                            {
+                                <MudText Typo="Typo.caption" Color="Color.Secondary">@L.T("Rows: {0}", _result.Rows.Count)</MudText>
+                            }
+                            @if (_queryDuration is { } duration)
+                            {
+                                <span class="repository-sql-results-summary-separator" aria-hidden="true">·</span>
+                                <MudText Class="repository-sql-query-duration" Typo="Typo.caption" Color="Color.Secondary">@FormatDuration(duration)</MudText>
+                            }
+                        </div>
                         @if (_result is not null)
                         {
-                            <MudText Typo="Typo.caption" Color="Color.Secondary">@_result.Message</MudText>
                             @if (_result.Rows.Count > ResultPageSize)
                             {
                                 <MudIconButton Size="Size.Small" Icon="@Icons.Material.Filled.ChevronLeft" aria-label="@L.T("Previous result page")"
@@ -215,16 +224,22 @@
                                 <MudIconButton Size="Size.Small" Icon="@Icons.Material.Filled.ChevronRight" aria-label="@L.T("Next result page")"
                                                Disabled="@((_resultPage + 1) * ResultPageSize >= _result.Rows.Count)" OnClick="NextResultPage" />
                             }
-                            @if (!_result.IsError && _result.Columns.Count > 0)
-                            {
-                                <MudButton Size="Size.Small" Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Share"
-                                           OnClick="ShareResultsAsync">@L.T("Share with agent")</MudButton>
+                        }
+                        @if ((_result is { IsError: false, Columns.Count: > 0 }) || _editableResult is { Columns.Count: > 0 })
+                        {
+                            <div class="repository-sql-results-actions">
+                                @if (_result is { IsError: false, Columns.Count: > 0 })
+                                {
+                                    <MudButton Class="repository-sql-results-action" Size="Size.Small" Variant="Variant.Text" StartIcon="@Icons.Material.Filled.Share"
+                                               OnClick="ShareResultsAsync">@L.T("Share with agent")</MudButton>
+                                }
                                 <div class="repository-sql-export-actions" aria-label="@L.T("Export results")">
-                                    <MudButton Size="Size.Small" Variant="Variant.Text" StartIcon="@Icons.Material.Filled.TableView" OnClick='@(() => ExportResultsAsync("excel"))'>@L.T("Excel")</MudButton>
-                                    <MudButton Size="Size.Small" Variant="Variant.Text" StartIcon="@Icons.Material.Filled.Description" OnClick='@(() => ExportResultsAsync("csv"))'>@L.T("CSV")</MudButton>
-                                    <MudButton Size="Size.Small" Variant="Variant.Text" StartIcon="@Icons.Material.Filled.DataObject" OnClick='@(() => ExportResultsAsync("json"))'>@L.T("JSON")</MudButton>
+                                    <MudButton Class="repository-sql-results-action" Size="Size.Small" Variant="Variant.Text" StartIcon="@Icons.Material.Filled.TableView" OnClick='@(() => ExportResultsAsync("excel"))'>@L.T("Excel")</MudButton>
+                                    <MudButton Class="repository-sql-results-action" Size="Size.Small" Variant="Variant.Text" StartIcon="@Icons.Material.Filled.Description" OnClick='@(() => ExportResultsAsync("csv"))'>@L.T("CSV")</MudButton>
+                                    <MudButton Class="repository-sql-results-action" Size="Size.Small" Variant="Variant.Text" StartIcon="@Icons.Material.Filled.DataObject" OnClick='@(() => ExportResultsAsync("json"))'>@L.T("JSON")</MudButton>
                                 </div>
-                            }
+                            </div>
+                        }
                 }
                 else
                 {

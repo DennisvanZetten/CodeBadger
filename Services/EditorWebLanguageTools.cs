@@ -85,8 +85,7 @@ public sealed class EditorWebLanguageTools
                 var paths = Paths(stage);
                 var npm = Path.Combine(nodeDir, windows ? "node_modules/npm/bin/npm-cli.js" : "lib/node_modules/npm/bin/npm-cli.js");
                 var environmentPath = Path.GetDirectoryName(paths.Node) + Path.PathSeparator + (Environment.GetEnvironmentVariable("PATH") ?? "");
-                var start = new ProcessStartInfo(paths.Node) { WorkingDirectory = packageDir, UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true, CreateNoWindow = true };
-                foreach (var arg in new[] { npm, "ci", "--ignore-scripts", "--no-audit", "--no-fund", "--registry=https://registry.npmjs.org/" }) start.ArgumentList.Add(arg);
+                var start = EditorProcessStart.Create(paths.Node, packageDir, [npm, "ci", "--ignore-scripts", "--no-audit", "--no-fund", "--registry=https://registry.npmjs.org/"], redirectInput: false);
                 start.Environment["PATH"] = environmentPath;
                 start.Environment["NPM_CONFIG_USERCONFIG"] = Path.Combine(stage, "empty-npmrc");
                 start.Environment["NPM_CONFIG_GLOBALCONFIG"] = Path.Combine(stage, "empty-global-npmrc");

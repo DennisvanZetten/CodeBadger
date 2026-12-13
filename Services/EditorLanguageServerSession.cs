@@ -33,7 +33,7 @@ public sealed class EditorLanguageServerSession : IAsyncDisposable
     {
         var ready = Task.WhenAll(_projectReady.Task, _razorRegistered.Task);
         var winner = await Task.WhenAny(ready, _connection.Completion).WaitAsync(cancellationToken);
-        if (winner == _connection.Completion)
+        if (winner == _connection.Completion && !ready.IsCompletedSuccessfully)
         {
             await _connection.Completion;
             throw new EndOfStreamException("Language server exited while loading the project.");

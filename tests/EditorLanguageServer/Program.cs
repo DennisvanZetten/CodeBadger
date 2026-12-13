@@ -1,7 +1,13 @@
 using System.Text;
 using System.Text.Json;
+using System.Diagnostics;
 using CodeBadger.Services;
 
+if (args.Contains("--process-probe"))
+{
+    Console.Write(JsonSerializer.Serialize(new { directory = Environment.CurrentDirectory, value = args[^1] }));
+    return;
+}
 if (args.Contains("--mock") || args.Contains("--session-mock") || args.Contains("--snapshot-mock"))
 {
     var input = Console.OpenStandardInput();
@@ -76,6 +82,27 @@ if (args.Contains("--mock") || args.Contains("--session-mock") || args.Contains(
 }
 
 var executable = Environment.ProcessPath ?? throw new Exception("No process path");
+if (!OperatingSystem.IsWindows())
+{
+    var directory = Path.Combine(Path.GetTempPath(), "codebadger cwd ' ; $(touch unsafe) " + Guid.NewGuid().ToString("N"));
+    Directory.CreateDirectory(directory);
+    try
+    {
+        var probeArgs = Path.GetFileNameWithoutExtension(executable).Equals("dotnet", StringComparison.OrdinalIgnoreCase)
+            ? new[] { typeof(Program).Assembly.Location, "--process-probe", "value ' ; $(touch unsafe)" }
+            : new[] { "--process-probe", "value ' ; $(touch unsafe)" };
+        using var process = Process.Start(EditorProcessStart.Create(executable, directory, probeArgs, useCatalystWorkaround: true))!;
+        var output = await process.StandardOutput.ReadToEndAsync();
+        await process.WaitForExitAsync();
+        using var parsed = JsonDocument.Parse(output);
+        var expectedDirectory = Path.GetFullPath(directory);
+        if (OperatingSystem.IsMacOS() && expectedDirectory.StartsWith("/var/", StringComparison.Ordinal)) expectedDirectory = "/private" + expectedDirectory;
+        if (process.ExitCode != 0 || Path.GetFullPath(parsed.RootElement.GetProperty("directory").GetString()!) != expectedDirectory ||
+            parsed.RootElement.GetProperty("value").GetString() != probeArgs[^1] || File.Exists(Path.Combine(directory, "unsafe")))
+            throw new Exception("Catalyst working-directory process launch failed");
+    }
+    finally { Directory.Delete(directory); }
+}
 var arguments = Path.GetFileNameWithoutExtension(executable).Equals("dotnet", StringComparison.OrdinalIgnoreCase)
     ? new[] { typeof(Program).Assembly.Location, "--mock" } : new[] { "--mock" };
 await using var connection = EditorLanguageServerConnection.Start(executable, arguments, Environment.CurrentDirectory);

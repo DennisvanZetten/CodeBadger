@@ -12,5 +12,6 @@
     <Compile Include="../../Services/EditorDiagnosticSnapshots.cs" Link="EditorDiagnosticSnapshots.cs" />
     <Compile Include="../../Services/EditorWebLanguageTools.cs" Link="EditorWebLanguageTools.cs" />
     <Compile Include="../../Services/EditorCSharpLanguageTools.cs" Link="EditorCSharpLanguageTools.cs" />
+    <Compile Include="../../Services/EditorProcessStart.cs" Link="EditorProcessStart.cs" />
   </ItemGroup>
 </Project>

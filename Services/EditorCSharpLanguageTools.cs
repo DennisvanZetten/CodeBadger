@@ -27,19 +27,21 @@ public sealed class EditorCSharpLanguageTools(string root, bool razor = false)
             try
             {
                 var dotnet = FindDotnet();
-                var info = new ProcessStartInfo(dotnet) { WorkingDirectory = stage, UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true, CreateNoWindow = true };
-                info.Environment["PATH"] = Path.GetDirectoryName(dotnet) + Path.PathSeparator + (Environment.GetEnvironmentVariable("PATH") ?? string.Empty);
                 var config = Path.Combine(stage, "nuget.config");
                 await File.WriteAllTextAsync(config, "<configuration><packageSources><clear/><add key=\"nuget.org\" value=\"https://api.nuget.org/v3/index.json\" /></packageSources></configuration>", cancellationToken);
-                foreach (var arg in new[] { "tool", "install", package, "--version", version, "--tool-path", stage, "--configfile", config }) info.ArgumentList.Add(arg);
+                var info = EditorProcessStart.Create(dotnet, stage, ["tool", "install", package, "--version", version, "--tool-path", stage, "--configfile", config], redirectInput: false);
+                info.Environment["PATH"] = Path.GetDirectoryName(dotnet) + Path.PathSeparator + (Environment.GetEnvironmentVariable("PATH") ?? string.Empty);
                 using var process = Process.Start(info) ?? throw new IOException("Could not start .NET tool installation.");
                 var output = DrainAsync(process.StandardOutput, cancellationToken);
                 var error = DrainAsync(process.StandardError, cancellationToken);
                 try { await process.WaitForExitAsync(cancellationToken); }
                 catch { try { process.Kill(true); } catch (InvalidOperationException) { } throw; }
-                var errors = await error; await output;
+                var errors = await error; var stdout = await output;
                 if (process.ExitCode != 0 || !File.Exists(Path.Combine(stage, name)))
-                    throw new IOException("C# language server installation failed: " + errors[..Math.Min(errors.Length, 1000)]);
+                {
+                    var detail = string.IsNullOrWhiteSpace(errors) ? stdout : errors;
+                    throw new IOException($"{package} installation failed (exit {process.ExitCode}): " + detail[..Math.Min(detail.Length, 1000)]);
+                }
                 await File.WriteAllTextAsync(Path.Combine(stage, ".complete"), version, cancellationToken);
                 Directory.Move(stage, destination);
                 return Path.Combine(destination, name);

@@ -45,16 +45,7 @@ public sealed class EditorLanguageServerConnection : IAsyncDisposable
     public static EditorLanguageServerConnection Start(string executable, IReadOnlyList<string> arguments, string workingDirectory,
         IReadOnlyDictionary<string, string>? environment = null, IReadOnlyDictionary<string, object>? configuration = null)
     {
-        var info = new ProcessStartInfo(executable)
-        {
-            WorkingDirectory = workingDirectory,
-            UseShellExecute = false,
-            RedirectStandardInput = true,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            CreateNoWindow = true
-        };
-        foreach (var argument in arguments) info.ArgumentList.Add(argument);
+        var info = EditorProcessStart.Create(executable, workingDirectory, arguments);
         if (environment is not null)
             foreach (var pair in environment) info.Environment[pair.Key] = pair.Value;
         return new EditorLanguageServerConnection(Process.Start(info) ?? throw new InvalidOperationException("Language server failed to start."), configuration);

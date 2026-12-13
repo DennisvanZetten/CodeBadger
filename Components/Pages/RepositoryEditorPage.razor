@@ -3,6 +3,7 @@
 @inject LauncherSettingsService SettingsService
 @inject RepositoryEditorService EditorService
 @inject RepositoryEditorSessionService EditorSessions
+@inject Microsoft.Extensions.Logging.ILogger<RepositoryEditorPage> Logger
 @inject LocalizationService L
 @inject NavigationManager Navigation
 @inject ISnackbar Snackbar
@@ -406,6 +407,11 @@
                     @if (_webDiagnosticStatus is not null && IsWebDiagnosticFile(_selectedPath))
                     {
                         <div class="repository-editor-problems-empty">@L.T(_webDiagnosticStatus)</div>
+                        @if (_webDiagnosticError is not null)
+                        {
+                            <div class="repository-editor-problems-empty">@_webDiagnosticError</div>
+                            <MudButton Variant="Variant.Outlined" Size="Size.Small" OnClick="RetryLiveDiagnosticsAsync">@L.T("Retry live diagnostics")</MudButton>
+                        }
                         @if (!_webProjectTrusted && IsScriptDiagnosticFile(_selectedPath))
                         {
                             <MudButton Variant="Variant.Outlined" Size="Size.Small" OnClick="TrustWebProjectAsync">@L.T("Trust repository and enable diagnostics")</MudButton>
@@ -536,6 +542,7 @@
     private string? _webDiagnosticPath;
     private string? _webDiagnosticText;
     private string? _webDiagnosticStatus;
+    private string? _webDiagnosticError;
     private int _webInputRevision;
     private bool _webProjectTrusted;
     private Guid? _webTrustRepositoryId;
@@ -883,6 +890,7 @@
             RefreshDiagnostics();
         }
         _webDiagnosticPath = null;
+        _webDiagnosticError = null;
         _webDiagnosticStatus = IsWebDiagnosticFile(tab.Path) ? "Preparing live diagnostics…" : null;
         _testsTabActive = false;
         _selectedPath = tab.Path;
@@ -902,6 +910,12 @@
         await JS.InvokeVoidAsync("codeBadgerEditor.refreshDiagnostics", _editorHost);
     }
 
+    private async Task RetryLiveDiagnosticsAsync()
+    {
+        _webDiagnosticError = null;
+        await JS.InvokeVoidAsync("codeBadgerEditor.refreshDiagnostics", _editorHost);
+    }
+
     private static string WebLanguage(string path) => Path.GetExtension(path).ToLowerInvariant() switch
     {
         ".cs" => "csharp", ".razor" => "aspnetcorerazor", ".html" or ".htm" => "html", ".jsx" => "javascriptreact", ".tsx" => "typescriptreact",
@@ -918,6 +932,7 @@
         _webInputRevision = revision;
         _webDiagnosticText = null;
         _webDiagnosticStatus = "Preparing live diagnostics…";
+        _webDiagnosticError = null;
         _diagnosticsByFile.Remove(filePath);
         RefreshDiagnostics();
         StateHasChanged();
@@ -1032,7 +1047,10 @@
             _diagnosticsByFile[filePath] = fallback;
             RefreshDiagnostics();
             _webDiagnosticStatus = razor ? "Live Razor diagnostics are unavailable. Build the project to check Razor errors." : "Live diagnostics unavailable; using limited basic checks.";
-            Console.Error.WriteLine($"Editor diagnostics unavailable: {exception.Message}");
+            _webDiagnosticError = exception is System.ComponentModel.Win32Exception or PlatformNotSupportedException or FileNotFoundException or TimeoutException
+                ? $"{exception.GetType().Name}: " + (exception.Message.Length > 500 ? exception.Message[..500] : exception.Message)
+                : $"{exception.GetType().Name}: " + L.T("See application logs for details.");
+            Logger.LogWarning(exception, "Live diagnostics unavailable for {Language}", WebLanguage(filePath));
             StateHasChanged();
         }), pull: razor, projectReady: razor);
         _webDiagnostics = coordinator;

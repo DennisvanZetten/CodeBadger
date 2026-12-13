@@ -8,5 +8,9 @@
   <ItemGroup>
     <Compile Include="../../Services/EditorLanguageServerConnection.cs" Link="EditorLanguageServerConnection.cs" />
     <Compile Include="../../Services/EditorLanguageServerDiagnostics.cs" Link="EditorLanguageServerDiagnostics.cs" />
+    <Compile Include="../../Services/EditorLanguageServerSession.cs" Link="EditorLanguageServerSession.cs" />
+    <Compile Include="../../Services/EditorDiagnosticSnapshots.cs" Link="EditorDiagnosticSnapshots.cs" />
+    <Compile Include="../../Services/EditorWebLanguageTools.cs" Link="EditorWebLanguageTools.cs" />
+    <Compile Include="../../Services/EditorCSharpLanguageTools.cs" Link="EditorCSharpLanguageTools.cs" />
   </ItemGroup>
 </Project>

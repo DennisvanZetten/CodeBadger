@@ -21,12 +21,15 @@ public sealed class EditorLanguageServerConnection : IAsyncDisposable
     private readonly Task _errorTask;
     private long _nextId;
     private int _disposed;
+    private readonly IReadOnlyDictionary<string, object>? _configuration;
 
     public event Action<string, JsonElement>? Notification;
+    public Task Completion => _readTask;
 
-    private EditorLanguageServerConnection(Process process)
+    private EditorLanguageServerConnection(Process process, IReadOnlyDictionary<string, object>? configuration)
     {
         _process = process;
+        _configuration = configuration;
         _input = process.StandardInput.BaseStream;
         _output = process.StandardOutput.BaseStream;
         _errorTask = DrainErrorsAsync();
@@ -34,7 +37,7 @@ public sealed class EditorLanguageServerConnection : IAsyncDisposable
     }
 
     public static EditorLanguageServerConnection Start(string executable, IReadOnlyList<string> arguments, string workingDirectory,
-        IReadOnlyDictionary<string, string>? environment = null)
+        IReadOnlyDictionary<string, string>? environment = null, IReadOnlyDictionary<string, object>? configuration = null)
     {
         var info = new ProcessStartInfo(executable)
         {
@@ -48,17 +51,19 @@ public sealed class EditorLanguageServerConnection : IAsyncDisposable
         foreach (var argument in arguments) info.ArgumentList.Add(argument);
         if (environment is not null)
             foreach (var pair in environment) info.Environment[pair.Key] = pair.Value;
-        return new EditorLanguageServerConnection(Process.Start(info) ?? throw new InvalidOperationException("Language server failed to start."));
+        return new EditorLanguageServerConnection(Process.Start(info) ?? throw new InvalidOperationException("Language server failed to start."), configuration);
     }
 
     public async Task<JsonElement> RequestAsync(string method, object? parameters, CancellationToken cancellationToken = default)
     {
         ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
+        if (_readTask.IsCompleted) throw new EndOfStreamException("Language-server connection is closed.");
         var id = Interlocked.Increment(ref _nextId);
         var completion = new TaskCompletionSource<JsonElement>(TaskCreationOptions.RunContinuationsAsynchronously);
         if (!_pending.TryAdd(id, completion)) throw new InvalidOperationException("Duplicate language-server request ID.");
         try
         {
+            if (_readTask.IsCompleted) throw new EndOfStreamException("Language-server connection is closed.");
             await SendAsync(new { jsonrpc = "2.0", id, method, @params = parameters }, cancellationToken);
             return await completion.Task.WaitAsync(cancellationToken);
         }
@@ -123,15 +128,22 @@ public sealed class EditorLanguageServerConnection : IAsyncDisposable
             foreach (var item in _pending)
                 if (_pending.TryRemove(item.Key, out var completion)) completion.TrySetException(failure);
         }
+        if (failure is not null && !_stopping.IsCancellationRequested) throw failure;
     }
 
     private async Task RespondToServerRequestAsync(JsonElement id, string method, JsonElement message)
     {
         if (method == "workspace/configuration")
         {
-            var count = message.TryGetProperty("params", out var parameters) && parameters.TryGetProperty("items", out var items) && items.ValueKind == JsonValueKind.Array
+            JsonElement items = default;
+            var count = message.TryGetProperty("params", out var parameters) && parameters.TryGetProperty("items", out items) && items.ValueKind == JsonValueKind.Array
                 ? items.GetArrayLength() : 0;
-            await SendAsync(new { jsonrpc = "2.0", id, result = new object?[count] }, _stopping.Token);
+            var result = new object?[count];
+            if (_configuration is not null)
+                for (var index = 0; index < count; index++)
+                    if (items[index].ValueKind == JsonValueKind.Object && items[index].TryGetProperty("section", out var section) &&
+                        section.ValueKind == JsonValueKind.String && _configuration.TryGetValue(section.GetString()!, out var value)) result[index] = value;
+            await SendAsync(new { jsonrpc = "2.0", id, result }, _stopping.Token);
         }
         else if (method is "client/registerCapability" or "client/unregisterCapability" or "window/workDoneProgress/create" or "workspace/diagnostic/refresh")
             await SendAsync(new { jsonrpc = "2.0", id, result = (object?)null }, _stopping.Token);
@@ -186,7 +198,8 @@ public sealed class EditorLanguageServerConnection : IAsyncDisposable
         catch (InvalidOperationException) { }
         try { await _process.WaitForExitAsync(); }
         catch (InvalidOperationException) { }
-        await Task.WhenAll(_readTask, _errorTask);
+        try { await Task.WhenAll(_readTask, _errorTask); }
+        catch (Exception) when (_readTask.IsFaulted) { /* The active request reports the connection failure. */ }
         _process.Dispose();
         _stopping.Dispose();
     }

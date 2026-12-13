@@ -53,6 +53,7 @@ window.codeBadgerEditor = {
         const lineCount = Math.max(1, source.split("\n").length);
         gutter.innerHTML = Array.from({ length: lineCount }, (_, index) => `<span>${index + 1}</span>`).join("");
         host.dataset.originalContent = originalSource ?? source;
+        host._requestDiagnostics?.();
         updateEditorStatus(host, source);
         gutter.parentElement.scrollTop = input.scrollTop;
         code.parentElement.scrollTop = input.scrollTop;
@@ -229,13 +230,23 @@ window.codeBadgerEditor = {
         let timer = 0;
         let revision = 0;
         const check = () => {
-            const currentRevision = ++revision;
+            const currentRevision = ++host._diagnosticRevisionCounter;
+            revision = currentRevision;
+            host._diagnosticRevision = currentRevision;
             window.clearTimeout(timer);
+            const filePath = host.dataset.filePath || "";
+            host._diagnostics = [];
+            dotNetReference.invokeMethodAsync("EditorDiagnosticInvalidated", filePath, currentRevision)
+                .catch(error => console.error("Could not invalidate editor diagnostics.", error));
             timer = window.setTimeout(async () => {
                 if (!host.isConnected) return;
                 const source = input.value;
                 const filePath = host.dataset.filePath || "";
                 try {
+                    if (["cs", "html", "htm", "js", "jsx", "mjs", "cjs", "ts", "tsx", "mts", "cts"].includes((filePath.split(".").pop() || "").toLowerCase())) {
+                        await dotNetReference.invokeMethodAsync("EditorDiagnosticInput", filePath, source, currentRevision);
+                        return;
+                    }
                     const diagnostics = await analyzeEditorDiagnostics(source, filePath);
                     if (!host.isConnected || revision !== currentRevision || input.value !== source || host.dataset.filePath !== filePath) return;
                     host._diagnostics = diagnostics;
@@ -247,7 +258,22 @@ window.codeBadgerEditor = {
             }, 450);
         };
         input.addEventListener("input", check);
+        host._diagnosticRevisionCounter ??= 0;
+        host._requestDiagnostics = check;
         check();
+    },
+    applyLanguageDiagnostics: function (host, filePath, source, revision, diagnostics) {
+        const input = host?.querySelector(".repository-code-input");
+        if (!input || !host.isConnected || host.dataset.filePath !== filePath || input.value !== source || host._diagnosticRevision !== revision) return false;
+        host._diagnostics = JSON.parse(diagnostics);
+        renderEditorHighlight(host, source);
+        return true;
+    },
+    refreshDiagnostics: function (host) { host?._requestDiagnostics?.(); },
+    applyBasicDiagnostics: async function (host, filePath, source, revision) {
+        const diagnostics = await analyzeEditorDiagnostics(source, filePath);
+        if (!window.codeBadgerEditor.applyLanguageDiagnostics(host, filePath, source, revision, JSON.stringify(diagnostics))) return null;
+        return JSON.stringify(diagnostics);
     },
     getBasicDiagnostics: async function (source, filePath) {
         return JSON.stringify(await analyzeEditorDiagnostics(source || "", filePath || ""));

@@ -31,3 +31,16 @@ for (const analyze of [findBasicDiagnostics, workerDiagnostics]) {
         "JavaScript diagnostics must still work");
 }
 print("Repository editor diagnostic tests passed.");
+
+const input = { value: "new", selectionStart: 0 };
+const code = { innerHTML: "" };
+const host = {
+    isConnected: true, dataset: { filePath: "file.ts" }, _diagnosticRevision: 4,
+    querySelector: selector => selector === ".repository-code-input" ? input : selector === ".repository-code-highlight code" ? code : null
+};
+const rendered = JSON.stringify([{ Start: 0, End: 3, Severity: "error", Message: "failure" }]);
+assert(!window.codeBadgerEditor.applyLanguageDiagnostics(host, "file.ts", "old", 4, rendered), "Old text must not be marked");
+assert(!window.codeBadgerEditor.applyLanguageDiagnostics(host, "file.ts", "new", 3, rendered), "Old revision must not be marked");
+assert(!window.codeBadgerEditor.applyLanguageDiagnostics(host, "other.ts", "new", 4, rendered), "Wrong file must not be marked");
+assert(window.codeBadgerEditor.applyLanguageDiagnostics(host, "file.ts", "new", 4, rendered), "Current diagnostic must be rendered");
+assert(code.innerHTML.includes("repository-code-diagnostic-error") && code.innerHTML.includes("failure"), "Diagnostic casing must survive interop");

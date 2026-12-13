@@ -407,11 +407,19 @@
                     {
                         <div class="repository-editor-problems-empty">@L.T("Live Razor diagnostics are not available yet. Build the project to check for Razor errors.")</div>
                     }
+                    @if (_webDiagnosticStatus is not null && IsWebDiagnosticFile(_selectedPath))
+                    {
+                        <div class="repository-editor-problems-empty">@L.T(_webDiagnosticStatus)</div>
+                        @if (!_webProjectTrusted && IsScriptDiagnosticFile(_selectedPath))
+                        {
+                            <MudButton Variant="Variant.Outlined" Size="Size.Small" OnClick="TrustWebProjectAsync">@L.T("Trust repository and enable diagnostics")</MudButton>
+                        }
+                    }
                     @if (_diagnostics.Count == 0)
                     {
-                        @if (!string.Equals(Path.GetExtension(_selectedPath), ".razor", StringComparison.OrdinalIgnoreCase))
+                        @if (!string.Equals(Path.GetExtension(_selectedPath), ".razor", StringComparison.OrdinalIgnoreCase) && (_webDiagnosticStatus is null || _webDiagnosticStatus == "Live analysis covers the current file; project-wide diagnostics may be incomplete." || _webDiagnosticStatus == "HTML language analysis is limited; it does not validate all markup errors."))
                         {
-                            <div class="repository-editor-problems-empty">@L.T("No problems detected by the basic editor checks.")</div>
+                            <div class="repository-editor-problems-empty">@(IsWebDiagnosticFile(_selectedPath) ? L.T("No problems reported for the current file.") : L.T("No problems detected by the basic editor checks."))</div>
                         }
                     }
                     else
@@ -521,6 +529,19 @@
     private Dictionary<string, List<RepositoryEditorDiagnostic>> _diagnosticsByFile = new(StringComparer.Ordinal);
     private bool _projectDiagnosticsLoaded;
     private bool _projectDiagnosticsLoading;
+    private EditorDiagnosticSnapshots? _webDiagnostics;
+    private Task _webDiagnosticsDrain = Task.CompletedTask;
+    private EditorWebLanguageTools? _webTools;
+    private Task<EditorWebLanguageTools.Installation>? _webInstallTask;
+    private EditorCSharpLanguageTools? _csharpTools;
+    private Task<string>? _csharpInstallTask;
+    private string? _webDiagnosticPath;
+    private string? _webDiagnosticText;
+    private string? _webDiagnosticStatus;
+    private int _webInputRevision;
+    private bool _webProjectTrusted;
+    private Guid? _webTrustRepositoryId;
+    private readonly CancellationTokenSource _editorDiagnosticLifetime = new();
     private RepositoryEditorDiagnostic? _pendingDiagnosticNavigation;
     private RepositoryEditorContextMenuRequest? _explorerContextMenu;
     private string? _explorerClipboardPath;
@@ -597,6 +618,12 @@
 
     protected override async Task OnParametersSetAsync()
     {
+        if (_webTrustRepositoryId != RepositoryId)
+        {
+            _webTrustRepositoryId = RepositoryId;
+            _webProjectTrusted = false;
+            _webDiagnostics?.Cancel();
+        }
         var settings = await SettingsService.LoadAsync();
         _settings = settings;
         _editorSyntaxTheme = settings.RepositoryEditorSyntaxTheme;
@@ -605,6 +632,7 @@
             !string.Equals(_repository.Path, settings.Repositories.FirstOrDefault(repository => repository.Id == RepositoryId)?.Path,
                 OperatingSystem.IsWindows() || OperatingSystem.IsMacOS() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
         {
+            _webProjectTrusted = false;
             _tree = null;
             _restoredRepositoryId = null;
         }
@@ -776,8 +804,11 @@
                 await JS.InvokeVoidAsync("codeBadgerEditor.attachCompletionKeys", _editorHost);
                 await JS.InvokeVoidAsync("codeBadgerEditor.attachDiagnostics", _editorHost, _dotNetReference);
                 _isEditorRendered = true;
-                var initialDiagnostics = await JS.InvokeAsync<string>("codeBadgerEditor.getBasicDiagnostics", _content, _selectedPath);
-                ApplyDiagnostics(_selectedPath, initialDiagnostics);
+                if (!IsWebDiagnosticFile(_selectedPath))
+                {
+                    var initialDiagnostics = await JS.InvokeAsync<string>("codeBadgerEditor.getBasicDiagnostics", _content, _selectedPath);
+                    ApplyDiagnostics(_selectedPath, initialDiagnostics);
+                }
                 if (!_projectDiagnosticsLoaded && !_projectDiagnosticsLoading)
                     _ = LoadProjectDiagnosticsAsync();
                 var tab = _tabs.FirstOrDefault(item => item.Path == _selectedPath);
@@ -847,12 +878,166 @@
 
     private void ActivateTab(EditorTab tab)
     {
+        _webDiagnostics?.Cancel();
+        if (_selectedPath is not null && IsWebDiagnosticFile(_selectedPath))
+        {
+            _diagnosticsByFile.Remove(_selectedPath);
+            RefreshDiagnostics();
+        }
+        _webDiagnosticPath = null;
+        _webDiagnosticStatus = IsWebDiagnosticFile(tab.Path) ? "Preparing live diagnostics…" : null;
         _testsTabActive = false;
         _selectedPath = tab.Path;
         _content = tab.Content;
         _originalContent = tab.OriginalContent;
         _language = GetLanguage(tab.Path);
         _isEditorRendered = false;
+    }
+
+    private static bool IsWebDiagnosticFile(string? path) => Path.GetExtension(path ?? string.Empty).ToLowerInvariant() is
+        ".cs" or ".html" or ".htm" or ".js" or ".jsx" or ".mjs" or ".cjs" or ".ts" or ".tsx" or ".mts" or ".cts";
+    private static bool IsScriptDiagnosticFile(string? path) => IsWebDiagnosticFile(path) && Path.GetExtension(path ?? string.Empty).ToLowerInvariant() is not (".html" or ".htm");
+
+    private async Task TrustWebProjectAsync()
+    {
+        _webProjectTrusted = true;
+        await JS.InvokeVoidAsync("codeBadgerEditor.refreshDiagnostics", _editorHost);
+    }
+
+    private static string WebLanguage(string path) => Path.GetExtension(path).ToLowerInvariant() switch
+    {
+        ".cs" => "csharp", ".html" or ".htm" => "html", ".jsx" => "javascriptreact", ".tsx" => "typescriptreact",
+        ".js" or ".mjs" or ".cjs" => "javascript", _ => "typescript"
+    };
+
+    [JSInvokable]
+    public Task EditorDiagnosticInvalidated(string filePath, int revision) => InvokeAsync(() =>
+    {
+        if (_disposed || filePath != _selectedPath || !IsWebDiagnosticFile(filePath)) return;
+        if (_webDiagnosticPath == filePath && revision < _webInputRevision) return;
+        _webDiagnostics?.Cancel();
+        _webDiagnosticPath = filePath;
+        _webInputRevision = revision;
+        _webDiagnosticText = null;
+        _webDiagnosticStatus = "Preparing live diagnostics…";
+        _diagnosticsByFile.Remove(filePath);
+        RefreshDiagnostics();
+        StateHasChanged();
+    });
+
+    [JSInvokable]
+    public Task EditorDiagnosticInput(string filePath, string source, int revision) => InvokeAsync(() =>
+    {
+        if (_disposed || _repository is null || filePath != _selectedPath) return;
+        if (!IsWebDiagnosticFile(filePath)) { _webDiagnosticStatus = null; return; }
+        if (revision != _webInputRevision || _webDiagnosticPath != filePath) return;
+        if (IsScriptDiagnosticFile(filePath) && !_webProjectTrusted)
+        {
+            _webDiagnosticStatus = "Live project analysis can run repository code or plugins. Only enable it for a trusted repository.";
+            if (WebLanguage(filePath) == "csharp") _ = ApplyUntrustedCSharpFallbackAsync(filePath, source, revision);
+            StateHasChanged();
+            return;
+        }
+        var previous = _webDiagnostics;
+        previous?.Cancel();
+        _webDiagnosticPath = filePath;
+        _webDiagnosticText = source;
+        _webInputRevision = revision;
+        _webDiagnosticStatus = "Preparing live diagnostics…";
+        _diagnosticsByFile.Remove(filePath);
+        RefreshDiagnostics();
+        var repository = _repository.Path;
+        var fullPath = Path.GetFullPath(Path.Combine(repository, filePath));
+        var root = Path.GetFullPath(repository).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+        if (!fullPath.StartsWith(root, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal)) return;
+        if (previous is not null)
+            _webDiagnosticsDrain = Task.WhenAll(_webDiagnosticsDrain, DisposeWebDiagnosticsAsync(previous));
+        var drain = _webDiagnosticsDrain;
+        var csharp = WebLanguage(filePath) == "csharp";
+        if (csharp)
+        {
+            _csharpTools ??= new EditorCSharpLanguageTools(Path.Combine(FileSystem.AppDataDirectory, "editor-language-tools"));
+            if (_csharpInstallTask is null || _csharpInstallTask.IsFaulted || _csharpInstallTask.IsCanceled)
+                _csharpInstallTask = _csharpTools.EnsureAsync(_editorDiagnosticLifetime.Token);
+        }
+        else
+        {
+            _webTools ??= new EditorWebLanguageTools(Path.Combine(FileSystem.AppDataDirectory, "editor-language-tools"), FileSystem.OpenAppPackageFileAsync);
+            if (_webInstallTask is null || _webInstallTask.IsFaulted || _webInstallTask.IsCanceled)
+                _webInstallTask = _webTools.EnsureAsync(_editorDiagnosticLifetime.Token);
+        }
+        var installTask = _webInstallTask;
+        var csharpInstallTask = _csharpInstallTask;
+        EditorDiagnosticSnapshots? coordinator = null;
+        coordinator = new EditorDiagnosticSnapshots(async token =>
+        {
+            await drain.WaitAsync(token);
+            if (csharp)
+            {
+                var executable = await csharpInstallTask!.WaitAsync(token);
+                var csConnection = EditorLanguageServerConnection.Start(executable, [], repository);
+                return await EditorLanguageServerSession.StartAsync(csConnection, repository, fullPath, "csharp", token,
+                    immutableSnapshot: true, pullDiagnostics: false);
+            }
+            var installed = await installTask!.WaitAsync(token);
+            var html = WebLanguage(filePath) == "html";
+            var config = html ? new Dictionary<string, object> { ["css"] = new { lint = new { } }, ["html"] = new { }, ["javascript"] = new { }, ["js/ts"] = new { } } : null;
+            var connection = EditorLanguageServerConnection.Start(installed.Node,
+                [html ? installed.HtmlServer : installed.TypeScriptServer, "--stdio"], repository, configuration: config);
+            return await EditorLanguageServerSession.StartAsync(connection, repository, fullPath, WebLanguage(filePath), token,
+                html ? null : new { tsserver = new { path = installed.TypeScript } }, immutableSnapshot: true, pullDiagnostics: false);
+        }, async (generation, diagnostics) => await InvokeAsync(async () =>
+        {
+            if (_disposed || coordinator != _webDiagnostics || !coordinator!.IsCurrent(generation) || _selectedPath != filePath || _webInputRevision != revision || _webDiagnosticText != source) return;
+            var html = WebLanguage(filePath) == "html";
+            var items = diagnostics.Select(diagnostic => new RepositoryEditorDiagnostic
+            {
+                FilePath = filePath, Severity = diagnostic.Severity, Message = diagnostic.Message,
+                Start = diagnostic.Start, End = diagnostic.End, Line = diagnostic.Line, Column = diagnostic.Column
+            }).ToList();
+            if (!await JS.InvokeAsync<bool>("codeBadgerEditor.applyLanguageDiagnostics", _editorHost, filePath, source, revision, System.Text.Json.JsonSerializer.Serialize(items))) return;
+            if (_disposed || coordinator != _webDiagnostics || !coordinator!.IsCurrent(generation) || _selectedPath != filePath || _webInputRevision != revision || _webDiagnosticText != source) return;
+            _diagnosticsByFile[filePath] = items;
+            _webDiagnosticStatus = html ? "HTML language analysis is limited; it does not validate all markup errors." : "Live analysis covers the current file; project-wide diagnostics may be incomplete.";
+            RefreshDiagnostics();
+            StateHasChanged();
+        }), (generation, exception) => _ = InvokeAsync(async () =>
+        {
+            if (_disposed || coordinator != _webDiagnostics || !coordinator!.IsCurrent(generation) || _selectedPath != filePath || _webInputRevision != revision) return;
+            var json = await JS.InvokeAsync<string?>("codeBadgerEditor.applyBasicDiagnostics", _editorHost, filePath, source, revision);
+            if (_disposed || coordinator != _webDiagnostics || !coordinator!.IsCurrent(generation) || _selectedPath != filePath || _webInputRevision != revision || json is null) return;
+            var fallback = System.Text.Json.JsonSerializer.Deserialize<List<RepositoryEditorDiagnostic>>(json) ?? [];
+            foreach (var item in fallback) item.FilePath = filePath;
+            _diagnosticsByFile[filePath] = fallback;
+            RefreshDiagnostics();
+            _webDiagnosticStatus = "Live diagnostics unavailable; using limited basic checks.";
+            Console.Error.WriteLine($"Editor diagnostics unavailable: {exception.Message}");
+            StateHasChanged();
+        }));
+        _webDiagnostics = coordinator;
+        coordinator.Schedule(source, TimeSpan.Zero);
+        StateHasChanged();
+    });
+
+    private static async Task DisposeWebDiagnosticsAsync(EditorDiagnosticSnapshots coordinator)
+    {
+        try { await coordinator.DisposeAsync(); }
+        catch (Exception exception) { Console.Error.WriteLine($"Could not stop editor diagnostics: {exception.Message}"); }
+    }
+
+    private async Task ApplyUntrustedCSharpFallbackAsync(string filePath, string source, int revision)
+    {
+        try
+        {
+            var json = await JS.InvokeAsync<string?>("codeBadgerEditor.applyBasicDiagnostics", _editorHost, filePath, source, revision);
+            if (_disposed || _webProjectTrusted || _selectedPath != filePath || _webInputRevision != revision || json is null) return;
+            var fallback = System.Text.Json.JsonSerializer.Deserialize<List<RepositoryEditorDiagnostic>>(json) ?? [];
+            foreach (var item in fallback) item.FilePath = filePath;
+            _diagnosticsByFile[filePath] = fallback;
+            RefreshDiagnostics();
+            await InvokeAsync(StateHasChanged);
+        }
+        catch (Exception exception) when (exception is JSException or System.Text.Json.JsonException) { }
     }
 
     [JSInvokable]
@@ -871,6 +1056,7 @@
             var updated = System.Text.Json.JsonSerializer.Deserialize<List<RepositoryEditorDiagnostic>>(diagnosticsJson) ?? [];
             foreach (var diagnostic in updated)
                 diagnostic.FilePath = filePath;
+            if (IsWebDiagnosticFile(filePath)) return;
             _diagnosticsByFile[filePath] = updated;
             RefreshDiagnostics();
             if (!_disposed)
@@ -907,6 +1093,7 @@
             {
                 if (string.Equals(source.FilePath, _selectedPath, StringComparison.Ordinal))
                     continue; // Keep the live diagnostics generated from the editor buffer.
+                if (IsWebDiagnosticFile(source.FilePath)) continue; // Live analysis is for open buffers, not heuristic project-wide guesses.
                 var json = await JS.InvokeAsync<string>("codeBadgerEditor.getBasicDiagnostics", source.Content, source.FilePath);
                 var diagnostics = System.Text.Json.JsonSerializer.Deserialize<List<RepositoryEditorDiagnostic>>(json) ?? [];
                 foreach (var diagnostic in diagnostics)
@@ -2102,6 +2289,20 @@
 
     public async ValueTask DisposeAsync()
     {
+        _editorDiagnosticLifetime.Cancel();
+        if (_webDiagnostics is not null) await _webDiagnostics.DisposeAsync();
+        await _webDiagnosticsDrain;
+        if (_webInstallTask is not null)
+        {
+            try { await _webInstallTask; }
+            catch (Exception) { }
+        }
+        if (_csharpInstallTask is not null)
+        {
+            try { await _csharpInstallTask; }
+            catch (Exception) { }
+        }
+        _editorDiagnosticLifetime.Dispose();
         _editorFontSizeSaveCancellation?.Cancel();
         _editorFontSizeSaveCancellation?.Dispose();
         if (!_disposed)

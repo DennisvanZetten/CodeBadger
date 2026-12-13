@@ -46,12 +46,10 @@ window.codeBadgerEditor = {
         if (!code || !gutter || !input) return;
 
         input.value = source;
-        const extension = (filePath.split(".").pop() || "").toLowerCase();
         host.dataset.filePath = filePath;
         host._diagnostics = [];
         renderEditorHighlight(host, source);
         window.codeBadgerEditor.setOptions(host, options || {});
-        updateCompletions(host, input, extension);
         const lineCount = Math.max(1, source.split("\n").length);
         gutter.innerHTML = Array.from({ length: lineCount }, (_, index) => `<span>${index + 1}</span>`).join("");
         host.dataset.originalContent = originalSource ?? source;
@@ -140,7 +138,7 @@ window.codeBadgerEditor = {
         host.dataset.intelliSenseEnabled = String(options.intelliSenseEnabled !== false);
         host.dataset.autoClosingEnabled = String(options.autoClosingEnabled !== false);
         const input = host.querySelector(".repository-code-input");
-        if (input) updateCompletions(host, input, (host.dataset.filePath || "").split(".").pop() || "");
+        if (input && options.intelliSenseEnabled === false) closeEditorCompletions(host);
     },
     handleCompletionKey: function (host, key, shiftKey) {
         const input = host?.querySelector(".repository-code-input");
@@ -150,12 +148,13 @@ window.codeBadgerEditor = {
         if (!items.length) return;
         let active = Number(popup.dataset.activeIndex || 0);
         if (key === "Escape") {
-            popup.hidden = true;
+            closeEditorCompletions(host);
             return;
         }
         if (key === "ArrowDown" || key === "ArrowUp") {
             active = (active + (key === "ArrowDown" ? 1 : -1) + items.length) % items.length;
             popup.dataset.activeIndex = String(active);
+            popup.dataset.explicitSelection = "true";
             items.forEach((item, index) => item.classList.toggle("is-active", index === active));
             items[active].scrollIntoView({ block: "nearest" });
             return;
@@ -171,20 +170,38 @@ window.codeBadgerEditor = {
             const caret = start + insertion.length;
             input.setSelectionRange(caret, caret);
             input.dispatchEvent(new Event("input", { bubbles: true }));
-            popup.hidden = true;
+            closeEditorCompletions(host);
         }
     },
     attachCompletionKeys: function (host) {
         const input = host?.querySelector(".repository-code-input");
         if (!input || input.dataset.completionKeysAttached) return;
         input.dataset.completionKeysAttached = "true";
-        input.addEventListener("input", () => {
+        input.addEventListener("input", event => {
             scheduleEditorUpdate(host, input);
             updateEditorStatus(host, input.value);
-            updateCompletions(host, input, (host.dataset.filePath || "").split(".").pop() || "");
+            if (!event.isComposing) scheduleEditorCompletions(host, input);
         });
+        input.addEventListener("compositionstart", () => closeEditorCompletions(host));
+        input.addEventListener("compositionend", () => scheduleEditorCompletions(host, input));
+        input.addEventListener("blur", () => closeEditorCompletions(host));
         input.addEventListener("keydown", event => {
+            if (event.isComposing) return;
+            if (event.ctrlKey && !event.altKey && !event.metaKey && event.code === "Space") {
+                event.preventDefault();
+                window.clearTimeout(host._completionTimer);
+                updateCompletions(host, input, (host.dataset.filePath || "").split(".").pop() || "", true);
+                return;
+            }
             if (host.dataset.autoClosingEnabled !== "false" && handleAutoClosing(input, event, host.dataset.filePath || "")) return;
+            if (event.key === "Escape") {
+                const popup = host.querySelector(".repository-editor-completions");
+                if (popup && (!popup.hidden || host._completionTimer)) {
+                    event.preventDefault();
+                    closeEditorCompletions(host);
+                }
+                return;
+            }
             if (!["Tab", "Enter", "ArrowUp", "ArrowDown", "Escape"].includes(event.key)) return;
             const popup = host.querySelector(".repository-editor-completions");
             if (!popup || popup.hidden) {
@@ -195,6 +212,10 @@ window.codeBadgerEditor = {
                     input.setRangeText("    ", start, end, "end");
                     input.dispatchEvent(new Event("input", { bubbles: true }));
                 }
+                return;
+            }
+            if (event.key === "Enter" && !popup.dataset.explicitSelection) {
+                closeEditorCompletions(host);
                 return;
             }
             event.preventDefault();
@@ -476,7 +497,7 @@ function patchEditorHighlight(host, source) {
         offset = end;
     }
     if (!startNode && previous.length === 0) {
-        code.textContent = source + (source.endsWith("\n") ? " " : "");
+        code.textContent = source;
         host._editorRenderedSource = source;
         return true;
     }
@@ -487,15 +508,9 @@ function patchEditorHighlight(host, source) {
     range.deleteContents();
     const inserted = source.slice(start, newEnd);
     if (inserted) range.insertNode(document.createTextNode(inserted));
-    if (previous.endsWith("\n") && !source.endsWith("\n")) {
-        const tail = document.createTreeWalker(code, NodeFilter.SHOW_TEXT);
-        let last = null, current;
-        while ((current = tail.nextNode())) last = current;
-        if (!last || !last.textContent.endsWith(" ")) return false;
-        last.deleteData(last.length - 1, 1);
-    } else if (!previous.endsWith("\n") && source.endsWith("\n")) {
-        code.append(document.createTextNode(" "));
-    }
+    // Never leave text in the mirror that is absent from the textarea: even an
+    // invisible trailing sentinel can appear as a character that cannot be deleted.
+    if (code.textContent !== source) return false;
     host._editorRenderedSource = source;
     return true;
 }
@@ -520,7 +535,7 @@ function renderEditorHighlight(host, source) {
         });
     }
     html += renderDiagnosticSource(source.slice(last), last, diagnostics, filePath);
-    code.innerHTML = html + (source.endsWith("\n") ? " " : "");
+    code.innerHTML = html;
     host._editorRenderedSource = source;
 }
 
@@ -698,10 +713,28 @@ function escapeHtml(value) {
     return value.replace(/[&<>"']/g, character => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[character]));
 }
 
-function updateCompletions(host, input, extension) {
+function closeEditorCompletions(host) {
+    window.clearTimeout(host._completionTimer);
+    host._completionTimer = 0;
+    const popup = host.querySelector(".repository-editor-completions");
+    if (popup) popup.hidden = true;
+}
+
+function scheduleEditorCompletions(host, input) {
+    closeEditorCompletions(host);
+    if (host.dataset.intelliSenseEnabled === "false") return;
+    host._completionTimer = window.setTimeout(() => {
+        host._completionTimer = 0;
+        if (!host.isConnected || document.activeElement !== input) return;
+        updateCompletions(host, input, (host.dataset.filePath || "").split(".").pop() || "");
+    }, 350);
+}
+
+function updateCompletions(host, input, extension, explicit = false) {
     const popup = host.querySelector(".repository-editor-completions");
     if (!popup) return;
     const caret = input.selectionStart;
+    if (input.selectionEnd !== caret) { popup.hidden = true; return; }
     const preceding = input.value.slice(0, caret);
     const tokenMatch = preceding.match(/([\w@.]+)$/);
     if (!tokenMatch) {
@@ -712,7 +745,7 @@ function updateCompletions(host, input, extension) {
     const lowerExtension = extension.toLowerCase();
     const razor = lowerExtension === "razor";
     const supported = ["cs", "razor"].includes(lowerExtension);
-    if (!supported || host.dataset.intelliSenseEnabled === "false" || token.length < 1) {
+    if (!supported || host.dataset.intelliSenseEnabled === "false" || (!explicit && token.replace(/^@/, "").length < 2)) {
         popup.hidden = true;
         return;
     }
@@ -729,14 +762,16 @@ function updateCompletions(host, input, extension) {
     }
 
     popup.dataset.activeIndex = "0";
+    delete popup.dataset.explicitSelection;
     popup.innerHTML = unique.map((item, index) => `<div class="repository-editor-completion${index === 0 ? " is-active" : ""}" role="option" data-label="${escapeAttribute(item.label)}" data-insert="${escapeAttribute(item.insert || item.label)}"><span>${escapeHtml(item.label)}</span><span class="repository-editor-completion-kind">${escapeHtml(item.kind)}</span></div>`).join("");
     popup.hidden = false;
-    const lineHeight = 20;
+    const lineHeight = parseFloat(getComputedStyle(input).lineHeight) || 20;
+    const characterWidth = parseFloat(getComputedStyle(input).fontSize) * 0.6 || 7.8;
     const lines = preceding.split("\n");
     const row = lines.length - 1;
     const column = lines[lines.length - 1].length;
     popup.style.top = `${12 + row * lineHeight - input.scrollTop + lineHeight}px`;
-    popup.style.left = `${59 + Math.min(column, 45) * 7.8 - input.scrollLeft}px`;
+    popup.style.left = `${59 + Math.min(column, 45) * characterWidth - input.scrollLeft}px`;
 }
 
 function escapeAttribute(value) {

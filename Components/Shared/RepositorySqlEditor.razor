@@ -1,6 +1,7 @@
 @implements IAsyncDisposable
 @inject DatabaseWorkspaceService DatabaseWorkspace
 @inject RepositorySqlEditorSessionService SqlEditorSessions
+@inject RepositorySqlEditorPreferencesService SqlEditorPreferences
 @inject LocalizationService L
 @inject IJSRuntime JS
 @inject Microsoft.Extensions.Logging.ILogger<RepositorySqlEditor> Logger
@@ -12,7 +13,31 @@
                 <MudText Typo="Typo.h6">@L.T("SQL editor")</MudText>
                 <MudText Typo="Typo.caption" Color="Color.Secondary">@RepositoryPath</MudText>
             </MudStack>
-            <MudIconButton Icon="@Icons.Material.Filled.Close" aria-label="@L.T("Close SQL editor")" OnClick="OnClose" />
+            <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="0">
+                <div class="repository-editor-settings-anchor repository-sql-settings-anchor" @ref="_settingsAnchor">
+                    <MudIconButton Icon="@Icons.Material.Filled.Settings" Size="Size.Medium"
+                                   aria-label="@L.T("SQL editor settings")" title="@L.T("SQL editor settings")"
+                                   aria-expanded="@_settingsOpen" OnClick="ToggleSqlSettings" />
+                    <MudPopover Open="@_settingsOpen" Fixed="true" Class="repository-editor-settings-popover repository-sql-settings-popover"
+                                AnchorOrigin="Origin.BottomRight" TransformOrigin="Origin.TopRight">
+                        <MudPaper Elevation="8" Outlined="true" Class="repository-editor-settings-paper">
+                            <MudText Typo="Typo.overline" Class="repository-editor-settings-heading">@L.T("MongoDB results")</MudText>
+                            <MudSelect T="int" Value="_mongoResultsPageSize" ValueChanged="SetMongoResultsPageSizeAsync"
+                                       Label="@L.T("Rows per page")" Margin="Margin.Dense" Variant="Variant.Outlined">
+                                <MudSelectItem Value="25">25</MudSelectItem>
+                                <MudSelectItem Value="50">50</MudSelectItem>
+                                <MudSelectItem Value="100">100</MudSelectItem>
+                            </MudSelect>
+                            <MudSelect T="string" Value="_mongoResultsView" ValueChanged="SetMongoResultsViewAsync"
+                                       Label="@L.T("Default result view")" Margin="Margin.Dense" Variant="Variant.Outlined">
+                                <MudSelectItem Value="@("json")">@L.T("JSON documents")</MudSelectItem>
+                                <MudSelectItem Value="@("table")">@L.T("Table")</MudSelectItem>
+                            </MudSelect>
+                        </MudPaper>
+                    </MudPopover>
+                </div>
+                <MudIconButton Icon="@Icons.Material.Filled.Close" aria-label="@L.T("Close SQL editor")" OnClick="OnClose" />
+            </MudStack>
         </header>
         <div class="repository-sql-editor-layout" @ref="_layoutHost">
             <aside class="repository-sql-explorer">
@@ -206,7 +231,7 @@
                 @if (_activeTab is not null)
                 {
                 <div class="repository-sql-results-splitter" role="separator" aria-orientation="horizontal" aria-label="@L.T("Resize query and results")" tabindex="0"></div>
-                <div class="repository-sql-results">
+                <div class="repository-sql-results" @key="_activeTabId">
                     <div class="repository-sql-results-header">
                         <div class="repository-sql-results-summary">
                             @if (_editableResult is not null)
@@ -223,15 +248,24 @@
                                 <MudText Class="repository-sql-query-duration" Typo="Typo.caption" Color="Color.Secondary">@FormatDuration(duration)</MudText>
                             }
                         </div>
+                        @if (IsMongoResult && _editableResult is null)
+                        {
+                            <MudButtonGroup Class="repository-sql-view-toggle" OverrideStyles="false">
+                                <MudButton Size="Size.Small" Variant="@(_activeTab?.MongoJsonView == true ? Variant.Filled : Variant.Text)"
+                                           OnClick="() => SetActiveMongoResultViewAsync(true)">@L.T("JSON")</MudButton>
+                                <MudButton Size="Size.Small" Variant="@(_activeTab?.MongoJsonView == false ? Variant.Filled : Variant.Text)"
+                                           OnClick="() => SetActiveMongoResultViewAsync(false)">@L.T("Table")</MudButton>
+                            </MudButtonGroup>
+                        }
                         @if (_result is not null)
                         {
-                            @if (_result.Rows.Count > ResultPageSize)
+                            @if (_result.Rows.Count > ActiveResultPageSize)
                             {
                                 <MudIconButton Size="Size.Small" Icon="@Icons.Material.Filled.ChevronLeft" aria-label="@L.T("Previous result page")"
                                                Disabled="@(_resultPage == 0)" OnClick="PreviousResultPage" />
-                                <MudText Typo="Typo.caption">@L.T("Rows {0}–{1} of {2}", _resultPage * ResultPageSize + 1, Math.Min((_resultPage + 1) * ResultPageSize, _result.Rows.Count), _result.Rows.Count)</MudText>
+                                <MudText Typo="Typo.caption">@L.T("Rows {0}–{1} of {2}", _resultPage * ActiveResultPageSize + 1, Math.Min((_resultPage + 1) * ActiveResultPageSize, _result.Rows.Count), _result.Rows.Count)</MudText>
                                 <MudIconButton Size="Size.Small" Icon="@Icons.Material.Filled.ChevronRight" aria-label="@L.T("Next result page")"
-                                               Disabled="@((_resultPage + 1) * ResultPageSize >= _result.Rows.Count)" OnClick="NextResultPage" />
+                                               Disabled="@((_resultPage + 1) * ActiveResultPageSize >= _result.Rows.Count)" OnClick="NextResultPage" />
                             }
                         }
                         @if ((_result is { IsError: false, Columns.Count: > 0 }) || _editableResult is { Columns.Count: > 0 })
@@ -294,6 +328,15 @@
                             <MudButton Size="Size.Small" Color="Color.Primary" Variant="Variant.Filled" Disabled="@_busy" OnClick="SaveEditedRowsAsync">@L.T("Save changes")</MudButton>
                         </div>
                     }
+                    else if (IsMongoResult && _activeTab?.MongoJsonView == true && _result is { MongoDocuments.Count: > 0 } mongoResult)
+                    {
+                        <div class="repository-sql-mongo-documents">
+                            @foreach (var document in mongoResult.MongoDocuments.Skip(_resultPage * ActiveResultPageSize).Take(ActiveResultPageSize))
+                            {
+                                <pre class="repository-sql-mongo-document">@document</pre>
+                            }
+                        </div>
+                    }
                     else if (_result is { Columns.Count: > 0 } result)
                     {
                         @* SQL NULL and an empty string must remain distinguishable. *@
@@ -302,7 +345,7 @@
                                 <colgroup>@foreach (var _ in result.Columns) { <col style="width:14rem" /> }</colgroup>
                                 <thead><tr>@for (var columnIndex = 0; columnIndex < result.Columns.Count; columnIndex++) { <th><span class="repository-sql-column-label">@result.Columns[columnIndex]</span><span class="repository-sql-column-resizer" data-column-index="@columnIndex" aria-hidden="true"></span></th> }</tr></thead>
                                 <tbody>
-                                    @foreach (var row in result.Rows.Skip(_resultPage * ResultPageSize).Take(ResultPageSize))
+                                    @foreach (var row in result.Rows.Skip(_resultPage * ActiveResultPageSize).Take(ActiveResultPageSize))
                                     {
                                         <tr>
                                             @for (var columnIndex = 0; columnIndex < result.Columns.Count; columnIndex++)
@@ -454,6 +497,8 @@
     private (double X, double Y, Guid TabId)? _queryTabContextMenu;
     private (string Title, IReadOnlyList<string> Lines)? _properties;
     private const int ResultPageSize = 200;
+    private bool IsMongoResult => _connectedProfile?.Engine == DatabaseEngine.MongoDb && (_result is { IsError: false } || _editableResult is not null);
+    private int ActiveResultPageSize => _connectedProfile?.Engine == DatabaseEngine.MongoDb ? _mongoResultsPageSize : ResultPageSize;
     private int _resultPage;
     private TimeSpan? _queryDuration;
     private bool _resultsScrollbarNeedsAttach;
@@ -470,6 +515,10 @@
     private bool _showWizard;
     private bool _loadingProfiles = true;
     private bool _busy;
+    private bool _settingsOpen;
+    private ElementReference _settingsAnchor;
+    private int _mongoResultsPageSize = 25;
+    private string _mongoResultsView = "json";
     private bool _databasesExpanded = true;
     private bool _objectsExpanded = true;
     private bool _connectionExpanded = true;
@@ -489,13 +538,16 @@
     {
         var profilesTask = DatabaseWorkspace.LoadProfilesAsync(_lifetime.Token);
         _profiles.AddRange(await profilesTask);
+        var preferences = await SqlEditorPreferences.LoadAsync(_lifetime.Token);
+        _mongoResultsPageSize = preferences.MongoResultsPageSize;
+        _mongoResultsView = preferences.MongoResultsView;
         RepositorySqlEditorSession? session = null;
         try { session = await SqlEditorSessions.LoadAsync(RepositoryId, _lifetime.Token); }
         catch (Exception exception) { Logger.LogWarning(exception, "Could not load SQL editor tabs for repository {RepositoryId}.", RepositoryId); }
         if (session is not null)
         {
             _tabs.AddRange(session.Tabs.Where(tab => tab.Id != Guid.Empty)
-                .Select(tab => new DatabaseQueryTab { Id = tab.Id, Title = tab.Title, Text = tab.Text, IsJsonView = tab.IsJsonView, JsonContent = tab.JsonContent }));
+                .Select(tab => new DatabaseQueryTab { Id = tab.Id, Title = tab.Title, Text = tab.Text, IsJsonView = tab.IsJsonView, JsonContent = tab.JsonContent, MongoJsonView = tab.MongoJsonView }));
             if (session.ActiveTabId is { } activeId && _tabs.Any(tab => tab.Id == activeId))
                 _activeTabId = activeId;
             else if (_tabs.Count > 0)
@@ -510,7 +562,7 @@
     {
         ActiveTabId = tabs.Any(tab => tab.Id == activeTabId) ? activeTabId : null,
         QueryCounter = queryCounter,
-        Tabs = tabs.Select(tab => new RepositorySqlEditorSessionTab { Id = tab.Id, Title = tab.Title, Text = tab.Text, IsJsonView = tab.IsJsonView, JsonContent = tab.JsonContent }).ToList()
+        Tabs = tabs.Select(tab => new RepositorySqlEditorSessionTab { Id = tab.Id, Title = tab.Title, Text = tab.Text, IsJsonView = tab.IsJsonView, JsonContent = tab.JsonContent, MongoJsonView = tab.MongoJsonView }).ToList()
     };
 
     private void ScheduleQuerySessionSave()
@@ -537,6 +589,31 @@
     private static DatabaseConnectionProfile NewProfile() => new() { Database = "" };
     private static string EngineIcon(DatabaseEngine engine) => engine == DatabaseEngine.MongoDb
         ? Icons.Material.Filled.Dataset : Icons.Material.Filled.Storage;
+
+    private void ToggleSqlSettings() => _settingsOpen = !_settingsOpen;
+
+    private async Task SetMongoResultsPageSizeAsync(int pageSize)
+    {
+        _mongoResultsPageSize = pageSize is 25 or 50 or 100 ? pageSize : 25;
+        _resultPage = 0;
+        await SaveMongoResultPreferencesAsync();
+    }
+
+    private async Task SetMongoResultsViewAsync(string view)
+    {
+        _mongoResultsView = view == "table" ? "table" : "json";
+        foreach (var tab in _tabs.Where(tab => !tab.IsJsonView)) tab.MongoJsonView = _mongoResultsView == "json";
+        await SaveMongoResultPreferencesAsync();
+    }
+
+    private async Task SaveMongoResultPreferencesAsync()
+    {
+        await SqlEditorPreferences.SaveAsync(new RepositorySqlEditorPreferences
+        {
+            MongoResultsPageSize = _mongoResultsPageSize,
+            MongoResultsView = _mongoResultsView
+        }, _lifetime.Token);
+    }
 
     private async Task HandleConnectionClickAsync(DatabaseConnectionProfile profile)
     {
@@ -703,6 +780,10 @@
         await DetachResultsScrollbarAsync();
         _result = null;
         _editableResult = null;
+        _editableOriginal = null;
+        _editingObjectName = string.Empty;
+        _resultPage = 0;
+        _queryDuration = null;
         ScheduleQuerySessionSave();
         _resultPage = 0;
         try
@@ -838,11 +919,21 @@
 
     private void NextResultPage()
     {
-        if (_result is not null && (_resultPage + 1) * ResultPageSize < _result.Rows.Count)
+        if (_result is not null && (_resultPage + 1) * ActiveResultPageSize < _result.Rows.Count)
         {
             _resultPage++;
             _resultsScrollbarNeedsAttach = true;
         }
+    }
+
+    private Task SetActiveMongoResultViewAsync(bool jsonView)
+    {
+        if (_activeTab is not null)
+        {
+            _activeTab.MongoJsonView = jsonView;
+            ScheduleQuerySessionSave();
+        }
+        return Task.CompletedTask;
     }
 
     private async Task DeleteProfileAsync(DatabaseConnectionProfile profile)
@@ -901,7 +992,11 @@
     {
         SaveActiveTabResults();
         await DetachResultsScrollbarAsync();
-        var tab = new DatabaseQueryTab { Title = $"Query {++_queryCounter}" };
+        var tab = new DatabaseQueryTab
+        {
+            Title = $"Query {++_queryCounter}",
+            MongoJsonView = _connectedProfile?.Engine == DatabaseEngine.MongoDb && _mongoResultsView == "json"
+        };
         _tabs.Add(tab);
         _activeTabId = tab.Id;
         _splittersNeedAttach = true;
@@ -1232,6 +1327,7 @@
         if (_connectedProfile.Engine == DatabaseEngine.MongoDb)
         {
             _activeTab!.Text = $"db.{objectName}.find({{}}){(editRows ? string.Empty : ".limit(1000)")}";
+            _activeTab.MongoJsonView = !editRows && _mongoResultsView == "json";
             ScheduleQuerySessionSave();
             if (!editRows) await ExecuteQueryAsync();
             else { _editingObjectName = objectName; await LoadEditableRowsAsync(objectName); }

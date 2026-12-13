@@ -2659,6 +2659,8 @@ html[data-platform="macos"] .repository-activity-spinner-opencode::before {
 .repository-editor-settings-anchor > .mud-icon-button { border: 1px solid var(--mud-palette-divider); border-radius: 0.35rem; }
 .repository-editor-settings-popover { z-index: 1400; }
 .repository-editor-settings-paper { width: 19rem; max-height: min(70vh, 34rem); overflow-y: auto; padding: 0.75rem 0.5rem; }
+.repository-sql-settings-anchor { position: relative; }
+.repository-sql-settings-popover { z-index: 1402; }
 .repository-editor-settings-heading { display: block; padding: 0 0.75rem 0.35rem; color: var(--mud-palette-text-secondary); }
 .repository-editor-settings-nav .mud-nav-group { min-width: 0; }
 .repository-editor-settings-nav .mud-nav-link { min-height: 2.35rem; padding-inline: 0.75rem; }
@@ -4800,6 +4802,8 @@ body.repository-terminal-resizing * {
 }
 .repository-sql-edit-cell { width: 100%; min-width: 6rem; border: 1px solid var(--mud-palette-lines-default); border-radius: 0.2rem; padding: 0.25rem; color: var(--mud-palette-text-primary); background: var(--mud-palette-background); }
 .repository-sql-edit-cell:disabled { opacity: 0.7; }
+.repository-sql-mongo-documents { flex: 1 1 auto; min-height: 0; overflow: auto; padding: 0.35rem 0.55rem; }
+.repository-sql-mongo-document { box-sizing: border-box; max-height: 24rem; overflow: auto; margin: 0 0 0.5rem; padding: 0.65rem 0.8rem; border: 1px solid var(--mud-palette-lines-default); border-radius: 0.25rem; background: var(--mud-palette-background); color: var(--mud-palette-text-primary); font: 0.8rem/1.45 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; white-space: pre; }
 .repository-sql-edit-actions { display: flex; justify-content: flex-end; gap: 0.5rem; padding: 0.5rem; }
 
 .repository-sql-layout-splitter,
@@ -5039,6 +5043,8 @@ body.repository-sql-resizing-y * { cursor: row-resize !important; }
 .repository-sql-results-header { min-height: 2.8rem; justify-content: flex-start; gap: 0.55rem; }
 .repository-sql-results-summary { display: inline-flex; align-items: center; gap: 0.35rem; min-width: 0; color: var(--mud-palette-text-secondary); white-space: nowrap; }
 .repository-sql-results-summary-separator { opacity: 0.65; }
+.repository-sql-view-toggle { margin-left: 0.25rem; }
+.repository-sql-view-toggle .mud-button-root { min-width: 3rem; min-height: 1.7rem; padding: 0.15rem 0.45rem; text-transform: none; font-size: 0.7rem; }
 .repository-sql-query-duration { white-space: nowrap; font-variant-numeric: tabular-nums; }
 .repository-sql-results-actions,
 .repository-sql-export-actions { display: inline-flex; align-items: center; gap: 0.1rem; }

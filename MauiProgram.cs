@@ -35,6 +35,7 @@ public static class MauiProgram
 		builder.Services.AddSingleton<DatabaseWorkspaceService>();
 		builder.Services.AddSingleton<RepositoryEditorSessionService>();
 		builder.Services.AddSingleton<RepositorySqlEditorSessionService>();
+		builder.Services.AddSingleton<RepositorySqlEditorPreferencesService>();
 		builder.Services.AddSingleton<RepositorySqlResultsShareBridge>();
 		builder.Services.AddSingleton<ApplicationLogService>(services =>
 			new ApplicationLogService(() => services.GetRequiredService<LauncherSettingsService>()));

@@ -124,4 +124,53 @@ public sealed class RepositorySqlEditorSessionTab
     public string Text { get; set; } = string.Empty;
     public bool IsJsonView { get; set; }
     public string? JsonContent { get; set; }
+    public bool MongoJsonView { get; set; }
+}
+
+public sealed class RepositorySqlEditorPreferencesService
+{
+    private readonly SemaphoreSlim _gate = new(1, 1);
+    private readonly string _path = Path.Combine(FileSystem.AppDataDirectory, "sql-editor-preferences.json");
+
+    public async Task<RepositorySqlEditorPreferences> LoadAsync(CancellationToken cancellationToken = default)
+    {
+        await _gate.WaitAsync(cancellationToken);
+        try
+        {
+            if (!File.Exists(_path)) return new RepositorySqlEditorPreferences();
+            await using var stream = File.OpenRead(_path);
+            var preferences = await JsonSerializer.DeserializeAsync<RepositorySqlEditorPreferences>(stream, cancellationToken: cancellationToken)
+                ?? new RepositorySqlEditorPreferences();
+            preferences.MongoResultsPageSize = preferences.MongoResultsPageSize is 25 or 50 or 100
+                ? preferences.MongoResultsPageSize : 25;
+            preferences.MongoResultsView = preferences.MongoResultsView == "table" ? "table" : "json";
+            return preferences;
+        }
+        catch (JsonException) { return new RepositorySqlEditorPreferences(); }
+        finally { _gate.Release(); }
+    }
+
+    public async Task SaveAsync(RepositorySqlEditorPreferences preferences, CancellationToken cancellationToken = default)
+    {
+        await _gate.WaitAsync(cancellationToken);
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
+            var temporaryPath = _path + ".tmp-" + Guid.NewGuid().ToString("N");
+            try
+            {
+                await using (var stream = new FileStream(temporaryPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                    await JsonSerializer.SerializeAsync(stream, preferences, cancellationToken: cancellationToken);
+                File.Move(temporaryPath, _path, true);
+            }
+            finally { if (File.Exists(temporaryPath)) File.Delete(temporaryPath); }
+        }
+        finally { _gate.Release(); }
+    }
+}
+
+public sealed class RepositorySqlEditorPreferences
+{
+    public int MongoResultsPageSize { get; set; } = 25;
+    public string MongoResultsView { get; set; } = "json";
 }

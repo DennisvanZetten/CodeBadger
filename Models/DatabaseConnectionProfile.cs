@@ -47,12 +47,14 @@ public sealed class DatabaseQueryTab
     public string Text { get; set; } = string.Empty;
     public bool IsJsonView { get; set; }
     public string? JsonContent { get; set; }
+    public bool MongoJsonView { get; set; }
 }
 
 public sealed class DatabaseQueryResult
 {
     public IReadOnlyList<string> Columns { get; init; } = [];
     public IReadOnlyList<IReadOnlyList<string?>> Rows { get; init; } = [];
+    public IReadOnlyList<string> MongoDocuments { get; init; } = [];
     public string Message { get; init; } = string.Empty;
     public bool IsError { get; init; }
 }

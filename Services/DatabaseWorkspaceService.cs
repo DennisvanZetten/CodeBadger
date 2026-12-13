@@ -501,7 +501,13 @@ public sealed class DatabaseWorkspaceService
         var mongoColumns = documents.SelectMany(document => document.Names).Distinct(StringComparer.Ordinal).ToArray();
         var mongoRows = documents.Select(document => (IReadOnlyList<string?>)mongoColumns.Select(column =>
             document.TryGetValue(column, out var value) ? value.ToJson() : null).ToArray()).ToArray();
-        return new DatabaseQueryResult { Columns = mongoColumns, Rows = mongoRows, Message = $"{documents.Count} document(s)." };
+        return new DatabaseQueryResult
+        {
+            Columns = mongoColumns,
+            Rows = mongoRows,
+            MongoDocuments = documents.Select(document => document.ToJson(new MongoDB.Bson.IO.JsonWriterSettings { Indent = true })).ToArray(),
+            Message = $"{documents.Count} document(s)."
+        };
     }
 
     private static MongoClient CreateMongoClient(DatabaseConnectionProfile profile, string password)

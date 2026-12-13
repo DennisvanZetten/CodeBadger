@@ -72,6 +72,45 @@ export function refreshEditor(editor) {
     if (editor) renderEditor(editor);
 }
 
+export function exportResults(format, fileName, columns, rows) {
+    const escapeCsv = value => {
+        if (value === null || value === undefined) return "";
+        const text = String(value);
+        return /[",\r\n]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text;
+    };
+    let content;
+    let mimeType;
+    let extension;
+    if (format === "csv") {
+        content = [columns.map(escapeCsv).join(","), ...rows.map(row => row.map(escapeCsv).join(","))].join("\r\n");
+        mimeType = "text/csv;charset=utf-8";
+        extension = "csv";
+    } else if (format === "json") {
+        content = JSON.stringify(rows.map(row => Object.fromEntries(columns.map((column, index) => [column, row[index] ?? null]))), null, 2);
+        mimeType = "application/json;charset=utf-8";
+        extension = "json";
+    } else if (format === "excel") {
+        const cell = value => `<Cell><Data ss:Type="String">${String(value ?? "").replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;").replaceAll("'", "&apos;")}</Data></Cell>`;
+        const tableRows = [columns, ...rows].map(row => `<Row>${row.map(cell).join("")}</Row>`).join("");
+        content = `<?xml version="1.0"?><Workbook xmlns="urn:schemas-microsoft-com:office:spreadsheet" xmlns:ss="urn:schemas-microsoft-com:office:spreadsheet"><Worksheet ss:Name="Results"><Table>${tableRows}</Table></Worksheet></Workbook>`;
+        mimeType = "application/vnd.ms-excel;charset=utf-8";
+        extension = "xls";
+    } else {
+        throw new Error(`Unsupported export format: ${format}`);
+    }
+
+    const blob = new Blob(["\uFEFF", content], { type: mimeType });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `${fileName}.${extension}`;
+    link.style.display = "none";
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+}
+
 function setupSplitters(layout, queryArea) {
     const cleanups = [];
     const install = (splitter, axis, styleElement, property, min, max, startValue, invert = false) => {

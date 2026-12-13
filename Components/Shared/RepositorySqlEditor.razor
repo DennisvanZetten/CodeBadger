@@ -200,6 +200,10 @@
                 <div class="repository-sql-results">
                     <div class="repository-sql-results-header">
                         <MudText Typo="Typo.subtitle2">@L.T("Results")</MudText>
+                        @if (_queryDuration is { } duration)
+                        {
+                            <MudText Class="repository-sql-query-duration" Typo="Typo.caption" Color="Color.Secondary">@FormatDuration(duration)</MudText>
+                        }
                         @if (_result is not null)
                         {
                             <MudText Typo="Typo.caption" Color="Color.Secondary">@_result.Message</MudText>
@@ -215,7 +219,12 @@
                             {
                                 <MudButton Size="Size.Small" Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Share"
                                            OnClick="ShareResultsAsync">@L.T("Share with agent")</MudButton>
-                    }
+                                <div class="repository-sql-export-actions" aria-label="@L.T("Export results")">
+                                    <MudButton Size="Size.Small" Variant="Variant.Text" StartIcon="@Icons.Material.Filled.TableView" OnClick='@(() => ExportResultsAsync("excel"))'>@L.T("Excel")</MudButton>
+                                    <MudButton Size="Size.Small" Variant="Variant.Text" StartIcon="@Icons.Material.Filled.Description" OnClick='@(() => ExportResultsAsync("csv"))'>@L.T("CSV")</MudButton>
+                                    <MudButton Size="Size.Small" Variant="Variant.Text" StartIcon="@Icons.Material.Filled.DataObject" OnClick='@(() => ExportResultsAsync("json"))'>@L.T("JSON")</MudButton>
+                                </div>
+                            }
                 }
                 else
                 {
@@ -388,6 +397,7 @@
     private (string Title, IReadOnlyList<string> Lines)? _properties;
     private const int ResultPageSize = 200;
     private int _resultPage;
+    private TimeSpan? _queryDuration;
     private bool _resultsScrollbarNeedsAttach;
     private IReadOnlyList<string> _columns = [];
     private IReadOnlyList<string> _databases = [];
@@ -586,6 +596,7 @@
     private async Task ExecuteQueryAsync()
     {
         if (_connectedProfile is null || _activeTab is null || string.IsNullOrWhiteSpace(_activeTab.Text)) return;
+        var startedAt = System.Diagnostics.Stopwatch.GetTimestamp();
         _busy = true;
         await DetachResultsScrollbarAsync();
         _result = null;
@@ -604,8 +615,36 @@
         }
         finally
         {
+            _queryDuration = System.Diagnostics.Stopwatch.GetElapsedTime(startedAt);
             _busy = false;
         }
+    }
+
+    private static string FormatDuration(TimeSpan duration) => duration.TotalSeconds >= 1
+        ? $"{duration.TotalSeconds:0.000} s"
+        : $"{duration.TotalMilliseconds:0.##} ms";
+
+    private async Task ExportResultsAsync(string format)
+    {
+        var columns = _editableResult?.Columns ?? _result?.Columns;
+        IReadOnlyList<IReadOnlyList<string?>>? rows = _editableResult is not null
+            ? _editableResult.Rows.Select(row => (IReadOnlyList<string?>)_editableResult.Columns.Select(column => row.Values.GetValueOrDefault(column)).ToArray()).ToArray()
+            : _result?.Rows;
+        if (columns is null || rows is null || _sqlEditorModule is null) return;
+        var fileName = $"{SanitizeFileName(_activeTab?.Title ?? "query")}-{DateTime.Now:yyyyMMdd-HHmmss}";
+        try
+        {
+            await _sqlEditorModule.InvokeVoidAsync("exportResults", format, fileName, columns, rows);
+        }
+        catch (JSException exception) { SetStatus(L.T("Could not export results: {0}", exception.Message), true); }
+        catch (InvalidOperationException exception) { SetStatus(L.T("Could not export results: {0}", exception.Message), true); }
+    }
+
+    private static string SanitizeFileName(string value)
+    {
+        var invalid = Path.GetInvalidFileNameChars();
+        var safe = new string(value.Select(character => invalid.Contains(character) ? '-' : character).ToArray()).Trim();
+        return string.IsNullOrWhiteSpace(safe) ? "query" : safe;
     }
 
     private void PreviousResultPage()

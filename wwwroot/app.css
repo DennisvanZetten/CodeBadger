@@ -5045,6 +5045,9 @@ body.repository-sql-resizing-y * { cursor: row-resize !important; }
 
 .repository-sql-results { display: flex; min-width: 0; min-height: 0; flex-direction: column; }
 .repository-sql-results-header { min-height: 2.8rem; justify-content: flex-start; }
+.repository-sql-query-duration { margin-inline: 0.35rem auto; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.repository-sql-export-actions { display: inline-flex; align-items: center; gap: 0.1rem; margin-left: auto; }
+.repository-sql-export-actions .mud-button-root { min-width: 0; padding-inline: 0.4rem; }
 .repository-sql-results-table-wrap { flex: 1; min-width: 0; min-height: 0; overflow: auto; overscroll-behavior: contain; }
 html[data-platform="macos"] .repository-sql-results-table-wrap::-webkit-scrollbar:horizontal { height: 0; }
 .repository-sql-results-table { width: max-content; border-collapse: separate; border-spacing: 0; font-size: 0.82rem; }

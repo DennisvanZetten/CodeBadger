@@ -413,7 +413,7 @@
                             <span class="repository-editor-reference-count" hidden="@(_references.Count == 0)">@_references.Count</span>
                         </button>
                     </div>
-                    <MudSpacer />
+                    <div class="repository-editor-bottom-actions">
                     @if (_diagnosticsTabActive)
                     {
                         <div class="repository-editor-tab-tools" role="search" aria-label="@L.T("Filter problems")">
@@ -436,13 +436,17 @@
                             <MudIcon Icon="@Icons.Material.Filled.Search" Size="Size.Small" aria-hidden="true" />
                             <input class="repository-editor-tab-filter" type="search" @bind="_referencesFilter" @bind:event="oninput"
                                    placeholder="@L.T("Filter references")" aria-label="@L.T("Filter references")" />
-                            <MudIconButton Icon="@Icons.Material.Filled.DeleteOutline" Size="Size.Small" Title="@L.T("Clear references")"
-                                           aria-label="@L.T("Clear references")" Disabled="@(_references.Count == 0 && _navigationError is null)"
-                                           OnClick="ClearReferences" />
                         </div>
+                        <MudIconButton Icon="@Icons.Material.Filled.DeleteOutline" Size="Size.Small" Title="@L.T("Clear references")"
+                                       aria-label="@L.T("Clear references")" Disabled="@(_references.Count == 0 && _navigationError is null)"
+                                       OnClick="ClearReferences" />
                     }
+                    </div>
+                    @if (!_diagnosticsTabActive && !_referencesTabActive)
+                    {
                     <MudIconButton Icon="@Icons.Material.Filled.ContentCopy" Size="Size.Small" Title="@L.T("Copy terminal selection")"
                                    aria-label="@L.T("Copy terminal selection")" OnClick="CopyTerminalSelectionAsync" />
+                    }
                     <MudIconButton Icon="@Icons.Material.Filled.ExpandMore" Size="Size.Small" Title="@L.T("Collapse terminal")"
                                    aria-label="@L.T("Collapse terminal")" OnClick="CollapseTerminal" />
                     <MudIconButton Icon="@Icons.Material.Filled.Close" Size="Size.Small" Title="@L.T("Hide terminal")"

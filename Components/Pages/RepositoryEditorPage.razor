@@ -1693,9 +1693,8 @@
             tab.ScrollLeft = snapshot.ScrollLeft;
             return true;
         }
-        catch (JSException exception)
+        catch (JSException)
         {
-            Logger.LogWarning(exception, "Could not capture the active editor buffer while switching from {FilePath}.", _selectedPath);
             Snackbar.Add(L.T("Could not switch files. Please try again."), Severity.Error);
             return false;
         }
@@ -2841,36 +2840,15 @@
 
     public async ValueTask DisposeAsync()
     {
+        if (_disposed) return;
+        _disposed = true;
         _editorDiagnosticLifetime.Cancel();
-        if (_webDiagnostics is not null) await _webDiagnostics.DisposeAsync();
-        await _webDiagnosticsDrain;
-        if (_webInstallTask is not null)
-        {
-            try { await _webInstallTask; }
-            catch (Exception) { }
-        }
-        if (_csharpInstallTask is not null)
-        {
-            try { await _csharpInstallTask; }
-            catch (Exception) { }
-        }
-        if (_razorInstallTask is not null)
-        {
-            try { await _razorInstallTask; }
-            catch (Exception) { }
-        }
-        _editorDiagnosticLifetime.Dispose();
         _editorFontSizeSaveCancellation?.Cancel();
         _editorFontSizeSaveCancellation?.Dispose();
-        if (!_disposed)
-        {
-            _disposed = true;
-            try
-            {
-                if (await CaptureActiveTabAsync()) await SaveTabsAsync();
-            }
-            catch (JSException) { }
-        }
+        // GoBackAsync captures the buffer before removing the editor. Once disposal
+        // starts, its DOM may already be gone and taking another snapshot is unsafe.
+        // Server shutdown can take time; don't block rendering the repository view.
+        _ = Task.Run(StopEditorResourcesAsync);
         try { await JS.InvokeVoidAsync("codeBadgerEditor.detachSettingsClickAway", _settingsAnchor); }
         catch (JSException) { }
         try { await JS.InvokeVoidAsync("codeBadgerEditor.detachSearchClickAway"); }
@@ -2879,11 +2857,6 @@
         catch (JSException) { }
         try { await JS.InvokeVoidAsync("codeBadgerEditor.detachExplorerClipboardShortcuts"); }
         catch (JSException) { }
-        if (TerminalService.IsRunning(_buildTerminalId))
-        {
-            await TerminalService.StopAsync(_buildTerminalId);
-            TerminalService.ClearRecentOutput(_buildTerminalId);
-        }
         _dotNetReference?.Dispose();
         _searchShortcutReference?.Dispose();
         if (_editorSplitterModule is not null)
@@ -2892,6 +2865,42 @@
             catch (JSException) { }
             try { await _editorSplitterModule.DisposeAsync(); }
             catch (JSException) { }
+        }
+    }
+
+    private async Task StopEditorResourcesAsync()
+    {
+        try
+        {
+            if (_webDiagnostics is not null) await _webDiagnostics.DisposeAsync();
+            await _webDiagnosticsDrain;
+            foreach (var installTask in new Task?[] { _webInstallTask, _csharpInstallTask, _razorInstallTask })
+            {
+                if (installTask is null) continue;
+                try { await installTask; }
+                catch (Exception) { }
+            }
+        }
+        catch (Exception exception)
+        {
+            Logger.LogWarning(exception, "Could not stop editor language resources.");
+        }
+        finally
+        {
+            _editorDiagnosticLifetime.Dispose();
+        }
+
+        try
+        {
+            if (TerminalService.IsRunning(_buildTerminalId))
+            {
+                await TerminalService.StopAsync(_buildTerminalId);
+                TerminalService.ClearRecentOutput(_buildTerminalId);
+            }
+        }
+        catch (Exception exception)
+        {
+            Logger.LogWarning(exception, "Could not stop the editor terminal.");
         }
     }
 }

@@ -32,6 +32,7 @@ public static class MauiProgram
 		builder.Services.AddSingleton<RepositoryDetachedWindowService>();
 		builder.Services.AddSingleton<LauncherSettingsService>();
 		builder.Services.AddSingleton<RepositoryEditorService>();
+		builder.Services.AddSingleton<DatabaseWorkspaceService>();
 		builder.Services.AddSingleton<RepositoryEditorSessionService>();
 		builder.Services.AddSingleton<ApplicationLogService>(services =>
 			new ApplicationLogService(() => services.GetRequiredService<LauncherSettingsService>()));

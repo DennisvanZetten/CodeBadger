@@ -698,6 +698,11 @@
                                                            aria-label="@L.T("Open code editor")"
                                                            OnClick="OpenEditorPage" />
                                         </MudTooltip>
+                                        <MudTooltip Text="@L.T("Open SQL editor")">
+                                            <MudIconButton Size="Size.Small" Icon="@Icons.Material.Filled.Storage"
+                                                           aria-label="@L.T("Open SQL editor")"
+                                                           OnClick="OpenSqlEditor" />
+                                        </MudTooltip>
                                         <div class="repository-codebadger-chat-scale" aria-label="@L.T("Chat size")">
                                             <MudTooltip Text="@L.T("Decrease chat size")">
                                                 <MudIconButton Size="Size.Small" Icon="@Icons.Material.Filled.Remove" aria-label="@L.T("Decrease chat size")"
@@ -798,6 +803,11 @@
 
     }
 </MudPaper>
+@if (_sqlEditorOpen)
+{
+    <RepositorySqlEditor RepositoryId="@Repository.Id" RepositoryPath="@Repository.Path"
+                         OnClose="CloseSqlEditor" OnShareResults="ShareSqlResultsWithAgentAsync" />
+}
 
 @code {
     public sealed record TerminalSessionSearchResult(Guid RepositoryId, string RepositoryName, Guid TerminalSessionId,
@@ -895,6 +905,7 @@
     private double _aiPanelHeight = 38;
     private AiPanelMode _aiPanelMode = AiPanelMode.Collapsed;
     private bool _showAgentContext = true;
+    private bool _sqlEditorOpen;
     private bool _splitterAttached;
     private bool _conversationScrollAttached;
     private bool _composerAttached;
@@ -1379,6 +1390,25 @@
     });
 
     private void OpenEditorPage() => Navigation.NavigateTo($"/?editor={Repository.Id}");
+    private void OpenSqlEditor() => _sqlEditorOpen = true;
+    private void CloseSqlEditor() => _sqlEditorOpen = false;
+
+    private async Task ShareSqlResultsWithAgentAsync(string prompt)
+    {
+        var session = _terminalSessions.FirstOrDefault(candidate => candidate.Id == _selectedTerminalSessionId);
+        if (session is null)
+        {
+            Snackbar.Add(L.T("Open a CodeBadger terminal session before sharing query results."), Severity.Warning);
+            return;
+        }
+        if (session.IsBusy || session.IsSubmitting)
+        {
+            Snackbar.Add(L.T("The selected agent session is busy. Try sharing the results again when it is ready."), Severity.Warning);
+            return;
+        }
+        await SubmitTerminalInputAsync(session.Id.ToString(), prompt);
+        CloseSqlEditor();
+    }
 
     protected override async Task OnParametersSetAsync()
     {

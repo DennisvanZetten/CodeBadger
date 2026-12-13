@@ -4770,7 +4770,7 @@ body.repository-terminal-resizing * {
     display: grid;
     flex: 1;
     min-height: 0;
-    grid-template-columns: minmax(220px, 270px) minmax(0, 1fr);
+    grid-template-columns: minmax(160px, var(--repository-sql-explorer-width, 25%)) 7px minmax(0, 1fr);
 }
 
 .repository-sql-explorer {
@@ -4808,6 +4808,61 @@ body.repository-terminal-resizing * {
     white-space: nowrap;
 }
 
+.repository-sql-layout-splitter,
+.repository-sql-results-splitter {
+    position: relative;
+    z-index: 2;
+    touch-action: none;
+    user-select: none;
+}
+
+.repository-sql-layout-splitter { cursor: col-resize; border-right: 1px solid var(--mud-palette-lines-default); }
+.repository-sql-layout-splitter::after,
+.repository-sql-results-splitter::after {
+    position: absolute;
+    content: "";
+    border-radius: 999px;
+    background: var(--mud-palette-text-disabled);
+    opacity: 0.65;
+}
+.repository-sql-layout-splitter::after { inset: 45% 2px; }
+.repository-sql-results-splitter { cursor: row-resize; border-top: 1px solid var(--mud-palette-lines-default); }
+.repository-sql-results-splitter::after { inset: 2px 45%; }
+.repository-sql-layout-splitter:hover::after,
+.repository-sql-results-splitter:hover::after { background: var(--mud-palette-primary); opacity: 1; }
+html[data-platform="macos"] .repository-sql-layout-splitter::before,
+html[data-platform="macos"] .repository-sql-results-splitter::before {
+    position: absolute;
+    z-index: -1;
+    content: "";
+}
+html[data-platform="macos"] .repository-sql-layout-splitter::before { inset: 0 -8px; }
+html[data-platform="macos"] .repository-sql-results-splitter::before { inset: -8px 0; }
+body.repository-sql-resizing,
+body.repository-sql-resizing * { user-select: none !important; }
+body.repository-sql-resizing-x,
+body.repository-sql-resizing-x * { cursor: col-resize !important; }
+body.repository-sql-resizing-y,
+body.repository-sql-resizing-y * { cursor: row-resize !important; }
+
+.repository-sql-connection { min-width: 0; }
+.repository-sql-tree-heading {
+    display: flex;
+    width: 100%;
+    align-items: center;
+    gap: 0.3rem;
+    padding: 0.4rem;
+    border: 0;
+    color: var(--mud-palette-text-secondary);
+    background: transparent;
+    text-align: left;
+    font-size: 0.75rem;
+    cursor: pointer;
+}
+.repository-sql-tree-heading:hover { background: var(--mud-palette-action-default-hover); }
+.repository-sql-object { padding-left: 1.4rem; }
+.repository-sql-column { padding-left: 2.25rem; color: var(--mud-palette-text-secondary); font-size: 0.82rem; }
+
 .repository-sql-connection-button:hover,
 .repository-sql-tree-item:hover,
 .repository-sql-tree-item.selected {
@@ -4831,7 +4886,7 @@ body.repository-terminal-resizing * {
     display: grid;
     min-width: 0;
     min-height: 0;
-    grid-template-rows: auto minmax(160px, 1fr) minmax(180px, 42%);
+    grid-template-rows: auto minmax(100px, var(--repository-sql-query-height, 55fr)) 7px minmax(100px, 45fr);
 }
 
 .repository-sql-query-tabs {
@@ -4854,27 +4909,64 @@ body.repository-terminal-resizing * {
 
 .repository-sql-query-tab.active { color: var(--mud-palette-text-primary); background: var(--mud-palette-action-default-hover); }
 
-.repository-sql-query-input {
-    width: 100%;
+.repository-sql-query-editor {
+    position: relative;
+    min-width: 0;
     min-height: 0;
-    resize: none;
-    padding: 1rem;
-    border: 0;
-    outline: none;
+    overflow: hidden;
     color: var(--mud-palette-text-primary);
-    background: var(--mud-palette-background-gray);
+    background: var(--mud-palette-background);
     font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
     font-size: 0.9rem;
     line-height: 1.55;
     tab-size: 4;
 }
+.repository-sql-query-highlight,
+.repository-sql-query-input {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    overflow: auto;
+    padding: 1rem;
+    border: 0;
+    font: inherit;
+    line-height: inherit;
+    letter-spacing: inherit;
+    white-space: pre;
+    tab-size: inherit;
+}
+.repository-sql-query-highlight {
+    pointer-events: none;
+    color: var(--mud-palette-text-primary);
+    background: transparent;
+}
+.repository-sql-query-highlight code { display: block; min-height: 100%; font: inherit; }
+.repository-sql-query-input {
+    resize: none;
+    outline: none;
+    color: transparent;
+    caret-color: var(--mud-palette-text-primary);
+    -webkit-text-fill-color: transparent;
+    background: transparent;
+}
+.repository-sql-query-input::selection { background: color-mix(in srgb, var(--mud-palette-primary) 38%, transparent); }
+.repository-sql-query-editor .syntax-keyword { color: var(--editor-syntax-keyword, #c586c0); }
+.repository-sql-query-editor .syntax-string { color: var(--editor-syntax-string, #ce9178); }
+.repository-sql-query-editor .syntax-comment { color: var(--editor-syntax-comment, #6a9955); }
+.repository-sql-query-editor .syntax-number { color: var(--editor-syntax-number, #b5cea8); }
+.repository-sql-query-editor .syntax-type { color: var(--editor-syntax-type, #4ec9b0); }
+.repository-sql-query-editor .syntax-tag { color: var(--editor-syntax-tag, #9cdcfe); }
+.repository-sql-query-input::placeholder { -webkit-text-fill-color: var(--mud-palette-text-disabled); }
 
-.repository-sql-results { display: flex; min-height: 0; flex-direction: column; border-top: 1px solid var(--mud-palette-lines-default); }
+.repository-sql-results { display: flex; min-width: 0; min-height: 0; flex-direction: column; }
 .repository-sql-results-header { min-height: 2.8rem; justify-content: flex-start; }
-.repository-sql-results-table-wrap { flex: 1; overflow: auto; }
-.repository-sql-results-table { width: 100%; border-collapse: collapse; font-size: 0.82rem; }
+.repository-sql-results-table-wrap { flex: 1; min-width: 0; overflow: auto; overscroll-behavior: contain; }
+.repository-sql-results-table { width: max-content; min-width: 100%; border-collapse: collapse; font-size: 0.82rem; }
 .repository-sql-results-table th,
-.repository-sql-results-table td { max-width: 32rem; padding: 0.4rem 0.65rem; border: 1px solid var(--mud-palette-lines-default); text-align: left; white-space: pre-wrap; overflow-wrap: anywhere; }
+.repository-sql-results-table td { min-width: 8rem; max-width: 40rem; padding: 0.4rem 0.65rem; border: 1px solid var(--mud-palette-lines-default); text-align: left; white-space: pre-wrap; overflow-wrap: anywhere; }
+.repository-sql-results-table th { min-width: 8rem; max-width: 40rem; padding: 0.4rem 0.65rem; border: 1px solid var(--mud-palette-lines-default); text-align: left; white-space: nowrap; }
 .repository-sql-results-table th { position: sticky; top: 0; background: var(--mud-palette-background); }
 .repository-sql-results-table td { max-height: 8rem; }
 .repository-sql-empty-results { display: grid; flex: 1; place-items: center; color: var(--mud-palette-text-secondary); }
@@ -4883,8 +4975,8 @@ body.repository-terminal-resizing * {
 @media (max-width: 760px) {
     .repository-sql-editor-backdrop { padding: 0; }
     .repository-sql-editor { border-radius: 0; }
-    .repository-sql-editor-layout { grid-template-columns: minmax(155px, 38%) minmax(0, 1fr); }
-    .repository-sql-query-area { grid-template-rows: auto minmax(130px, 1fr) minmax(150px, 42%); }
+    .repository-sql-editor-layout { grid-template-columns: minmax(130px, var(--repository-sql-explorer-width, 38%)) 7px minmax(0, 1fr); }
+    .repository-sql-query-area { grid-template-rows: auto minmax(100px, var(--repository-sql-query-height, 55fr)) 7px minmax(100px, 45fr); }
     .repository-sql-query-tabs > .mud-typography { display: none; }
 }
 

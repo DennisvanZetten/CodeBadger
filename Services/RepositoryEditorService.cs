@@ -4,8 +4,8 @@ public sealed class RepositoryEditorService
 {
     private const int MaxFileSize = 2 * 1024 * 1024;
     private const int MaxTreeEntries = 20_000;
-    private const int MaxDiagnosticFiles = 500;
-    private const int MaxDiagnosticCharacters = 8 * 1024 * 1024;
+    private const int MaxDiagnosticFiles = 100;
+    private const int MaxDiagnosticCharacters = 1024 * 1024;
     private static readonly HashSet<string> DiagnosticExtensions = new(StringComparer.OrdinalIgnoreCase)
     {
         ".cs", ".razor", ".html", ".htm", ".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts"

@@ -380,12 +380,12 @@
                             <MudIcon Icon="@Icons.Material.Filled.Terminal" Size="Size.Small" /> @L.T("Terminal")
                         </button>
                         <button type="button" class="repository-editor-bottom-tab @(_diagnosticsTabActive ? "is-active" : null)" role="tab"
-                                aria-selected="@_diagnosticsTabActive" @onclick="ShowDiagnosticsTab">
+                                aria-selected="@_diagnosticsTabActive" @onclick="ShowDiagnosticsTab" @onclick:stopPropagation="true">
                             <MudIcon Icon="@Icons.Material.Filled.ErrorOutline" Size="Size.Small" /> @L.T("Problems")
-                            @if (_diagnostics.Count > 0)
-                            {
-                                <span class="repository-editor-problem-count">@_diagnostics.Count(problem => problem.Severity == "error")</span>
-                            }
+                            <span class="repository-editor-problem-count" data-editor-problem-count
+                                  hidden="@(_diagnostics.Count(problem => problem.Severity == "error") == 0)">
+                                @_diagnostics.Count(problem => problem.Severity == "error")
+                            </span>
                         </button>
                     </div>
                     <MudText Typo="Typo.caption" Color="Color.Secondary">@_repository.Path</MudText>
@@ -411,7 +411,7 @@
                     {
                         @foreach (var diagnostic in _diagnostics)
                         {
-                            <button type="button" class="repository-editor-problem" @key="diagnostic.Start"
+                            <button type="button" class="repository-editor-problem"
                                     @onclick="() => NavigateToDiagnosticAsync(diagnostic)">
                                 <MudIcon Icon="@(diagnostic.Severity == "warning" ? Icons.Material.Filled.WarningAmber : Icons.Material.Filled.ErrorOutline)"
                                          Color="@(diagnostic.Severity == "warning" ? Color.Warning : Color.Error)" Size="Size.Small" />
@@ -768,13 +768,15 @@
                     EditorSettingsForFile(_selectedPath));
                 await JS.InvokeVoidAsync("codeBadgerEditor.attachCompletionKeys", _editorHost);
                 await JS.InvokeVoidAsync("codeBadgerEditor.attachDiagnostics", _editorHost, _dotNetReference);
+                _isEditorRendered = true;
+                var initialDiagnostics = await JS.InvokeAsync<string>("codeBadgerEditor.getBasicDiagnostics", _content, _selectedPath);
+                ApplyDiagnostics(_selectedPath, initialDiagnostics);
                 if (!_projectDiagnosticsLoaded && !_projectDiagnosticsLoading)
                     _ = LoadProjectDiagnosticsAsync();
                 var tab = _tabs.FirstOrDefault(item => item.Path == _selectedPath);
                 if (tab is not null)
                     await JS.InvokeVoidAsync("codeBadgerEditor.restoreView", _editorHost, tab.SelectionStart, tab.SelectionEnd,
                         tab.SelectionDirection, tab.ScrollTop, tab.ScrollLeft);
-                _isEditorRendered = true;
             }
             catch (JSException) { }
         }
@@ -843,16 +845,20 @@
         _content = tab.Content;
         _originalContent = tab.OriginalContent;
         _language = GetLanguage(tab.Path);
-        _diagnostics.Clear();
-        _diagnosticsTabActive = false;
         _isEditorRendered = false;
     }
 
     [JSInvokable]
     public Task UpdateDiagnostics(string filePath, string diagnosticsJson)
     {
-        if (_disposed)
+        if (_disposed || !string.Equals(filePath, _selectedPath, StringComparison.Ordinal))
             return Task.CompletedTask;
+        ApplyDiagnostics(filePath, diagnosticsJson);
+        return InvokeAsync(StateHasChanged);
+    }
+
+    private void ApplyDiagnostics(string filePath, string diagnosticsJson)
+    {
         try
         {
             var updated = System.Text.Json.JsonSerializer.Deserialize<List<RepositoryEditorDiagnostic>>(diagnosticsJson) ?? [];
@@ -860,25 +866,36 @@
                 diagnostic.FilePath = filePath;
             _diagnosticsByFile[filePath] = updated;
             RefreshDiagnostics();
-            return InvokeAsync(StateHasChanged);
+            if (!_disposed)
+                _ = InvokeAsync(StateHasChanged);
         }
         catch (System.Text.Json.JsonException)
         {
-            return Task.CompletedTask;
+            // Ignore malformed data from an unavailable or older editor script.
         }
     }
 
-    private void ShowTerminalTab() => _diagnosticsTabActive = false;
-    private void ShowDiagnosticsTab() => _diagnosticsTabActive = true;
+    private Task ShowTerminalTab()
+    {
+        _diagnosticsTabActive = false;
+        return InvokeAsync(StateHasChanged);
+    }
+
+    private Task ShowDiagnosticsTab()
+    {
+        _diagnosticsTabActive = true;
+        return InvokeAsync(StateHasChanged);
+    }
 
     private async Task LoadProjectDiagnosticsAsync()
     {
-        if (_repository is null || _projectDiagnosticsLoading || _projectDiagnosticsLoaded)
+        if (_repository is null || _projectDiagnosticsLoading || _projectDiagnosticsLoaded || !_isEditorRendered)
             return;
         _projectDiagnosticsLoading = true;
         try
         {
-            var sources = await EditorService.ReadDiagnosticSourcesAsync(_repository.Path);
+            var repositoryPath = _repository.Path;
+            var sources = await Task.Run(() => EditorService.ReadDiagnosticSourcesAsync(repositoryPath));
             foreach (var source in sources)
             {
                 if (string.Equals(source.FilePath, _selectedPath, StringComparison.Ordinal))
@@ -892,9 +909,9 @@
             _projectDiagnosticsLoaded = true;
             RefreshDiagnostics();
         }
-        catch (Exception exception) when (exception is JSException or IOException or UnauthorizedAccessException or InvalidOperationException)
+        catch (Exception exception) when (exception is JSException or IOException or UnauthorizedAccessException or InvalidOperationException or System.Text.Json.JsonException)
         {
-            // The current editor buffer remains live-checked if repository-wide scanning fails.
+            Snackbar.Add(L.T("Repository diagnostics could not be loaded."), Severity.Warning);
         }
         finally
         {

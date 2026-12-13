@@ -196,7 +196,8 @@ window.codeBadgerEditor = {
                 const diagnostics = findBasicDiagnostics(input.value, host.dataset.filePath || "");
                 host._diagnostics = diagnostics;
                 renderEditorHighlight(host, input.value);
-                dotNetReference.invokeMethodAsync("UpdateDiagnostics", host.dataset.filePath || "", JSON.stringify(diagnostics));
+                dotNetReference.invokeMethodAsync("UpdateDiagnostics", host.dataset.filePath || "", JSON.stringify(diagnostics))
+                    .catch(error => console.error("Could not update editor diagnostics.", error));
             }, 450);
         };
         input.addEventListener("input", check);

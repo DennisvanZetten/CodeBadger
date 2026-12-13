@@ -4779,6 +4779,50 @@ body.repository-terminal-resizing * {
     overflow: auto;
     border-right: 1px solid var(--mud-palette-lines-default);
 }
+.repository-sql-context-backdrop { position: fixed; z-index: 1598; inset: 0; background: transparent; }
+.repository-sql-context-menu {
+    position: fixed;
+    z-index: 1599;
+    display: flex;
+    min-width: 12rem;
+    flex-direction: column;
+    padding: 0.3rem;
+    border: 1px solid var(--mud-palette-lines-default);
+    border-radius: 0.4rem;
+    background: var(--mud-palette-surface);
+    box-shadow: var(--mud-elevation-8);
+}
+.repository-sql-context-menu button {
+    padding: 0.45rem 0.7rem;
+    border: 0;
+    border-radius: 0.25rem;
+    color: var(--mud-palette-text-primary);
+    background: transparent;
+    text-align: left;
+    cursor: pointer;
+}
+.repository-sql-context-menu button:hover { background: var(--mud-palette-action-default-hover); }
+.repository-sql-context-menu button.danger { color: var(--mud-palette-error); }
+.repository-sql-properties {
+    position: fixed;
+    z-index: 1600;
+    inset: 50% auto auto 50%;
+    display: flex;
+    width: min(34rem, calc(100vw - 2rem));
+    max-height: min(80vh, 45rem);
+    flex-direction: column;
+    gap: 0.6rem;
+    overflow: auto;
+    padding: 1rem;
+    transform: translate(-50%, -50%);
+    border: 1px solid var(--mud-palette-lines-default);
+    border-radius: 0.6rem;
+    background: var(--mud-palette-surface);
+    box-shadow: var(--mud-elevation-12);
+}
+.repository-sql-edit-cell { width: 100%; min-width: 6rem; border: 1px solid var(--mud-palette-lines-default); border-radius: 0.2rem; padding: 0.25rem; color: var(--mud-palette-text-primary); background: var(--mud-palette-background); }
+.repository-sql-edit-cell:disabled { opacity: 0.7; }
+.repository-sql-edit-actions { display: flex; justify-content: flex-end; gap: 0.5rem; padding: 0.5rem; }
 
 .repository-sql-layout-splitter,
 .repository-sql-results-splitter {

@@ -5,6 +5,8 @@ using MongoDB.Bson;
 using MongoDB.Driver;
 using Microsoft.Data.SqlClient;
 using System.Collections.Concurrent;
+using System.Data;
+using System.Globalization;
 
 namespace CodeBadger.Services;
 
@@ -292,9 +294,190 @@ public sealed class DatabaseWorkspaceService
         return columns;
     }
 
+    public async Task<IReadOnlyList<string>> GetObjectPropertiesAsync(DatabaseConnectionProfile profile, string password,
+        string database, string objectName, CancellationToken cancellationToken = default)
+    {
+        if (profile.Engine == DatabaseEngine.MongoDb)
+        {
+            var client = CreateMongoClient(profile, password);
+            var collection = client.GetDatabase(database).GetCollection<BsonDocument>(objectName);
+            var count = await collection.EstimatedDocumentCountAsync(cancellationToken: cancellationToken);
+            using var cursor = await collection.Find(FilterDefinition<BsonDocument>.Empty).Limit(10).ToCursorAsync(cancellationToken);
+            var samples = new List<string>();
+            while (await cursor.MoveNextAsync(cancellationToken))
+                samples.AddRange(cursor.Current.SelectMany(document => document.Names).Distinct(StringComparer.Ordinal));
+            return [$"Collection: {objectName}", $"Estimated documents: {count}",
+                $"Sample fields: {string.Join(", ", samples.Distinct(StringComparer.Ordinal).OrderBy(name => name, StringComparer.Ordinal))}"];
+        }
+
+        var parts = objectName.Split('.', 2);
+        if (parts.Length != 2) return [$"Table: {objectName}"];
+        await using var connection = CreateSqlConnection(profile.ForDatabase(database), password);
+        await connection.OpenAsync(cancellationToken);
+        await using var command = connection.CreateCommand();
+        command.CommandText = "SELECT c.COLUMN_NAME, c.DATA_TYPE, c.IS_NULLABLE, c.CHARACTER_MAXIMUM_LENGTH, CASE WHEN pk.COLUMN_NAME IS NULL THEN 0 ELSE 1 END FROM INFORMATION_SCHEMA.COLUMNS c LEFT JOIN (SELECT ku.COLUMN_NAME FROM INFORMATION_SCHEMA.TABLE_CONSTRAINTS tc JOIN INFORMATION_SCHEMA.KEY_COLUMN_USAGE ku ON ku.CONSTRAINT_NAME = tc.CONSTRAINT_NAME AND ku.TABLE_SCHEMA = tc.TABLE_SCHEMA AND ku.TABLE_NAME = tc.TABLE_NAME WHERE tc.CONSTRAINT_TYPE = 'PRIMARY KEY' AND ku.TABLE_SCHEMA = @schema AND ku.TABLE_NAME = @table) pk ON pk.COLUMN_NAME = c.COLUMN_NAME WHERE c.TABLE_SCHEMA = @schema AND c.TABLE_NAME = @table ORDER BY c.ORDINAL_POSITION";
+        command.Parameters.AddWithValue("@schema", parts[0]);
+        command.Parameters.AddWithValue("@table", parts[1]);
+        var details = new List<string> { $"Table: {objectName}" };
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        while (await reader.ReadAsync(cancellationToken))
+        {
+            var length = reader.IsDBNull(3) ? string.Empty : reader.GetInt32(3) == -1 ? "(max)" : $"({reader.GetInt32(3)})";
+            details.Add($"{reader.GetString(0)} — {reader.GetString(1)}{length}, {(reader.GetString(2) == "YES" ? "NULL" : "NOT NULL")}{(reader.GetInt32(4) == 1 ? ", PRIMARY KEY" : string.Empty)}");
+        }
+        return details;
+    }
+
+    public async Task<DatabaseEditableResult> GetEditableRowsAsync(DatabaseConnectionProfile profile, string password,
+        string database, string objectName, int limit = 200, CancellationToken cancellationToken = default)
+    {
+        if (profile.Engine == DatabaseEngine.MongoDb)
+        {
+            var client = CreateMongoClient(profile, password);
+            var documents = await client.GetDatabase(database).GetCollection<BsonDocument>(objectName)
+                .Find(FilterDefinition<BsonDocument>.Empty).Limit(Math.Clamp(limit, 1, 200)).ToListAsync(cancellationToken);
+            var mongoColumns = documents.SelectMany(document => document.Names).Distinct(StringComparer.Ordinal).ToArray();
+            if (!mongoColumns.Contains("_id", StringComparer.Ordinal)) mongoColumns = ["_id", .. mongoColumns];
+            var editableMongoTypes = new HashSet<BsonType>
+            {
+                BsonType.String, BsonType.Int32, BsonType.Int64, BsonType.Double, BsonType.Decimal128,
+                BsonType.Boolean, BsonType.DateTime, BsonType.ObjectId, BsonType.Null
+            };
+            return new DatabaseEditableResult
+            {
+                Columns = mongoColumns,
+                KeyColumns = ["_id"],
+                EditableColumns = mongoColumns.Where(column => column != "_id" && documents.All(document =>
+                    !document.TryGetValue(column, out var value) || editableMongoTypes.Contains(value.BsonType))).ToArray(),
+                Rows = documents.Select(document => new DatabaseEditableRow
+                {
+                    Keys = document.TryGetValue("_id", out var id) ? new Dictionary<string, object?> { ["_id"] = id.DeepClone() } : [],
+                    OriginalValues = document.ToDictionary(element => element.Name, element => (object?)element.Value.DeepClone(), StringComparer.Ordinal),
+                    Values = mongoColumns.ToDictionary(column => column,
+                        column => document.TryGetValue(column, out var value) ? FormatMongoEditableValue(value) : null, StringComparer.Ordinal)
+                }).ToArray()
+            };
+        }
+
+        var parts = objectName.Split('.', 2);
+        if (parts.Length != 2) throw new InvalidOperationException("A SQL table must use schema.table format.");
+        await using var connection = CreateSqlConnection(profile.ForDatabase(database), password);
+        await connection.OpenAsync(cancellationToken);
+        await using var keyCommand = connection.CreateCommand();
+        keyCommand.CommandText = "SELECT ku.COLUMN_NAME FROM INFORMATION_SCHEMA.TABLE_CONSTRAINTS tc JOIN INFORMATION_SCHEMA.KEY_COLUMN_USAGE ku ON ku.CONSTRAINT_NAME = tc.CONSTRAINT_NAME AND ku.TABLE_SCHEMA = tc.TABLE_SCHEMA AND ku.TABLE_NAME = tc.TABLE_NAME WHERE tc.CONSTRAINT_TYPE = 'PRIMARY KEY' AND ku.TABLE_SCHEMA = @schema AND ku.TABLE_NAME = @table ORDER BY ku.ORDINAL_POSITION";
+        keyCommand.Parameters.AddWithValue("@schema", parts[0]);
+        keyCommand.Parameters.AddWithValue("@table", parts[1]);
+        var keyColumns = new List<string>();
+        await using (var keyReader = await keyCommand.ExecuteReaderAsync(cancellationToken))
+            while (await keyReader.ReadAsync(cancellationToken)) keyColumns.Add(keyReader.GetString(0));
+        if (keyColumns.Count == 0)
+            throw new InvalidOperationException("This table has no primary key, so rows cannot be edited safely.");
+
+        await using var editableCommand = connection.CreateCommand();
+        editableCommand.CommandText = "SELECT c.name FROM sys.columns c JOIN sys.tables t ON t.object_id = c.object_id JOIN sys.schemas s ON s.schema_id = t.schema_id WHERE s.name = @schema AND t.name = @table AND c.is_identity = 0 AND c.is_computed = 0";
+        editableCommand.Parameters.AddWithValue("@schema", parts[0]);
+        editableCommand.Parameters.AddWithValue("@table", parts[1]);
+        var editableColumns = new HashSet<string>(StringComparer.Ordinal);
+        await using (var editableReader = await editableCommand.ExecuteReaderAsync(cancellationToken))
+            while (await editableReader.ReadAsync(cancellationToken)) editableColumns.Add(editableReader.GetString(0));
+
+        var quotedTable = $"[{parts[0].Replace("]", "]]", StringComparison.Ordinal)}].[{parts[1].Replace("]", "]]", StringComparison.Ordinal)}]";
+        await using var command = connection.CreateCommand();
+        command.CommandText = $"SELECT TOP (@limit) * FROM {quotedTable}";
+        command.Parameters.Add("@limit", SqlDbType.Int).Value = Math.Clamp(limit, 1, 200);
+        var rows = new List<DatabaseEditableRow>();
+        var columns = new List<string>();
+        await using (var reader = await command.ExecuteReaderAsync(cancellationToken))
+        {
+            columns.AddRange(Enumerable.Range(0, reader.FieldCount).Select(reader.GetName));
+            while (await reader.ReadAsync(cancellationToken))
+            {
+                var values = new Dictionary<string, string?>(StringComparer.Ordinal);
+                foreach (var column in columns)
+                    values[column] = await reader.IsDBNullAsync(reader.GetOrdinal(column), cancellationToken) ? null : Convert.ToString(reader.GetValue(reader.GetOrdinal(column)), CultureInfo.InvariantCulture);
+                var keys = keyColumns.ToDictionary(column => column, column => reader.GetValue(reader.GetOrdinal(column)), StringComparer.Ordinal);
+                rows.Add(new DatabaseEditableRow { Values = values, Keys = keys });
+            }
+        }
+        return new DatabaseEditableResult
+        {
+            Columns = columns,
+            KeyColumns = keyColumns,
+            EditableColumns = columns.Where(column => editableColumns.Contains(column) && !keyColumns.Contains(column, StringComparer.Ordinal)).ToArray(),
+            Rows = rows
+        };
+    }
+
+    public async Task<int> UpdateRowAsync(DatabaseConnectionProfile profile, string password, string database,
+        string objectName, DatabaseEditableRow row, IReadOnlyDictionary<string, string?> changes,
+        CancellationToken cancellationToken = default)
+    {
+        if (changes.Count == 0) return 0;
+        if (profile.Engine == DatabaseEngine.MongoDb)
+        {
+            if (!row.Keys.TryGetValue("_id", out var rawId) || rawId is not BsonValue id)
+                throw new InvalidOperationException("The document has no _id and cannot be updated safely.");
+            var updates = new BsonDocument();
+            foreach (var (name, value) in changes)
+            {
+                if (name == "_id") continue;
+                var original = row.OriginalValues.GetValueOrDefault(name) as BsonValue;
+                updates[name] = original is BsonString
+                    ? value is null ? BsonNull.Value : BsonString.Create(value)
+                    : ParseMongoEditableValue(value, original);
+            }
+            if (updates.ElementCount == 0) return 0;
+            UpdateDefinition<BsonDocument> update = new BsonDocument("$set", updates);
+            var result = await CreateMongoClient(profile, password).GetDatabase(database).GetCollection<BsonDocument>(objectName)
+                .UpdateOneAsync(Builders<BsonDocument>.Filter.Eq("_id", id), update, cancellationToken: cancellationToken);
+            return (int)result.ModifiedCount;
+        }
+
+        var parts = objectName.Split('.', 2);
+        if (parts.Length != 2) throw new InvalidOperationException("A SQL table must use schema.table format.");
+        await using var connection = CreateSqlConnection(profile.ForDatabase(database), password);
+        await connection.OpenAsync(cancellationToken);
+        var quote = (string identifier) => $"[{identifier.Replace("]", "]]", StringComparison.Ordinal)}]";
+        await using var typeCommand = connection.CreateCommand();
+        typeCommand.CommandText = "SELECT c.name, TYPE_NAME(c.system_type_id) FROM sys.columns c JOIN sys.tables t ON t.object_id = c.object_id JOIN sys.schemas s ON s.schema_id = t.schema_id WHERE s.name = @schema AND t.name = @table AND c.is_identity = 0 AND c.is_computed = 0";
+        typeCommand.Parameters.AddWithValue("@schema", parts[0]);
+        typeCommand.Parameters.AddWithValue("@table", parts[1]);
+        var types = new Dictionary<string, string>(StringComparer.Ordinal);
+        await using (var typeReader = await typeCommand.ExecuteReaderAsync(cancellationToken))
+            while (await typeReader.ReadAsync(cancellationToken)) types[typeReader.GetString(0)] = typeReader.GetString(1);
+        if (changes.Keys.Any(column => !types.ContainsKey(column)))
+            throw new InvalidOperationException("One or more changed columns cannot be updated (for example, a key, identity, or computed column).");
+        var assignments = changes.Keys.Select((column, index) => $"{quote(column)} = @value{index}").ToArray();
+        var predicates = row.Keys.Keys.Select((column, index) => $"{quote(column)} = @key{index}").ToArray();
+        await using var command = connection.CreateCommand();
+        command.CommandText = $"UPDATE {quote(parts[0])}.{quote(parts[1])} SET {string.Join(", ", assignments)} WHERE {string.Join(" AND ", predicates)}";
+        var i = 0;
+        foreach (var (column, value) in changes)
+        {
+            var converted = ConvertSqlEditableValue(value, types.GetValueOrDefault(column, string.Empty));
+            command.Parameters.AddWithValue($"@value{i++}", converted);
+        }
+        i = 0;
+        foreach (var (column, value) in row.Keys)
+            command.Parameters.AddWithValue($"@key{i++}", value ?? DBNull.Value);
+        return await command.ExecuteNonQueryAsync(cancellationToken);
+    }
+
     public async Task<DatabaseQueryResult> ExecuteAsync(DatabaseConnectionProfile profile, string password,
         string query, CancellationToken cancellationToken = default)
     {
+        if (profile.Engine == DatabaseEngine.MongoDb)
+        {
+            var createCollection = System.Text.RegularExpressions.Regex.Match(query.Trim(),
+                "^db\\.([A-Za-z_][\\w.-]*)\\.createCollection\\(\\s*['\\\"]([A-Za-z_][\\w.-]*)['\\\"]\\s*\\)\\s*;?$",
+                System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+            if (createCollection.Success)
+            {
+                await CreateMongoClient(profile, password).GetDatabase(profile.Database)
+                    .CreateCollectionAsync(createCollection.Groups[2].Value, cancellationToken: cancellationToken);
+                return new DatabaseQueryResult { Message = $"Collection '{createCollection.Groups[2].Value}' created." };
+            }
+        }
         if (profile.Engine != DatabaseEngine.MongoDb)
         {
             await using var connection = CreateSqlConnection(profile, password);
@@ -306,11 +489,12 @@ public sealed class DatabaseWorkspaceService
             return await DatabaseResultReader.ReadAsync(reader, cancellationToken);
         }
 
-        var (collectionName, filter, projection, findOne) = ParseMongoQuery(query);
+        var (collectionName, filter, projection, findOne, limit) = ParseMongoQuery(query);
         var mongoCollection = CreateMongoClient(profile, password).GetDatabase(profile.Database)
             .GetCollection<BsonDocument>(collectionName);
         var find = mongoCollection.Find(filter);
         if (findOne) find = find.Limit(1);
+        else if (limit > 0) find = find.Limit(limit);
         var documents = projection is null
             ? await find.ToListAsync(cancellationToken)
             : await find.Project(projection).ToListAsync(cancellationToken);
@@ -335,11 +519,11 @@ public sealed class DatabaseWorkspaceService
         return new MongoClient(builder.ToMongoUrl());
     }
 
-    private static (string Collection, FilterDefinition<BsonDocument> Filter, ProjectionDefinition<BsonDocument, BsonDocument>? Projection, bool FindOne) ParseMongoQuery(string query)
+    private static (string Collection, FilterDefinition<BsonDocument> Filter, ProjectionDefinition<BsonDocument, BsonDocument>? Projection, bool FindOne, int Limit) ParseMongoQuery(string query)
     {
         var text = query.Trim();
         var match = System.Text.RegularExpressions.Regex.Match(text,
-            @"^(?:db\.)?(?<collection>[A-Za-z_][\w.-]*)\.(?<method>find|findOne)\s*\(\s*(?<filter>\{[^{}]*\})?\s*(?:,\s*(?<projection>\{[^{}]*\})\s*)?\)\s*;?$",
+            @"^(?:db\.)?(?<collection>[A-Za-z_][\w.-]*)\.(?<method>find|findOne)\s*\(\s*(?<filter>\{[^{}]*\})?\s*(?:,\s*(?<projection>\{[^{}]*\})\s*)?\)(?:\.limit\(\s*(?<limit>\d+)\s*\))?\s*;?$",
             System.Text.RegularExpressions.RegexOptions.Singleline | System.Text.RegularExpressions.RegexOptions.IgnoreCase);
         if (!match.Success)
             throw new InvalidOperationException("MongoDB query syntax: db.collection.find({ filter })");
@@ -350,8 +534,63 @@ public sealed class DatabaseWorkspaceService
         var projectionText = match.Groups["projection"].Value;
         ProjectionDefinition<BsonDocument, BsonDocument>? projection = string.IsNullOrWhiteSpace(projectionText)
             ? null : BsonDocument.Parse(projectionText);
+        var limit = int.TryParse(match.Groups["limit"].Value, out var parsedLimit) ? Math.Clamp(parsedLimit, 1, 10_000) : 0;
         return (match.Groups["collection"].Value, filter, projection,
-            match.Groups["method"].Value.Equals("findOne", StringComparison.OrdinalIgnoreCase));
+            match.Groups["method"].Value.Equals("findOne", StringComparison.OrdinalIgnoreCase), limit);
+    }
+
+    private static BsonValue ParseMongoEditableValue(string? value, BsonValue? original)
+    {
+        if (value is null) return BsonNull.Value;
+        return original?.BsonType switch
+        {
+            BsonType.Int32 => BsonInt32.Create(int.Parse(value, CultureInfo.InvariantCulture)),
+            BsonType.Int64 => BsonInt64.Create(long.Parse(value, CultureInfo.InvariantCulture)),
+            BsonType.Double => BsonDouble.Create(double.Parse(value, CultureInfo.InvariantCulture)),
+            BsonType.Decimal128 => BsonDecimal128.Create(Decimal128.Parse(value)),
+            BsonType.Boolean => BsonBoolean.Create(bool.Parse(value)),
+            BsonType.DateTime => BsonDateTime.Create(DateTime.Parse(value, CultureInfo.InvariantCulture)),
+            BsonType.ObjectId => BsonObjectId.Create(ObjectId.Parse(value)),
+            BsonType.String => BsonString.Create(value),
+            BsonType.Null or null => BsonNull.Value,
+            _ => throw new InvalidOperationException("This MongoDB field type cannot be edited in the grid.")
+        };
+    }
+
+    private static string FormatMongoEditableValue(BsonValue value) => value.BsonType switch
+    {
+        BsonType.String => value.AsString,
+        BsonType.DateTime => value.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture),
+        BsonType.ObjectId => value.AsObjectId.ToString(),
+        BsonType.Int32 => value.AsInt32.ToString(CultureInfo.InvariantCulture),
+        BsonType.Int64 => value.AsInt64.ToString(CultureInfo.InvariantCulture),
+        BsonType.Double => value.AsDouble.ToString("R", CultureInfo.InvariantCulture),
+        BsonType.Decimal128 => value.AsDecimal128.ToString(),
+        BsonType.Boolean => value.AsBoolean.ToString(),
+        BsonType.Null => null!,
+        _ => value.ToJson()
+    };
+
+    private static object ConvertSqlEditableValue(string? value, string dataType)
+    {
+        if (value is null) return DBNull.Value;
+        return dataType.ToLowerInvariant() switch
+        {
+            "int" => int.Parse(value, CultureInfo.InvariantCulture),
+            "bigint" => long.Parse(value, CultureInfo.InvariantCulture),
+            "smallint" => short.Parse(value, CultureInfo.InvariantCulture),
+            "tinyint" => byte.Parse(value, CultureInfo.InvariantCulture),
+            "bit" => bool.Parse(value),
+            "decimal" or "numeric" or "money" or "smallmoney" => decimal.Parse(value, CultureInfo.InvariantCulture),
+            "float" => double.Parse(value, CultureInfo.InvariantCulture),
+            "real" => float.Parse(value, CultureInfo.InvariantCulture),
+            "uniqueidentifier" => Guid.Parse(value),
+            "date" => DateOnly.Parse(value, CultureInfo.InvariantCulture),
+            "datetime" or "datetime2" or "smalldatetime" => DateTime.Parse(value, CultureInfo.InvariantCulture),
+            "datetimeoffset" => DateTimeOffset.Parse(value, CultureInfo.InvariantCulture),
+            "time" => TimeSpan.Parse(value, CultureInfo.InvariantCulture),
+            _ => value
+        };
     }
 
     private static async Task<List<DatabaseConnectionProfile>> LoadProfilesCoreAsync(CancellationToken cancellationToken)

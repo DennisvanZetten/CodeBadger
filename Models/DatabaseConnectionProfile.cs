@@ -54,3 +54,18 @@ public sealed class DatabaseQueryResult
     public string Message { get; init; } = string.Empty;
     public bool IsError { get; init; }
 }
+
+public sealed class DatabaseEditableRow
+{
+    public Dictionary<string, string?> Values { get; set; } = new(StringComparer.Ordinal);
+    public Dictionary<string, object?> Keys { get; init; } = new(StringComparer.Ordinal);
+    public Dictionary<string, object?> OriginalValues { get; init; } = new(StringComparer.Ordinal);
+}
+
+public sealed class DatabaseEditableResult
+{
+    public IReadOnlyList<string> Columns { get; init; } = [];
+    public IReadOnlyList<DatabaseEditableRow> Rows { get; init; } = [];
+    public IReadOnlyList<string> KeyColumns { get; init; } = [];
+    public IReadOnlyList<string> EditableColumns { get; init; } = [];
+}

@@ -30,7 +30,8 @@
                     <div class="repository-sql-connection repository-sql-tree-row" style="--tree-indent: 0px">
                         <button type="button" class="repository-sql-connection-button repository-sql-row-button"
                                 aria-expanded="@(_connectedProfile?.Id == profile.Id && _connectionExpanded)"
-                                title="@profile.Name" @onclick="() => HandleConnectionClickAsync(profile)">
+                                title="@profile.Name" @onclick="() => HandleConnectionClickAsync(profile)"
+                                @oncontextmenu="args => ShowContextMenu(args, profile)" @oncontextmenu:preventDefault="true">
                             <MudIcon Class="repository-sql-chevron" Icon="@(_connectedProfile?.Id == profile.Id && _connectionExpanded ? Icons.Material.Filled.ExpandMore : Icons.Material.Filled.ChevronRight)" Size="Size.Small" />
                             <span class="repository-sql-server-icon">
                                 <MudIcon Icon="@EngineIcon(profile.Engine)" Size="Size.Small" />
@@ -63,9 +64,10 @@
                             {
                                 @foreach (var database in _databases)
                                 {
-                                    <button type="button" class="repository-sql-tree-row repository-sql-row-button @(_selectedDatabase == database ? "selected" : null)"
+                        <button type="button" class="repository-sql-tree-row repository-sql-row-button @(_selectedDatabase == database ? "selected" : null)"
                                             style="--tree-indent: 32px" aria-expanded="@(_expandedDatabase == database)"
-                                            title="@database" @onclick="() => ToggleDatabaseAsync(database)">
+                                            title="@database" @onclick="() => ToggleDatabaseAsync(database)"
+                                            @oncontextmenu="args => ShowDatabaseContextMenu(args, database)" @oncontextmenu:preventDefault="true">
                                         <MudIcon Class="repository-sql-chevron" Icon="@(_expandedDatabase == database ? Icons.Material.Filled.ExpandMore : Icons.Material.Filled.ChevronRight)" Size="Size.Small" />
                                         <MudIcon Class="repository-sql-database-icon" Icon="@Icons.Material.Filled.Storage" Size="Size.Small" />
                                         <span class="repository-sql-tree-label">@database</span>
@@ -82,8 +84,9 @@
                                         {
                                             @foreach (var item in _objects)
                                             {
-                                                <button type="button" class="repository-sql-tree-row repository-sql-row-button" style="--tree-indent: 64px"
-                                                        aria-expanded="@(_expandedObject == item)" title="@item" @onclick="() => ToggleObjectAsync(item)">
+                                        <button type="button" class="repository-sql-tree-row repository-sql-row-button" style="--tree-indent: 64px"
+                                                        aria-expanded="@(_expandedObject == item)" title="@item" @onclick="() => ToggleObjectAsync(item)"
+                                                        @oncontextmenu="args => ShowContextMenu(args, item)" @oncontextmenu:preventDefault="true">
                                                     <MudIcon Class="repository-sql-chevron" Icon="@(_expandedObject == item ? Icons.Material.Filled.ExpandMore : Icons.Material.Filled.ChevronRight)" Size="Size.Small" />
                                                     <MudIcon Class="repository-sql-object-icon" Icon="@(profile.Engine == DatabaseEngine.MongoDb ? Icons.Material.Filled.Dataset : Icons.Material.Filled.TableChart)" Size="Size.Small" />
                                                     <span class="repository-sql-tree-label">@item</span>
@@ -172,7 +175,7 @@
                     <MudSpacer />
                     <MudText Typo="Typo.caption" Color="Color.Secondary">@(_connectedProfile is null ? L.T("Not connected") : $"{_connectedProfile.Name} / {_selectedDatabase}")</MudText>
                     <MudButton Size="Size.Small" Color="Color.Primary" Variant="Variant.Filled" StartIcon="@Icons.Material.Filled.PlayArrow"
-                               Disabled="@(_connectedProfile is null || _busy)" OnClick="ExecuteQueryAsync">@L.T("Run")</MudButton>
+                               Disabled="@(_connectedProfile is null || _busy)" OnClick="RunEditedQueryAsync">@L.T("Run")</MudButton>
                 </div>
                 @if (_activeTab is { } activeTab)
                 {
@@ -213,6 +216,25 @@
                     {
                         <pre class="repository-sql-error">@_result.Message</pre>
                     }
+                    else if (_editableResult is { Columns.Count: > 0 } editableResult)
+                    {
+                        <MudText Typo="Typo.caption" Color="Color.Secondary">@L.T("Edit TOP 200: {0}", _editingObjectName)</MudText>
+                        <div class="repository-sql-results-table-wrap" @ref="_resultsTableWrap">
+                            <table class="repository-sql-results-table">
+                                <thead><tr>@foreach (var column in editableResult.Columns) { <th>@column</th> }</tr></thead>
+                                <tbody>
+                                    @foreach (var row in editableResult.Rows)
+                                    {
+                                        <tr @key="row">@foreach (var column in editableResult.Columns) { <td><input class="repository-sql-edit-cell" aria-label="@column" disabled="@(!editableResult.EditableColumns.Contains(column, StringComparer.Ordinal))" @bind="row.Values[column]" /></td> }</tr>
+                                    }
+                                </tbody>
+                            </table>
+                        </div>
+                        <div class="repository-sql-edit-actions">
+                            <MudButton Size="Size.Small" OnClick="CancelEditRows">@L.T("Cancel edits")</MudButton>
+                            <MudButton Size="Size.Small" Color="Color.Primary" Variant="Variant.Filled" Disabled="@_busy" OnClick="SaveEditedRowsAsync">@L.T("Save changes")</MudButton>
+                        </div>
+                    }
                     else if (_result is { Columns.Count: > 0 } result)
                     {
                         @* SQL NULL and an empty string must remain distinguishable. *@
@@ -239,6 +261,71 @@
                 </div>
             </main>
         </div>
+        @if (_contextMenu is { } contextMenu)
+        {
+            <div class="repository-sql-context-backdrop" @onclick="CloseContextMenu" @oncontextmenu:preventDefault="true"></div>
+            <div class="repository-sql-context-menu" role="menu" style="left:@(contextMenu.X)px;top:@(contextMenu.Y)px" @oncontextmenu:preventDefault="true">
+                @if (contextMenu.Profile is { } menuProfile)
+                {
+                    <button role="menuitem" @onclick="() => ContextConnectAsync(menuProfile)">@L.T(_connectedProfile?.Id == menuProfile.Id ? "Disconnect" : "Connect")</button>
+                    <button role="menuitem" @onclick="CreateQueryTabAsync">@L.T("New query")</button>
+                    <button role="menuitem" @onclick="RefreshConnectionAsync">@L.T("Refresh")</button>
+                    <button role="menuitem" @onclick="() => ShowProfileProperties(menuProfile)">@L.T("Properties")</button>
+                    <button role="menuitem" @onclick="() => EditProfileFromMenuAsync(menuProfile)">@L.T("Edit connection")</button>
+                    <button role="menuitem" class="danger" @onclick="() => DeleteProfileFromMenuAsync(menuProfile)">@L.T("Delete connection")</button>
+                    @if (menuProfile.Engine == DatabaseEngine.MongoDb)
+                    {
+                        <button role="menuitem" disabled="@(_connectedProfile?.Id != menuProfile.Id)" @onclick="() => CreateTableTemplateAsync(_selectedDatabase, menuProfile.Engine)">@L.T("New collection")</button>
+                    }
+                    @if (_connectedProfile?.Id == menuProfile.Id)
+                    {
+                        @if (menuProfile.Engine != DatabaseEngine.MongoDb)
+                        {
+                            <button role="menuitem" @onclick="CreateTableTemplateAsync">@L.T("New table")</button>
+                        }
+                    }
+                }
+                else if (contextMenu.ObjectName is { } menuObject)
+                {
+                    <button role="menuitem" @onclick="() => CopyObjectNameAsync(menuObject)">@L.T("Copy name")</button>
+                    @if (_connectedProfile?.Engine == DatabaseEngine.MongoDb)
+                    {
+                        <button role="menuitem" @onclick="() => OpenObjectQueryAsync(menuObject, 1000, false)">@L.T("Find first 1000")</button>
+                        <button role="menuitem" disabled>@L.T("Edit TOP 200 (SQL tables only)")</button>
+                    }
+                    else
+                    {
+                        <button role="menuitem" @onclick="() => ToggleObjectFromMenuAsync(menuObject)">@L.T("Open / expand")</button>
+                        <button role="menuitem" @onclick="() => OpenObjectQueryAsync(menuObject, 1000, false)">@L.T("SELECT TOP 1000")</button>
+                        <button role="menuitem" @onclick="() => OpenObjectQueryAsync(menuObject, 200, true)">@L.T("Edit TOP 200")</button>
+                    }
+                    <button role="menuitem" @onclick="() => CreateObjectScriptAsync(menuObject)">@L.T("Create script")</button>
+                    <button role="menuitem" @onclick="() => ShowObjectPropertiesAsync(menuObject)">@L.T("Properties")</button>
+                }
+                else if (contextMenu.DatabaseName is { } menuDatabase)
+                {
+                    <button role="menuitem" @onclick="() => ToggleDatabaseFromMenuAsync(menuDatabase)">@L.T("Open / expand")</button>
+                    <button role="menuitem" @onclick="() => ShowDatabasePropertiesAsync(menuDatabase)">@L.T("Properties")</button>
+                    @if (_connectedProfile?.Engine != DatabaseEngine.MongoDb)
+                    {
+                        <button role="menuitem" @onclick="() => CreateTableTemplateAsync(menuDatabase)">@L.T("New table")</button>
+                    }
+                    else if (_connectedProfile is not null)
+                    {
+                        <button role="menuitem" @onclick="() => CreateTableTemplateAsync(menuDatabase, DatabaseEngine.MongoDb)">@L.T("New collection")</button>
+                    }
+                }
+            </div>
+        }
+        @if (_properties is { } properties)
+        {
+            <div class="repository-sql-context-backdrop" @onclick="() => _properties = null"></div>
+            <section class="repository-sql-properties" role="dialog" aria-modal="true">
+                <MudText Typo="Typo.subtitle1">@properties.Title</MudText>
+                @foreach (var line in properties.Lines) { <MudText Typo="Typo.body2">@line</MudText> }
+                <MudButton Size="Size.Small" OnClick="() => _properties = null">@L.T("Close")</MudButton>
+            </section>
+        }
     </section>
 </div>
 
@@ -255,6 +342,10 @@
     private DatabaseConnectionProfile? _editingProfile;
     private DatabaseConnectionProfile? _connectedProfile;
     private DatabaseQueryResult? _result;
+    private DatabaseEditableResult? _editableResult;
+    private DatabaseEditableResult? _editableOriginal;
+    private (double X, double Y, DatabaseConnectionProfile? Profile, string? ObjectName, string? DatabaseName)? _contextMenu;
+    private (string Title, IReadOnlyList<string> Lines)? _properties;
     private const int ResultPageSize = 200;
     private int _resultPage;
     private bool _resultsScrollbarNeedsAttach;
@@ -382,6 +473,8 @@
             _objects = [];
             _columns = [];
             _result = null;
+            _editableResult = null;
+            _editingObjectName = string.Empty;
             SetStatus(L.T("Connected."), false);
         }
         catch (Exception exception)
@@ -413,6 +506,8 @@
         _expandedObject = string.Empty;
         _objects = [];
         _columns = [];
+        _editableResult = null;
+        _editingObjectName = string.Empty;
         if (_connectedProfile is null) return;
         try
         {
@@ -438,6 +533,8 @@
         if (_connectedProfile is null) return;
         _expandedObject = item;
         _columns = [];
+        _editableResult = null;
+        _editingObjectName = string.Empty;
         try
         {
             var password = await DatabaseWorkspace.GetPasswordAsync(_connectedProfile.Id, _lifetime.Token);
@@ -453,6 +550,7 @@
         _busy = true;
         await DetachResultsScrollbarAsync();
         _result = null;
+        _editableResult = null;
         _resultPage = 0;
         try
         {
@@ -544,6 +642,7 @@
         _tabs.Add(tab);
         _activeTabId = tab.Id;
         _result = null;
+        _editableResult = null;
     }
 
     private async Task SelectQuery(Guid id)
@@ -551,6 +650,9 @@
         await DetachResultsScrollbarAsync();
         _activeTabId = id;
         _result = null;
+        _editableResult = null;
+        _editableOriginal = null;
+        _editingObjectName = string.Empty;
     }
 
     private void InsertColumn(string objectName, string column)
@@ -601,6 +703,259 @@
         _status = message;
         _statusIsError = isError;
     }
+
+    private void ShowContextMenu(MouseEventArgs args, DatabaseConnectionProfile profile)
+    {
+        _contextMenu = (args.ClientX, args.ClientY, profile, null, null);
+    }
+
+    private void ShowContextMenu(MouseEventArgs args, string objectName)
+    {
+        _contextMenu = (args.ClientX, args.ClientY, null, objectName, null);
+    }
+
+    private void ShowDatabaseContextMenu(MouseEventArgs args, string database) =>
+        _contextMenu = (args.ClientX, args.ClientY, null, null, database);
+
+    private void CloseContextMenu() => _contextMenu = null;
+
+    private async Task ContextConnectAsync(DatabaseConnectionProfile profile)
+    {
+        CloseContextMenu();
+        if (_connectedProfile?.Id == profile.Id) await Disconnect();
+        else await ConnectAsync(profile);
+    }
+
+    private async Task EditProfileFromMenuAsync(DatabaseConnectionProfile profile)
+    {
+        CloseContextMenu();
+        await EditProfileAsync(profile);
+    }
+
+    private async Task DeleteProfileFromMenuAsync(DatabaseConnectionProfile profile)
+    {
+        CloseContextMenu();
+        await DeleteProfileAsync(profile);
+    }
+
+    private async Task ToggleObjectFromMenuAsync(string objectName)
+    {
+        CloseContextMenu();
+        await ToggleObjectAsync(objectName);
+    }
+
+    private async Task ToggleDatabaseFromMenuAsync(string database)
+    {
+        CloseContextMenu();
+        await ToggleDatabaseAsync(database);
+    }
+
+    private async Task RefreshConnectionAsync()
+    {
+        var profile = _contextMenu?.Profile;
+        CloseContextMenu();
+        if (profile is not null && _connectedProfile?.Id == profile.Id) await ConnectAsync(profile);
+    }
+
+    private async Task CreateQueryTabAsync()
+    {
+        CloseContextMenu();
+        await AddQuery();
+    }
+
+    private void ShowProfileProperties(DatabaseConnectionProfile profile)
+    {
+        CloseContextMenu();
+        _properties = ($"{L.T("Connection properties")}: {profile.Name}",
+        [
+            $"{L.T("Database type")}: {profile.Engine}",
+            $"{L.T("Server / host")}: {profile.Endpoint}",
+            $"{L.T("Default database")}: {profile.Database}",
+            $"{L.T("Username")}: {profile.UserName}",
+            $"{L.T("Status")}: {(_connectedProfile?.Id == profile.Id ? L.T("Connected") : L.T("Disconnected"))}"
+        ]);
+    }
+
+    private void ShowDatabaseProperties(string database)
+    {
+        CloseContextMenu();
+        _ = ShowDatabasePropertiesAsync(database);
+    }
+
+    private async Task ShowDatabasePropertiesAsync(string database)
+    {
+        if (_connectedProfile is null) return;
+        try
+        {
+            var profile = _connectedProfile;
+            var password = await DatabaseWorkspace.GetPasswordAsync(profile.Id, _lifetime.Token);
+            var objects = await DatabaseWorkspace.GetObjectsAsync(profile.ForDatabase(database), password, database, _lifetime.Token);
+            _properties = ($"{L.T("Database properties")}: {database}",
+                [$"{L.T("Database")}: {database}", $"{L.T("Server")}: {profile.Endpoint}",
+                 $"{L.T("Tables / collections")}: {objects.Count}", $"{string.Join(", ", objects.Take(20))}"]);
+        }
+        catch (Exception exception) { SetStatus(exception.Message, true); }
+    }
+
+    private async Task ShowObjectPropertiesAsync(string objectName)
+    {
+        CloseContextMenu();
+        if (_connectedProfile is null) return;
+        try
+        {
+            var password = await DatabaseWorkspace.GetPasswordAsync(_connectedProfile.Id, _lifetime.Token);
+            var lines = await DatabaseWorkspace.GetObjectPropertiesAsync(_connectedProfile.ForDatabase(_selectedDatabase), password,
+                _selectedDatabase, objectName, _lifetime.Token);
+            _properties = ($"{L.T("Properties")}: {objectName}", lines);
+        }
+        catch (Exception exception) { SetStatus(exception.Message, true); }
+    }
+
+    private async Task CopyObjectNameAsync(string objectName)
+    {
+        CloseContextMenu();
+        try { await JS.InvokeVoidAsync("navigator.clipboard.writeText", objectName); SetStatus(L.T("Copied {0}", objectName), false); }
+        catch (JSException exception) { SetStatus(exception.Message, true); }
+    }
+
+    private async Task OpenObjectQueryAsync(string objectName, int limit, bool editRows)
+    {
+        CloseContextMenu();
+        if (_connectedProfile is null) return;
+        await AddQuery();
+        if (_connectedProfile.Engine == DatabaseEngine.MongoDb)
+        {
+            _activeTab!.Text = $"db.{objectName}.find({{}}){(editRows ? string.Empty : ".limit(1000)")}";
+            if (!editRows) await ExecuteQueryAsync();
+            else { _editingObjectName = objectName; await LoadEditableRowsAsync(objectName); }
+            return;
+        }
+        var quoted = string.Join('.', objectName.Split('.').Select(QuoteIdentifier));
+        _activeTab!.Text = $"SELECT TOP ({limit}) * FROM {quoted};";
+        if (editRows) { _editingObjectName = objectName; await LoadEditableRowsAsync(objectName); }
+        else await ExecuteQueryAsync();
+    }
+
+    private async Task LoadEditableRowsAsync(string objectName)
+    {
+        if (_connectedProfile is null) return;
+        _busy = true;
+        _result = null;
+        await DetachResultsScrollbarAsync();
+        try
+        {
+            var password = await DatabaseWorkspace.GetPasswordAsync(_connectedProfile.Id, _lifetime.Token);
+            _editableResult = await DatabaseWorkspace.GetEditableRowsAsync(_connectedProfile.ForDatabase(_selectedDatabase), password,
+                _selectedDatabase, objectName, 200, _lifetime.Token);
+            _editableOriginal = CloneEditableResult(_editableResult);
+            SetStatus(L.T("Loaded {0} editable rows. Only changed values will be saved.", _editableResult.Rows.Count), false);
+        }
+        catch (Exception exception) { _editableResult = null; SetStatus(exception.Message, true); }
+        finally { _busy = false; }
+    }
+
+    private static DatabaseEditableResult CloneEditableResult(DatabaseEditableResult result) => new()
+    {
+        Columns = result.Columns,
+        KeyColumns = result.KeyColumns,
+        Rows = result.Rows.Select(row => new DatabaseEditableRow
+        {
+            Keys = new Dictionary<string, object?>(row.Keys, StringComparer.Ordinal),
+            OriginalValues = row.OriginalValues.ToDictionary(pair => pair.Key,
+                pair => pair.Value is MongoDB.Bson.BsonValue bson ? bson.DeepClone() : pair.Value, StringComparer.Ordinal),
+            Values = new Dictionary<string, string?>(row.Values, StringComparer.Ordinal)
+        }).ToArray()
+    };
+
+    private async Task SaveEditedRowsAsync()
+    {
+        if (_connectedProfile is null || _editableResult is null || _editableOriginal is null) return;
+        _busy = true;
+        try
+        {
+            var password = await DatabaseWorkspace.GetPasswordAsync(_connectedProfile.Id, _lifetime.Token);
+            var objectName = _editingObjectName;
+            if (string.IsNullOrWhiteSpace(objectName)) return;
+            var changedRows = 0;
+            for (var index = 0; index < _editableResult.Rows.Count; index++)
+            {
+                var row = _editableResult.Rows[index];
+                var original = _editableOriginal.Rows[index];
+                var changes = _editableResult.EditableColumns.Where(column => !string.Equals(row.Values.GetValueOrDefault(column), original.Values.GetValueOrDefault(column), StringComparison.Ordinal))
+                    .ToDictionary(column => column, column => row.Values.GetValueOrDefault(column), StringComparer.Ordinal);
+                if (changes.Count == 0) continue;
+                await DatabaseWorkspace.UpdateRowAsync(_connectedProfile.ForDatabase(_selectedDatabase), password,
+                    _selectedDatabase, objectName, original, changes, _lifetime.Token);
+                changedRows++;
+            }
+            SetStatus(L.T("Saved changes to {0} row(s).", changedRows), false);
+            await LoadEditableRowsAsync(objectName);
+        }
+        catch (Exception exception) { SetStatus(exception.Message, true); }
+        finally { _busy = false; }
+    }
+
+    private void CancelEditRows()
+    {
+        if (_editableOriginal is not null) _editableResult = CloneEditableResult(_editableOriginal);
+    }
+
+    private string _editingObjectName = string.Empty;
+
+    private async Task CreateTableTemplateAsync()
+    {
+        var profile = _contextMenu?.Profile;
+        CloseContextMenu();
+        if (profile is not null) await CreateTableTemplateAsync(_selectedDatabase, profile.Engine);
+    }
+
+    private async Task CreateTableTemplateAsync(string database) =>
+        await CreateTableTemplateAsync(database, _connectedProfile?.Engine ?? DatabaseEngine.SqlServer);
+
+    private async Task CreateTableTemplateAsync(string database, DatabaseEngine engine)
+    {
+        if (_connectedProfile is null) return;
+        _selectedDatabase = database;
+        await AddQuery();
+        _editingObjectName = string.Empty;
+        _activeTab!.Text = engine == DatabaseEngine.MongoDb
+            ? "db.createCollection(\"NewCollection\")"
+            : "CREATE TABLE dbo.NewTable (\n    Id int NOT NULL PRIMARY KEY,\n    Name nvarchar(200) NULL\n);";
+    }
+
+    private async Task CreateObjectScriptAsync(string objectName)
+    {
+        CloseContextMenu();
+        if (_connectedProfile is null) return;
+        await AddQuery();
+        if (_connectedProfile.Engine == DatabaseEngine.MongoDb)
+            _activeTab!.Text = $"db.createCollection(\"{objectName}\")";
+        else
+        {
+            var password = await DatabaseWorkspace.GetPasswordAsync(_connectedProfile.Id, _lifetime.Token);
+            var lines = await DatabaseWorkspace.GetObjectPropertiesAsync(_connectedProfile.ForDatabase(_selectedDatabase), password,
+                _selectedDatabase, objectName, _lifetime.Token);
+            var definitions = lines.Skip(1).Select(line =>
+            {
+                var parts = line.Split('—', 2);
+                if (parts.Length != 2) return null;
+                var column = parts[0].Trim();
+                var details = parts[1].Split(',');
+                return $"{QuoteIdentifier(column)} {details[0].Trim()} {(details.Any(item => item.Contains("NOT NULL", StringComparison.Ordinal)) ? "NOT NULL" : "NULL")}{(details.Any(item => item.Contains("PRIMARY KEY", StringComparison.Ordinal)) ? " PRIMARY KEY" : string.Empty)}";
+            }).Where(value => value is not null).ToArray();
+            _activeTab!.Text = $"-- CREATE TABLE script template based on {objectName}\nCREATE TABLE {string.Join('.', objectName.Split('.').Select(QuoteIdentifier))} (\n    {string.Join(",\n    ", definitions)}\n);";
+        }
+    }
+
+    private async Task RunEditedQueryAsync()
+    {
+        _editableResult = null;
+        _editableOriginal = null;
+        _editingObjectName = string.Empty;
+        await ExecuteQueryAsync();
+    }
+
+    private static string QuoteIdentifier(string identifier) => $"[{identifier.Replace("]", "]]", StringComparison.Ordinal)}]";
 
     private async Task DetachResultsScrollbarAsync()
     {

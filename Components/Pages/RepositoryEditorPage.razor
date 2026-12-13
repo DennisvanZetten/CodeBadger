@@ -1293,7 +1293,6 @@
         _diagnosticsTabActive = false;
         _navigationError = null;
         _references.Clear();
-        _navigationBusy = true;
         await InvokeAsync(StateHasChanged);
         try
         {
@@ -1363,26 +1362,32 @@
         _navigationBusy = true;
         _navigationError = null;
         await InvokeAsync(StateHasChanged);
+        using var requestTimeout = CancellationTokenSource.CreateLinkedTokenSource(_editorDiagnosticLifetime.Token);
+        requestTimeout.CancelAfter(TimeSpan.FromSeconds(45));
         try
         {
-            var source = await JS.InvokeAsync<string>("codeBadgerEditor.getContent", _editorHost);
-            var position = await JS.InvokeAsync<int[]>("codeBadgerEditor.getSymbolPosition", _editorHost);
+            var source = await JS.InvokeAsync<string>("codeBadgerEditor.getContent", requestTimeout.Token, _editorHost);
+            var position = await JS.InvokeAsync<int[]>("codeBadgerEditor.getSymbolPosition", requestTimeout.Token, _editorHost);
             if (position.Length < 2) throw new InvalidOperationException(L.T("Place the cursor on a symbol first."));
             var filePath = Path.GetFullPath(Path.Combine(_repository.Path, _selectedPath));
             var root = Path.GetFullPath(_repository.Path).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
             if (!filePath.StartsWith(root, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
                 throw new InvalidOperationException(L.T("The selected file is outside the repository."));
 
-            await using var session = await CreateNavigationSessionAsync(filePath, _selectedPath, _editorDiagnosticLifetime.Token);
+            await using var session = await CreateNavigationSessionAsync(filePath, _selectedPath, requestTimeout.Token);
             if (_selectedPath.EndsWith(".razor", StringComparison.OrdinalIgnoreCase))
             {
-                using var ready = CancellationTokenSource.CreateLinkedTokenSource(_editorDiagnosticLifetime.Token);
+                using var ready = CancellationTokenSource.CreateLinkedTokenSource(requestTimeout.Token);
                 ready.CancelAfter(TimeSpan.FromMinutes(2));
                 await session.WaitForProjectAsync(ready.Token);
             }
             var locations = await session.FindLocationsAsync(method, source, position[0], position[1],
-                includeDeclaration: true, cancellationToken: _editorDiagnosticLifetime.Token);
+                includeDeclaration: true, cancellationToken: requestTimeout.Token);
             return (locations, source);
+        }
+        catch (OperationCanceledException) when (!_editorDiagnosticLifetime.IsCancellationRequested)
+        {
+            throw new TimeoutException(L.T("Code navigation timed out. Please try again."));
         }
         finally
         {

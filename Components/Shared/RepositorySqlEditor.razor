@@ -27,65 +27,83 @@
                 }
                 @foreach (var profile in _profiles)
                 {
-                    <div class="repository-sql-connection">
-                        <button type="button" class="repository-sql-connection-button" @onclick="() => HandleConnectionClickAsync(profile)">
-                            <MudIcon Icon="@(_connectedProfile?.Id == profile.Id && _connectionExpanded ? Icons.Material.Filled.ExpandMore : Icons.Material.Filled.ChevronRight)" Size="Size.Small" />
-                            <MudIcon Icon="@EngineIcon(profile.Engine)" Size="Size.Small" />
-                            <span>@profile.Name</span>
-                            @if (_connectedProfile?.Id == profile.Id && !_busy)
-                            {
-                                <MudIcon Icon="@Icons.Material.Filled.CheckCircle" Size="Size.Small" Color="Color.Success" />
-                            }
+                    <div class="repository-sql-connection repository-sql-tree-row" style="--tree-indent: 0px">
+                        <button type="button" class="repository-sql-connection-button repository-sql-row-button"
+                                aria-expanded="@(_connectedProfile?.Id == profile.Id && _connectionExpanded)"
+                                title="@profile.Name" @onclick="() => HandleConnectionClickAsync(profile)">
+                            <MudIcon Class="repository-sql-chevron" Icon="@(_connectedProfile?.Id == profile.Id && _connectionExpanded ? Icons.Material.Filled.ExpandMore : Icons.Material.Filled.ChevronRight)" Size="Size.Small" />
+                            <span class="repository-sql-server-icon">
+                                <MudIcon Icon="@EngineIcon(profile.Engine)" Size="Size.Small" />
+                                <span class="repository-sql-connection-dot @(_connectedProfile?.Id == profile.Id ? "connected" : null)" aria-hidden="true"></span>
+                            </span>
+                            <span class="repository-sql-tree-label">@profile.Name</span>
                         </button>
-                        <MudIconButton Size="Size.Small" Icon="@Icons.Material.Filled.DeleteOutline" aria-label="@L.T("Delete connection")"
-                                       OnClick="() => DeleteProfileAsync(profile)" />
-                        @if (_connectedProfile?.Id == profile.Id)
-                        {
-                            <MudIconButton Size="Size.Small" Icon="@Icons.Material.Filled.LinkOff" aria-label="@L.T("Disconnect")"
-                                           Disabled="@_busy" OnClick="Disconnect" />
-                        }
-                        <MudIconButton Size="Size.Small" Icon="@Icons.Material.Filled.Edit" aria-label="@L.T("Edit connection")"
-                                       OnClick="() => EditProfileAsync(profile)" />
+                        <div class="repository-sql-row-actions">
+                            @if (_connectedProfile?.Id == profile.Id)
+                            {
+                                <MudIconButton Size="Size.Small" Icon="@Icons.Material.Filled.LinkOff" aria-label="@L.T("Disconnect")"
+                                               title="@L.T("Disconnect")" Disabled="@_busy" OnClick="Disconnect" />
+                            }
+                            <MudIconButton Size="Size.Small" Icon="@Icons.Material.Filled.Edit" aria-label="@L.T("Edit connection")"
+                                           title="@L.T("Edit connection")" OnClick="() => EditProfileAsync(profile)" />
+                            <MudIconButton Size="Size.Small" Icon="@Icons.Material.Filled.DeleteOutline" aria-label="@L.T("Delete connection")"
+                                           title="@L.T("Delete connection")" OnClick="() => DeleteProfileAsync(profile)" />
+                        </div>
                     </div>
                     @if (_connectedProfile?.Id == profile.Id && _connectionExpanded)
                     {
                         <div class="repository-sql-tree">
-                            <button type="button" class="repository-sql-tree-heading" @onclick="() => _databasesExpanded = !_databasesExpanded">
-                                <MudIcon Icon="@(_databasesExpanded ? Icons.Material.Filled.ExpandMore : Icons.Material.Filled.ChevronRight)" Size="Size.Small" />
-                                @L.T("Databases")
+                            <button type="button" class="repository-sql-tree-row repository-sql-row-button" style="--tree-indent: 16px"
+                                    aria-expanded="@_databasesExpanded" @onclick="() => _databasesExpanded = !_databasesExpanded">
+                                <MudIcon Class="repository-sql-chevron" Icon="@(_databasesExpanded ? Icons.Material.Filled.ExpandMore : Icons.Material.Filled.ChevronRight)" Size="Size.Small" />
+                                <MudIcon Class="repository-sql-folder-icon" Icon="@Icons.Material.Filled.Folder" Size="Size.Small" />
+                                <span class="repository-sql-tree-label">@L.T("Databases")</span>
                             </button>
                             @if (_databasesExpanded)
                             {
-                            @foreach (var database in _databases)
-                            {
-                                <button type="button" class="repository-sql-tree-item @(_selectedDatabase == database ? "selected" : null)"
-                                        @onclick="() => ToggleDatabaseAsync(database)">
-                                    <MudIcon Icon="@(_expandedDatabase == database ? Icons.Material.Filled.ExpandMore : Icons.Material.Filled.ChevronRight)" Size="Size.Small" />
-                                    <MudIcon Icon="@Icons.Material.Filled.Folder" Size="Size.Small" /> @database
-                                </button>
-                                @if (_expandedDatabase == database)
+                                @foreach (var database in _databases)
                                 {
-                                    @foreach (var item in _objects)
+                                    <button type="button" class="repository-sql-tree-row repository-sql-row-button @(_selectedDatabase == database ? "selected" : null)"
+                                            style="--tree-indent: 32px" aria-expanded="@(_expandedDatabase == database)"
+                                            title="@database" @onclick="() => ToggleDatabaseAsync(database)">
+                                        <MudIcon Class="repository-sql-chevron" Icon="@(_expandedDatabase == database ? Icons.Material.Filled.ExpandMore : Icons.Material.Filled.ChevronRight)" Size="Size.Small" />
+                                        <MudIcon Class="repository-sql-database-icon" Icon="@Icons.Material.Filled.Storage" Size="Size.Small" />
+                                        <span class="repository-sql-tree-label">@database</span>
+                                    </button>
+                                    @if (_expandedDatabase == database)
                                     {
-                                        <button type="button" class="repository-sql-tree-item repository-sql-object"
-                                                title="@item" @onclick="() => ToggleObjectAsync(item)">
-                                            <MudIcon Icon="@(_expandedObject == item ? Icons.Material.Filled.ExpandMore : Icons.Material.Filled.ChevronRight)" Size="Size.Small" />
-                                            <MudIcon Icon="@(profile.Engine == DatabaseEngine.MongoDb ? Icons.Material.Filled.Dataset : Icons.Material.Filled.TableChart)"
-                                                     Size="Size.Small" /> @item
+                                        <button type="button" class="repository-sql-tree-row repository-sql-row-button" style="--tree-indent: 48px"
+                                                aria-expanded="@_objectsExpanded" @onclick="() => _objectsExpanded = !_objectsExpanded">
+                                            <MudIcon Class="repository-sql-chevron" Icon="@(_objectsExpanded ? Icons.Material.Filled.ExpandMore : Icons.Material.Filled.ChevronRight)" Size="Size.Small" />
+                                            <MudIcon Class="repository-sql-folder-icon" Icon="@Icons.Material.Filled.Folder" Size="Size.Small" />
+                                            <span class="repository-sql-tree-label">@L.T(profile.Engine == DatabaseEngine.MongoDb ? "Collections" : "Tables")</span>
                                         </button>
-                                        @if (_expandedObject == item)
+                                        @if (_objectsExpanded)
                                         {
-                                            @foreach (var column in _columns)
+                                            @foreach (var item in _objects)
                                             {
-                                                <button type="button" class="repository-sql-tree-item repository-sql-column" title="@column"
-                                                        @onclick="() => InsertColumn(item, column)">
-                                                    <MudIcon Icon="@Icons.Material.Filled.ViewColumn" Size="Size.Small" /> @column
+                                                <button type="button" class="repository-sql-tree-row repository-sql-row-button" style="--tree-indent: 64px"
+                                                        aria-expanded="@(_expandedObject == item)" title="@item" @onclick="() => ToggleObjectAsync(item)">
+                                                    <MudIcon Class="repository-sql-chevron" Icon="@(_expandedObject == item ? Icons.Material.Filled.ExpandMore : Icons.Material.Filled.ChevronRight)" Size="Size.Small" />
+                                                    <MudIcon Class="repository-sql-object-icon" Icon="@(profile.Engine == DatabaseEngine.MongoDb ? Icons.Material.Filled.Dataset : Icons.Material.Filled.TableChart)" Size="Size.Small" />
+                                                    <span class="repository-sql-tree-label">@item</span>
                                                 </button>
+                                                @if (_expandedObject == item)
+                                                {
+                                                    @foreach (var column in _columns)
+                                                    {
+                                                        <button type="button" class="repository-sql-tree-row repository-sql-row-button repository-sql-column" style="--tree-indent: 80px"
+                                                                title="@column" @onclick="() => InsertColumn(item, column)">
+                                                            <span class="repository-sql-chevron-placeholder"></span>
+                                                            <MudIcon Class="repository-sql-column-icon" Icon="@Icons.Material.Filled.ViewColumn" Size="Size.Small" />
+                                                            <span class="repository-sql-tree-label">@column</span>
+                                                        </button>
+                                                    }
+                                                }
                                             }
                                         }
                                     }
                                 }
-                            }
                             }
                         </div>
                     }
@@ -253,7 +271,9 @@
     private bool _loadingProfiles = true;
     private bool _busy;
     private bool _databasesExpanded = true;
+    private bool _objectsExpanded = true;
     private bool _connectionExpanded = true;
+    private int _objectsLoadVersion;
     private IJSObjectReference? _sqlEditorModule;
     private ElementReference _layoutHost;
     private ElementReference _queryAreaHost;
@@ -339,6 +359,7 @@
     private async Task ConnectAsync(DatabaseConnectionProfile profile)
     {
         _busy = true;
+        _objectsLoadVersion++;
         await DetachResultsScrollbarAsync();
         _result = null;
         _status = string.Empty;
@@ -354,10 +375,12 @@
             _databases = databases;
             _selectedDatabase = databases.FirstOrDefault(database => database.Equals(profile.Database, StringComparison.OrdinalIgnoreCase))
                 ?? databases.FirstOrDefault() ?? profile.Database;
-            _expandedDatabase = _selectedDatabase;
+            _expandedDatabase = string.Empty;
             _databasesExpanded = true;
+            _objectsExpanded = true;
             _expandedObject = string.Empty;
-            await LoadObjectsAsync(password);
+            _objects = [];
+            _columns = [];
             _result = null;
             SetStatus(L.T("Connected."), false);
         }
@@ -376,19 +399,32 @@
 
     private async Task ToggleDatabaseAsync(string database)
     {
-        if (_selectedDatabase == database)
+        if (_expandedDatabase == database)
         {
-            _expandedDatabase = _expandedDatabase == database ? string.Empty : database;
+            _objectsLoadVersion++;
+            _expandedDatabase = string.Empty;
             return;
         }
+        var loadVersion = ++_objectsLoadVersion;
         _selectedDatabase = database;
         _expandedDatabase = database;
         _databasesExpanded = true;
+        _objectsExpanded = true;
         _expandedObject = string.Empty;
+        _objects = [];
+        _columns = [];
         if (_connectedProfile is null) return;
-        var password = await DatabaseWorkspace.GetPasswordAsync(_connectedProfile.Id, _lifetime.Token);
-        try { await LoadObjectsAsync(password); }
-        catch (Exception exception) { SetStatus(exception.Message, true); }
+        try
+        {
+            var profile = _connectedProfile.ForDatabase(database);
+            var password = await DatabaseWorkspace.GetPasswordAsync(profile.Id, _lifetime.Token);
+            var objects = await DatabaseWorkspace.GetObjectsAsync(profile, password, database, _lifetime.Token);
+            if (loadVersion == _objectsLoadVersion) _objects = objects;
+        }
+        catch (Exception exception)
+        {
+            if (loadVersion == _objectsLoadVersion) SetStatus(exception.Message, true);
+        }
     }
 
     private async Task ToggleObjectAsync(string item)
@@ -409,17 +445,6 @@
                 _selectedDatabase, item, _lifetime.Token);
         }
         catch (Exception exception) { SetStatus(exception.Message, true); }
-    }
-
-    private async Task LoadObjectsAsync(string password)
-    {
-        if (_connectedProfile is null || string.IsNullOrWhiteSpace(_selectedDatabase))
-        {
-            _objects = [];
-            return;
-        }
-        var profile = _connectedProfile.ForDatabase(_selectedDatabase);
-        _objects = await DatabaseWorkspace.GetObjectsAsync(profile, password, _selectedDatabase, _lifetime.Token);
     }
 
     private async Task ExecuteQueryAsync()
@@ -462,6 +487,7 @@
 
     private async Task DeleteProfileAsync(DatabaseConnectionProfile profile)
     {
+        if (_connectedProfile?.Id == profile.Id) _objectsLoadVersion++;
         await DatabaseWorkspace.DeleteProfileAsync(profile.Id, _lifetime.Token);
         _profiles.Remove(profile);
         if (_connectedProfile?.Id == profile.Id)
@@ -478,6 +504,7 @@
 
     private async Task Disconnect()
     {
+        _objectsLoadVersion++;
         await DetachResultsScrollbarAsync();
         _connectedProfile = null;
         _databases = [];

@@ -175,6 +175,8 @@ public sealed class LocalizationService
         ["Connected."] = ["Connected.", "Verbonden.", "Verbunden.", "Connecté."],
         ["Connected. Secure keychain storage is unavailable; the password was saved in local app storage outside the repository."] = ["Connected. Secure keychain storage is unavailable; the password was saved in local app storage outside the repository.", "Verbonden. Beveiligde Keychain-opslag is niet beschikbaar; het wachtwoord is lokaal in de app opgeslagen, buiten de repository.", "Verbunden. Der sichere Schlüsselbund ist nicht verfügbar; das Passwort wurde lokal außerhalb des Repositorys in der App gespeichert.", "Connecté. Le trousseau sécurisé est indisponible ; le mot de passe a été enregistré localement dans l’application, en dehors du dépôt."],
         ["Databases"] = ["Databases", "Databases", "Datenbanken", "Bases de données"],
+        ["Tables"] = ["Tables", "Tabellen", "Tabellen", "Tables"],
+        ["Collections"] = ["Collections", "Collecties", "Sammlungen", "Collections"],
         ["Not connected"] = ["Not connected", "Niet verbonden", "Nicht verbunden", "Non connecté"],
         ["Query tabs"] = ["Query tabs", "Querytabs", "Abfrage-Tabs", "Onglets de requête"],
         ["New query"] = ["New query", "Nieuwe query", "Neue Abfrage", "Nouvelle requête"],

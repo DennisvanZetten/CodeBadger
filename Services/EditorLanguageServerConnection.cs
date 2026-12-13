@@ -160,6 +160,12 @@ public sealed class EditorLanguageServerConnection : IAsyncDisposable
         }
         else if (method is "client/registerCapability" or "client/unregisterCapability" or "window/workDoneProgress/create" or "workspace/diagnostic/refresh")
             await SendAsync(new { jsonrpc = "2.0", id, result = (object?)null }, _stopping.Token);
+        else if (method == "workspace/workspaceFolders")
+        {
+            var root = _process.StartInfo.WorkingDirectory;
+            var uri = new Uri(Path.GetFullPath(root).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar).AbsoluteUri;
+            await SendAsync(new { jsonrpc = "2.0", id, result = new[] { new { uri, name = Path.GetFileName(Path.GetFullPath(root)) } } }, _stopping.Token);
+        }
         else
             await SendAsync(new { jsonrpc = "2.0", id, error = new { code = -32601, message = "Method not supported by the editor." } }, _stopping.Token);
     }

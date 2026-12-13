@@ -130,6 +130,12 @@ window.codeBadgerEditor = {
         input.scrollTop = Math.max(0, safeLine * lineHeight - input.clientHeight / 2);
         window.codeBadgerEditor.syncScroll(host);
     },
+    revealPeekLine: function (element, line) {
+        if (!element) return;
+        const style = getComputedStyle(element);
+        const lineHeight = parseFloat(style.lineHeight) || 20;
+        element.scrollTop = Math.max(0, line * lineHeight - element.clientHeight / 2);
+    },
     focusEditorContextMenu: function (host, editMenu) {
         const input = host?.querySelector(".repository-code-input");
         if (!input || !editMenu) return;

@@ -31,7 +31,13 @@ public sealed class EditorLanguageServerSession : IAsyncDisposable
     public Task Completion => _connection.Completion;
     public async Task WaitForProjectAsync(CancellationToken cancellationToken)
     {
-        var ready = Task.WhenAll(_projectReady.Task, _razorRegistered.Task);
+        await WaitForWorkspaceAsync(cancellationToken).ConfigureAwait(false);
+        await _razorRegistered.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task WaitForWorkspaceAsync(CancellationToken cancellationToken)
+    {
+        var ready = _projectReady.Task;
         var winner = await Task.WhenAny(ready, _connection.Completion).WaitAsync(cancellationToken);
         if (winner == _connection.Completion && !ready.IsCompletedSuccessfully)
         {
@@ -57,6 +63,14 @@ public sealed class EditorLanguageServerSession : IAsyncDisposable
         var session = new EditorLanguageServerSession(connection, filePath, language, immutableSnapshot);
         try
         {
+            if (language == "csharp")
+            {
+                initializationOptions = new Dictionary<string, object?>
+                {
+                    ["csharp"] = new { useMetadataUris = true },
+                    ["experimental"] = new { csharp = new { metadataUris = true } }
+                };
+            }
             var rootUri = new Uri(Path.GetFullPath(workspacePath).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar).AbsoluteUri;
             var response = await connection.RequestAsync("initialize", new
             {
@@ -67,6 +81,7 @@ public sealed class EditorLanguageServerSession : IAsyncDisposable
                 capabilities = new
                 {
                     general = new { positionEncodings = new[] { "utf-16" } },
+                    experimental = new { csharp = new { metadataUris = true } },
                     window = new { workDoneProgress = true },
                     workspace = new { configuration = true },
                     textDocument = pullDiagnostics
@@ -198,6 +213,18 @@ public sealed class EditorLanguageServerSession : IAsyncDisposable
         return ParseLocations(response);
     }
 
+    public async Task<EditorLanguageServerMetadata> GetMetadataAsync(string uri, CancellationToken cancellationToken = default)
+    {
+        var response = await _connection.RequestAsync("csharp/metadata", new { textDocument = new { uri } }, cancellationToken)
+            .ConfigureAwait(false);
+        if (response.ValueKind != JsonValueKind.Object || !response.TryGetProperty("source", out var source) || source.ValueKind != JsonValueKind.String)
+            throw new InvalidDataException("C# language server returned invalid metadata source.");
+        var project = response.TryGetProperty("projectName", out var projectName) && projectName.ValueKind == JsonValueKind.String ? projectName.GetString() : null;
+        var assembly = response.TryGetProperty("assemblyName", out var assemblyName) && assemblyName.ValueKind == JsonValueKind.String ? assemblyName.GetString() : null;
+        var symbol = response.TryGetProperty("symbolName", out var symbolName) && symbolName.ValueKind == JsonValueKind.String ? symbolName.GetString() : null;
+        return new EditorLanguageServerMetadata(project, assembly, symbol, source.GetString()!);
+    }
+
     private static IReadOnlyList<EditorLanguageServerLocation> ParseLocations(JsonElement response)
     {
         if (response.ValueKind == JsonValueKind.Null || response.ValueKind == JsonValueKind.Undefined) return [];
@@ -216,8 +243,10 @@ public sealed class EditorLanguageServerSession : IAsyncDisposable
             try
             {
                 var targetUri = location.TryGetProperty("uri", out var regularUri) ? regularUri : uri;
-                var path = new Uri(targetUri.GetString()!, UriKind.Absolute).LocalPath;
-                result.Add(new EditorLanguageServerLocation(path, lineNumber, characterNumber));
+                var locationUri = targetUri.GetString()!;
+                var parsedUri = new Uri(locationUri, UriKind.Absolute);
+                var path = parsedUri.IsFile ? parsedUri.LocalPath : string.Empty;
+                result.Add(new EditorLanguageServerLocation(locationUri, path, lineNumber, characterNumber));
             }
             catch (UriFormatException) { }
         }
@@ -278,4 +307,6 @@ public sealed class EditorLanguageServerSession : IAsyncDisposable
     }
 }
 
-public sealed record EditorLanguageServerLocation(string FilePath, int Line, int Character);
+public sealed record EditorLanguageServerLocation(string Uri, string FilePath, int Line, int Character,
+    string? MetadataSource = null, string? MetadataTitle = null);
+public sealed record EditorLanguageServerMetadata(string? ProjectName, string? AssemblyName, string? SymbolName, string Source);

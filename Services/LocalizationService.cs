@@ -15,6 +15,7 @@ public sealed class LocalizationService
         ["Go to Definition"] = ["Go to Definition", "Naar definitie", "Zur Definition", "Aller à la définition"],
         ["Peek Definition"] = ["Peek Definition", "Definitie bekijken", "Definition anzeigen", "Afficher la définition"],
         ["References"] = ["References", "Verwijzingen", "Verweise", "Références"],
+        ["Metadata source"] = ["Metadata source", "Metadatabron", "Metadatenquelle", "Source des métadonnées"],
         ["Searching references…"] = ["Searching references…", "Verwijzingen zoeken…", "Verweise werden gesucht…", "Recherche des références…"],
         ["No references found."] = ["No references found.", "Geen verwijzingen gevonden.", "Keine Verweise gefunden.", "Aucune référence trouvée."],
         ["References for {0}"] = ["References for {0}", "Verwijzingen voor {0}", "Verweise für {0}", "Références pour {0}"],

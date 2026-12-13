@@ -1,9 +1,11 @@
 @implements IAsyncDisposable
 @inject DatabaseWorkspaceService DatabaseWorkspace
+@inject RepositorySqlEditorSessionService SqlEditorSessions
 @inject LocalizationService L
 @inject IJSRuntime JS
-<div class="repository-sql-editor-backdrop" role="presentation">
-    <section class="repository-sql-editor" role="dialog" aria-modal="true" aria-label="@L.T("SQL editor")">
+@inject Microsoft.Extensions.Logging.ILogger<RepositorySqlEditor> Logger
+<div class="repository-sql-editor-page">
+    <section class="repository-sql-editor" aria-label="@L.T("SQL editor")">
         <header class="repository-sql-editor-header">
             <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="1">
                 <MudIcon Icon="@Icons.Material.Filled.Storage" Color="Color.Primary" />
@@ -191,7 +193,7 @@
                         <pre class="repository-sql-query-highlight" aria-hidden="true"><code></code></pre>
                         <textarea class="repository-sql-query-input" spellcheck="false" aria-label="@L.T("Query editor")"
                                   placeholder="@(_connectedProfile?.Engine == DatabaseEngine.MongoDb ? "db.collection.find({})" : "SELECT TOP (100) * FROM dbo.TableName;")"
-                                  @bind="activeTab.Text" @bind:event="oninput"></textarea>
+                                  @bind="activeTab.Text" @bind:event="oninput" @bind:after="ScheduleQuerySessionSave"></textarea>
                     </div>
                 }
                 @if (_activeTab is not null)
@@ -396,6 +398,7 @@
     private readonly List<DatabaseQueryTab> _tabs = [];
     private readonly List<DatabaseConnectionProfile> _profiles = [];
     private readonly CancellationTokenSource _lifetime = new();
+    private CancellationTokenSource? _querySessionSaveCancellation;
     private DatabaseConnectionProfile _draft = NewProfile();
     private DatabaseConnectionProfile? _editingProfile;
     private DatabaseConnectionProfile? _connectedProfile;
@@ -438,8 +441,51 @@
 
     protected override async Task OnInitializedAsync()
     {
-        _profiles.AddRange(await DatabaseWorkspace.LoadProfilesAsync(_lifetime.Token));
+        var profilesTask = DatabaseWorkspace.LoadProfilesAsync(_lifetime.Token);
+        _profiles.AddRange(await profilesTask);
+        RepositorySqlEditorSession? session = null;
+        try { session = await SqlEditorSessions.LoadAsync(RepositoryId, _lifetime.Token); }
+        catch (Exception exception) { Logger.LogWarning(exception, "Could not load SQL editor tabs for repository {RepositoryId}.", RepositoryId); }
+        if (session is not null)
+        {
+            _tabs.AddRange(session.Tabs.Where(tab => tab.Id != Guid.Empty)
+                .Select(tab => new DatabaseQueryTab { Id = tab.Id, Title = tab.Title, Text = tab.Text }));
+            if (session.ActiveTabId is { } activeId && _tabs.Any(tab => tab.Id == activeId))
+                _activeTabId = activeId;
+            else if (_tabs.Count > 0)
+                _activeTabId = _tabs[0].Id;
+            _queryCounter = Math.Max(session.QueryCounter, _tabs.Count);
+        }
         _loadingProfiles = false;
+        ScheduleQuerySessionSave();
+    }
+
+    private static RepositorySqlEditorSession CreateQuerySessionSnapshot(List<DatabaseQueryTab> tabs, Guid activeTabId, int queryCounter) => new()
+    {
+        ActiveTabId = tabs.Any(tab => tab.Id == activeTabId) ? activeTabId : null,
+        QueryCounter = queryCounter,
+        Tabs = tabs.Select(tab => new RepositorySqlEditorSessionTab { Id = tab.Id, Title = tab.Title, Text = tab.Text }).ToList()
+    };
+
+    private void ScheduleQuerySessionSave()
+    {
+        var snapshot = CreateQuerySessionSnapshot(_tabs, _activeTabId, _queryCounter);
+        _querySessionSaveCancellation?.Cancel();
+        _querySessionSaveCancellation?.Dispose();
+        _querySessionSaveCancellation = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
+        var token = _querySessionSaveCancellation.Token;
+        _ = SaveQuerySessionAfterDelayAsync(snapshot, token);
+    }
+
+    private async Task SaveQuerySessionAfterDelayAsync(RepositorySqlEditorSession snapshot, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await Task.Delay(300, cancellationToken);
+            await SqlEditorSessions.SaveAsync(RepositoryId, snapshot, cancellationToken);
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception exception) { Logger.LogWarning(exception, "Could not save SQL editor query tabs for repository {RepositoryId}.", RepositoryId); }
     }
 
     private static DatabaseConnectionProfile NewProfile() => new() { Database = "" };
@@ -611,6 +657,7 @@
         await DetachResultsScrollbarAsync();
         _result = null;
         _editableResult = null;
+        ScheduleQuerySessionSave();
         _resultPage = 0;
         try
         {
@@ -812,6 +859,7 @@
         _activeTabId = tab.Id;
         _result = null;
         _editableResult = null;
+        ScheduleQuerySessionSave();
     }
 
     private void ShowQueryTabContextMenu(MouseEventArgs args, Guid tabId) =>
@@ -831,7 +879,11 @@
         if (index < 0) return;
         var wasActive = _activeTabId == tabId;
         _tabs.RemoveAt(index);
-        if (!wasActive) return;
+        if (!wasActive)
+        {
+            ScheduleQuerySessionSave();
+            return;
+        }
         if (_tabs.Count > 0)
         {
             var nextIndex = Math.Min(index, _tabs.Count - 1);
@@ -846,6 +898,7 @@
             _editableOriginal = null;
             _editingObjectName = string.Empty;
         }
+        ScheduleQuerySessionSave();
     }
 
     private async Task CloseAllQueryTabsAsync()
@@ -859,6 +912,7 @@
         _editableResult = null;
         _editableOriginal = null;
         _editingObjectName = string.Empty;
+        ScheduleQuerySessionSave();
     }
 
     private async Task CloseOtherQueryTabsAsync(Guid keepTabId)
@@ -869,6 +923,7 @@
         _tabs.RemoveAll(tab => tab.Id != keepTabId);
         _queryCounter = Math.Max(1, _tabs.Count);
         if (_activeTabId != keepTabId) await SelectQuery(keepTabId);
+        ScheduleQuerySessionSave();
     }
 
     private async Task SelectQuery(Guid id)
@@ -879,6 +934,7 @@
         _editableResult = null;
         _editableOriginal = null;
         _editingObjectName = string.Empty;
+        ScheduleQuerySessionSave();
     }
 
     private void InsertColumn(string objectName, string column)
@@ -890,6 +946,7 @@
         _activeTab.Text = _connectedProfile.Engine == DatabaseEngine.MongoDb
             ? $"db.{objectName}.find({{}}, {{ {column}: 1 }})"
             : $"SELECT [{column.Replace("]", "]]", StringComparison.Ordinal)}] FROM {table};";
+        ScheduleQuerySessionSave();
     }
 
     private async Task ShareResultsAsync()
@@ -1052,12 +1109,14 @@
         if (_connectedProfile.Engine == DatabaseEngine.MongoDb)
         {
             _activeTab!.Text = $"db.{objectName}.find({{}}){(editRows ? string.Empty : ".limit(1000)")}";
+            ScheduleQuerySessionSave();
             if (!editRows) await ExecuteQueryAsync();
             else { _editingObjectName = objectName; await LoadEditableRowsAsync(objectName); }
             return;
         }
         var quoted = string.Join('.', objectName.Split('.').Select(QuoteIdentifier));
         _activeTab!.Text = $"SELECT TOP ({limit}) * FROM {quoted};";
+        ScheduleQuerySessionSave();
         if (editRows) { _editingObjectName = objectName; await LoadEditableRowsAsync(objectName); }
         else await ExecuteQueryAsync();
     }
@@ -1148,6 +1207,7 @@
         _activeTab!.Text = engine == DatabaseEngine.MongoDb
             ? "db.createCollection(\"NewCollection\")"
             : "CREATE TABLE dbo.NewTable (\n    Id int NOT NULL PRIMARY KEY,\n    Name nvarchar(200) NULL\n);";
+        ScheduleQuerySessionSave();
     }
 
     private async Task CreateObjectScriptAsync(string objectName)
@@ -1172,6 +1232,7 @@
             }).Where(value => value is not null).ToArray();
             _activeTab!.Text = $"-- CREATE TABLE script template based on {objectName}\nCREATE TABLE {string.Join('.', objectName.Split('.').Select(QuoteIdentifier))} (\n    {string.Join(",\n    ", definitions)}\n);";
         }
+        ScheduleQuerySessionSave();
     }
 
     private async Task RunEditedQueryAsync()
@@ -1221,6 +1282,12 @@
 
     public async ValueTask DisposeAsync()
     {
+        var finalSession = CreateQuerySessionSnapshot(_tabs, _activeTabId, _queryCounter);
+        _querySessionSaveCancellation?.Cancel();
+        _querySessionSaveCancellation?.Dispose();
+        try { await SqlEditorSessions.SaveAsync(RepositoryId, finalSession); }
+        catch (OperationCanceledException) { }
+        catch (Exception exception) { Logger.LogWarning(exception, "Could not persist SQL editor tabs while closing repository {RepositoryId}.", RepositoryId); }
         _lifetime.Cancel();
         _lifetime.Dispose();
         if (_sqlEditorModule is not null)

@@ -1,0 +1,49 @@
+@page "/repository/{RepositoryId:guid}/sql"
+@inject LauncherSettingsService SettingsService
+@inject LocalizationService L
+@inject NavigationManager Navigation
+@inject RepositorySqlResultsShareBridge ShareBridge
+
+<PageTitle>@L.T("SQL editor") - @_title</PageTitle>
+
+<div class="repository-sql-editor-route">
+    @if (_repository is null)
+    {
+        <MudAlert Severity="Severity.Error">@L.T("Repository is no longer available.")</MudAlert>
+    }
+    else
+    {
+        <RepositorySqlEditor @key="_repository.Id" RepositoryId="@_repository.Id" RepositoryPath="@_repository.Path"
+                             OnClose="GoBackAsync" OnShareResults="ShareResultsAsync" />
+    }
+</div>
+
+@code {
+    [Parameter] public Guid RepositoryId { get; set; }
+
+    private RepositoryEntry? _repository;
+    private string _title = string.Empty;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        var settings = await SettingsService.LoadAsync();
+        _repository = settings.Repositories.FirstOrDefault(repository => repository.Id == RepositoryId);
+        _title = _repository is null ? string.Empty :
+            string.IsNullOrWhiteSpace(_repository.Name) ? Path.GetFileName(_repository.Path) : _repository.Name;
+        if (_repository is null)
+        Navigation.NavigateTo($"/?repository={RepositoryId}");
+    }
+
+    private Task GoBackAsync()
+    {
+        Navigation.NavigateTo($"/?repository={RepositoryId}");
+        return Task.CompletedTask;
+    }
+
+    private Task ShareResultsAsync(string prompt)
+    {
+        ShareBridge.Publish(RepositoryId, prompt);
+        Navigation.NavigateTo($"/?repository={RepositoryId}");
+        return Task.CompletedTask;
+    }
+}

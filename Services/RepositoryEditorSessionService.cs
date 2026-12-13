@@ -1,15 +1,17 @@
 using System.Text.Json;
+using System.Collections.Concurrent;
 
 namespace CodeBadger.Services;
 
 public sealed class RepositoryEditorSessionService
 {
-    private readonly SemaphoreSlim _gate = new(1, 1);
+    private static readonly ConcurrentDictionary<Guid, SemaphoreSlim> Gates = new();
     private readonly string _directory = Path.Combine(FileSystem.AppDataDirectory, "editor-sessions");
 
     public async Task<RepositoryEditorSession?> LoadAsync(Guid repositoryId)
     {
-        await _gate.WaitAsync();
+        var gate = Gates.GetOrAdd(repositoryId, _ => new SemaphoreSlim(1, 1));
+        await gate.WaitAsync();
         try
         {
             var path = GetPath(repositoryId);
@@ -17,12 +19,13 @@ public sealed class RepositoryEditorSessionService
             await using var stream = File.OpenRead(path);
             return await JsonSerializer.DeserializeAsync<RepositoryEditorSession>(stream);
         }
-        finally { _gate.Release(); }
+        finally { gate.Release(); }
     }
 
     public async Task SaveAsync(Guid repositoryId, RepositoryEditorSession session)
     {
-        await _gate.WaitAsync();
+        var gate = Gates.GetOrAdd(repositoryId, _ => new SemaphoreSlim(1, 1));
+        await gate.WaitAsync();
         try
         {
             Directory.CreateDirectory(_directory);
@@ -39,7 +42,7 @@ public sealed class RepositoryEditorSessionService
                 if (File.Exists(temporaryPath)) File.Delete(temporaryPath);
             }
         }
-        finally { _gate.Release(); }
+        finally { gate.Release(); }
     }
 
     private string GetPath(Guid repositoryId) => Path.Combine(_directory, repositoryId.ToString("N") + ".json");
@@ -60,4 +63,63 @@ public sealed class RepositoryEditorSessionTab
     public string SelectionDirection { get; set; } = "none";
     public double ScrollTop { get; set; }
     public double ScrollLeft { get; set; }
+}
+
+public sealed class RepositorySqlEditorSessionService
+{
+    private static readonly ConcurrentDictionary<Guid, SemaphoreSlim> Gates = new();
+    private readonly string _directory = Path.Combine(FileSystem.AppDataDirectory, "sql-editor-sessions");
+
+    public async Task<RepositorySqlEditorSession?> LoadAsync(Guid repositoryId, CancellationToken cancellationToken = default)
+    {
+        var gate = Gates.GetOrAdd(repositoryId, _ => new SemaphoreSlim(1, 1));
+        await gate.WaitAsync(cancellationToken);
+        try
+        {
+            var path = GetPath(repositoryId);
+            if (!File.Exists(path)) return null;
+            await using var stream = File.OpenRead(path);
+            return await JsonSerializer.DeserializeAsync<RepositorySqlEditorSession>(stream, cancellationToken: cancellationToken);
+        }
+        finally { gate.Release(); }
+    }
+
+    public async Task SaveAsync(Guid repositoryId, RepositorySqlEditorSession session, CancellationToken cancellationToken = default)
+    {
+        var gate = Gates.GetOrAdd(repositoryId, _ => new SemaphoreSlim(1, 1));
+        await gate.WaitAsync(cancellationToken);
+        try
+        {
+            Directory.CreateDirectory(_directory);
+            var path = GetPath(repositoryId);
+            var temporaryPath = path + ".tmp-" + Guid.NewGuid().ToString("N");
+            try
+            {
+                await using (var stream = new FileStream(temporaryPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                    await JsonSerializer.SerializeAsync(stream, session, cancellationToken: cancellationToken);
+                File.Move(temporaryPath, path, true);
+            }
+            finally
+            {
+                if (File.Exists(temporaryPath)) File.Delete(temporaryPath);
+            }
+        }
+        finally { gate.Release(); }
+    }
+
+    private string GetPath(Guid repositoryId) => Path.Combine(_directory, repositoryId.ToString("N") + ".json");
+}
+
+public sealed class RepositorySqlEditorSession
+{
+    public List<RepositorySqlEditorSessionTab> Tabs { get; set; } = [];
+    public Guid? ActiveTabId { get; set; }
+    public int QueryCounter { get; set; }
+}
+
+public sealed class RepositorySqlEditorSessionTab
+{
+    public Guid Id { get; set; }
+    public string Title { get; set; } = string.Empty;
+    public string Text { get; set; } = string.Empty;
 }

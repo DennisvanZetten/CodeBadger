@@ -354,20 +354,23 @@
             return false;
 
         var sessionId = GetQueryValue(query, "session");
-        var repository = _activeRepositories.FirstOrDefault(candidate => candidate.Id == repositoryId &&
-            AgentTools.Normalize(candidate.AgentTool) == AgentTools.OpenCode);
-        if (repository is null || string.IsNullOrWhiteSpace(sessionId) ||
-            !sessionId.StartsWith("ses_", StringComparison.Ordinal) ||
-            !sessionId.All(character => char.IsAsciiLetterOrDigit(character) || character == '_'))
+        var repository = _activeRepositories.FirstOrDefault(candidate => candidate.Id == repositoryId);
+        if (repository is null)
             return false;
-
-        _selectedOpenCodeSessions[repository.Id] = sessionId;
         var tabIndex = DockedRepositories.FindIndex(candidate => candidate.Id == repository.Id);
         if (tabIndex >= 0)
         {
             _activeTabIndex = tabIndex;
             Preferences.Default.Set(LastRepositoryPreferenceKey, repository.Id.ToString());
         }
+        if (string.IsNullOrWhiteSpace(sessionId))
+            return true;
+        if (AgentTools.Normalize(repository.AgentTool) != AgentTools.OpenCode ||
+            !sessionId.StartsWith("ses_", StringComparison.Ordinal) ||
+            !sessionId.All(character => char.IsAsciiLetterOrDigit(character) || character == '_'))
+            return true;
+
+        _selectedOpenCodeSessions[repository.Id] = sessionId;
         return true;
     }
 

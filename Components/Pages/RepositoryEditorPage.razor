@@ -292,15 +292,6 @@
                     <div class="repository-editor-tab"><span>@_selectedPath</span>
                         <span class="repository-editor-unsaved" data-editor-unsaved title="@L.T("Unsaved changes")" hidden>●</span>
                         <MudSpacer />
-                        <MudIconButton Icon="@Icons.Material.Filled.FindInPage" Size="Size.Small" Title="@L.T("Go to Definition (F12)")"
-                                       aria-label="@L.T("Go to Definition (F12)")" Disabled="@(_navigationBusy || !CanNavigateSymbols(_selectedPath))"
-                                       OnClick="GoToDefinitionAsync" />
-                        <MudIconButton Icon="@Icons.Material.Filled.LocationSearching" Size="Size.Small" Title="@L.T("Peek Definition (Alt+F12)")"
-                                       aria-label="@L.T("Peek Definition (Alt+F12)")" Disabled="@(_navigationBusy || !CanNavigateSymbols(_selectedPath))"
-                                       OnClick="PeekDefinitionAsync" />
-                        <MudIconButton Icon="@Icons.Material.Filled.FindReplace" Size="Size.Small" Title="@L.T("Find All References (Shift+F12)")"
-                                       aria-label="@L.T("Find All References (Shift+F12)")" Disabled="@(_navigationBusy || !CanNavigateSymbols(_selectedPath))"
-                                       OnClick="FindReferencesAsync" />
                         <span class="repository-editor-language">@_language</span>
                     </div>
                 <div class="repository-code-editor" @key="_selectedPath" @ref="_editorHost"
@@ -527,6 +518,29 @@
                 }
             </div>
         }
+        @if (_editorContextMenuOpen)
+        {
+            <div class="repository-editor-symbol-menu-backdrop" @onclick="CloseEditorContextMenu" @oncontextmenu:preventDefault="true"></div>
+            <div class="repository-editor-context-menu repository-editor-symbol-menu" role="menu"
+                 style="--context-menu-x:@(_editorContextMenuX)px;--context-menu-y:@(_editorContextMenuY)px"
+                 @oncontextmenu:preventDefault="true">
+                @if (CanNavigateSymbols(_selectedPath))
+                {
+                    <MudButton Variant="Variant.Text" StartIcon="@Icons.Material.Filled.FindInPage" Disabled="@_navigationBusy"
+                               OnClick="GoToDefinitionFromContextMenuAsync">@L.T("Go to Definition (F12)")</MudButton>
+                    <MudButton Variant="Variant.Text" StartIcon="@Icons.Material.Filled.LocationSearching" Disabled="@_navigationBusy"
+                               OnClick="PeekDefinitionFromContextMenuAsync">@L.T("Peek Definition (Alt+F12)")</MudButton>
+                    <MudButton Variant="Variant.Text" StartIcon="@Icons.Material.Filled.FindReplace" Disabled="@_navigationBusy"
+                               OnClick="FindReferencesFromContextMenuAsync">@L.T("Find All References (Shift+F12)")</MudButton>
+                    <div class="repository-editor-context-menu-divider"></div>
+                }
+                <div class="repository-editor-symbol-menu-edit" @ref="_editorContextMenuEditHost">
+                <MudButton Variant="Variant.Text" StartIcon="@Icons.Material.Filled.ContentCut" OnClick="CutEditorTextAsync">@L.T("Cut")</MudButton>
+                <MudButton Variant="Variant.Text" StartIcon="@Icons.Material.Filled.ContentCopy" OnClick="CopyEditorTextAsync">@L.T("Copy")</MudButton>
+                <MudButton Variant="Variant.Text" StartIcon="@Icons.Material.Filled.ContentPaste" OnClick="PasteEditorTextAsync">@L.T("Paste")</MudButton>
+                </div>
+            </div>
+        }
     }
 </MudContainer>
 
@@ -544,6 +558,7 @@
     private string _originalContent = string.Empty;
     private string _language = "Plain text";
     private ElementReference _editorHost;
+    private ElementReference _editorContextMenuEditHost;
     private ElementReference _treeHost;
     private ElementReference _settingsAnchor;
     private ElementReference _settingsContent;
@@ -589,6 +604,9 @@
     private string? _referenceSourcePath;
     private List<EditorNavigationReference> _references = [];
     private EditorNavigationReference? _peekDefinition;
+    private bool _editorContextMenuOpen;
+    private double _editorContextMenuX;
+    private double _editorContextMenuY;
     private List<RepositoryEditorDiagnostic> _diagnostics = [];
     private Dictionary<string, List<RepositoryEditorDiagnostic>> _diagnosticsByFile = new(StringComparer.Ordinal);
     private bool _projectDiagnosticsLoaded;
@@ -884,6 +902,12 @@
                     await JS.InvokeVoidAsync("codeBadgerEditor.restoreView", _editorHost, tab.SelectionStart, tab.SelectionEnd,
                         tab.SelectionDirection, tab.ScrollTop, tab.ScrollLeft);
             }
+            catch (JSException) { }
+        }
+
+        if (_editorContextMenuOpen)
+        {
+            try { await JS.InvokeVoidAsync("codeBadgerEditor.focusEditorContextMenu", _editorHost, _editorContextMenuEditHost); }
             catch (JSException) { }
         }
 
@@ -1196,6 +1220,32 @@
         _diagnosticsTabActive = false;
         _referencesTabActive = true;
         return InvokeAsync(StateHasChanged);
+    }
+
+    [JSInvokable]
+    public Task ShowEditorContextMenu(double clientX, double clientY) => InvokeAsync(() =>
+    {
+        _editorContextMenuX = clientX;
+        _editorContextMenuY = clientY;
+        _editorContextMenuOpen = true;
+        StateHasChanged();
+    });
+
+    private void CloseEditorContextMenu() => _editorContextMenuOpen = false;
+
+    private async Task GoToDefinitionFromContextMenuAsync() { _editorContextMenuOpen = false; await GoToDefinitionAsync(); }
+    private async Task PeekDefinitionFromContextMenuAsync() { _editorContextMenuOpen = false; await PeekDefinitionAsync(); }
+    private async Task FindReferencesFromContextMenuAsync() { _editorContextMenuOpen = false; await FindReferencesAsync(); }
+
+    private async Task CutEditorTextAsync() => await EditEditorTextAsync("cut");
+    private async Task CopyEditorTextAsync() => await EditEditorTextAsync("copy");
+    private async Task PasteEditorTextAsync() => await EditEditorTextAsync("paste");
+
+    private async Task EditEditorTextAsync(string action)
+    {
+        _editorContextMenuOpen = false;
+        try { await JS.InvokeVoidAsync("codeBadgerEditor.editContextMenu", _editorHost, action); }
+        catch (JSException) { }
     }
 
     private static bool CanNavigateSymbols(string? path) => IsWebDiagnosticFile(path);

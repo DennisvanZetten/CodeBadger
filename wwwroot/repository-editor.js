@@ -116,12 +116,67 @@ window.codeBadgerEditor = {
         input.scrollTop = Math.max(0, safeLine * lineHeight - input.clientHeight / 2);
         window.codeBadgerEditor.syncScroll(host);
     },
+    focusEditorContextMenu: function (host, editMenu) {
+        const input = host?.querySelector(".repository-code-input");
+        if (!input || !editMenu) return;
+        const selectionExists = input.selectionStart !== input.selectionEnd;
+        const cut = editMenu.querySelector("button:first-child");
+        const copy = editMenu.querySelector("button:nth-child(2)");
+        const paste = editMenu.querySelector("button:nth-child(3)");
+        if (cut) cut.disabled = !selectionExists;
+        if (copy) copy.disabled = !selectionExists;
+        if (paste) paste.disabled = !navigator.clipboard?.readText;
+    },
+    editContextMenu: async function (host, action) {
+        const input = host?.querySelector(".repository-code-input");
+        if (!input) return;
+        if (action === "copy" || action === "cut") {
+            const value = input.value.slice(input.selectionStart, input.selectionEnd);
+            if (!value) return;
+            await navigator.clipboard.writeText(value);
+            if (action === "cut") {
+                const start = input.selectionStart;
+                input.setRangeText("", start, input.selectionEnd, "start");
+                input.dispatchEvent(new Event("input", { bubbles: true }));
+            }
+            input.focus();
+            return;
+        }
+        if (action === "paste") {
+            const value = await navigator.clipboard.readText();
+            if (!value) return;
+            input.setRangeText(value, input.selectionStart, input.selectionEnd, "end");
+            input.dispatchEvent(new Event("input", { bubbles: true }));
+            input.focus();
+        }
+    },
     attachSymbolShortcuts: function (host, dotNetReference) {
         const input = host?.querySelector(".repository-code-input");
         if (!input || !dotNetReference || input.dataset.symbolShortcutsAttached) return;
         input.dataset.symbolShortcutsAttached = "true";
+        input.addEventListener("contextmenu", event => {
+            event.preventDefault();
+            const rect = input.getBoundingClientRect();
+            const style = getComputedStyle(input);
+            const lineHeight = parseFloat(style.lineHeight) || 20;
+            const canvas = document.createElement("canvas");
+            const context = canvas.getContext("2d");
+            if (context) context.font = style.font;
+            const characterWidth = context?.measureText("M").width || 8;
+            const line = Math.max(0, Math.floor((event.clientY - rect.top + input.scrollTop) / lineHeight));
+            const column = Math.max(0, Math.floor((event.clientX - rect.left + input.scrollLeft - (parseFloat(style.paddingLeft) || 0)) / characterWidth));
+            const lines = input.value.split("\n");
+            if (line < lines.length) {
+                const lineStart = lines.slice(0, line).reduce((offset, value) => offset + value.length + 1, 0);
+                const target = lineStart + Math.min(column, lines[line].length);
+                if (target < input.selectionStart || target > input.selectionEnd || input.selectionStart === input.selectionEnd)
+                    input.setSelectionRange(target, target);
+            }
+            dotNetReference.invokeMethodAsync("ShowEditorContextMenu", event.clientX, event.clientY)
+                .catch(error => console.error("Could not open editor context menu.", error));
+        });
         input.addEventListener("keydown", event => {
-            if (!(event.target instanceof HTMLTextAreaElement) || !event.target.matches(".repository-code-input") || event.isComposing) return;
+            if (event.isComposing) return;
             let method;
             if (event.key === "F12" && event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey)
                 method = "FindReferencesFromShortcut";
@@ -133,7 +188,7 @@ window.codeBadgerEditor = {
             event.preventDefault();
             event.stopPropagation();
             dotNetReference.invokeMethodAsync(method).catch(error => console.error("Editor symbol navigation failed.", error));
-        }, true);
+        });
     },
     revealActiveSearchResult: function (searchInput) {
         const list = searchInput?.closest(".repository-editor-search-panel")?.querySelector(".repository-editor-search-results-list");

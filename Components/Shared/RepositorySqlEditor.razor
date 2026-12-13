@@ -438,6 +438,9 @@
     [Parameter] public EventCallback<string> OnShareResults { get; set; }
 
     private readonly List<DatabaseQueryTab> _tabs = [];
+    private readonly Dictionary<Guid, QueryResultState> _tabResults = [];
+    private sealed record QueryResultState(DatabaseQueryResult? Result, DatabaseEditableResult? EditableResult,
+        DatabaseEditableResult? EditableOriginal, string EditingObjectName, int ResultPage, TimeSpan? Duration);
     private readonly List<DatabaseConnectionProfile> _profiles = [];
     private readonly CancellationTokenSource _lifetime = new();
     private CancellationTokenSource? _querySessionSaveCancellation;
@@ -454,6 +457,7 @@
     private int _resultPage;
     private TimeSpan? _queryDuration;
     private bool _resultsScrollbarNeedsAttach;
+    private bool _splittersNeedAttach;
     private IReadOnlyList<string> _columns = [];
     private IReadOnlyList<string> _databases = [];
     private IReadOnlyList<string> _objects = [];
@@ -895,12 +899,18 @@
 
     private async Task AddQuery()
     {
+        SaveActiveTabResults();
         await DetachResultsScrollbarAsync();
         var tab = new DatabaseQueryTab { Title = $"Query {++_queryCounter}" };
         _tabs.Add(tab);
         _activeTabId = tab.Id;
+        _splittersNeedAttach = true;
         _result = null;
         _editableResult = null;
+        _editableOriginal = null;
+        _editingObjectName = string.Empty;
+        _resultPage = 0;
+        _queryDuration = null;
         ScheduleQuerySessionSave();
     }
 
@@ -921,6 +931,7 @@
         if (index < 0) return;
         var wasActive = _activeTabId == tabId;
         _tabs.RemoveAt(index);
+        _tabResults.Remove(tabId);
         if (!wasActive)
         {
             ScheduleQuerySessionSave();
@@ -948,6 +959,7 @@
         CloseQueryTabContextMenu();
         await DetachResultsScrollbarAsync();
         _tabs.Clear();
+        _tabResults.Clear();
         _queryCounter = 0;
         _activeTabId = Guid.Empty;
         _result = null;
@@ -962,6 +974,8 @@
         CloseQueryTabContextMenu();
         var keepTab = _tabs.FirstOrDefault(tab => tab.Id == keepTabId);
         if (keepTab is null) return;
+        if (_activeTabId == keepTabId) SaveActiveTabResults();
+        foreach (var id in _tabResults.Keys.Where(id => id != keepTabId).ToArray()) _tabResults.Remove(id);
         _tabs.RemoveAll(tab => tab.Id != keepTabId);
         _queryCounter = Math.Max(1, _tabs.Count);
         if (_activeTabId != keepTabId) await SelectQuery(keepTabId);
@@ -970,13 +984,32 @@
 
     private async Task SelectQuery(Guid id)
     {
+        if (_tabs.Any(tab => tab.Id == _activeTabId)) SaveActiveTabResults();
         await DetachResultsScrollbarAsync();
         _activeTabId = id;
-        _result = null;
-        _editableResult = null;
-        _editableOriginal = null;
-        _editingObjectName = string.Empty;
+        _splittersNeedAttach = true;
+        RestoreTabResults(id);
         ScheduleQuerySessionSave();
+    }
+
+    private void SaveActiveTabResults()
+    {
+        if (_activeTabId == Guid.Empty || !_tabs.Any(tab => tab.Id == _activeTabId)) return;
+        _tabResults[_activeTabId] = new QueryResultState(_result, _editableResult, _editableOriginal,
+            _editingObjectName, _resultPage, _queryDuration);
+    }
+
+    private void RestoreTabResults(Guid id)
+    {
+        _tabResults.TryGetValue(id, out var state);
+        _result = state?.Result;
+        _editableResult = state?.EditableResult;
+        _editableOriginal = state?.EditableOriginal;
+        _editingObjectName = state?.EditingObjectName ?? string.Empty;
+        _resultPage = state?.ResultPage ?? 0;
+        _queryDuration = state?.Duration;
+        _resultsScrollbarNeedsAttach = _result is { Columns.Count: > 0, IsError: false } || _editableResult is { Columns.Count: > 0 };
+        _splittersNeedAttach = true;
     }
 
     private void InsertColumn(string objectName, string column)
@@ -1025,13 +1058,12 @@
                 IsJsonView = true,
                 JsonContent = formatted
             };
+            SaveActiveTabResults();
+            await DetachResultsScrollbarAsync();
             _tabs.Add(tab);
             _activeTabId = tab.Id;
-            _result = null;
-            _editableResult = null;
-            _editableOriginal = null;
-            _editingObjectName = string.Empty;
-            await DetachResultsScrollbarAsync();
+            _splittersNeedAttach = true;
+            RestoreTabResults(tab.Id);
             ScheduleQuerySessionSave();
         }
         catch (System.Text.Json.JsonException exception)
@@ -1352,10 +1384,11 @@
         {
             _sqlEditorModule ??= await JS.InvokeAsync<IJSObjectReference>("import", "./repository-sql-editor.js");
             var editorBindingKey = $"{_activeTabId}:{_connectedProfile?.Engine}";
-            if (_editorBindingKey != editorBindingKey)
+            if (_editorBindingKey != editorBindingKey || _splittersNeedAttach)
             {
                 await _sqlEditorModule.InvokeVoidAsync("attach", _layoutHost, _queryAreaHost, _activeQueryEditor);
                 _editorBindingKey = editorBindingKey;
+                _splittersNeedAttach = false;
             }
             else
             {

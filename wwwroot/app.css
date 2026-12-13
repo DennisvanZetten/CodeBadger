@@ -4805,7 +4805,7 @@ body.repository-terminal-resizing * {
 .repository-sql-layout-splitter,
 .repository-sql-results-splitter {
     position: relative;
-    z-index: 2;
+    z-index: 5;
     touch-action: none;
     user-select: none;
 }

@@ -1,5 +1,6 @@
 const attached = new WeakMap();
 const resultScrollbars = new WeakMap();
+const columnResizers = new WeakMap();
 
 const sqlKeywords = new Set(`add all alter and any as asc authorization backup begin between break browse bulk by cascade case cast check checkpoint close clustered coalesce collate column commit compute constraint contains containstable continue convert create cross current current_date current_time current_timestamp current_user cursor database dbcc deallocate declare default delete deny desc disk distinct distributed drop dump else end errlvl escape except exec execute exists exit external fetch file fillfactor for foreign freetext freetexttable from full function goto grant group having holdlock identity identity_insert if in index inner insert intersect into is join key kill left like lineno load national no nocheck nonclustered not null nullif of off offsets on open option or order outer over percent pivot plan precision primary print proc procedure public raiserror read readtext reconfigure references replication restore restrict return revoke right rollback rowcount rowguidcol rule save schema select session_user set setuser shutdown some statistics system_user table tablesample textsize then to top tran transaction trigger truncate try_convert try_parse union unique unpivot update updlock use user values varying view waitfor when where while with work writetext true false null`.toLowerCase().split(/\s+/));
 
@@ -228,6 +229,8 @@ export function detach(layout) {
 export function detachResultsScrollbar(layout) {
     resultScrollbars.get(layout)?.();
     resultScrollbars.delete(layout);
+    columnResizers.get(layout)?.();
+    columnResizers.delete(layout);
 }
 
 export function attachResultsScrollbar(layout, scroller, track) {
@@ -300,5 +303,66 @@ export function attachResultsScrollbar(layout, scroller, track) {
         scroller.removeEventListener("scroll", update);
         track.removeEventListener("pointerdown", start);
         track.removeEventListener("keydown", keydown);
+    });
+}
+
+export function attachColumnResizers(layout, tableWrap) {
+    columnResizers.get(layout)?.();
+    if (!tableWrap) return;
+    const table = tableWrap.querySelector(".repository-sql-results-table");
+    if (!table) return;
+    const columns = Array.from(table.querySelectorAll("col"));
+    const headers = Array.from(table.querySelectorAll("thead th"));
+    if (columns.length !== headers.length || columns.length === 0) return;
+
+    // Fixed table layout only respects col widths when the table itself has a
+    // definite width. Keep each column and the total in sync while dragging.
+    const widths = columns.map((column, index) => {
+        const width = parseFloat(getComputedStyle(column).width);
+        return Number.isFinite(width) && width > 0 ? Math.max(80, width) : Math.max(80, headers[index].getBoundingClientRect().width);
+    });
+    const applyWidths = () => {
+        widths.forEach((width, index) => { columns[index].style.width = `${width}px`; });
+        table.style.width = `${widths.reduce((total, width) => total + width, 0)}px`;
+    };
+    applyWidths();
+
+    let active = null;
+    const move = event => {
+        if (!active) return;
+        const width = Math.max(80, Math.min(640, active.startWidth + event.clientX - active.startX));
+        widths[active.index] = width;
+        applyWidths();
+    };
+    const end = () => {
+        if (!active) return;
+        active = null;
+        document.body.classList.remove("repository-sql-column-resizing");
+        window.removeEventListener("pointermove", move);
+        window.removeEventListener("pointerup", end);
+        window.removeEventListener("pointercancel", end);
+    };
+    const down = event => {
+        if (event.button !== 0) return;
+        const handle = event.target.closest(".repository-sql-column-resizer");
+        const header = handle?.closest("th");
+        if (!header || !table.contains(header)) return;
+        const index = Number(handle.dataset.columnIndex);
+        if (!Number.isInteger(index) || index < 0 || index >= columns.length) return;
+        const bounds = header.getBoundingClientRect();
+        event.preventDefault();
+        active = { index, startX: event.clientX, startWidth: bounds.width };
+        if (document.documentElement.dataset.platform === "macos") {
+            try { handle.setPointerCapture(event.pointerId); } catch { }
+        }
+        document.body.classList.add("repository-sql-column-resizing");
+        window.addEventListener("pointermove", move);
+        window.addEventListener("pointerup", end);
+        window.addEventListener("pointercancel", end);
+    };
+    table.addEventListener("pointerdown", down);
+    columnResizers.set(layout, () => {
+        end();
+        table.removeEventListener("pointerdown", down);
     });
 }

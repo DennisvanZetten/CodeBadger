@@ -45,6 +45,8 @@ public sealed class DatabaseQueryTab
     public Guid Id { get; set; } = Guid.NewGuid();
     public string Title { get; set; } = "Query 1";
     public string Text { get; set; } = string.Empty;
+    public bool IsJsonView { get; set; }
+    public string? JsonContent { get; set; }
 }
 
 public sealed class DatabaseQueryResult

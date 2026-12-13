@@ -190,10 +190,17 @@
                 @if (_activeTab is { } activeTab)
                 {
                     <div class="repository-sql-query-editor" data-engine="@(_connectedProfile?.Engine == DatabaseEngine.MongoDb ? "mongodb" : "sql")" @key="activeTab.Id" @ref="_activeQueryEditor">
-                        <pre class="repository-sql-query-highlight" aria-hidden="true"><code></code></pre>
-                        <textarea class="repository-sql-query-input" spellcheck="false" aria-label="@L.T("Query editor")"
-                                  placeholder="@(_connectedProfile?.Engine == DatabaseEngine.MongoDb ? "db.collection.find({})" : "SELECT TOP (100) * FROM dbo.TableName;")"
-                                  @bind="activeTab.Text" @bind:event="oninput" @bind:after="ScheduleQuerySessionSave"></textarea>
+                        @if (activeTab.IsJsonView)
+                        {
+                            <pre class="repository-sql-json-view">@activeTab.JsonContent</pre>
+                        }
+                        else
+                        {
+                            <pre class="repository-sql-query-highlight" aria-hidden="true"><code></code></pre>
+                            <textarea class="repository-sql-query-input" spellcheck="false" aria-label="@L.T("Query editor")"
+                                      placeholder="@(_connectedProfile?.Engine == DatabaseEngine.MongoDb ? "db.collection.find({})" : "SELECT TOP (100) * FROM dbo.TableName;")"
+                                      @bind="activeTab.Text" @bind:event="oninput" @bind:after="ScheduleQuerySessionSave"></textarea>
+                        }
                     </div>
                 }
                 @if (_activeTab is not null)
@@ -256,11 +263,28 @@
                         <MudText Typo="Typo.caption" Color="Color.Secondary">@L.T("Edit TOP 200: {0}", _editingObjectName)</MudText>
                         <div class="repository-sql-results-table-wrap" @ref="_resultsTableWrap">
                             <table class="repository-sql-results-table">
-                                <thead><tr>@foreach (var column in editableResult.Columns) { <th>@column</th> }</tr></thead>
+                                <colgroup>@foreach (var _ in editableResult.Columns) { <col style="width:14rem" /> }</colgroup>
+                                <thead><tr>@for (var columnIndex = 0; columnIndex < editableResult.Columns.Count; columnIndex++) { <th><span class="repository-sql-column-label">@editableResult.Columns[columnIndex]</span><span class="repository-sql-column-resizer" data-column-index="@columnIndex" aria-hidden="true"></span></th> }</tr></thead>
                                 <tbody>
                                     @foreach (var row in editableResult.Rows)
                                     {
-                                        <tr @key="row">@foreach (var column in editableResult.Columns) { <td><input class="repository-sql-edit-cell" aria-label="@column" disabled="@(!editableResult.EditableColumns.Contains(column, StringComparer.Ordinal))" @bind="row.Values[column]" /></td> }</tr>
+                                        <tr @key="row">
+                                            @foreach (var column in editableResult.Columns)
+                                            {
+                                                var value = row.Values.GetValueOrDefault(column);
+                                                <td title="@value">
+                                                    @if (IsJsonValue(value))
+                                                    {
+                                                        <button type="button" class="repository-sql-json-cell" title="@L.T("Open JSON in new tab")"
+                                                                @onclick="() => OpenJsonViewTab(column, value)">@CompactCellText(value)</button>
+                                                    }
+                                                    else
+                                                    {
+                                                        <input class="repository-sql-edit-cell" aria-label="@column" disabled="@(!editableResult.EditableColumns.Contains(column, StringComparer.Ordinal))" @bind="row.Values[column]" />
+                                                    }
+                                                </td>
+                                            }
+                                        </tr>
                                     }
                                 </tbody>
                             </table>
@@ -275,11 +299,29 @@
                         @* SQL NULL and an empty string must remain distinguishable. *@
                         <div class="repository-sql-results-table-wrap" @ref="_resultsTableWrap">
                             <table class="repository-sql-results-table">
-                                <thead><tr>@foreach (var column in result.Columns) { <th>@column</th> }</tr></thead>
+                                <colgroup>@foreach (var _ in result.Columns) { <col style="width:14rem" /> }</colgroup>
+                                <thead><tr>@for (var columnIndex = 0; columnIndex < result.Columns.Count; columnIndex++) { <th><span class="repository-sql-column-label">@result.Columns[columnIndex]</span><span class="repository-sql-column-resizer" data-column-index="@columnIndex" aria-hidden="true"></span></th> }</tr></thead>
                                 <tbody>
                                     @foreach (var row in result.Rows.Skip(_resultPage * ResultPageSize).Take(ResultPageSize))
                                     {
-                                        <tr>@foreach (var value in row) { <td title="@value">@(value ?? "NULL")</td> }</tr>
+                                        <tr>
+                                            @for (var columnIndex = 0; columnIndex < result.Columns.Count; columnIndex++)
+                                            {
+                                                var columnName = result.Columns[columnIndex];
+                                                var value = columnIndex < row.Count ? row[columnIndex] : null;
+                                                <td title="@value">
+                                                    @if (IsJsonValue(value))
+                                                    {
+                                                        <button type="button" class="repository-sql-json-cell" title="@L.T("Open JSON in new tab")"
+                                                                @onclick="() => OpenJsonViewTab(columnName, value)">@CompactCellText(value)</button>
+                                                    }
+                                                    else
+                                                    {
+                                                        @(value ?? "NULL")
+                                                    }
+                                                </td>
+                                            }
+                                        </tr>
                                     }
                                 </tbody>
                             </table>
@@ -449,7 +491,7 @@
         if (session is not null)
         {
             _tabs.AddRange(session.Tabs.Where(tab => tab.Id != Guid.Empty)
-                .Select(tab => new DatabaseQueryTab { Id = tab.Id, Title = tab.Title, Text = tab.Text }));
+                .Select(tab => new DatabaseQueryTab { Id = tab.Id, Title = tab.Title, Text = tab.Text, IsJsonView = tab.IsJsonView, JsonContent = tab.JsonContent }));
             if (session.ActiveTabId is { } activeId && _tabs.Any(tab => tab.Id == activeId))
                 _activeTabId = activeId;
             else if (_tabs.Count > 0)
@@ -464,7 +506,7 @@
     {
         ActiveTabId = tabs.Any(tab => tab.Id == activeTabId) ? activeTabId : null,
         QueryCounter = queryCounter,
-        Tabs = tabs.Select(tab => new RepositorySqlEditorSessionTab { Id = tab.Id, Title = tab.Title, Text = tab.Text }).ToList()
+        Tabs = tabs.Select(tab => new RepositorySqlEditorSessionTab { Id = tab.Id, Title = tab.Title, Text = tab.Text, IsJsonView = tab.IsJsonView, JsonContent = tab.JsonContent }).ToList()
     };
 
     private void ScheduleQuerySessionSave()
@@ -949,6 +991,55 @@
         ScheduleQuerySessionSave();
     }
 
+    private static bool IsJsonValue(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value)) return false;
+        var text = value.TrimStart();
+        if (!(text.StartsWith('{') || text.StartsWith('['))) return false;
+        try
+        {
+            using var document = System.Text.Json.JsonDocument.Parse(value);
+            return document.RootElement.ValueKind is System.Text.Json.JsonValueKind.Object or System.Text.Json.JsonValueKind.Array;
+        }
+        catch (System.Text.Json.JsonException) { return false; }
+    }
+
+    private static string CompactCellText(string? value)
+    {
+        if (string.IsNullOrEmpty(value)) return string.Empty;
+        var compact = value.Replace('\r', ' ').Replace('\n', ' ').Replace('\t', ' ');
+        return compact.Length > 240 ? compact[..240] + "…" : compact;
+    }
+
+    private async Task OpenJsonViewTab(string column, string? json)
+    {
+        if (string.IsNullOrWhiteSpace(json)) return;
+        try
+        {
+            using var document = System.Text.Json.JsonDocument.Parse(json);
+            var formatted = System.Text.Json.JsonSerializer.Serialize(document.RootElement,
+                new System.Text.Json.JsonSerializerOptions { WriteIndented = true });
+            var tab = new DatabaseQueryTab
+            {
+                Title = $"{column} JSON",
+                IsJsonView = true,
+                JsonContent = formatted
+            };
+            _tabs.Add(tab);
+            _activeTabId = tab.Id;
+            _result = null;
+            _editableResult = null;
+            _editableOriginal = null;
+            _editingObjectName = string.Empty;
+            await DetachResultsScrollbarAsync();
+            ScheduleQuerySessionSave();
+        }
+        catch (System.Text.Json.JsonException exception)
+        {
+            SetStatus(L.T("Could not open JSON value: {0}", exception.Message), true);
+        }
+    }
+
     private async Task ShareResultsAsync()
     {
         if (_result is null || _result.IsError || _activeTab is null) return;
@@ -1133,6 +1224,7 @@
             _editableResult = await DatabaseWorkspace.GetEditableRowsAsync(_connectedProfile.ForDatabase(_selectedDatabase), password,
                 _selectedDatabase, objectName, 200, _lifetime.Token);
             _editableOriginal = CloneEditableResult(_editableResult);
+            _resultsScrollbarNeedsAttach = _editableResult.Columns.Count > 0;
             SetStatus(L.T("Loaded {0} editable rows. Only changed values will be saved.", _editableResult.Rows.Count), false);
         }
         catch (Exception exception) { _editableResult = null; SetStatus(exception.Message, true); }
@@ -1273,6 +1365,7 @@
             if (_resultsScrollbarNeedsAttach)
             {
                 await _sqlEditorModule.InvokeVoidAsync("attachResultsScrollbar", _layoutHost, _resultsTableWrap, _resultsScrollbar);
+                await _sqlEditorModule.InvokeVoidAsync("attachColumnResizers", _layoutHost, _resultsTableWrap);
                 _resultsScrollbarNeedsAttach = false;
             }
         }

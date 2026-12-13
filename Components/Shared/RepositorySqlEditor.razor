@@ -648,11 +648,11 @@
         var fileName = $"{SanitizeFileName(_activeTab?.Title ?? "query")}-{DateTime.Now:yyyyMMdd-HHmmss}";
         try
         {
-            var (extension, content) = format switch
+            var extension = format switch
             {
-                "csv" => ("csv", BuildCsv(columns, rows)),
-                "json" => ("json", BuildJson(columns, rows)),
-                "excel" => ("xls", BuildExcelXml(columns, rows)),
+                "csv" => "csv",
+                "json" => "json",
+                "excel" => "xlsx",
                 _ => throw new InvalidOperationException($"Unsupported export format: {format}")
             };
             var fullFileName = $"{fileName}.{extension}";
@@ -662,7 +662,8 @@
             var path = Path.Combine(temporaryDirectory, fullFileName);
             try
             {
-                await File.WriteAllTextAsync(path, content, new System.Text.UTF8Encoding(encoderShouldEmitUTF8Identifier: true), _lifetime.Token);
+                await using (var output = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                    await WriteExportAsync(output, format, columns, rows);
                 if (await MacCatalystExportPicker.SaveAsync(path))
                     SetStatus(L.T("Results exported."), false);
             }
@@ -684,7 +685,11 @@
             var file = await picker.PickSaveFileAsync();
             if (file is not null)
             {
-                await Windows.Storage.FileIO.WriteTextAsync(file, content, Windows.Storage.Streams.UnicodeEncoding.Utf8);
+                await using (var output = await file.OpenStreamForWriteAsync())
+                {
+                    output.SetLength(0);
+                    await WriteExportAsync(output, format, columns, rows);
+                }
                 SetStatus(L.T("Results exported."), false);
             }
 #else
@@ -692,6 +697,18 @@
 #endif
         }
         catch (Exception exception) { SetStatus(L.T("Could not export results: {0}", exception.Message), true); }
+    }
+
+    private async Task WriteExportAsync(Stream output, string format, IReadOnlyList<string> columns, IReadOnlyList<IReadOnlyList<string?>> rows)
+    {
+        if (format == "excel")
+        {
+            DatabaseExcelExport.Write(output, columns, rows);
+            return;
+        }
+        var content = format == "csv" ? BuildCsv(columns, rows) : BuildJson(columns, rows);
+        await using var writer = new StreamWriter(output, new System.Text.UTF8Encoding(encoderShouldEmitUTF8Identifier: true), leaveOpen: true);
+        await writer.WriteAsync(content.AsMemory(), _lifetime.Token);
     }
 
     private static string BuildCsv(IReadOnlyList<string> columns, IReadOnlyList<IReadOnlyList<string?>> rows)
@@ -712,15 +729,6 @@
             new KeyValuePair<string, string?>(column, index < row.Count ? row[index] : null))
             .ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.Ordinal));
         return System.Text.Json.JsonSerializer.Serialize(records, new System.Text.Json.JsonSerializerOptions { WriteIndented = true });
-    }
-
-    private static string BuildExcelXml(IReadOnlyList<string> columns, IReadOnlyList<IReadOnlyList<string?>> rows)
-    {
-        static string Escape(string? value) => System.Security.SecurityElement.Escape(value ?? string.Empty) ?? string.Empty;
-        static string Cell(string? value) => $"<Cell><Data ss:Type=\"String\">{Escape(value)}</Data></Cell>";
-        var allRows = new[] { (IReadOnlyList<string?>)columns.Cast<string?>().ToArray() }.Concat(rows);
-        var table = string.Join("", allRows.Select(row => $"<Row>{string.Join("", row.Select(Cell))}</Row>"));
-        return $"<?xml version=\"1.0\" encoding=\"UTF-8\"?><Workbook xmlns=\"urn:schemas-microsoft-com:office:spreadsheet\" xmlns:ss=\"urn:schemas-microsoft-com:office:spreadsheet\"><Worksheet ss:Name=\"Results\"><Table>{table}</Table></Worksheet></Workbook>";
     }
 
     private static string SanitizeFileName(string value)

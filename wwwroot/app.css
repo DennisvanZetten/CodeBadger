@@ -2144,6 +2144,7 @@ html[data-platform="macos"] .git-commit-splitter::before {
 }
 
 .repository-editor-overlay { position: fixed; z-index: 1300; inset: 0; display: flex; padding: 0.5rem; background: var(--mud-palette-background); }
+.repository-sql-editor-overlay { z-index: 1302; padding: 0; }
 .repository-build-test-overlay { z-index: 1301; }
 .repository-editor-overlay-screen { display: flex; flex: 1 1 auto; min-width: 0; min-height: 0; }
 .repository-editor-overlay-screen[hidden] { display: none !important; }

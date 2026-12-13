@@ -1361,7 +1361,12 @@
     {
         SettingsService.SettingsSaved += HandleSettingsSaved;
         TerminalStateService.SessionSelectionRequested += HandleSessionSelectionRequested;
+        SqlResultsShareBridge.ResultsShared += HandleSqlResultsSharedAsync;
     }
+
+    private Task HandleSqlResultsSharedAsync(Guid repositoryId, string prompt) => repositoryId == Repository.Id
+        ? InvokeAsync(() => ShareSqlResultsWithAgentAsync(prompt))
+        : Task.CompletedTask;
 
     private void HandleSessionSelectionRequested(Guid repositoryId, Guid terminalSessionId)
     {
@@ -1385,7 +1390,7 @@
     });
 
     private void OpenEditorPage() => Navigation.NavigateTo($"/?editor={Repository.Id}");
-    private void OpenSqlEditor() => Navigation.NavigateTo($"/repository/{Repository.Id}/sql");
+    private void OpenSqlEditor() => Navigation.NavigateTo($"/?sql={Repository.Id}");
 
     private async Task ShareSqlResultsWithAgentAsync(string prompt)
     {
@@ -1430,9 +1435,6 @@
 
         if (ShowCodeBadgerTerminal && _terminalSessions.Count == 0)
             await AddTerminalSessionAsync();
-
-        if (ShowCodeBadgerTerminal && SqlResultsShareBridge.TryConsume(Repository.Id, out var sharedSqlResults))
-            await ShareSqlResultsWithAgentAsync(sharedSqlResults);
 
         var priorOpenCodeSessionId = _terminalState.SelectedOpenCodeSessionId;
         if (ShowCodeBadgerTerminal)
@@ -4086,6 +4088,7 @@
     {
         SettingsService.SettingsSaved -= HandleSettingsSaved;
         TerminalStateService.SessionSelectionRequested -= HandleSessionSelectionRequested;
+        SqlResultsShareBridge.ResultsShared -= HandleSqlResultsSharedAsync;
         _isDisposed = true;
         _agentStatusRotationTimer?.Dispose();
         _agentStatusRotationTimer = null;

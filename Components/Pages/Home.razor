@@ -202,6 +202,12 @@
                                       OnOpenBuildTest="OpenBuildTestOverlay" />
             </div>
         }
+        @if (SqlRepositoryId is { } sqlEditorId && _activeRepositories.Any(repository => repository.Id == sqlEditorId))
+        {
+            <div class="repository-editor-overlay repository-sql-editor-overlay">
+                <RepositorySqlEditorPage @key="sqlEditorId" RepositoryId="@sqlEditorId" OnClose="CloseSqlEditorOverlay" />
+            </div>
+        }
         @if (_showBuildTestOverlay && _buildTestOverlayRepositoryId is { } buildTestRepositoryId)
         {
             <div class="repository-editor-overlay repository-build-test-overlay">
@@ -252,6 +258,7 @@
 
     [CascadingParameter] public LauncherSettings? StartupSettings { get; set; }
     [SupplyParameterFromQuery(Name = "editor")] public Guid? EditorRepositoryId { get; set; }
+    [SupplyParameterFromQuery(Name = "sql")] public Guid? SqlRepositoryId { get; set; }
     private bool _showBuildTestOverlay;
     private Guid? _buildTestOverlayRepositoryId;
 
@@ -312,8 +319,18 @@
     {
         if (EditorRepositoryId is null || _buildTestOverlayRepositoryId != EditorRepositoryId)
             _showBuildTestOverlay = false;
-        if (_activeRepositories.Count > 0 && SelectLinkedSessionFromUri())
+        if (_activeRepositories.Count > 0 && (SelectLinkedSessionFromUri() || SelectSqlRepositoryFromUri()))
             StateHasChanged();
+    }
+
+    private bool SelectSqlRepositoryFromUri()
+    {
+        if (SqlRepositoryId is not { } repositoryId) return false;
+        var index = DockedRepositories.FindIndex(repository => repository.Id == repositoryId);
+        if (index < 0) return false;
+        _activeTabIndex = index;
+        Preferences.Default.Set(LastRepositoryPreferenceKey, repositoryId.ToString());
+        return true;
     }
 
     private async Task DiscoverMacReviewsAsync()
@@ -516,6 +533,8 @@
         _buildTestOverlayRepositoryId = null;
         Navigation.NavigateTo("/");
     }
+
+    private void CloseSqlEditorOverlay() => Navigation.NavigateTo("/");
 
     private void CloseBuildTestOverlay()
     {

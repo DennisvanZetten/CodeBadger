@@ -4,9 +4,13 @@ namespace CodeBadger.Services;
 
 public sealed class RepositorySqlResultsShareBridge
 {
-    private readonly ConcurrentDictionary<Guid, string> _pending = new();
+    public event Func<Guid, string, Task>? ResultsShared;
 
-    public void Publish(Guid repositoryId, string prompt) => _pending[repositoryId] = prompt;
-
-    public bool TryConsume(Guid repositoryId, out string prompt) => _pending.TryRemove(repositoryId, out prompt!);
+    public async Task PublishAsync(Guid repositoryId, string prompt)
+    {
+        var handlers = ResultsShared;
+        if (handlers is null) return;
+        foreach (Func<Guid, string, Task> handler in handlers.GetInvocationList())
+            await handler(repositoryId, prompt);
+    }
 }

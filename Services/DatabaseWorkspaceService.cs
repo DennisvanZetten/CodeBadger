@@ -275,37 +275,22 @@ public sealed class DatabaseWorkspaceService
             command.CommandText = query;
             command.CommandTimeout = 60;
             await using var reader = await command.ExecuteReaderAsync(cancellationToken);
-            var columns = Enumerable.Range(0, Math.Min(reader.FieldCount, 100)).Select(reader.GetName).ToArray();
-            var rows = new List<IReadOnlyList<string?>>();
-            while (rows.Count < 500 && await reader.ReadAsync(cancellationToken))
-            {
-                var row = new string?[columns.Length];
-                for (var index = 0; index < columns.Length; index++)
-                {
-                    var value = await reader.IsDBNullAsync(index, cancellationToken)
-                        ? null : Convert.ToString(reader.GetValue(index), System.Globalization.CultureInfo.InvariantCulture);
-                    row[index] = LimitCell(value);
-                }
-                rows.Add(row);
-            }
-            var message = rows.Count == 500 ? "Showing the first 500 rows." : $"{rows.Count} row(s).";
-            return new DatabaseQueryResult { Columns = columns, Rows = rows, Message = message };
+            return await DatabaseResultReader.ReadAsync(reader, cancellationToken);
         }
 
-        var (collectionName, filter, projection) = ParseMongoQuery(query);
+        var (collectionName, filter, projection, findOne) = ParseMongoQuery(query);
         var mongoCollection = CreateMongoClient(profile, password).GetDatabase(profile.Database)
             .GetCollection<BsonDocument>(collectionName);
         var find = mongoCollection.Find(filter);
+        if (findOne) find = find.Limit(1);
         var documents = projection is null
-            ? await find.Limit(500).ToListAsync(cancellationToken)
-            : await find.Project(projection).Limit(500).ToListAsync(cancellationToken);
-        var mongoColumns = documents.SelectMany(document => document.Names).Distinct(StringComparer.Ordinal).Take(100).ToArray();
+            ? await find.ToListAsync(cancellationToken)
+            : await find.Project(projection).ToListAsync(cancellationToken);
+        var mongoColumns = documents.SelectMany(document => document.Names).Distinct(StringComparer.Ordinal).ToArray();
         var mongoRows = documents.Select(document => (IReadOnlyList<string?>)mongoColumns.Select(column =>
-            document.TryGetValue(column, out var value) ? LimitCell(value.ToJson()) : null).ToArray()).ToArray();
-        return new DatabaseQueryResult { Columns = mongoColumns, Rows = mongoRows, Message = $"{documents.Count} document(s); maximum 500." };
+            document.TryGetValue(column, out var value) ? value.ToJson() : null).ToArray()).ToArray();
+        return new DatabaseQueryResult { Columns = mongoColumns, Rows = mongoRows, Message = $"{documents.Count} document(s)." };
     }
-
-    private static string? LimitCell(string? value) => value is { Length: > 10_000 } ? value[..10_000] + "…" : value;
 
     private static MongoClient CreateMongoClient(DatabaseConnectionProfile profile, string password)
     {
@@ -322,11 +307,11 @@ public sealed class DatabaseWorkspaceService
         return new MongoClient(builder.ToMongoUrl());
     }
 
-    private static (string Collection, FilterDefinition<BsonDocument> Filter, ProjectionDefinition<BsonDocument, BsonDocument>? Projection) ParseMongoQuery(string query)
+    private static (string Collection, FilterDefinition<BsonDocument> Filter, ProjectionDefinition<BsonDocument, BsonDocument>? Projection, bool FindOne) ParseMongoQuery(string query)
     {
         var text = query.Trim();
         var match = System.Text.RegularExpressions.Regex.Match(text,
-            @"^(?:db\.)?(?<collection>[A-Za-z_][\w.-]*)\.(?:find|findOne)\s*\(\s*(?<filter>\{[^{}]*\})?\s*(?:,\s*(?<projection>\{[^{}]*\})\s*)?\)\s*;?$",
+            @"^(?:db\.)?(?<collection>[A-Za-z_][\w.-]*)\.(?<method>find|findOne)\s*\(\s*(?<filter>\{[^{}]*\})?\s*(?:,\s*(?<projection>\{[^{}]*\})\s*)?\)\s*;?$",
             System.Text.RegularExpressions.RegexOptions.Singleline | System.Text.RegularExpressions.RegexOptions.IgnoreCase);
         if (!match.Success)
             throw new InvalidOperationException("MongoDB query syntax: db.collection.find({ filter })");
@@ -337,7 +322,8 @@ public sealed class DatabaseWorkspaceService
         var projectionText = match.Groups["projection"].Value;
         ProjectionDefinition<BsonDocument, BsonDocument>? projection = string.IsNullOrWhiteSpace(projectionText)
             ? null : BsonDocument.Parse(projectionText);
-        return (match.Groups["collection"].Value, filter, projection);
+        return (match.Groups["collection"].Value, filter, projection,
+            match.Groups["method"].Value.Equals("findOne", StringComparison.OrdinalIgnoreCase));
     }
 
     private static async Task<List<DatabaseConnectionProfile>> LoadProfilesCoreAsync(CancellationToken cancellationToken)

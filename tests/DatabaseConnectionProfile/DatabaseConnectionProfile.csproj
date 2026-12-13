@@ -7,5 +7,6 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../../Models/DatabaseConnectionProfile.cs" Link="DatabaseConnectionProfile.cs" />
+    <Compile Include="../../Models/DatabaseResultReader.cs" Link="DatabaseResultReader.cs" />
   </ItemGroup>
 </Project>

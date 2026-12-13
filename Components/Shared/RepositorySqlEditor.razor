@@ -172,6 +172,14 @@
                         @if (_result is not null)
                         {
                             <MudText Typo="Typo.caption" Color="Color.Secondary">@_result.Message</MudText>
+                            @if (_result.Rows.Count > ResultPageSize)
+                            {
+                                <MudIconButton Size="Size.Small" Icon="@Icons.Material.Filled.ChevronLeft" aria-label="@L.T("Previous result page")"
+                                               Disabled="@(_resultPage == 0)" OnClick="PreviousResultPage" />
+                                <MudText Typo="Typo.caption">@L.T("Rows {0}–{1} of {2}", _resultPage * ResultPageSize + 1, Math.Min((_resultPage + 1) * ResultPageSize, _result.Rows.Count), _result.Rows.Count)</MudText>
+                                <MudIconButton Size="Size.Small" Icon="@Icons.Material.Filled.ChevronRight" aria-label="@L.T("Next result page")"
+                                               Disabled="@((_resultPage + 1) * ResultPageSize >= _result.Rows.Count)" OnClick="NextResultPage" />
+                            }
                             @if (!_result.IsError && _result.Columns.Count > 0)
                             {
                                 <MudButton Size="Size.Small" Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Share"
@@ -189,16 +197,21 @@
                     }
                     else if (_result is { Columns.Count: > 0 } result)
                     {
-                        <div class="repository-sql-results-table-wrap">
+                        @* SQL NULL and an empty string must remain distinguishable. *@
+                        <div class="repository-sql-results-table-wrap" @ref="_resultsTableWrap">
                             <table class="repository-sql-results-table">
                                 <thead><tr>@foreach (var column in result.Columns) { <th>@column</th> }</tr></thead>
                                 <tbody>
-                                    @foreach (var row in result.Rows)
+                                    @foreach (var row in result.Rows.Skip(_resultPage * ResultPageSize).Take(ResultPageSize))
                                     {
-                                        <tr>@foreach (var value in row) { <td title="@value">@value</td> }</tr>
+                                        <tr>@foreach (var value in row) { <td title="@value">@(value ?? "NULL")</td> }</tr>
                                     }
                                 </tbody>
                             </table>
+                        </div>
+                        <div class="repository-sql-results-scrollbar" @ref="_resultsScrollbar" role="scrollbar" aria-orientation="horizontal"
+                             aria-label="@L.T("Scroll results horizontally")" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" tabindex="0">
+                            <div class="repository-sql-results-scrollbar-thumb"></div>
                         </div>
                     }
                     else if (_result is null)
@@ -224,6 +237,9 @@
     private DatabaseConnectionProfile? _editingProfile;
     private DatabaseConnectionProfile? _connectedProfile;
     private DatabaseQueryResult? _result;
+    private const int ResultPageSize = 200;
+    private int _resultPage;
+    private bool _resultsScrollbarNeedsAttach;
     private IReadOnlyList<string> _columns = [];
     private IReadOnlyList<string> _databases = [];
     private IReadOnlyList<string> _objects = [];
@@ -242,6 +258,8 @@
     private ElementReference _layoutHost;
     private ElementReference _queryAreaHost;
     private ElementReference _activeQueryEditor;
+    private ElementReference _resultsTableWrap;
+    private ElementReference _resultsScrollbar;
     private string _editorBindingKey = string.Empty;
     private int _queryCounter = 1;
     private Guid _activeTabId;
@@ -321,6 +339,8 @@
     private async Task ConnectAsync(DatabaseConnectionProfile profile)
     {
         _busy = true;
+        await DetachResultsScrollbarAsync();
+        _result = null;
         _status = string.Empty;
         try
         {
@@ -406,12 +426,15 @@
     {
         if (_connectedProfile is null || _activeTab is null || string.IsNullOrWhiteSpace(_activeTab.Text)) return;
         _busy = true;
+        await DetachResultsScrollbarAsync();
         _result = null;
+        _resultPage = 0;
         try
         {
             var selectedProfile = _connectedProfile.ForDatabase(_selectedDatabase);
             var password = await DatabaseWorkspace.GetPasswordAsync(selectedProfile.Id, _lifetime.Token);
             _result = await DatabaseWorkspace.ExecuteAsync(selectedProfile, password, _activeTab.Text, _lifetime.Token);
+            _resultsScrollbarNeedsAttach = _result.Columns.Count > 0;
         }
         catch (Exception exception)
         {
@@ -420,6 +443,20 @@
         finally
         {
             _busy = false;
+        }
+    }
+
+    private void PreviousResultPage()
+    {
+        if (_resultPage > 0) { _resultPage--; _resultsScrollbarNeedsAttach = true; }
+    }
+
+    private void NextResultPage()
+    {
+        if (_result is not null && (_resultPage + 1) * ResultPageSize < _result.Rows.Count)
+        {
+            _resultPage++;
+            _resultsScrollbarNeedsAttach = true;
         }
     }
 
@@ -439,8 +476,9 @@
         }
     }
 
-    private void Disconnect()
+    private async Task Disconnect()
     {
+        await DetachResultsScrollbarAsync();
         _connectedProfile = null;
         _databases = [];
         _objects = [];
@@ -472,16 +510,18 @@
         _status = string.Empty;
     }
 
-    private void AddQuery()
+    private async Task AddQuery()
     {
+        await DetachResultsScrollbarAsync();
         var tab = new DatabaseQueryTab { Title = $"Query {++_queryCounter}" };
         _tabs.Add(tab);
         _activeTabId = tab.Id;
         _result = null;
     }
 
-    private void SelectQuery(Guid id)
+    private async Task SelectQuery(Guid id)
     {
+        await DetachResultsScrollbarAsync();
         _activeTabId = id;
         _result = null;
     }
@@ -535,6 +575,15 @@
         _statusIsError = isError;
     }
 
+    private async Task DetachResultsScrollbarAsync()
+    {
+        _resultsScrollbarNeedsAttach = false;
+        if (_sqlEditorModule is null) return;
+        try { await _sqlEditorModule.InvokeVoidAsync("detachResultsScrollbar", _layoutHost); }
+        catch (JSException) { }
+        catch (InvalidOperationException) { }
+    }
+
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
         try
@@ -545,6 +594,11 @@
             {
                 await _sqlEditorModule.InvokeVoidAsync("attach", _layoutHost, _queryAreaHost, _activeQueryEditor);
                 _editorBindingKey = editorBindingKey;
+            }
+            if (_resultsScrollbarNeedsAttach)
+            {
+                await _sqlEditorModule.InvokeVoidAsync("attachResultsScrollbar", _layoutHost, _resultsTableWrap, _resultsScrollbar);
+                _resultsScrollbarNeedsAttach = false;
             }
         }
         catch (JSException) { }

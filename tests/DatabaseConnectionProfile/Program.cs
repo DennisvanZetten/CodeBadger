@@ -17,3 +17,19 @@ foreach (var authentication in Enum.GetValues<AzureSqlAuthentication>())
 }
 
 Console.WriteLine("Database profile scoping preserves all authentication settings.");
+
+using var table = new System.Data.DataTable();
+for (var column = 0; column < 105; column++) table.Columns.Add($"Column{column}", typeof(string));
+var longValue = new string('x', 12_000);
+for (var row = 0; row < 750; row++)
+{
+    var values = new object[105];
+    for (var column = 0; column < values.Length; column++) values[column] = $"{row}:{column}";
+    if (row == 749) values[104] = longValue;
+    table.Rows.Add(values);
+}
+using var reader = table.CreateDataReader();
+var result = await DatabaseResultReader.ReadAsync(reader);
+if (result.Rows.Count != 750 || result.Columns.Count != 105 || result.Rows[749][104] != longValue)
+    throw new InvalidOperationException("Query results were truncated.");
+Console.WriteLine("Query results retain all rows, columns and cell contents.");

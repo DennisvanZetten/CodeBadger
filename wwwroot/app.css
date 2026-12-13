@@ -4886,7 +4886,7 @@ body.repository-sql-resizing-y * { cursor: row-resize !important; }
     display: grid;
     min-width: 0;
     min-height: 0;
-    grid-template-rows: auto minmax(100px, var(--repository-sql-query-height, 55fr)) 7px minmax(100px, 45fr);
+    grid-template-rows: auto minmax(0, var(--repository-sql-query-height, 55fr)) 7px minmax(0, var(--repository-sql-results-height, 45fr));
 }
 
 .repository-sql-query-tabs {
@@ -4962,13 +4962,34 @@ body.repository-sql-resizing-y * { cursor: row-resize !important; }
 
 .repository-sql-results { display: flex; min-width: 0; min-height: 0; flex-direction: column; }
 .repository-sql-results-header { min-height: 2.8rem; justify-content: flex-start; }
-.repository-sql-results-table-wrap { flex: 1; min-width: 0; overflow: auto; overscroll-behavior: contain; }
-.repository-sql-results-table { width: max-content; min-width: 100%; border-collapse: collapse; font-size: 0.82rem; }
+.repository-sql-results-table-wrap { flex: 1; min-width: 0; min-height: 0; overflow: auto; overscroll-behavior: contain; }
+html[data-platform="macos"] .repository-sql-results-table-wrap::-webkit-scrollbar:horizontal { height: 0; }
+.repository-sql-results-table { width: max-content; min-width: 100%; border-collapse: separate; border-spacing: 0; font-size: 0.82rem; }
 .repository-sql-results-table th,
-.repository-sql-results-table td { min-width: 8rem; max-width: 40rem; padding: 0.4rem 0.65rem; border: 1px solid var(--mud-palette-lines-default); text-align: left; white-space: pre-wrap; overflow-wrap: anywhere; }
-.repository-sql-results-table th { min-width: 8rem; max-width: 40rem; padding: 0.4rem 0.65rem; border: 1px solid var(--mud-palette-lines-default); text-align: left; white-space: nowrap; }
-.repository-sql-results-table th { position: sticky; top: 0; background: var(--mud-palette-background); }
-.repository-sql-results-table td { max-height: 8rem; }
+.repository-sql-results-table td { min-width: 8rem; max-width: 40rem; padding: 0.4rem 0.65rem; border-right: 1px solid var(--mud-palette-lines-default); border-bottom: 1px solid var(--mud-palette-lines-default); text-align: left; white-space: pre-wrap; overflow-wrap: anywhere; }
+.repository-sql-results-table th { white-space: nowrap; position: sticky; top: 0; z-index: 1; background: var(--mud-palette-background); }
+.repository-sql-results-scrollbar {
+    position: relative;
+    flex: 0 0 20px;
+    min-width: 0;
+    border-top: 1px solid var(--mud-palette-lines-default);
+    background: color-mix(in srgb, var(--mud-palette-text-primary) 8%, var(--mud-palette-background));
+    touch-action: none;
+    user-select: none;
+}
+.repository-sql-results-scrollbar-thumb {
+    position: absolute;
+    top: 3px;
+    bottom: 3px;
+    left: 0;
+    min-width: 28px;
+    border-radius: 7px;
+    background: color-mix(in srgb, var(--mud-palette-text-primary) 45%, var(--mud-palette-background));
+    cursor: grab;
+}
+.repository-sql-results-scrollbar-thumb:hover,
+.repository-sql-results-scrollbar:focus-visible .repository-sql-results-scrollbar-thumb { background: var(--mud-palette-primary); }
+.repository-sql-results-scrollbar[aria-disabled="true"] .repository-sql-results-scrollbar-thumb { opacity: 0.3; cursor: default; }
 .repository-sql-empty-results { display: grid; flex: 1; place-items: center; color: var(--mud-palette-text-secondary); }
 .repository-sql-error { overflow: auto; margin: 0; padding: 0.8rem; color: var(--mud-palette-error); white-space: pre-wrap; }
 
@@ -4976,7 +4997,7 @@ body.repository-sql-resizing-y * { cursor: row-resize !important; }
     .repository-sql-editor-backdrop { padding: 0; }
     .repository-sql-editor { border-radius: 0; }
     .repository-sql-editor-layout { grid-template-columns: minmax(130px, var(--repository-sql-explorer-width, 38%)) 7px minmax(0, 1fr); }
-    .repository-sql-query-area { grid-template-rows: auto minmax(100px, var(--repository-sql-query-height, 55fr)) 7px minmax(100px, 45fr); }
+    .repository-sql-query-area { grid-template-rows: auto minmax(0, var(--repository-sql-query-height, 55fr)) 7px minmax(0, var(--repository-sql-results-height, 45fr)); }
     .repository-sql-query-tabs > .mud-typography { display: none; }
 }
 

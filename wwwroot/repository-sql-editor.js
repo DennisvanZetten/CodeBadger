@@ -1,4 +1,5 @@
 const attached = new WeakMap();
+const resultScrollbars = new WeakMap();
 
 const sqlKeywords = new Set(`add all alter and any as asc authorization backup begin between break browse bulk by cascade case cast check checkpoint close clustered coalesce collate column commit compute constraint contains containstable continue convert create cross current current_date current_time current_timestamp current_user cursor database dbcc deallocate declare default delete deny desc disk distinct distributed drop dump else end errlvl escape except exec execute exists exit external fetch file fillfactor for foreign freetext freetexttable from full function goto grant group having holdlock identity identity_insert if in index inner insert intersect into is join key kill left like lineno load national no nocheck nonclustered not null nullif of off offsets on open option or order outer over percent pivot plan precision primary print proc procedure public raiserror read readtext reconfigure references replication restore restrict return revoke right rollback rowcount rowguidcol rule save schema select session_user set setuser shutdown some statistics system_user table tablesample textsize then to top tran transaction trigger truncate try_convert try_parse union unique unpivot update updlock use user values varying view waitfor when where while with work writetext true false null`.toLowerCase().split(/\s+/));
 
@@ -72,16 +73,19 @@ function setupSplitters(layout, queryArea) {
     const install = (splitter, axis, styleElement, property, min, max, startValue, invert = false) => {
         if (!splitter || !styleElement) return;
         let dragging = false;
+        let pointerOffset = 0;
         const current = () => {
             const value = styleElement.style.getPropertyValue(property);
-            if (value.endsWith("fr")) return parseFloat(value) || startValue;
-            if (value.endsWith("%")) return parseFloat(value) || startValue;
+            if (value.endsWith("fr") || value.endsWith("%")) {
+                const parsed = parseFloat(value);
+                if (Number.isFinite(parsed)) return parsed;
+            }
             return startValue;
         };
         const move = event => {
             if (!dragging) return;
             const bounds = axis === "x" ? layout.getBoundingClientRect() : queryArea.getBoundingClientRect();
-            let position = axis === "x" ? event.clientX - bounds.left : event.clientY - bounds.top;
+            let position = (axis === "x" ? event.clientX - bounds.left : event.clientY - bounds.top) - pointerOffset;
             let extent = axis === "x" ? bounds.width : bounds.height;
             if (axis === "y") {
                 const toolbar = queryArea.querySelector(".repository-sql-query-tabs");
@@ -89,7 +93,14 @@ function setupSplitters(layout, queryArea) {
                 extent -= (toolbar?.getBoundingClientRect().height || 0) + splitter.offsetHeight;
             }
             const percent = Math.max(min, Math.min(max, position * 100 / Math.max(1, extent)));
-            styleElement.style.setProperty(property, axis === "x" ? `${percent}%` : `${percent}fr`);
+            setSize(axis === "y" && percent < 2 ? 0 : percent);
+        };
+        const setSize = percent => {
+            if (axis === "x") styleElement.style.setProperty(property, `${percent}%`);
+            else {
+                styleElement.style.setProperty(property, `${percent}fr`);
+                styleElement.style.setProperty("--repository-sql-results-height", `${100 - percent}fr`);
+            }
         };
         const finish = () => {
             if (!dragging) return;
@@ -104,6 +115,8 @@ function setupSplitters(layout, queryArea) {
             if (event.button !== 0) return;
             event.preventDefault();
             dragging = true;
+            const splitterBounds = splitter.getBoundingClientRect();
+            pointerOffset = axis === "x" ? event.clientX - splitterBounds.left : event.clientY - splitterBounds.top;
             if (document.documentElement.dataset.platform === "macos") {
                 try { splitter.setPointerCapture(event.pointerId); } catch { }
             }
@@ -120,7 +133,7 @@ function setupSplitters(layout, queryArea) {
             event.preventDefault();
             const next = current() + (increase ? 4 : -4) * (invert ? -1 : 1);
             const adjusted = Math.max(min, Math.min(max, next));
-            styleElement.style.setProperty(property, axis === "x" ? `${adjusted}%` : `${adjusted}fr`);
+            setSize(adjusted);
         };
         splitter.addEventListener("pointerdown", start);
         splitter.addEventListener("keydown", keydown);
@@ -132,12 +145,13 @@ function setupSplitters(layout, queryArea) {
     };
 
     install(layout.querySelector(".repository-sql-layout-splitter"), "x", layout, "--repository-sql-explorer-width", 16, 45, 25);
-    install(queryArea.querySelector(".repository-sql-results-splitter"), "y", queryArea, "--repository-sql-query-height", 25, 75, 55);
+    install(queryArea.querySelector(".repository-sql-results-splitter"), "y", queryArea, "--repository-sql-query-height", 0, 90, 55);
     return () => cleanups.forEach(cleanup => cleanup());
 }
 
 export function attach(layout, queryArea, editor) {
-    detach(layout, queryArea);
+    attached.get(layout)?.();
+    attached.delete(layout);
     const cleanup = setupSplitters(layout, queryArea);
     const listeners = [];
     for (const currentEditor of editor ? [editor] : queryArea.querySelectorAll(".repository-sql-query-editor")) {
@@ -165,4 +179,83 @@ export function attach(layout, queryArea, editor) {
 export function detach(layout) {
     attached.get(layout)?.();
     attached.delete(layout);
+    detachResultsScrollbar(layout);
+}
+
+export function detachResultsScrollbar(layout) {
+    resultScrollbars.get(layout)?.();
+    resultScrollbars.delete(layout);
+}
+
+export function attachResultsScrollbar(layout, scroller, track) {
+    resultScrollbars.get(layout)?.();
+    const thumb = track?.querySelector(".repository-sql-results-scrollbar-thumb");
+    if (!scroller || !track || !thumb) return;
+    let dragging = false;
+    let pointerOffset = 0;
+    const update = () => {
+        const trackWidth = track.clientWidth;
+        const maxScroll = Math.max(0, scroller.scrollWidth - scroller.clientWidth);
+        const thumbWidth = Math.min(trackWidth, Math.max(28, trackWidth * scroller.clientWidth / Math.max(1, scroller.scrollWidth)));
+        const travel = Math.max(0, trackWidth - thumbWidth);
+        const left = maxScroll ? scroller.scrollLeft / maxScroll * travel : 0;
+        thumb.style.width = `${thumbWidth}px`;
+        thumb.style.transform = `translateX(${left}px)`;
+        track.setAttribute("aria-disabled", String(maxScroll === 0));
+        track.setAttribute("aria-valuenow", String(maxScroll ? Math.round(scroller.scrollLeft / maxScroll * 100) : 0));
+    };
+    const move = event => {
+        if (!dragging) return;
+        const maxScroll = Math.max(0, scroller.scrollWidth - scroller.clientWidth);
+        const travel = Math.max(0, track.clientWidth - thumb.offsetWidth);
+        const x = event.clientX - track.getBoundingClientRect().left - pointerOffset;
+        scroller.scrollLeft = travel ? Math.max(0, Math.min(travel, x)) / travel * maxScroll : 0;
+        update();
+    };
+    const finish = () => {
+        dragging = false;
+        window.removeEventListener("pointermove", move);
+        window.removeEventListener("pointerup", finish);
+        window.removeEventListener("pointercancel", finish);
+    };
+    const start = event => {
+        if (event.button !== 0 || scroller.scrollWidth <= scroller.clientWidth) return;
+        event.preventDefault();
+        const thumbBounds = thumb.getBoundingClientRect();
+        pointerOffset = event.target === thumb ? event.clientX - thumbBounds.left : thumbBounds.width / 2;
+        dragging = true;
+        if (document.documentElement.dataset.platform === "macos") {
+            try { track.setPointerCapture(event.pointerId); } catch { }
+        }
+        window.addEventListener("pointermove", move);
+        window.addEventListener("pointerup", finish);
+        window.addEventListener("pointercancel", finish);
+        move(event);
+    };
+    const keydown = event => {
+        const amount = event.key === "ArrowRight" ? 80 : event.key === "ArrowLeft" ? -80
+            : event.key === "PageDown" ? scroller.clientWidth : event.key === "PageUp" ? -scroller.clientWidth : 0;
+        if (event.key === "Home") scroller.scrollLeft = 0;
+        else if (event.key === "End") scroller.scrollLeft = scroller.scrollWidth;
+        else if (amount) scroller.scrollLeft += amount;
+        else return;
+        event.preventDefault();
+        update();
+    };
+    const observer = new ResizeObserver(update);
+    observer.observe(scroller);
+    observer.observe(track);
+    const table = scroller.querySelector("table");
+    if (table) observer.observe(table);
+    scroller.addEventListener("scroll", update);
+    track.addEventListener("pointerdown", start);
+    track.addEventListener("keydown", keydown);
+    update();
+    resultScrollbars.set(layout, () => {
+        finish();
+        observer.disconnect();
+        scroller.removeEventListener("scroll", update);
+        track.removeEventListener("pointerdown", start);
+        track.removeEventListener("keydown", keydown);
+    });
 }

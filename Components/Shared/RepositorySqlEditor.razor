@@ -177,10 +177,13 @@
                         </div>
                     }
                     <MudIconButton Size="Size.Small" Icon="@Icons.Material.Filled.Add" aria-label="@L.T("New query")" OnClick="AddQuery" />
-                    <MudSpacer />
-                    <MudText Typo="Typo.caption" Color="Color.Secondary">@(_connectedProfile is null ? L.T("Not connected") : $"{_connectedProfile.Name} / {_selectedDatabase}")</MudText>
-                    <MudButton Size="Size.Small" Color="Color.Primary" Variant="Variant.Filled" StartIcon="@Icons.Material.Filled.PlayArrow"
-                               Disabled="@(_connectedProfile is null || _busy)" OnClick="RunEditedQueryAsync">@L.T("Run")</MudButton>
+                    @if (_activeTab is not null)
+                    {
+                        <MudSpacer />
+                        <MudText Typo="Typo.caption" Color="Color.Secondary">@(_connectedProfile is null ? L.T("Not connected") : $"{_connectedProfile.Name} / {_selectedDatabase}")</MudText>
+                        <MudButton Size="Size.Small" Color="Color.Primary" Variant="Variant.Filled" StartIcon="@Icons.Material.Filled.PlayArrow"
+                                   Disabled="@(_connectedProfile is null || _busy)" OnClick="RunEditedQueryAsync">@L.T("Run")</MudButton>
+                    }
                 </div>
                 @if (_activeTab is { } activeTab)
                 {
@@ -191,6 +194,8 @@
                                   @bind="activeTab.Text" @bind:event="oninput"></textarea>
                     </div>
                 }
+                @if (_activeTab is not null)
+                {
                 <div class="repository-sql-results-splitter" role="separator" aria-orientation="horizontal" aria-label="@L.T("Resize query and results")" tabindex="0"></div>
                 <div class="repository-sql-results">
                     <div class="repository-sql-results-header">
@@ -210,8 +215,12 @@
                             {
                                 <MudButton Size="Size.Small" Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Share"
                                            OnClick="ShareResultsAsync">@L.T("Share with agent")</MudButton>
-                            }
-                        }
+                    }
+                }
+                else
+                {
+                    <div class="repository-sql-no-query"></div>
+                }
                     </div>
                     @if (_busy)
                     {
@@ -264,6 +273,7 @@
                         <div class="repository-sql-empty-results">@L.T("Run a query to see results here.")</div>
                     }
                 </div>
+                }
             </main>
         </div>
         @if (_contextMenu is { } contextMenu)
@@ -334,7 +344,7 @@
             <div class="repository-sql-context-menu git-commit-context-menu repository-sql-tab-context-menu" role="menu"
                  style="--context-menu-x:@(tabContextMenu.X.ToString(System.Globalization.CultureInfo.InvariantCulture))px;--context-menu-y:@(tabContextMenu.Y.ToString(System.Globalization.CultureInfo.InvariantCulture))px"
                  @oncontextmenu:preventDefault="true">
-                <button class="git-commit-context-menu-item" role="menuitem" disabled="@(_tabs.Count <= 1)" @onclick="() => CloseTabFromMenuAsync(tabContextMenu.TabId)">
+                <button class="git-commit-context-menu-item" role="menuitem" @onclick="() => CloseTabFromMenuAsync(tabContextMenu.TabId)">
                     <MudIcon Icon="@Icons.Material.Filled.Close" Size="Size.Small" /><span>@L.T("Close this tab")</span>
                 </button>
                 <div class="git-context-menu-separator" role="separator"></div>
@@ -364,7 +374,7 @@
     [Parameter] public EventCallback OnClose { get; set; }
     [Parameter] public EventCallback<string> OnShareResults { get; set; }
 
-    private readonly List<DatabaseQueryTab> _tabs = [new()];
+    private readonly List<DatabaseQueryTab> _tabs = [];
     private readonly List<DatabaseConnectionProfile> _profiles = [];
     private readonly CancellationTokenSource _lifetime = new();
     private DatabaseConnectionProfile _draft = NewProfile();
@@ -402,13 +412,12 @@
     private ElementReference _resultsTableWrap;
     private ElementReference _resultsScrollbar;
     private string _editorBindingKey = string.Empty;
-    private int _queryCounter = 1;
+    private int _queryCounter;
     private Guid _activeTabId;
     private DatabaseQueryTab? _activeTab => _tabs.FirstOrDefault(tab => tab.Id == _activeTabId);
 
     protected override async Task OnInitializedAsync()
     {
-        _activeTabId = _tabs[0].Id;
         _profiles.AddRange(await DatabaseWorkspace.LoadProfilesAsync(_lifetime.Token));
         _loadingProfiles = false;
     }
@@ -688,14 +697,25 @@
 
     private async Task CloseQueryTabAsync(Guid tabId)
     {
-        if (_tabs.Count <= 1) return;
         var index = _tabs.FindIndex(tab => tab.Id == tabId);
         if (index < 0) return;
         var wasActive = _activeTabId == tabId;
         _tabs.RemoveAt(index);
         if (!wasActive) return;
-        var nextIndex = Math.Min(index, _tabs.Count - 1);
-        await SelectQuery(_tabs[nextIndex].Id);
+        if (_tabs.Count > 0)
+        {
+            var nextIndex = Math.Min(index, _tabs.Count - 1);
+            await SelectQuery(_tabs[nextIndex].Id);
+        }
+        else
+        {
+            await DetachResultsScrollbarAsync();
+            _activeTabId = Guid.Empty;
+            _result = null;
+            _editableResult = null;
+            _editableOriginal = null;
+            _editingObjectName = string.Empty;
+        }
     }
 
     private async Task CloseAllQueryTabsAsync()
@@ -703,10 +723,8 @@
         CloseQueryTabContextMenu();
         await DetachResultsScrollbarAsync();
         _tabs.Clear();
-        _queryCounter = 1;
-        var tab = new DatabaseQueryTab { Title = "Query 1" };
-        _tabs.Add(tab);
-        _activeTabId = tab.Id;
+        _queryCounter = 0;
+        _activeTabId = Guid.Empty;
         _result = null;
         _editableResult = null;
         _editableOriginal = null;
@@ -719,7 +737,7 @@
         var keepTab = _tabs.FirstOrDefault(tab => tab.Id == keepTabId);
         if (keepTab is null) return;
         _tabs.RemoveAll(tab => tab.Id != keepTabId);
-        _queryCounter = _tabs.Count;
+        _queryCounter = Math.Max(1, _tabs.Count);
         if (_activeTabId != keepTabId) await SelectQuery(keepTabId);
     }
 

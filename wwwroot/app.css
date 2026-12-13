@@ -5003,6 +5003,7 @@ body.repository-sql-resizing-y * { cursor: row-resize !important; }
     line-height: 1.55;
     tab-size: 4;
 }
+.repository-sql-no-query { min-width: 0; min-height: 0; background: var(--mud-palette-background); }
 .repository-sql-query-highlight,
 .repository-sql-query-input {
     position: absolute;

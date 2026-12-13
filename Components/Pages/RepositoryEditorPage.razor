@@ -1004,6 +1004,18 @@
         await JS.InvokeVoidAsync("codeBadgerEditor.refreshDiagnostics", _editorHost);
     }
 
+    private async Task<bool> ConfirmWebProjectTrustAsync()
+    {
+        if (_webProjectTrusted || !IsScriptDiagnosticFile(_selectedPath)) return true;
+        var accepted = await DialogService.ShowMessageBoxAsync(
+            L.T("Trust repository?"),
+            L.T("Language-server navigation can run repository code or plugins. Only trust this repository if you trust its contents."),
+            yesText: L.T("Trust repository"), cancelText: L.T("Cancel"));
+        if (accepted != true) return false;
+        await TrustWebProjectAsync();
+        return true;
+    }
+
     private async Task RetryLiveDiagnosticsAsync()
     {
         _webDiagnosticError = null;
@@ -1288,7 +1300,8 @@
                     location.Character, preview));
             }
         }
-        catch (Exception exception) when (exception is not OperationCanceledException)
+        catch (OperationCanceledException) { }
+        catch (Exception exception)
         {
             _navigationError = L.T("Could not search for references: {0}", exception.Message);
         }
@@ -1333,11 +1346,7 @@
     {
         if (_repository is null || _selectedPath is null || !_isEditorRendered || !CanNavigateSymbols(_selectedPath))
             throw new InvalidOperationException(L.T("Code navigation is not available for this file."));
-        if (IsScriptDiagnosticFile(_selectedPath) && !_webProjectTrusted)
-        {
-            ShowDiagnosticsTab();
-            throw new InvalidOperationException(L.T("Trust the repository before using language-server navigation."));
-        }
+        if (!await ConfirmWebProjectTrustAsync()) throw new OperationCanceledException("Repository trust was declined.");
 
         _navigationBusy = true;
         _navigationError = null;

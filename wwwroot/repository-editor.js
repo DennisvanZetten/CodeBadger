@@ -1,3 +1,42 @@
+const editorDiagnosticRequests = new Map();
+let editorDiagnosticWorker;
+let editorDiagnosticSequence = 0;
+
+function analyzeEditorDiagnostics(source, filePath) {
+    if (editorDiagnosticWorker === undefined) {
+        try {
+            const workerSource = `const findBasicDiagnostics = ${findBasicDiagnostics.toString()};\n` +
+                `self.onmessage = event => { const { id, source, filePath } = event.data; ` +
+                `try { self.postMessage({ id, diagnostics: findBasicDiagnostics(source, filePath) }); } ` +
+                `catch (error) { self.postMessage({ id, error: String(error) }); } };`;
+            const url = URL.createObjectURL(new Blob([workerSource], { type: "text/javascript" }));
+            try { editorDiagnosticWorker = new Worker(url); }
+            finally { URL.revokeObjectURL(url); }
+            editorDiagnosticWorker.onmessage = event => {
+                const pending = editorDiagnosticRequests.get(event.data.id);
+                if (!pending) return;
+                editorDiagnosticRequests.delete(event.data.id);
+                if (event.data.error) pending.reject(new Error(event.data.error));
+                else pending.resolve(event.data.diagnostics);
+            };
+            editorDiagnosticWorker.onerror = error => {
+                for (const pending of editorDiagnosticRequests.values()) pending.reject(error);
+                editorDiagnosticRequests.clear();
+                editorDiagnosticWorker?.terminate();
+                editorDiagnosticWorker = null;
+            };
+        } catch {
+            editorDiagnosticWorker = null;
+        }
+    }
+    if (!editorDiagnosticWorker) return Promise.resolve().then(() => findBasicDiagnostics(source, filePath));
+    return new Promise((resolve, reject) => {
+        const id = ++editorDiagnosticSequence;
+        editorDiagnosticRequests.set(id, { resolve, reject });
+        editorDiagnosticWorker.postMessage({ id, source, filePath });
+    });
+}
+
 window.codeBadgerEditor = {
     render: function (host, source, filePath, originalSource, options) {
         if (!host) return;
@@ -8,28 +47,6 @@ window.codeBadgerEditor = {
 
         input.value = source;
         const extension = (filePath.split(".").pop() || "").toLowerCase();
-        const markup = ["html", "htm", "razor"].includes(extension);
-        const keywords = markup
-            ? /^(?:async|await|class|const|else|export|extends|false|for|function|if|import|in|interface|let|new|null|private|public|return|static|this|true|typeof|var|void|while|yield|@code|@inject|@page|@using)$/
-            : /^(?:abstract|as|async|await|bool|break|case|catch|char|class|const|continue|decimal|default|delegate|do|double|else|enum|event|export|extends|false|final|finally|float|for|foreach|function|get|if|implements|import|in|instanceof|int|interface|internal|is|let|long|namespace|new|null|of|override|package|params|private|protected|public|readonly|return|set|short|static|string|struct|switch|this|throw|true|try|typeof|using|var|void|while)$/;
-        const token = /(\/\*[\s\S]*?\*\/|<!--[\s\S]*?-->|@\*[\s\S]*?\*@|\/\/[^\n]*|#[^\n]*|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`|<\/?[A-Za-z][^<>]*?>|\b\d+(?:\.\d+)?\b|@?[A-Za-z_$][\w$@]*)/g;
-        const escape = text => text.replace(/[&<>"']/g, character => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[character]));
-        let result = "";
-        let last = 0;
-        for (const match of source.matchAll(token)) {
-            const value = match[0];
-            result += escape(source.slice(last, match.index));
-            let kind = "";
-            if (/^(?:\/\*|\/\/|<!--|@\*)/.test(value) || (value.startsWith("#") && !markup)) kind = "comment";
-            else if (/^["'`]/.test(value)) kind = "string";
-            else if (/^<\/?[A-Za-z]/.test(value)) kind = "tag";
-            else if (/^\d/.test(value)) kind = "number";
-            else if (keywords.test(value)) kind = "keyword";
-            else if (/^[A-Z]/.test(value)) kind = "type";
-            result += kind ? `<span class="syntax-${kind}">${escape(value)}</span>` : escape(value);
-            last = match.index + value.length;
-        }
-        result += escape(source.slice(last));
         host.dataset.filePath = filePath;
         host._diagnostics = [];
         renderEditorHighlight(host, source);
@@ -189,22 +206,30 @@ window.codeBadgerEditor = {
         if (!input || !dotNetReference || input.dataset.diagnosticsAttached) return;
         input.dataset.diagnosticsAttached = "true";
         let timer = 0;
+        let revision = 0;
         const check = () => {
+            const currentRevision = ++revision;
             window.clearTimeout(timer);
-            timer = window.setTimeout(() => {
+            timer = window.setTimeout(async () => {
                 if (!host.isConnected) return;
-                const diagnostics = findBasicDiagnostics(input.value, host.dataset.filePath || "");
-                host._diagnostics = diagnostics;
-                renderEditorHighlight(host, input.value);
-                dotNetReference.invokeMethodAsync("UpdateDiagnostics", host.dataset.filePath || "", JSON.stringify(diagnostics))
-                    .catch(error => console.error("Could not update editor diagnostics.", error));
+                const source = input.value;
+                const filePath = host.dataset.filePath || "";
+                try {
+                    const diagnostics = await analyzeEditorDiagnostics(source, filePath);
+                    if (!host.isConnected || revision !== currentRevision || input.value !== source || host.dataset.filePath !== filePath) return;
+                    host._diagnostics = diagnostics;
+                    renderEditorHighlight(host, source);
+                    await dotNetReference.invokeMethodAsync("UpdateDiagnostics", filePath, JSON.stringify(diagnostics));
+                } catch (error) {
+                    console.error("Could not update editor diagnostics.", error);
+                }
             }, 450);
         };
         input.addEventListener("input", check);
         check();
     },
-    getBasicDiagnostics: function (source, filePath) {
-        return JSON.stringify(findBasicDiagnostics(source || "", filePath || ""));
+    getBasicDiagnostics: async function (source, filePath) {
+        return JSON.stringify(await analyzeEditorDiagnostics(source || "", filePath || ""));
     },
     goToDiagnostic: function (host, start, end) {
         const input = host?.querySelector(".repository-code-input");
@@ -403,17 +428,20 @@ function updateGutter(gutter, source) {
 
 function scheduleEditorUpdate(host, input) {
     host._editorPendingSource = input.value;
-    if (host._editorUpdateScheduled) return;
-    host._editorUpdateScheduled = true;
-    requestAnimationFrame(() => {
-        host._editorUpdateScheduled = false;
+    window.clearTimeout(host._editorUpdateTimer);
+    // While typing, the browser paints the textarea immediately. Expensive full-file
+    // highlighting is coalesced until input pauses, rather than blocking every key.
+    input.classList.add("is-updating");
+    host._editorUpdateTimer = window.setTimeout(() => {
+        if (!host.isConnected) return;
         const source = host._editorPendingSource;
         const code = host.querySelector(".repository-code-highlight code");
         const gutter = host.querySelector(".repository-code-gutter code");
         if (code) renderEditorHighlight(host, source);
         if (gutter) updateGutter(gutter, source);
+        input.classList.remove("is-updating");
         window.codeBadgerEditor.syncScroll(host);
-    });
+    }, 120);
 }
 
 function renderEditorHighlight(host, source) {
@@ -460,11 +488,18 @@ function findBasicDiagnostics(source, filePath) {
     if (!["cs", "razor", "html", "htm", "js", "jsx", "mjs", "cjs", "ts", "tsx", "mts", "cts"].includes(extension)) return [];
     const isMarkup = ["razor", "html", "htm"].includes(extension);
     const diagnostics = [];
+    const lineStarts = [0];
+    for (let i = 0; i < source.length; i++)
+        if (source.charCodeAt(i) === 10) lineStarts.push(i + 1);
     const add = (start, end, message, severity = "error") => {
-        const lineStart = source.lastIndexOf("\n", Math.max(0, start - 1)) + 1;
-        const line = source.slice(0, start).split("\n").length;
+        let low = 0, high = lineStarts.length;
+        while (low + 1 < high) {
+            const middle = (low + high) >>> 1;
+            if (lineStarts[middle] <= start) low = middle;
+            else high = middle;
+        }
         diagnostics.push({ Start: start, End: Math.max(start + 1, end), Message: message, Severity: severity,
-            Line: line, Column: start - lineStart + 1 });
+            Line: low + 1, Column: start - lineStarts[low] + 1 });
     };
     const stack = [];
     let quote = "";

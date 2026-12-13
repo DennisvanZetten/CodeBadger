@@ -39,7 +39,6 @@ export function attach(root) {
     scan();
 
     const observer = new MutationObserver(records => {
-        scan();
         const conversations = new Set();
         for (const record of records) {
             if (record.type === "attributes" && record.attributeName === "style" &&
@@ -54,8 +53,14 @@ export function attach(root) {
             if (conversation) conversations.add(conversation);
             for (const added of record.addedNodes) {
                 if (added.nodeType !== Node.ELEMENT_NODE) continue;
-                if (added.matches?.(".repository-codebadger-conversation")) conversations.add(added);
-                added.querySelectorAll?.(".repository-codebadger-conversation").forEach(item => conversations.add(item));
+                if (added.matches?.(".repository-codebadger-conversation")) {
+                    watchConversation(added, states);
+                    conversations.add(added);
+                }
+                added.querySelectorAll?.(".repository-codebadger-conversation").forEach(item => {
+                    watchConversation(item, states);
+                    conversations.add(item);
+                });
             }
         }
         for (const conversation of conversations) {

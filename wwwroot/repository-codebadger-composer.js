@@ -1,5 +1,12 @@
 const observers = new WeakMap();
 const activeComposerRoots = new Set();
+const pendingModelUpdates = new WeakMap();
+
+function cancelModelUpdate(editor) {
+    const timer = pendingModelUpdates.get(editor);
+    if (timer !== undefined) window.clearTimeout(timer);
+    pendingModelUpdates.delete(editor);
+}
 
 function getEditor(target) {
     return target?.closest?.(".repository-codebadger-input");
@@ -58,11 +65,15 @@ function getEditorParts(editor) {
     return parts;
 }
 
-function syncModel(editor, editorChanged = true) {
+function syncModel(editor, editorChanged = true, deferNotification = false) {
     const model = getModel(editor);
     if (!model) return;
     const editorValue = getEditorText(editor, true);
     const lastValue = editor.dataset.syncedValue;
+    if (!editorChanged && pendingModelUpdates.has(editor)) {
+        model.value = lastValue ?? editorValue;
+        return;
+    }
 
     // Blazor may replace the bound model after processing an input event.
     // Treat that as a model-originated update and rebuild plain text, rather than
@@ -75,8 +86,21 @@ function syncModel(editor, editorChanged = true) {
 
     const value = editorChanged || lastValue === undefined ? editorValue : model.value;
     editor.dataset.syncedValue = value;
-    if (model.value !== value) {
-        model.value = value;
+    const changed = model.value !== value;
+    model.value = value;
+    const wasPending = pendingModelUpdates.has(editor);
+    cancelModelUpdate(editor);
+    if (!changed && !wasPending) return;
+    if (deferNotification) {
+        const timer = window.setTimeout(() => {
+            pendingModelUpdates.delete(editor);
+            const currentModel = getModel(editor);
+            if (!editor.isConnected || !currentModel) return;
+            currentModel.value = editor.dataset.syncedValue ?? "";
+            currentModel.dispatchEvent(new Event("input", { bubbles: true }));
+        }, 150);
+        pendingModelUpdates.set(editor, timer);
+    } else {
         model.dispatchEvent(new Event("input", { bubbles: true }));
     }
 }
@@ -401,13 +425,13 @@ export function attach(root, dotNetReference) {
         const list = editor.closest(".repository-codebadger-composer")
             ?.querySelector(".repository-command-autocomplete");
         if (list) list.hidden = false;
-        syncModel(editor, true);
-        if (!/^\/model(?:\s|$)/i.test(getEditorText(editor, true).trimStart())) {
+        syncModel(editor, true, true);
+        const input = (editor.dataset.syncedValue ?? "").trimStart();
+        if (!/^\/model(?:\s|$)/i.test(input)) {
             const staleModelList = editor.closest(".repository-codebadger-composer")
                 ?.querySelector(".repository-model-autocomplete");
             if (staleModelList) staleModelList.hidden = true;
         }
-        const input = getEditorText(editor, true).trimStart();
         if (/^\/model(?:\s|$)/i.test(input))
             dotNetReference.invokeMethodAsync("LoadTerminalModelSuggestionsAsync", editor.dataset.sessionId);
     };
@@ -567,6 +591,10 @@ export function attach(root, dotNetReference) {
     };
     const scan = (editorChanged = false) => root.querySelectorAll(".repository-codebadger-input").forEach(editor => {
         const model = getModel(editor);
+        if (pendingModelUpdates.has(editor)) {
+            if (model) model.value = editor.dataset.syncedValue ?? "";
+            return;
+        }
         if (editor.dataset.syncedValue === undefined) {
             if (model?.value) editor.append(document.createTextNode(model.value));
             editor.dataset.syncedValue = model?.value ?? "";
@@ -643,6 +671,7 @@ export function attach(root, dotNetReference) {
 export function clear(root, sessionId) {
     const editor = root?.querySelector(`.repository-codebadger-input[data-session-id="${CSS.escape(sessionId)}"]`);
     if (!editor) return;
+    cancelModelUpdate(editor);
     closePastePreview(root);
     editor.replaceChildren();
     const model = getModel(editor);
@@ -655,6 +684,10 @@ export function sync(root) {
     for (const editor of root.querySelectorAll(".repository-codebadger-input")) {
         const model = getModel(editor);
         if (!model) continue;
+        if (pendingModelUpdates.has(editor)) {
+            model.value = editor.dataset.syncedValue ?? "";
+            continue;
+        }
         if (editor.dataset.syncedValue === undefined || editor.dataset.syncedValue !== model.value ||
             getEditorText(editor, true) !== model.value) {
             editor.replaceChildren(...(model.value ? [document.createTextNode(model.value)] : []));
@@ -667,6 +700,9 @@ export function detach(root) {
     const state = root && observers.get(root);
     if (!state) return;
     state.observer.disconnect();
+    root.querySelectorAll(".repository-codebadger-input").forEach(editor => {
+        if (pendingModelUpdates.has(editor)) syncModel(editor);
+    });
     document.removeEventListener("pointerdown", state.onDocumentPointerDown, true);
     document.removeEventListener("keydown", state.onDocumentKeyDown, true);
     window.removeEventListener("resize", state.onPreviewResize);

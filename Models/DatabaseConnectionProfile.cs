@@ -7,6 +7,15 @@ public enum DatabaseEngine
     MongoDb
 }
 
+public enum AzureSqlAuthentication
+{
+    SqlPassword = 0,
+    // Keep 1 for profiles previously saved with the Default option. This is now
+    // mapped to interactive sign-in so those profiles launch a user login flow.
+    MicrosoftEntraInteractive = 1,
+    MicrosoftEntraDefault = 2
+}
+
 public sealed class DatabaseConnectionProfile
 {
     public Guid Id { get; set; } = Guid.NewGuid();
@@ -16,6 +25,19 @@ public sealed class DatabaseConnectionProfile
     public string Database { get; set; } = string.Empty;
     public string UserName { get; set; } = string.Empty;
     public bool UseIntegratedSecurity { get; set; }
+    public AzureSqlAuthentication AzureAuthentication { get; set; } = AzureSqlAuthentication.SqlPassword;
+
+    public DatabaseConnectionProfile ForDatabase(string database) => new()
+    {
+        Id = Id,
+        Name = Name,
+        Engine = Engine,
+        Endpoint = Endpoint,
+        Database = database,
+        UserName = UserName,
+        UseIntegratedSecurity = UseIntegratedSecurity,
+        AzureAuthentication = AzureAuthentication
+    };
 }
 
 public sealed class DatabaseQueryTab

@@ -37,6 +37,8 @@
                         </button>
                         <MudIconButton Size="Size.Small" Icon="@Icons.Material.Filled.DeleteOutline" aria-label="@L.T("Delete connection")"
                                        OnClick="() => DeleteProfileAsync(profile)" />
+                        <MudIconButton Size="Size.Small" Icon="@Icons.Material.Filled.Edit" aria-label="@L.T("Edit connection")"
+                                       OnClick="() => EditProfileAsync(profile)" />
                     </div>
                     @if (_connectedProfile?.Id == profile.Id)
                     {
@@ -76,14 +78,29 @@
                         <MudTextField T="string" Label="@L.T(_draft.Engine == DatabaseEngine.MongoDb ? "MongoDB URI or host" : "Server / host")"
                                       Margin="Margin.Dense" @bind-Value="_draft.Endpoint" />
                         <MudTextField T="string" Label="@L.T("Database (optional)")" Margin="Margin.Dense" @bind-Value="_draft.Database" />
-                        @if (_draft.Engine != DatabaseEngine.MongoDb)
+                        @if (_draft.Engine == DatabaseEngine.AzureSql)
+                        {
+                            <MudSelect T="AzureSqlAuthentication" Label="@L.T("Authentication type")" Dense="true"
+                                       @bind-Value="_draft.AzureAuthentication">
+                                <MudSelectItem Value="AzureSqlAuthentication.MicrosoftEntraInteractive">@L.T("Microsoft Entra ID - Interactive (browser)")</MudSelectItem>
+                                <MudSelectItem Value="AzureSqlAuthentication.SqlPassword">SQL Login</MudSelectItem>
+                            </MudSelect>
+                        }
+                        else if (_draft.Engine == DatabaseEngine.SqlServer)
                         {
                             <MudCheckBox T="bool" Label="@L.T("Use integrated authentication")" @bind-Value="_draft.UseIntegratedSecurity" />
                         }
-                        @if (!_draft.UseIntegratedSecurity || _draft.Engine == DatabaseEngine.MongoDb)
+                        @if ((_draft.Engine == DatabaseEngine.AzureSql && _draft.AzureAuthentication == AzureSqlAuthentication.SqlPassword) ||
+                             (_draft.Engine == DatabaseEngine.SqlServer && !_draft.UseIntegratedSecurity) ||
+                             _draft.Engine == DatabaseEngine.MongoDb)
                         {
                             <MudTextField T="string" Label="@L.T("Username")" Margin="Margin.Dense" @bind-Value="_draft.UserName" />
                             <MudTextField T="string" Label="@L.T("Password")" Margin="Margin.Dense" InputType="InputType.Password" @bind-Value="_draftPassword" />
+                        }
+                        else if (_draft.Engine == DatabaseEngine.AzureSql && _draft.AzureAuthentication == AzureSqlAuthentication.MicrosoftEntraInteractive)
+                        {
+                            <MudTextField T="string" Label="@L.T("Microsoft Entra username")" Margin="Margin.Dense" @bind-Value="_draft.UserName" />
+                            <MudText Typo="Typo.caption" Color="Color.Secondary">@L.T("Enter the same work or school account you use in the browser. This is a sign-in hint, not a password.")</MudText>
                         }
                         <MudText Typo="Typo.caption" Color="Color.Secondary">@L.T("Credentials are stored in secure local storage, not in the repository.")</MudText>
                         <MudStack Row="true" Justify="Justify.FlexEnd">
@@ -219,6 +236,12 @@
             SetStatus(L.T("A connection name and server/host are required."), true);
             return;
         }
+        if (_draft.Engine == DatabaseEngine.AzureSql &&
+            _draft.AzureAuthentication == AzureSqlAuthentication.MicrosoftEntraInteractive && string.IsNullOrWhiteSpace(_draft.UserName))
+        {
+            SetStatus(L.T("Enter the Microsoft Entra username used for the browser sign-in."), true);
+            return;
+        }
         _busy = true;
         try
         {
@@ -252,12 +275,7 @@
         try
         {
             var password = await DatabaseWorkspace.GetPasswordAsync(profile.Id, _lifetime.Token);
-            var candidate = new DatabaseConnectionProfile
-            {
-                Id = profile.Id, Name = profile.Name, Engine = profile.Engine,
-                Endpoint = profile.Endpoint, Database = profile.Database,
-                UserName = profile.UserName, UseIntegratedSecurity = profile.UseIntegratedSecurity
-            };
+            var candidate = profile.ForDatabase(profile.Database);
             if (profile.Engine != DatabaseEngine.MongoDb && string.IsNullOrWhiteSpace(candidate.Database))
                 candidate.Database = "master";
             var databases = await DatabaseWorkspace.GetDatabasesAsync(candidate, password, _lifetime.Token);
@@ -298,12 +316,7 @@
             _objects = [];
             return;
         }
-        var profile = new DatabaseConnectionProfile
-        {
-            Id = _connectedProfile.Id, Name = _connectedProfile.Name, Engine = _connectedProfile.Engine,
-            Endpoint = _connectedProfile.Endpoint, Database = _selectedDatabase,
-            UserName = _connectedProfile.UserName, UseIntegratedSecurity = _connectedProfile.UseIntegratedSecurity
-        };
+        var profile = _connectedProfile.ForDatabase(_selectedDatabase);
         _objects = await DatabaseWorkspace.GetObjectsAsync(profile, password, _selectedDatabase, _lifetime.Token);
     }
 
@@ -314,12 +327,7 @@
         _result = null;
         try
         {
-            var selectedProfile = new DatabaseConnectionProfile
-            {
-                Id = _connectedProfile.Id, Name = _connectedProfile.Name, Engine = _connectedProfile.Engine,
-                Endpoint = _connectedProfile.Endpoint, Database = _selectedDatabase,
-                UserName = _connectedProfile.UserName, UseIntegratedSecurity = _connectedProfile.UseIntegratedSecurity
-            };
+            var selectedProfile = _connectedProfile.ForDatabase(_selectedDatabase);
             var password = await DatabaseWorkspace.GetPasswordAsync(selectedProfile.Id, _lifetime.Token);
             _result = await DatabaseWorkspace.ExecuteAsync(selectedProfile, password, _activeTab.Text, _lifetime.Token);
         }
@@ -344,6 +352,25 @@
             _objects = [];
             _selectedDatabase = string.Empty;
         }
+    }
+
+    private async Task EditProfileAsync(DatabaseConnectionProfile profile)
+    {
+        _editingProfile = profile;
+        _draft = new DatabaseConnectionProfile
+        {
+            Id = profile.Id,
+            Name = profile.Name,
+            Engine = profile.Engine,
+            Endpoint = profile.Endpoint,
+            Database = profile.Database,
+            UserName = profile.UserName,
+            UseIntegratedSecurity = profile.UseIntegratedSecurity,
+            AzureAuthentication = profile.AzureAuthentication
+        };
+        _draftPassword = await DatabaseWorkspace.GetPasswordAsync(profile.Id, _lifetime.Token);
+        _showWizard = true;
+        _status = string.Empty;
     }
 
     private void AddQuery()

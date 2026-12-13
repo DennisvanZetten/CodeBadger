@@ -173,9 +173,17 @@ public sealed class DatabaseWorkspaceService
             ConnectTimeout = 15,
             Encrypt = true,
             TrustServerCertificate = false,
-            IntegratedSecurity = profile.UseIntegratedSecurity,
             ApplicationName = "CodeBadger SQL Editor"
         };
+        if (profile.Engine == DatabaseEngine.AzureSql &&
+            profile.AzureAuthentication is AzureSqlAuthentication.MicrosoftEntraInteractive or AzureSqlAuthentication.MicrosoftEntraDefault)
+        {
+            builder.Authentication = SqlAuthenticationMethod.ActiveDirectoryInteractive;
+            if (!string.IsNullOrWhiteSpace(profile.UserName))
+                builder.UserID = profile.UserName;
+            return builder.ConnectionString;
+        }
+        builder.IntegratedSecurity = profile.UseIntegratedSecurity;
         if (!profile.UseIntegratedSecurity)
         {
             builder.UserID = profile.UserName;
@@ -216,14 +224,7 @@ public sealed class DatabaseWorkspaceService
             return await cursor.ToListAsync(cancellationToken);
         }
 
-        var scopedProfile = new DatabaseConnectionProfile
-        {
-            Engine = profile.Engine,
-            Endpoint = profile.Endpoint,
-            Database = database,
-            UserName = profile.UserName,
-            UseIntegratedSecurity = profile.UseIntegratedSecurity
-        };
+        var scopedProfile = profile.ForDatabase(database);
         await using var connection = new SqlConnection(BuildConnectionString(scopedProfile, password));
         await connection.OpenAsync(cancellationToken);
         await using var command = connection.CreateCommand();

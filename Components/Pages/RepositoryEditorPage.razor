@@ -403,9 +403,16 @@
                 </div>
                 <section class="repository-editor-problems" hidden="@(_terminalCollapsed || !_diagnosticsTabActive)"
                          aria-label="@L.T("Problems")">
+                    @if (string.Equals(Path.GetExtension(_selectedPath), ".razor", StringComparison.OrdinalIgnoreCase))
+                    {
+                        <div class="repository-editor-problems-empty">@L.T("Live Razor diagnostics are not available yet. Build the project to check for Razor errors.")</div>
+                    }
                     @if (_diagnostics.Count == 0)
                     {
-                        <div class="repository-editor-problems-empty">@L.T("No problems detected in the current file.")</div>
+                        @if (!string.Equals(Path.GetExtension(_selectedPath), ".razor", StringComparison.OrdinalIgnoreCase))
+                        {
+                            <div class="repository-editor-problems-empty">@L.T("No problems detected by the basic editor checks.")</div>
+                        }
                     }
                     else
                     {

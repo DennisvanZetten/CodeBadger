@@ -145,6 +145,8 @@ public sealed class LocalizationService
         ["Font size"] = ["Font size", "Tekstgrootte", "Schriftgröße", "Taille de police"],
         ["Problems"] = ["Problems", "Problemen", "Probleme", "Problèmes"],
         ["No problems detected in the current file."] = ["No problems detected in the current file.", "Geen problemen gevonden in het huidige bestand.", "Keine Probleme in der aktuellen Datei gefunden.", "Aucun problème détecté dans le fichier actuel."],
+        ["No problems detected by the basic editor checks."] = ["No problems detected by the basic editor checks.", "De eenvoudige editorcontroles hebben geen problemen gevonden.", "Die einfachen Editorprüfungen haben keine Probleme gefunden.", "Les vérifications élémentaires de l’éditeur n’ont détecté aucun problème."],
+        ["Live Razor diagnostics are not available yet. Build the project to check for Razor errors."] = ["Live Razor diagnostics are not available yet. Build the project to check for Razor errors.", "Live foutdetectie voor Razor is nog niet beschikbaar. Bouw het project om Razor-fouten te controleren.", "Die Live-Fehlerprüfung für Razor ist noch nicht verfügbar. Erstellen Sie das Projekt, um Razor-Fehler zu prüfen.", "La détection des erreurs Razor en direct n’est pas encore disponible. Compilez le projet pour vérifier les erreurs Razor."],
         ["Syntax colors"] = ["Syntax colors", "Syntaxis kleuren", "Syntaxfarben", "Couleurs de syntaxe"],
         ["Match app theme"] = ["Match app theme", "App-thema volgen", "App-Design folgen", "Suivre le thème de l’application"],
         ["Classic"] = ["Classic", "Klassiek", "Klassisch", "Classique"],

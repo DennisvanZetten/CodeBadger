@@ -558,7 +558,11 @@ function renderDiagnosticSource(source, offset, diagnostics, filePath) {
 function findBasicDiagnostics(source, filePath) {
     const extension = (filePath.split(".").pop() || "").toLowerCase();
     if (!["cs", "razor", "html", "htm", "js", "jsx", "mjs", "cjs", "ts", "tsx", "mts", "cts"].includes(extension)) return [];
-    const isMarkup = ["razor", "html", "htm"].includes(extension);
+    // Razor mixes markup and C# (including generics, strings and expressions in
+    // attributes). This lightweight scanner cannot reliably diagnose it; use a
+    // Razor compiler or language server rather than reporting false errors.
+    if (extension === "razor") return [];
+    const isMarkup = ["html", "htm"].includes(extension);
     const diagnostics = [];
     const lineStarts = [0];
     for (let i = 0; i < source.length; i++)
@@ -588,8 +592,17 @@ function findBasicDiagnostics(source, filePath) {
                 const close = source.indexOf("-->", i + 4);
                 if (close < 0) { add(i, source.length, "Unterminated HTML comment."); break; }
                 i = close + 2;
-            } else if (c === "<" && /[A-Za-z]/.test(next || "")) {
-                const tagEnd = source.indexOf(">", i + 1);
+            } else if (c === "<" && (/[A-Za-z]/.test(next || "") || (next === "/" && /[A-Za-z]/.test(source[i + 2] || "")))) {
+                let tagEnd = i + 1;
+                let attributeQuote = "";
+                for (; tagEnd < source.length; tagEnd++) {
+                    const character = source[tagEnd];
+                    if (attributeQuote) {
+                        if (character === attributeQuote) attributeQuote = "";
+                    } else if (character === '"' || character === "'") attributeQuote = character;
+                    else if (character === ">") break;
+                }
+                if (tagEnd === source.length) tagEnd = -1;
                 if (tagEnd < 0) { add(i, source.length, "Unterminated HTML tag."); break; }
                 const openingTag = source.slice(i, tagEnd + 1);
                 const tagName = openingTag.match(/^<\s*\/?\s*([A-Za-z][\w:-]*)/)?.[1];
@@ -597,10 +610,19 @@ function findBasicDiagnostics(source, filePath) {
                     !["area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr"].includes(tagName.toLowerCase()))
                     stack.push({ char: tagName.toLowerCase(), index: i });
                 else if (tagName && /^<\s*\//.test(openingTag)) {
-                    const opening = stack.pop();
-                    if (!opening || opening.char !== tagName.toLowerCase()) add(i, tagEnd + 1, `Unexpected closing tag '</${tagName}>'.`);
+                    const opening = stack[stack.length - 1];
+                    if (opening && opening.char === tagName.toLowerCase()) stack.pop();
+                    else add(i, tagEnd + 1, `Unexpected closing tag '</${tagName}>'.`);
                 }
                 i = tagEnd;
+                if (tagName && !/^<\s*\//.test(openingTag) && !/\/\s*>$/.test(openingTag) &&
+                    ["script", "style"].includes(tagName.toLowerCase())) {
+                    const close = new RegExp(`<\\/${tagName}\\s*>`, "ig");
+                    close.lastIndex = i + 1;
+                    const match = close.exec(source);
+                    if (match) i = match.index - 1;
+                    else break;
+                }
             }
             continue;
         }
@@ -654,10 +676,12 @@ function findBasicDiagnostics(source, filePath) {
     if (blockComment) add(blockCommentStart, Math.min(source.length, blockCommentStart + 2), "Unterminated block comment.");
     for (const opening of stack)
         add(opening.index, Math.min(source.length, opening.index + 1), isMarkup ? `Unclosed tag '<${opening.char}>'.` : `Unclosed '${opening.char}'.`);
-    const incompleteAssignment = /(?:\b(?:const|let|var|int|string|bool|double|float|decimal)\s+[\w$]+\s*=\s*;|=\s*;)/g;
-    for (const match of source.matchAll(incompleteAssignment)) {
-        const equals = match.index + match[0].lastIndexOf("=");
-        add(equals, equals + 1, "Expected an expression after '='.");
+    if (!isMarkup) {
+        const incompleteAssignment = /(?:\b(?:const|let|var|int|string|bool|double|float|decimal)\s+[\w$]+\s*=\s*;|=\s*;)/g;
+        for (const match of source.matchAll(incompleteAssignment)) {
+            const equals = match.index + match[0].lastIndexOf("=");
+            add(equals, equals + 1, "Expected an expression after '='.");
+        }
     }
     if (extension === "cs") {
         const declaredNames = new Set();

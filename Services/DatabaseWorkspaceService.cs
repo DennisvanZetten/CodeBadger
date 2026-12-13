@@ -4,6 +4,7 @@ using Microsoft.Maui.Storage;
 using MongoDB.Bson;
 using MongoDB.Driver;
 using Microsoft.Data.SqlClient;
+using System.Collections.Concurrent;
 
 namespace CodeBadger.Services;
 
@@ -13,6 +14,7 @@ public sealed class DatabaseWorkspaceService
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
     private readonly SemaphoreSlim _gate = new(1, 1);
     private readonly Dictionary<Guid, string> _volatileCredentials = [];
+    private readonly ConcurrentDictionary<(Guid Id, string Endpoint, string UserName), AzureSqlTokenSession> _azureSqlSessions = new();
     private bool _secureStorageUnavailable;
     private static string ProfilesPath => Path.Combine(FileSystem.AppDataDirectory, "database-connections.json");
     private static string LocalCredentialsPath => Path.Combine(FileSystem.AppDataDirectory, "database-credentials.json");
@@ -43,6 +45,7 @@ public sealed class DatabaseWorkspaceService
         await _gate.WaitAsync(cancellationToken);
         try
         {
+            ForgetAzureSqlProfile(profile.Id);
             var profiles = await LoadProfilesCoreAsync(cancellationToken);
             var existingIndex = profiles.FindIndex(item => item.Id == profile.Id);
             if (existingIndex >= 0)
@@ -133,6 +136,7 @@ public sealed class DatabaseWorkspaceService
 
     public async Task DeleteProfileAsync(Guid profileId, CancellationToken cancellationToken = default)
     {
+        ForgetAzureSqlProfile(profileId);
         await _gate.WaitAsync(cancellationToken);
         try
         {
@@ -164,6 +168,12 @@ public sealed class DatabaseWorkspaceService
         }
     }
 
+    private void ForgetAzureSqlProfile(Guid profileId)
+    {
+        foreach (var key in _azureSqlSessions.Keys)
+            if (key.Id == profileId) _azureSqlSessions.TryRemove(key, out _);
+    }
+
     public static string BuildConnectionString(DatabaseConnectionProfile profile, string password)
     {
         var builder = new SqlConnectionStringBuilder
@@ -192,6 +202,24 @@ public sealed class DatabaseWorkspaceService
         return builder.ConnectionString;
     }
 
+    private SqlConnection CreateSqlConnection(DatabaseConnectionProfile profile, string password)
+    {
+        if (profile.Engine != DatabaseEngine.AzureSql ||
+            profile.AzureAuthentication is not (AzureSqlAuthentication.MicrosoftEntraInteractive or AzureSqlAuthentication.MicrosoftEntraDefault))
+            return new SqlConnection(BuildConnectionString(profile, password));
+
+        // The callback must be stable for a profile so pooled connections cannot
+        // be reused under a different identity. It receives the server's actual
+        // authority and resource rather than guessing the Azure cloud or tenant.
+        var key = (profile.Id, profile.Endpoint.Trim().ToUpperInvariant(), profile.UserName.Trim().ToUpperInvariant());
+        var session = _azureSqlSessions.GetOrAdd(key, _ => new AzureSqlTokenSession(profile.UserName,
+            SqlAuthenticationProvider.GetProvider(SqlAuthenticationMethod.ActiveDirectoryInteractive)
+            ?? throw new InvalidOperationException("Microsoft Entra interactive authentication is unavailable.")));
+        var builder = new SqlConnectionStringBuilder(BuildConnectionString(profile, password));
+        builder.Remove("Authentication");
+        return new SqlConnection(builder.ConnectionString) { AccessTokenCallback = session.Callback };
+    }
+
     public async Task<IReadOnlyList<string>> GetDatabasesAsync(DatabaseConnectionProfile profile, string password,
         CancellationToken cancellationToken = default)
     {
@@ -202,7 +230,7 @@ public sealed class DatabaseWorkspaceService
             return await cursor.ToListAsync(cancellationToken);
         }
 
-        await using var connection = new SqlConnection(BuildConnectionString(profile, password));
+        await using var connection = CreateSqlConnection(profile, password);
         await connection.OpenAsync(cancellationToken);
         await using var command = connection.CreateCommand();
         command.CommandText = "SELECT name FROM sys.databases WHERE database_id > 4 ORDER BY name";
@@ -225,7 +253,7 @@ public sealed class DatabaseWorkspaceService
         }
 
         var scopedProfile = profile.ForDatabase(database);
-        await using var connection = new SqlConnection(BuildConnectionString(scopedProfile, password));
+        await using var connection = CreateSqlConnection(scopedProfile, password);
         await connection.OpenAsync(cancellationToken);
         await using var command = connection.CreateCommand();
         command.CommandText = "SELECT TABLE_SCHEMA + '.' + TABLE_NAME FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_TYPE = 'BASE TABLE' ORDER BY TABLE_SCHEMA, TABLE_NAME";
@@ -252,7 +280,7 @@ public sealed class DatabaseWorkspaceService
 
         var parts = objectName.Split('.', 2);
         if (parts.Length != 2) return [];
-        await using var connection = new SqlConnection(BuildConnectionString(profile.ForDatabase(database), password));
+        await using var connection = CreateSqlConnection(profile.ForDatabase(database), password);
         await connection.OpenAsync(cancellationToken);
         await using var command = connection.CreateCommand();
         command.CommandText = "SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = @schema AND TABLE_NAME = @table ORDER BY ORDINAL_POSITION";
@@ -269,7 +297,7 @@ public sealed class DatabaseWorkspaceService
     {
         if (profile.Engine != DatabaseEngine.MongoDb)
         {
-            await using var connection = new SqlConnection(BuildConnectionString(profile, password));
+            await using var connection = CreateSqlConnection(profile, password);
             await connection.OpenAsync(cancellationToken);
             await using var command = connection.CreateCommand();
             command.CommandText = query;

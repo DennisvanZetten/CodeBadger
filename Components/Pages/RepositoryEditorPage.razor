@@ -1693,8 +1693,9 @@
             tab.ScrollLeft = snapshot.ScrollLeft;
             return true;
         }
-        catch (JSException)
+        catch (JSException exception)
         {
+            Logger.LogWarning(exception, "Could not capture the active editor buffer while switching from {FilePath}.", _selectedPath);
             Snackbar.Add(L.T("Could not switch files. Please try again."), Severity.Error);
             return false;
         }

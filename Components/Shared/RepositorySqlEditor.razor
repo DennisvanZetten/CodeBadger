@@ -645,14 +645,58 @@
         IReadOnlyList<IReadOnlyList<string?>>? rows = _editableResult is not null
             ? _editableResult.Rows.Select(row => (IReadOnlyList<string?>)_editableResult.Columns.Select(column => row.Values.GetValueOrDefault(column)).ToArray()).ToArray()
             : _result?.Rows;
-        if (columns is null || rows is null || _sqlEditorModule is null) return;
+        if (columns is null || rows is null || columns.Count == 0)
+        {
+            SetStatus(L.T("There are no result rows to export."), true);
+            return;
+        }
         var fileName = $"{SanitizeFileName(_activeTab?.Title ?? "query")}-{DateTime.Now:yyyyMMdd-HHmmss}";
         try
         {
-            await _sqlEditorModule.InvokeVoidAsync("exportResults", format, fileName, columns, rows);
+            var (extension, contentType, content) = format switch
+            {
+                "csv" => ("csv", "text/csv", BuildCsv(columns, rows)),
+                "json" => ("json", "application/json", BuildJson(columns, rows)),
+                "excel" => ("xls", "application/vnd.ms-excel", BuildExcelXml(columns, rows)),
+                _ => throw new InvalidOperationException($"Unsupported export format: {format}")
+            };
+            var path = Path.Combine(FileSystem.CacheDirectory, $"{fileName}.{extension}");
+            await File.WriteAllTextAsync(path, content, new System.Text.UTF8Encoding(encoderShouldEmitUTF8Identifier: true), _lifetime.Token);
+            await Share.Default.RequestAsync(new ShareFileRequest(L.T("Export query results"), new ShareFile(path, contentType))
+            {
+                Title = fileName
+            });
         }
-        catch (JSException exception) { SetStatus(L.T("Could not export results: {0}", exception.Message), true); }
-        catch (InvalidOperationException exception) { SetStatus(L.T("Could not export results: {0}", exception.Message), true); }
+        catch (Exception exception) { SetStatus(L.T("Could not export results: {0}", exception.Message), true); }
+    }
+
+    private static string BuildCsv(IReadOnlyList<string> columns, IReadOnlyList<IReadOnlyList<string?>> rows)
+    {
+        static string Escape(string? value)
+        {
+            if (value is null) return string.Empty;
+            return value.IndexOfAny([',', '"', '\r', '\n']) >= 0 ? $"\"{value.Replace("\"", "\"\"", StringComparison.Ordinal)}\"" : value;
+        }
+
+        return string.Join("\r\n", new[] { string.Join(',', columns.Select(Escape)) }
+            .Concat(rows.Select(row => string.Join(',', row.Select(Escape)))));
+    }
+
+    private static string BuildJson(IReadOnlyList<string> columns, IReadOnlyList<IReadOnlyList<string?>> rows)
+    {
+        var records = rows.Select(row => columns.Select((column, index) =>
+            new KeyValuePair<string, string?>(column, index < row.Count ? row[index] : null))
+            .ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.Ordinal));
+        return System.Text.Json.JsonSerializer.Serialize(records, new System.Text.Json.JsonSerializerOptions { WriteIndented = true });
+    }
+
+    private static string BuildExcelXml(IReadOnlyList<string> columns, IReadOnlyList<IReadOnlyList<string?>> rows)
+    {
+        static string Escape(string? value) => System.Security.SecurityElement.Escape(value ?? string.Empty) ?? string.Empty;
+        static string Cell(string? value) => $"<Cell><Data ss:Type=\"String\">{Escape(value)}</Data></Cell>";
+        var allRows = new[] { (IReadOnlyList<string?>)columns.Cast<string?>().ToArray() }.Concat(rows);
+        var table = string.Join("", allRows.Select(row => $"<Row>{string.Join("", row.Select(Cell))}</Row>"));
+        return $"<?xml version=\"1.0\" encoding=\"UTF-8\"?><Workbook xmlns=\"urn:schemas-microsoft-com:office:spreadsheet\" xmlns:ss=\"urn:schemas-microsoft-com:office:spreadsheet\"><Worksheet ss:Name=\"Results\"><Table>{table}</Table></Worksheet></Workbook>";
     }
 
     private static string SanitizeFileName(string value)

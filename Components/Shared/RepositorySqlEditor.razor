@@ -166,10 +166,15 @@
                 <div class="repository-sql-query-tabs" role="tablist" aria-label="@L.T("Query tabs")">
                     @foreach (var tab in _tabs)
                     {
+                        <div @key="tab.Id" class="repository-sql-query-tab-wrap @(_activeTabId == tab.Id ? "active" : null)"
+                             @oncontextmenu="args => ShowQueryTabContextMenu(args, tab.Id)" @oncontextmenu:preventDefault="true">
                             <button type="button" role="tab" aria-selected="@(_activeTabId == tab.Id)"
-                                class="repository-sql-query-tab @(_activeTabId == tab.Id ? "active" : null)" @onclick="() => SelectQuery(tab.Id)">
-                            @tab.Title
-                        </button>
+                                    class="repository-sql-query-tab" @onclick="() => SelectQuery(tab.Id)">@tab.Title</button>
+                            <button type="button" class="repository-sql-query-tab-close" aria-label="@L.T("Close {0}", tab.Title)"
+                                    title="@L.T("Close tab")" @onclick="() => CloseQueryTabAsync(tab.Id)">
+                                <MudIcon Icon="@Icons.Material.Filled.Close" Size="Size.Small" />
+                            </button>
+                        </div>
                     }
                     <MudIconButton Size="Size.Small" Icon="@Icons.Material.Filled.Add" aria-label="@L.T("New query")" OnClick="AddQuery" />
                     <MudSpacer />
@@ -323,6 +328,24 @@
                 }
             </div>
         }
+        @if (_queryTabContextMenu is { } tabContextMenu)
+        {
+            <div class="repository-sql-context-backdrop" @onclick="CloseQueryTabContextMenu" @oncontextmenu:preventDefault="true"></div>
+            <div class="repository-sql-context-menu git-commit-context-menu repository-sql-tab-context-menu" role="menu"
+                 style="--context-menu-x:@(tabContextMenu.X.ToString(System.Globalization.CultureInfo.InvariantCulture))px;--context-menu-y:@(tabContextMenu.Y.ToString(System.Globalization.CultureInfo.InvariantCulture))px"
+                 @oncontextmenu:preventDefault="true">
+                <button class="git-commit-context-menu-item" role="menuitem" disabled="@(_tabs.Count <= 1)" @onclick="() => CloseTabFromMenuAsync(tabContextMenu.TabId)">
+                    <MudIcon Icon="@Icons.Material.Filled.Close" Size="Size.Small" /><span>@L.T("Close this tab")</span>
+                </button>
+                <div class="git-context-menu-separator" role="separator"></div>
+                <button class="git-commit-context-menu-item" role="menuitem" @onclick="CloseAllQueryTabsAsync">
+                    <MudIcon Icon="@Icons.Material.Filled.Close" Size="Size.Small" /><span>@L.T("Close all tabs")</span>
+                </button>
+                <button class="git-commit-context-menu-item" role="menuitem" disabled="@(_tabs.Count <= 1)" @onclick="() => CloseOtherQueryTabsAsync(tabContextMenu.TabId)">
+                    <MudIcon Icon="@Icons.Material.Filled.TabUnselected" Size="Size.Small" /><span>@L.T("Close all other tabs")</span>
+                </button>
+            </div>
+        }
         @if (_properties is { } properties)
         {
             <div class="repository-sql-context-backdrop" @onclick="() => _properties = null"></div>
@@ -351,6 +374,7 @@
     private DatabaseEditableResult? _editableResult;
     private DatabaseEditableResult? _editableOriginal;
     private (double X, double Y, DatabaseConnectionProfile? Profile, string? ObjectName, string? DatabaseName)? _contextMenu;
+    private (double X, double Y, Guid TabId)? _queryTabContextMenu;
     private (string Title, IReadOnlyList<string> Lines)? _properties;
     private const int ResultPageSize = 200;
     private int _resultPage;
@@ -649,6 +673,54 @@
         _activeTabId = tab.Id;
         _result = null;
         _editableResult = null;
+    }
+
+    private void ShowQueryTabContextMenu(MouseEventArgs args, Guid tabId) =>
+        _queryTabContextMenu = (args.ClientX, args.ClientY, tabId);
+
+    private void CloseQueryTabContextMenu() => _queryTabContextMenu = null;
+
+    private Task CloseTabFromMenuAsync(Guid tabId)
+    {
+        CloseQueryTabContextMenu();
+        return CloseQueryTabAsync(tabId);
+    }
+
+    private async Task CloseQueryTabAsync(Guid tabId)
+    {
+        if (_tabs.Count <= 1) return;
+        var index = _tabs.FindIndex(tab => tab.Id == tabId);
+        if (index < 0) return;
+        var wasActive = _activeTabId == tabId;
+        _tabs.RemoveAt(index);
+        if (!wasActive) return;
+        var nextIndex = Math.Min(index, _tabs.Count - 1);
+        await SelectQuery(_tabs[nextIndex].Id);
+    }
+
+    private async Task CloseAllQueryTabsAsync()
+    {
+        CloseQueryTabContextMenu();
+        await DetachResultsScrollbarAsync();
+        _tabs.Clear();
+        _queryCounter = 1;
+        var tab = new DatabaseQueryTab { Title = "Query 1" };
+        _tabs.Add(tab);
+        _activeTabId = tab.Id;
+        _result = null;
+        _editableResult = null;
+        _editableOriginal = null;
+        _editingObjectName = string.Empty;
+    }
+
+    private async Task CloseOtherQueryTabsAsync(Guid keepTabId)
+    {
+        CloseQueryTabContextMenu();
+        var keepTab = _tabs.FirstOrDefault(tab => tab.Id == keepTabId);
+        if (keepTab is null) return;
+        _tabs.RemoveAll(tab => tab.Id != keepTabId);
+        _queryCounter = _tabs.Count;
+        if (_activeTabId != keepTabId) await SelectQuery(keepTabId);
     }
 
     private async Task SelectQuery(Guid id)

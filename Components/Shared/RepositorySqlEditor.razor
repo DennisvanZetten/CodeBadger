@@ -264,56 +264,62 @@
         @if (_contextMenu is { } contextMenu)
         {
             <div class="repository-sql-context-backdrop" @onclick="CloseContextMenu" @oncontextmenu:preventDefault="true"></div>
-            <div class="repository-sql-context-menu" role="menu" style="left:@(contextMenu.X)px;top:@(contextMenu.Y)px" @oncontextmenu:preventDefault="true">
+            <div class="repository-sql-context-menu git-commit-context-menu" role="menu" style="--context-menu-x:@(contextMenu.X.ToString(System.Globalization.CultureInfo.InvariantCulture))px;--context-menu-y:@(contextMenu.Y.ToString(System.Globalization.CultureInfo.InvariantCulture))px" @oncontextmenu:preventDefault="true">
                 @if (contextMenu.Profile is { } menuProfile)
                 {
-                    <button role="menuitem" @onclick="() => ContextConnectAsync(menuProfile)">@L.T(_connectedProfile?.Id == menuProfile.Id ? "Disconnect" : "Connect")</button>
-                    <button role="menuitem" @onclick="CreateQueryTabAsync">@L.T("New query")</button>
-                    <button role="menuitem" @onclick="RefreshConnectionAsync">@L.T("Refresh")</button>
-                    <button role="menuitem" @onclick="() => ShowProfileProperties(menuProfile)">@L.T("Properties")</button>
-                    <button role="menuitem" @onclick="() => EditProfileFromMenuAsync(menuProfile)">@L.T("Edit connection")</button>
-                    <button role="menuitem" class="danger" @onclick="() => DeleteProfileFromMenuAsync(menuProfile)">@L.T("Delete connection")</button>
+                    <button class="git-commit-context-menu-item" role="menuitem" @onclick="() => ContextConnectAsync(menuProfile)"><MudIcon Icon="@(_connectedProfile?.Id == menuProfile.Id ? Icons.Material.Filled.LinkOff : Icons.Material.Filled.Link)" Size="Size.Small" /><span>@L.T(_connectedProfile?.Id == menuProfile.Id ? "Disconnect" : "Connect")</span></button>
+                    <button class="git-commit-context-menu-item" role="menuitem" @onclick="CreateQueryTabAsync"><MudIcon Icon="@Icons.Material.Filled.NoteAdd" Size="Size.Small" /><span>@L.T("New query")</span></button>
+                    <button class="git-commit-context-menu-item" role="menuitem" @onclick="RefreshConnectionAsync"><MudIcon Icon="@Icons.Material.Filled.Refresh" Size="Size.Small" /><span>@L.T("Refresh")</span></button>
                     @if (menuProfile.Engine == DatabaseEngine.MongoDb)
                     {
-                        <button role="menuitem" disabled="@(_connectedProfile?.Id != menuProfile.Id)" @onclick="() => CreateTableTemplateAsync(_selectedDatabase, menuProfile.Engine)">@L.T("New collection")</button>
+                        <div class="git-context-menu-separator" role="separator"></div>
+                        <button class="git-commit-context-menu-item" role="menuitem" disabled="@(_connectedProfile?.Id != menuProfile.Id)" @onclick="() => CreateTableTemplateAsync(_selectedDatabase, menuProfile.Engine)"><MudIcon Icon="@Icons.Material.Filled.Add" Size="Size.Small" /><span>@L.T("New collection")</span></button>
                     }
                     @if (_connectedProfile?.Id == menuProfile.Id)
                     {
                         @if (menuProfile.Engine != DatabaseEngine.MongoDb)
                         {
-                            <button role="menuitem" @onclick="CreateTableTemplateAsync">@L.T("New table")</button>
+                            <div class="git-context-menu-separator" role="separator"></div>
+                            <button class="git-commit-context-menu-item" role="menuitem" @onclick="CreateTableTemplateAsync"><MudIcon Icon="@Icons.Material.Filled.Add" Size="Size.Small" /><span>@L.T("New table")</span></button>
                         }
                     }
+                    <div class="git-context-menu-separator" role="separator"></div>
+                    <button class="git-commit-context-menu-item" role="menuitem" @onclick="() => ShowProfileProperties(menuProfile)"><MudIcon Icon="@Icons.Material.Filled.Info" Size="Size.Small" /><span>@L.T("Properties")</span></button>
+                    <button class="git-commit-context-menu-item" role="menuitem" @onclick="() => EditProfileFromMenuAsync(menuProfile)"><MudIcon Icon="@Icons.Material.Filled.Edit" Size="Size.Small" /><span>@L.T("Edit connection")</span></button>
+                    <button class="git-commit-context-menu-item danger" role="menuitem" @onclick="() => DeleteProfileFromMenuAsync(menuProfile)"><MudIcon Icon="@Icons.Material.Filled.DeleteOutline" Size="Size.Small" /><span>@L.T("Delete connection")</span></button>
                 }
                 else if (contextMenu.ObjectName is { } menuObject)
                 {
-                    <button role="menuitem" @onclick="() => CopyObjectNameAsync(menuObject)">@L.T("Copy name")</button>
+                    <button class="git-commit-context-menu-item" role="menuitem" @onclick="() => CopyObjectNameAsync(menuObject)"><MudIcon Icon="@Icons.Material.Filled.ContentCopy" Size="Size.Small" /><span>@L.T("Copy name")</span></button>
+                    <div class="git-context-menu-separator" role="separator"></div>
                     @if (_connectedProfile?.Engine == DatabaseEngine.MongoDb)
                     {
-                        <button role="menuitem" @onclick="() => OpenObjectQueryAsync(menuObject, 1000, false)">@L.T("Find first 1000")</button>
-                        <button role="menuitem" disabled>@L.T("Edit TOP 200 (SQL tables only)")</button>
+                        <button class="git-commit-context-menu-item" role="menuitem" @onclick="() => OpenObjectQueryAsync(menuObject, 1000, false)"><MudIcon Icon="@Icons.Material.Filled.PlayArrow" Size="Size.Small" /><span>@L.T("Find first 1000")</span></button>
+                        <button class="git-commit-context-menu-item" role="menuitem" disabled><MudIcon Icon="@Icons.Material.Filled.Edit" Size="Size.Small" /><span>@L.T("Edit TOP 200 (SQL tables only)")</span></button>
                     }
                     else
                     {
-                        <button role="menuitem" @onclick="() => ToggleObjectFromMenuAsync(menuObject)">@L.T("Open / expand")</button>
-                        <button role="menuitem" @onclick="() => OpenObjectQueryAsync(menuObject, 1000, false)">@L.T("SELECT TOP 1000")</button>
-                        <button role="menuitem" @onclick="() => OpenObjectQueryAsync(menuObject, 200, true)">@L.T("Edit TOP 200")</button>
+                        <button class="git-commit-context-menu-item" role="menuitem" @onclick="() => ToggleObjectFromMenuAsync(menuObject)"><MudIcon Icon="@Icons.Material.Filled.UnfoldMore" Size="Size.Small" /><span>@L.T("Open / expand")</span></button>
+                        <button class="git-commit-context-menu-item" role="menuitem" @onclick="() => OpenObjectQueryAsync(menuObject, 100, false)"><MudIcon Icon="@Icons.Material.Filled.PlayArrow" Size="Size.Small" /><span>@L.T("SELECT TOP 100")</span></button>
+                        <button class="git-commit-context-menu-item" role="menuitem" @onclick="() => OpenObjectQueryAsync(menuObject, 200, true)"><MudIcon Icon="@Icons.Material.Filled.Edit" Size="Size.Small" /><span>@L.T("Edit TOP 200")</span></button>
                     }
-                    <button role="menuitem" @onclick="() => CreateObjectScriptAsync(menuObject)">@L.T("Create script")</button>
-                    <button role="menuitem" @onclick="() => ShowObjectPropertiesAsync(menuObject)">@L.T("Properties")</button>
+                    <div class="git-context-menu-separator" role="separator"></div>
+                    <button class="git-commit-context-menu-item" role="menuitem" @onclick="() => CreateObjectScriptAsync(menuObject)"><MudIcon Icon="@Icons.Material.Filled.Code" Size="Size.Small" /><span>@L.T("Create script")</span></button>
+                    <button class="git-commit-context-menu-item" role="menuitem" @onclick="() => ShowObjectPropertiesAsync(menuObject)"><MudIcon Icon="@Icons.Material.Filled.Info" Size="Size.Small" /><span>@L.T("Properties")</span></button>
                 }
                 else if (contextMenu.DatabaseName is { } menuDatabase)
                 {
-                    <button role="menuitem" @onclick="() => ToggleDatabaseFromMenuAsync(menuDatabase)">@L.T("Open / expand")</button>
-                    <button role="menuitem" @onclick="() => ShowDatabasePropertiesAsync(menuDatabase)">@L.T("Properties")</button>
+                    <button class="git-commit-context-menu-item" role="menuitem" @onclick="() => ToggleDatabaseFromMenuAsync(menuDatabase)"><MudIcon Icon="@Icons.Material.Filled.FolderOpen" Size="Size.Small" /><span>@L.T("Open / expand")</span></button>
                     @if (_connectedProfile?.Engine != DatabaseEngine.MongoDb)
                     {
-                        <button role="menuitem" @onclick="() => CreateTableTemplateAsync(menuDatabase)">@L.T("New table")</button>
+                        <button class="git-commit-context-menu-item" role="menuitem" @onclick="() => CreateTableTemplateAsync(menuDatabase)"><MudIcon Icon="@Icons.Material.Filled.Add" Size="Size.Small" /><span>@L.T("New table")</span></button>
                     }
                     else if (_connectedProfile is not null)
                     {
-                        <button role="menuitem" @onclick="() => CreateTableTemplateAsync(menuDatabase, DatabaseEngine.MongoDb)">@L.T("New collection")</button>
+                        <button class="git-commit-context-menu-item" role="menuitem" @onclick="() => CreateTableTemplateAsync(menuDatabase, DatabaseEngine.MongoDb)"><MudIcon Icon="@Icons.Material.Filled.Add" Size="Size.Small" /><span>@L.T("New collection")</span></button>
                     }
+                    <div class="git-context-menu-separator" role="separator"></div>
+                    <button class="git-commit-context-menu-item" role="menuitem" @onclick="() => ShowDatabasePropertiesAsync(menuDatabase)"><MudIcon Icon="@Icons.Material.Filled.Info" Size="Size.Small" /><span>@L.T("Properties")</span></button>
                 }
             </div>
         }
@@ -858,6 +864,7 @@
     {
         Columns = result.Columns,
         KeyColumns = result.KeyColumns,
+        EditableColumns = result.EditableColumns,
         Rows = result.Rows.Select(row => new DatabaseEditableRow
         {
             Keys = new Dictionary<string, object?>(row.Keys, StringComparer.Ordinal),
@@ -976,6 +983,11 @@
             {
                 await _sqlEditorModule.InvokeVoidAsync("attach", _layoutHost, _queryAreaHost, _activeQueryEditor);
                 _editorBindingKey = editorBindingKey;
+            }
+            else
+            {
+                // The textarea can also be updated by Blazor, without an input event.
+                await _sqlEditorModule.InvokeVoidAsync("refreshEditor", _activeQueryEditor);
             }
             if (_resultsScrollbarNeedsAttach)
             {

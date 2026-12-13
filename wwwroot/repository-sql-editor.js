@@ -68,6 +68,10 @@ function renderEditor(editor) {
     pre.scrollLeft = input.scrollLeft;
 }
 
+export function refreshEditor(editor) {
+    if (editor) renderEditor(editor);
+}
+
 function setupSplitters(layout, queryArea) {
     const cleanups = [];
     const install = (splitter, axis, styleElement, property, min, max, startValue, invert = false) => {

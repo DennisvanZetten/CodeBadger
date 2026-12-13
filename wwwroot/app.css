@@ -4780,29 +4780,15 @@ body.repository-terminal-resizing * {
     border-right: 1px solid var(--mud-palette-lines-default);
 }
 .repository-sql-context-backdrop { position: fixed; z-index: 1598; inset: 0; background: transparent; }
-.repository-sql-context-menu {
+.repository-sql-context-menu.git-commit-context-menu {
     position: fixed;
     z-index: 1599;
-    display: flex;
-    min-width: 12rem;
-    flex-direction: column;
-    padding: 0.3rem;
-    border: 1px solid var(--mud-palette-lines-default);
-    border-radius: 0.4rem;
-    background: var(--mud-palette-surface);
-    box-shadow: var(--mud-elevation-8);
+    top: min(var(--context-menu-y), calc(100vh - 19rem));
+    left: min(var(--context-menu-x), calc(100vw - 15rem));
+    max-height: calc(100vh - 1rem);
+    overflow-y: auto;
 }
-.repository-sql-context-menu button {
-    padding: 0.45rem 0.7rem;
-    border: 0;
-    border-radius: 0.25rem;
-    color: var(--mud-palette-text-primary);
-    background: transparent;
-    text-align: left;
-    cursor: pointer;
-}
-.repository-sql-context-menu button:hover { background: var(--mud-palette-action-default-hover); }
-.repository-sql-context-menu button.danger { color: var(--mud-palette-error); }
+.repository-sql-context-menu .git-commit-context-menu-item.danger { color: var(--mud-palette-error); }
 .repository-sql-properties {
     position: fixed;
     z-index: 1600;

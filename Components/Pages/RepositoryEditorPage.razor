@@ -305,7 +305,8 @@
                                       @onscroll="EditorScrolled"></textarea>
                         @if (_peekDefinition is not null)
                         {
-                            <aside class="repository-editor-peek" aria-label="@L.T("Peek Definition")">
+                            <aside class="repository-editor-peek" style="--peek-anchor-x:@(_peekAnchorX)px;--peek-anchor-y:@(_peekAnchorY)px"
+                                   aria-label="@L.T("Peek Definition")">
                                 <header><strong>@_peekDefinition.FilePath:@(_peekDefinition.Line + 1)</strong>
                                     <MudIconButton Icon="@Icons.Material.Filled.OpenInNew" Size="Size.Small" Title="@L.T("Go to Definition")"
                                                    aria-label="@L.T("Go to Definition")" OnClick="OpenPeekDefinitionAsync" />
@@ -604,6 +605,8 @@
     private string? _referenceSourcePath;
     private List<EditorNavigationReference> _references = [];
     private EditorNavigationReference? _peekDefinition;
+    private double _peekAnchorX;
+    private double _peekAnchorY;
     private bool _editorContextMenuOpen;
     private double _editorContextMenuX;
     private double _editorContextMenuY;
@@ -1273,7 +1276,16 @@
 
     private Task GoToDefinitionAsync() => NavigateToSymbolAsync("textDocument/definition", peek: false);
 
-    private Task PeekDefinitionAsync() => NavigateToSymbolAsync("textDocument/definition", peek: true);
+    private async Task PeekDefinitionAsync()
+    {
+        try
+        {
+            var anchor = await JS.InvokeAsync<double[]>("codeBadgerEditor.getSymbolAnchor", _editorHost);
+            if (anchor.Length >= 2) { _peekAnchorX = anchor[0]; _peekAnchorY = anchor[1]; }
+        }
+        catch (JSException) { }
+        await NavigateToSymbolAsync("textDocument/definition", peek: true);
+    }
 
     private async Task FindReferencesAsync()
     {

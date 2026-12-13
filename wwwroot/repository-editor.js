@@ -102,6 +102,20 @@ window.codeBadgerEditor = {
         const before = input.value.slice(0, caret);
         return [before.split("\n").length - 1, before.length - before.lastIndexOf("\n") - 1];
     },
+    getSymbolAnchor: function (host) {
+        const input = host?.querySelector(".repository-code-input");
+        if (!input) return [];
+        const style = getComputedStyle(input);
+        const lineHeight = parseFloat(style.lineHeight) || 20;
+        const canvas = document.createElement("canvas");
+        const context = canvas.getContext("2d");
+        if (context) context.font = style.font;
+        const charWidth = context?.measureText("M").width || 8;
+        const line = input.value.slice(0, input.selectionStart).split("\n").length - 1;
+        const before = input.value.slice(0, input.selectionStart);
+        const column = before.length - before.lastIndexOf("\n") - 1;
+        return [Math.max(0, column * charWidth - input.scrollLeft), Math.max(0, line * lineHeight - input.scrollTop)];
+    },
     goToLocation: function (host, line, character) {
         const input = host?.querySelector(".repository-code-input");
         if (!input) return;

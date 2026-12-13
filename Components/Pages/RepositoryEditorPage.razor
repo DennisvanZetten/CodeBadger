@@ -291,7 +291,17 @@
                 {
                     <div class="repository-editor-tab"><span>@_selectedPath</span>
                         <span class="repository-editor-unsaved" data-editor-unsaved title="@L.T("Unsaved changes")" hidden>●</span>
-                        <MudSpacer /><span class="repository-editor-language">@_language</span>
+                        <MudSpacer />
+                        <MudIconButton Icon="@Icons.Material.Filled.FindInPage" Size="Size.Small" Title="@L.T("Go to Definition (F12)")"
+                                       aria-label="@L.T("Go to Definition (F12)")" Disabled="@(_navigationBusy || !CanNavigateSymbols(_selectedPath))"
+                                       OnClick="GoToDefinitionAsync" />
+                        <MudIconButton Icon="@Icons.Material.Filled.LocationSearching" Size="Size.Small" Title="@L.T("Peek Definition (Alt+F12)")"
+                                       aria-label="@L.T("Peek Definition (Alt+F12)")" Disabled="@(_navigationBusy || !CanNavigateSymbols(_selectedPath))"
+                                       OnClick="PeekDefinitionAsync" />
+                        <MudIconButton Icon="@Icons.Material.Filled.FindReplace" Size="Size.Small" Title="@L.T("Find All References (Shift+F12)")"
+                                       aria-label="@L.T("Find All References (Shift+F12)")" Disabled="@(_navigationBusy || !CanNavigateSymbols(_selectedPath))"
+                                       OnClick="FindReferencesAsync" />
+                        <span class="repository-editor-language">@_language</span>
                     </div>
                 <div class="repository-code-editor" @key="_selectedPath" @ref="_editorHost"
                      style="@($"--repository-editor-font-size: {_editorFontSize}px")"
@@ -302,6 +312,18 @@
                             <textarea class="repository-code-input" spellcheck="false" autocomplete="off" autocapitalize="off" wrap="off"
                                       aria-label="@L.T("Code editor")"
                                       @onscroll="EditorScrolled"></textarea>
+                        @if (_peekDefinition is not null)
+                        {
+                            <aside class="repository-editor-peek" aria-label="@L.T("Peek Definition")">
+                                <header><strong>@_peekDefinition.FilePath:@(_peekDefinition.Line + 1)</strong>
+                                    <MudIconButton Icon="@Icons.Material.Filled.OpenInNew" Size="Size.Small" Title="@L.T("Go to Definition")"
+                                                   aria-label="@L.T("Go to Definition")" OnClick="OpenPeekDefinitionAsync" />
+                                    <MudIconButton Icon="@Icons.Material.Filled.Close" Size="Size.Small" Title="@L.T("Close")"
+                                                   aria-label="@L.T("Close")" OnClick="ClosePeekDefinition" />
+                                </header>
+                                <pre><code>@_peekDefinition.Preview</code></pre>
+                            </aside>
+                        }
                         </div>
                         <footer class="repository-editor-statusbar">
                             <span data-editor-status>@L.T("All changes saved")</span>
@@ -376,8 +398,8 @@
                 }
         <header class="repository-editor-bottom-header" hidden="@_terminalCollapsed">
                     <div class="repository-editor-bottom-tabs" role="tablist">
-                        <button type="button" class="repository-editor-bottom-tab @(!_diagnosticsTabActive ? "is-active" : null)" role="tab"
-                                aria-selected="@(!_diagnosticsTabActive)" @onclick="ShowTerminalTab">
+                        <button type="button" class="repository-editor-bottom-tab @(!_diagnosticsTabActive && !_referencesTabActive ? "is-active" : null)" role="tab"
+                                aria-selected="@(!_diagnosticsTabActive && !_referencesTabActive)" @onclick="ShowTerminalTab">
                             <MudIcon Icon="@Icons.Material.Filled.Terminal" Size="Size.Small" /> @L.T("Terminal")
                         </button>
                         <button type="button" class="repository-editor-bottom-tab @(_diagnosticsTabActive ? "is-active" : null)" role="tab"
@@ -388,8 +410,12 @@
                                 @_diagnostics.Count(problem => problem.Severity == "error")
                             </span>
                         </button>
+                        <button type="button" class="repository-editor-bottom-tab @(_referencesTabActive ? "is-active" : null)" role="tab"
+                                aria-selected="@_referencesTabActive" @onclick="ShowReferencesTab">
+                            <MudIcon Icon="@Icons.Material.Filled.FindInPage" Size="Size.Small" /> @L.T("References")
+                            <span class="repository-editor-problem-count" hidden="@(_references.Count == 0)">@_references.Count</span>
+                        </button>
                     </div>
-                    <MudText Typo="Typo.caption" Color="Color.Secondary">@_repository.Path</MudText>
                     <MudSpacer />
                     <MudIconButton Icon="@Icons.Material.Filled.ContentCopy" Size="Size.Small" Title="@L.T("Copy terminal selection")"
                                    aria-label="@L.T("Copy terminal selection")" OnClick="CopyTerminalSelectionAsync" />
@@ -398,7 +424,7 @@
                     <MudIconButton Icon="@Icons.Material.Filled.Close" Size="Size.Small" Title="@L.T("Hide terminal")"
                                    aria-label="@L.T("Hide terminal")" OnClick="CloseBuildTerminal" />
                 </header>
-                <div class="repository-editor-terminal-host" hidden="@(_terminalCollapsed || _diagnosticsTabActive)">
+                <div class="repository-editor-terminal-host" hidden="@(_terminalCollapsed || _diagnosticsTabActive || _referencesTabActive)">
                     <RepositoryTerminal @key="_buildTerminalId" @ref="_buildTerminal" SessionId="_buildTerminalId" RepositoryPath="@_repository.Path"
                                         Command="" IsVisible="true" PreserveSession="true" SessionReadyChanged="SetBuildTerminalReady" />
                 </div>
@@ -435,6 +461,36 @@
                                 <span class="repository-editor-problem-file">@diagnostic.FilePath</span>
                                 <span class="repository-editor-problem-message">@diagnostic.Message</span>
                                 <span class="repository-editor-problem-location">@diagnostic.Line:@diagnostic.Column</span>
+                            </button>
+                        }
+                    }
+                </section>
+                <section class="repository-editor-problems repository-editor-references" hidden="@(_terminalCollapsed || !_referencesTabActive)"
+                         aria-label="@L.T("References")">
+                    @if (_navigationBusy)
+                    {
+                        <div class="repository-editor-problems-empty">@L.T("Searching references…")</div>
+                    }
+                    else if (_navigationError is not null)
+                    {
+                        <div class="repository-editor-problems-empty">@_navigationError</div>
+                    }
+                    else if (_references.Count == 0)
+                    {
+                        <div class="repository-editor-problems-empty">@L.T("No references found.")</div>
+                    }
+                    else
+                    {
+                        @if (_referenceSourcePath is not null)
+                        {
+                            <div class="repository-editor-problems-empty">@L.T("References for {0}", _referenceSourcePath)</div>
+                        }
+                        @foreach (var reference in _references)
+                        {
+                            <button type="button" class="repository-editor-problem" @onclick="() => NavigateToReferenceAsync(reference)">
+                                <span class="repository-editor-problem-file">@reference.FilePath</span>
+                                <span class="repository-editor-problem-message">@reference.Preview</span>
+                                <span class="repository-editor-problem-location">@reference.Line:@(reference.Character + 1)</span>
                             </button>
                         }
                     }
@@ -527,6 +583,12 @@
     private bool _explorerCollapsed;
     private bool _terminalCollapsed;
     private bool _diagnosticsTabActive;
+    private bool _referencesTabActive;
+    private bool _navigationBusy;
+    private string? _navigationError;
+    private string? _referenceSourcePath;
+    private List<EditorNavigationReference> _references = [];
+    private EditorNavigationReference? _peekDefinition;
     private List<RepositoryEditorDiagnostic> _diagnostics = [];
     private Dictionary<string, List<RepositoryEditorDiagnostic>> _diagnosticsByFile = new(StringComparer.Ordinal);
     private bool _projectDiagnosticsLoaded;
@@ -808,6 +870,7 @@
                     EditorSettingsForFile(_selectedPath));
                 await JS.InvokeVoidAsync("codeBadgerEditor.attachCompletionKeys", _editorHost);
                 await JS.InvokeVoidAsync("codeBadgerEditor.attachDiagnostics", _editorHost, _dotNetReference);
+                await JS.InvokeVoidAsync("codeBadgerEditor.attachSymbolShortcuts", _editorHost, _dotNetReference);
                 _isEditorRendered = true;
                 if (!IsWebDiagnosticFile(_selectedPath))
                 {
@@ -845,6 +908,13 @@
                 try { await JS.InvokeVoidAsync("codeBadgerEditor.goToDiagnostic", _editorHost, diagnostic.Start, diagnostic.End); }
                 catch (JSException) { }
             }
+        }
+
+        if (_isEditorRendered && _pendingSymbolNavigation is { } symbol && string.Equals(symbol.FilePath, _selectedPath, StringComparison.Ordinal))
+        {
+            _pendingSymbolNavigation = null;
+            try { await JS.InvokeVoidAsync("codeBadgerEditor.goToLocation", _editorHost, symbol.Line, symbol.Character); }
+            catch (JSException) { }
         }
     }
 
@@ -1110,14 +1180,213 @@
     private Task ShowTerminalTab()
     {
         _diagnosticsTabActive = false;
+        _referencesTabActive = false;
         return InvokeAsync(StateHasChanged);
     }
 
     private Task ShowDiagnosticsTab()
     {
         _diagnosticsTabActive = true;
+        _referencesTabActive = false;
         return InvokeAsync(StateHasChanged);
     }
+
+    private Task ShowReferencesTab()
+    {
+        _diagnosticsTabActive = false;
+        _referencesTabActive = true;
+        return InvokeAsync(StateHasChanged);
+    }
+
+    private static bool CanNavigateSymbols(string? path) => IsWebDiagnosticFile(path);
+
+    [JSInvokable]
+    public Task GoToDefinitionFromShortcut() => InvokeAsync(GoToDefinitionAsync);
+
+    [JSInvokable]
+    public Task PeekDefinitionFromShortcut() => InvokeAsync(PeekDefinitionAsync);
+
+    [JSInvokable]
+    public Task FindReferencesFromShortcut() => InvokeAsync(FindReferencesAsync);
+
+    private Task GoToDefinitionAsync() => NavigateToSymbolAsync("textDocument/definition", peek: false);
+
+    private Task PeekDefinitionAsync() => NavigateToSymbolAsync("textDocument/definition", peek: true);
+
+    private async Task FindReferencesAsync()
+    {
+        _referencesTabActive = true;
+        _diagnosticsTabActive = false;
+        _navigationError = null;
+        _references.Clear();
+        _navigationBusy = true;
+        await InvokeAsync(StateHasChanged);
+        try
+        {
+            var (locations, source) = await GetSymbolLocationsAsync("textDocument/references");
+            _referenceSourcePath = _selectedPath;
+            foreach (var location in locations)
+            {
+                var relativePath = GetRepositoryRelativePath(location.FilePath);
+                if (relativePath is null) continue;
+                var lines = location.FilePath == Path.GetFullPath(Path.Combine(_repository!.Path, _selectedPath!))
+                    ? source.Split('\n')
+                    : await File.ReadAllLinesAsync(location.FilePath);
+                var lineIndex = Math.Clamp(location.Line, 0, Math.Max(0, lines.Length - 1));
+                var preview = lines.Length == 0 ? string.Empty : lines[lineIndex].Trim();
+                _references.Add(new EditorNavigationReference(relativePath, location.FilePath, location.Line,
+                    location.Character, preview));
+            }
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            _navigationError = L.T("Could not search for references: {0}", exception.Message);
+        }
+        finally
+        {
+            _navigationBusy = false;
+            await InvokeAsync(StateHasChanged);
+        }
+    }
+
+    private async Task NavigateToSymbolAsync(string method, bool peek)
+    {
+        try
+        {
+            var (locations, _) = await GetSymbolLocationsAsync(method);
+            var location = locations.FirstOrDefault(item => GetRepositoryRelativePath(item.FilePath) is not null);
+            if (location is null)
+            {
+                Snackbar.Add(L.T("No definition found."), Severity.Info);
+                return;
+            }
+            var relativePath = GetRepositoryRelativePath(location.FilePath)!;
+            var lines = await File.ReadAllLinesAsync(location.FilePath);
+            var lineIndex = Math.Clamp(location.Line, 0, Math.Max(0, lines.Length - 1));
+            var result = new EditorNavigationReference(relativePath, location.FilePath, location.Line,
+                location.Character, lines.Length == 0 ? string.Empty : lines[lineIndex].Trim());
+            if (peek)
+            {
+                _peekDefinition = result;
+                await InvokeAsync(StateHasChanged);
+                return;
+            }
+            await NavigateToReferenceAsync(result);
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            Snackbar.Add(L.T("Code navigation failed: {0}", exception.Message), Severity.Warning);
+        }
+    }
+
+    private async Task<(IReadOnlyList<EditorLanguageServerLocation> Locations, string Source)> GetSymbolLocationsAsync(string method)
+    {
+        if (_repository is null || _selectedPath is null || !_isEditorRendered || !CanNavigateSymbols(_selectedPath))
+            throw new InvalidOperationException(L.T("Code navigation is not available for this file."));
+        if (IsScriptDiagnosticFile(_selectedPath) && !_webProjectTrusted)
+        {
+            ShowDiagnosticsTab();
+            throw new InvalidOperationException(L.T("Trust the repository before using language-server navigation."));
+        }
+
+        _navigationBusy = true;
+        _navigationError = null;
+        await InvokeAsync(StateHasChanged);
+        try
+        {
+            var source = await JS.InvokeAsync<string>("codeBadgerEditor.getContent", _editorHost);
+            var position = await JS.InvokeAsync<int[]>("codeBadgerEditor.getSymbolPosition", _editorHost);
+            if (position.Length < 2) throw new InvalidOperationException(L.T("Place the cursor on a symbol first."));
+            var filePath = Path.GetFullPath(Path.Combine(_repository.Path, _selectedPath));
+            var root = Path.GetFullPath(_repository.Path).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+            if (!filePath.StartsWith(root, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
+                throw new InvalidOperationException(L.T("The selected file is outside the repository."));
+
+            await using var session = await CreateNavigationSessionAsync(filePath, _selectedPath, _editorDiagnosticLifetime.Token);
+            if (_selectedPath.EndsWith(".razor", StringComparison.OrdinalIgnoreCase))
+            {
+                using var ready = CancellationTokenSource.CreateLinkedTokenSource(_editorDiagnosticLifetime.Token);
+                ready.CancelAfter(TimeSpan.FromMinutes(2));
+                await session.WaitForProjectAsync(ready.Token);
+            }
+            var locations = await session.FindLocationsAsync(method, source, position[0], position[1],
+                includeDeclaration: true, cancellationToken: _editorDiagnosticLifetime.Token);
+            return (locations, source);
+        }
+        finally
+        {
+            _navigationBusy = false;
+        }
+    }
+
+    private async Task<EditorLanguageServerSession> CreateNavigationSessionAsync(string fullPath, string filePath, CancellationToken token)
+    {
+        var repository = _repository!.Path;
+        var extension = Path.GetExtension(filePath).ToLowerInvariant();
+        if (extension is ".cs" or ".razor")
+        {
+            var razor = extension == ".razor";
+            if (razor)
+            {
+                _razorTools ??= new EditorCSharpLanguageTools(Path.Combine(FileSystem.AppDataDirectory, "editor-language-tools"), razor: true);
+                _razorInstallTask ??= _razorTools.EnsureAsync(_editorDiagnosticLifetime.Token);
+            }
+            else
+            {
+                _csharpTools ??= new EditorCSharpLanguageTools(Path.Combine(FileSystem.AppDataDirectory, "editor-language-tools"));
+                _csharpInstallTask ??= _csharpTools.EnsureAsync(_editorDiagnosticLifetime.Token);
+            }
+            var executable = await (razor ? _razorInstallTask! : _csharpInstallTask!).WaitAsync(token);
+            var sdkDirectory = Path.GetDirectoryName(EditorCSharpLanguageTools.FindDotnet())!;
+            var env = new Dictionary<string, string> { ["PATH"] = sdkDirectory + Path.PathSeparator + (Environment.GetEnvironmentVariable("PATH") ?? string.Empty) };
+            var navigationConnection = razor
+                ? EditorLanguageServerConnection.Start(executable, ["--stdio", "--autoLoadProjects", "--telemetryLevel", "off"], repository, environment: env)
+                : EditorLanguageServerConnection.Start(executable, [], repository, environment: env);
+            return await EditorLanguageServerSession.StartAsync(navigationConnection, repository, fullPath,
+                razor ? "aspnetcorerazor" : "csharp", token, immutableSnapshot: false, pullDiagnostics: false);
+        }
+
+        _webTools ??= new EditorWebLanguageTools(Path.Combine(FileSystem.AppDataDirectory, "editor-language-tools"), FileSystem.OpenAppPackageFileAsync);
+        _webInstallTask ??= _webTools.EnsureAsync(_editorDiagnosticLifetime.Token);
+        var installed = await _webInstallTask.WaitAsync(token);
+        var html = extension is ".html" or ".htm";
+        var config = html ? new Dictionary<string, object> { ["css"] = new { lint = new { } }, ["html"] = new { }, ["javascript"] = new { }, ["js/ts"] = new { } } : null;
+        var connection = EditorLanguageServerConnection.Start(installed.Node,
+            [html ? installed.HtmlServer : installed.TypeScriptServer, "--stdio"], repository, configuration: config);
+        return await EditorLanguageServerSession.StartAsync(connection, repository, fullPath, WebLanguage(filePath), token,
+            html ? null : new { tsserver = new { path = installed.TypeScript } }, immutableSnapshot: false, pullDiagnostics: false);
+    }
+
+    private string? GetRepositoryRelativePath(string fullPath)
+    {
+        if (_repository is null) return null;
+        var root = Path.GetFullPath(_repository.Path).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+        var normalized = Path.GetFullPath(fullPath);
+        if (!normalized.StartsWith(root, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal)) return null;
+        return Path.GetRelativePath(_repository.Path, normalized).Replace(Path.DirectorySeparatorChar, '/');
+    }
+
+    private async Task NavigateToReferenceAsync(EditorNavigationReference reference)
+    {
+        if (!string.Equals(reference.FilePath, _selectedPath, StringComparison.Ordinal))
+            await SelectFileAsync(reference.FilePath);
+        if (!string.Equals(reference.FilePath, _selectedPath, StringComparison.Ordinal)) return;
+        _pendingSymbolNavigation = reference;
+        await InvokeAsync(StateHasChanged);
+    }
+
+    private EditorNavigationReference? _pendingSymbolNavigation;
+
+    private async Task OpenPeekDefinitionAsync()
+    {
+        var definition = _peekDefinition;
+        _peekDefinition = null;
+        if (definition is not null) await NavigateToReferenceAsync(definition);
+    }
+
+    private void ClosePeekDefinition() => _peekDefinition = null;
+
+    private sealed record EditorNavigationReference(string FilePath, string FullPath, int Line, int Character, string Preview);
 
     private async Task LoadProjectDiagnosticsAsync()
     {

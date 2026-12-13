@@ -9,6 +9,23 @@ public sealed class LocalizationService
 
     private static readonly Dictionary<string, string[]> Texts = new(StringComparer.Ordinal)
     {
+        ["Go to Definition (F12)"] = ["Go to Definition (F12)", "Naar definitie (F12)", "Zur Definition (F12)", "Aller à la définition (F12)"],
+        ["Peek Definition (Alt+F12)"] = ["Peek Definition (Alt+F12)", "Definitie bekijken (Alt+F12)", "Definition anzeigen (Alt+F12)", "Afficher la définition (Alt+F12)"],
+        ["Find All References (Shift+F12)"] = ["Find All References (Shift+F12)", "Alle verwijzingen zoeken (Shift+F12)", "Alle Verweise suchen (Umschalt+F12)", "Rechercher toutes les références (Maj+F12)"],
+        ["Go to Definition"] = ["Go to Definition", "Naar definitie", "Zur Definition", "Aller à la définition"],
+        ["Peek Definition"] = ["Peek Definition", "Definitie bekijken", "Definition anzeigen", "Afficher la définition"],
+        ["References"] = ["References", "Verwijzingen", "Verweise", "Références"],
+        ["Searching references…"] = ["Searching references…", "Verwijzingen zoeken…", "Verweise werden gesucht…", "Recherche des références…"],
+        ["No references found."] = ["No references found.", "Geen verwijzingen gevonden.", "Keine Verweise gefunden.", "Aucune référence trouvée."],
+        ["References for {0}"] = ["References for {0}", "Verwijzingen voor {0}", "Verweise für {0}", "Références pour {0}"],
+        ["Could not search for references: {0}"] = ["Could not search for references: {0}", "Verwijzingen zoeken is mislukt: {0}", "Verweise konnten nicht gesucht werden: {0}", "Impossible de rechercher les références : {0}"],
+        ["No definition found."] = ["No definition found.", "Geen definitie gevonden.", "Keine Definition gefunden.", "Aucune définition trouvée."],
+        ["Code navigation failed: {0}"] = ["Code navigation failed: {0}", "Codenavigatie mislukt: {0}", "Codenavigation fehlgeschlagen: {0}", "Échec de la navigation dans le code : {0}"],
+        ["Code navigation is not available for this file."] = ["Code navigation is not available for this file.", "Codenavigatie is niet beschikbaar voor dit bestand.", "Codenavigation ist für diese Datei nicht verfügbar.", "La navigation dans le code n’est pas disponible pour ce fichier."],
+        ["Trust the repository before using language-server navigation."] = ["Trust the repository before using language-server navigation.", "Vertrouw deze repository voordat je language-servernavigatie gebruikt.", "Vertraue dem Repository, bevor du die Language-Server-Navigation verwendest.", "Faites confiance au dépôt avant d’utiliser la navigation du serveur de langage."],
+        ["Place the cursor on a symbol first."] = ["Place the cursor on a symbol first.", "Plaats de cursor eerst op een symbool.", "Setze den Cursor zuerst auf ein Symbol.", "Placez d’abord le curseur sur un symbole."],
+        ["The selected file is outside the repository."] = ["The selected file is outside the repository.", "Het geselecteerde bestand valt buiten de repository.", "Die ausgewählte Datei liegt außerhalb des Repositorys.", "Le fichier sélectionné se trouve en dehors du dépôt."],
+        ["Close"] = ["Close", "Sluiten", "Schließen", "Fermer"],
         ["Find and open a previous CodeBadger session"] = ["Find and open a previous CodeBadger session", "Zoek en open een eerdere CodeBadger-sessie", "Eine frühere CodeBadger-Sitzung finden und öffnen", "Rechercher et ouvrir une ancienne session CodeBadger"],
         ["Add a description after /search-session."] = ["Add a description after /search-session.", "Voeg een omschrijving toe na /search-session.", "Füge nach /search-session eine Beschreibung hinzu.", "Ajoutez une description après /search-session."],
         ["No saved CodeBadger sessions matched {0}."] = ["No saved CodeBadger sessions matched {0}.", "Geen opgeslagen CodeBadger-sessies gevonden voor {0}.", "Keine gespeicherten CodeBadger-Sitzungen für {0} gefunden.", "Aucune session CodeBadger enregistrée ne correspond à {0}."],

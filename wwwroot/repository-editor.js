@@ -95,6 +95,46 @@ window.codeBadgerEditor = {
     getCaret: function (host) {
         return host?.querySelector(".repository-code-input")?.selectionEnd ?? 0;
     },
+    getSymbolPosition: function (host) {
+        const input = host?.querySelector(".repository-code-input");
+        if (!input) return [];
+        const caret = input.selectionStart;
+        const before = input.value.slice(0, caret);
+        return [before.split("\n").length - 1, before.length - before.lastIndexOf("\n") - 1];
+    },
+    goToLocation: function (host, line, character) {
+        const input = host?.querySelector(".repository-code-input");
+        if (!input) return;
+        const lines = input.value.split("\n");
+        const safeLine = Math.max(0, Math.min(line, lines.length - 1));
+        const start = lines.slice(0, safeLine).reduce((offset, value) => offset + value.length + 1, 0);
+        const column = Math.max(0, Math.min(character, lines[safeLine].length));
+        const caret = start + column;
+        input.focus();
+        input.setSelectionRange(caret, caret);
+        const lineHeight = parseFloat(getComputedStyle(input).lineHeight) || 20;
+        input.scrollTop = Math.max(0, safeLine * lineHeight - input.clientHeight / 2);
+        window.codeBadgerEditor.syncScroll(host);
+    },
+    attachSymbolShortcuts: function (host, dotNetReference) {
+        const input = host?.querySelector(".repository-code-input");
+        if (!input || !dotNetReference || input.dataset.symbolShortcutsAttached) return;
+        input.dataset.symbolShortcutsAttached = "true";
+        input.addEventListener("keydown", event => {
+            if (!(event.target instanceof HTMLTextAreaElement) || !event.target.matches(".repository-code-input") || event.isComposing) return;
+            let method;
+            if (event.key === "F12" && event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey)
+                method = "FindReferencesFromShortcut";
+            else if (event.key === "F12" && event.altKey && !event.shiftKey && !event.ctrlKey && !event.metaKey)
+                method = "PeekDefinitionFromShortcut";
+            else if (event.key === "F12" && !event.altKey && !event.shiftKey && !event.ctrlKey && !event.metaKey)
+                method = "GoToDefinitionFromShortcut";
+            if (!method) return;
+            event.preventDefault();
+            event.stopPropagation();
+            dotNetReference.invokeMethodAsync(method).catch(error => console.error("Editor symbol navigation failed.", error));
+        }, true);
+    },
     revealActiveSearchResult: function (searchInput) {
         const list = searchInput?.closest(".repository-editor-search-panel")?.querySelector(".repository-editor-search-results-list");
         const active = list?.querySelector(".repository-editor-search-result.is-active");

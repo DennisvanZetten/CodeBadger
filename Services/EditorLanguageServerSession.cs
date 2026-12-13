@@ -70,8 +70,19 @@ public sealed class EditorLanguageServerSession : IAsyncDisposable
                     window = new { workDoneProgress = true },
                     workspace = new { configuration = true },
                     textDocument = pullDiagnostics
-                        ? (object)new { publishDiagnostics = new { versionSupport = true }, diagnostic = new { dynamicRegistration = true } }
-                        : new { publishDiagnostics = new { versionSupport = true } }
+                        ? (object)new
+                        {
+                            publishDiagnostics = new { versionSupport = true },
+                            diagnostic = new { dynamicRegistration = true },
+                            definition = new { dynamicRegistration = true },
+                            references = new { dynamicRegistration = true }
+                        }
+                        : new
+                        {
+                            publishDiagnostics = new { versionSupport = true },
+                            definition = new { dynamicRegistration = true },
+                            references = new { dynamicRegistration = true }
+                        }
                 }
             }, cancellationToken);
             if (!response.TryGetProperty("capabilities", out var capabilities) || capabilities.ValueKind != JsonValueKind.Object)
@@ -174,6 +185,45 @@ public sealed class EditorLanguageServerSession : IAsyncDisposable
         return true;
     }
 
+    public async Task<IReadOnlyList<EditorLanguageServerLocation>> FindLocationsAsync(string method, string text,
+        int line, int character, bool includeDeclaration, CancellationToken cancellationToken = default)
+    {
+        if (method is not ("textDocument/definition" or "textDocument/references"))
+            throw new ArgumentOutOfRangeException(nameof(method));
+        await UpdateAsync(text, cancellationToken).ConfigureAwait(false);
+        var parameters = method == "textDocument/references"
+            ? (object)new { textDocument = new { uri = _uri }, position = new { line, character }, context = new { includeDeclaration } }
+            : new { textDocument = new { uri = _uri }, position = new { line, character } };
+        var response = await _connection.RequestAsync(method, parameters, cancellationToken).ConfigureAwait(false);
+        return ParseLocations(response);
+    }
+
+    private static IReadOnlyList<EditorLanguageServerLocation> ParseLocations(JsonElement response)
+    {
+        if (response.ValueKind == JsonValueKind.Null || response.ValueKind == JsonValueKind.Undefined) return [];
+        var locations = response.ValueKind == JsonValueKind.Array ? response.EnumerateArray().ToArray() : [response];
+        var result = new List<EditorLanguageServerLocation>(locations.Length);
+        foreach (var location in locations)
+        {
+            if (location.ValueKind != JsonValueKind.Object) continue;
+            var uriName = location.TryGetProperty("uri", out var uri) ? "uri" : "targetUri";
+            if (!location.TryGetProperty(uriName, out uri) || uri.ValueKind != JsonValueKind.String) continue;
+            var rangeName = location.TryGetProperty("range", out _) ? "range" : "targetSelectionRange";
+            if (!location.TryGetProperty(rangeName, out var range) || range.ValueKind != JsonValueKind.Object ||
+                !range.TryGetProperty("start", out var start) || start.ValueKind != JsonValueKind.Object ||
+                !start.TryGetProperty("line", out var line) || !line.TryGetInt32(out var lineNumber) ||
+                !start.TryGetProperty("character", out var character) || !character.TryGetInt32(out var characterNumber)) continue;
+            try
+            {
+                var targetUri = location.TryGetProperty("uri", out var regularUri) ? regularUri : uri;
+                var path = new Uri(targetUri.GetString()!, UriKind.Absolute).LocalPath;
+                result.Add(new EditorLanguageServerLocation(path, lineNumber, characterNumber));
+            }
+            catch (UriFormatException) { }
+        }
+        return result;
+    }
+
     private void OnNotification(string method, JsonElement parameters)
     {
         if (method == "workspace/projectInitializationComplete" ||
@@ -227,3 +277,5 @@ public sealed class EditorLanguageServerSession : IAsyncDisposable
         finally { _gate.Release(); }
     }
 }
+
+public sealed record EditorLanguageServerLocation(string FilePath, int Line, int Character);

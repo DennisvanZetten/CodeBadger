@@ -219,7 +219,7 @@
                         </MudStack>
                     </div>
                 }
-                @if (!string.IsNullOrWhiteSpace(_status))
+                @if (!string.IsNullOrWhiteSpace(_status) && !_status.StartsWith(L.T("Connected."), StringComparison.Ordinal))
                 {
                     <MudText Class="repository-sql-status" Typo="Typo.caption" Color="@(_statusIsError ? Color.Error : Color.Secondary)">@_status</MudText>
                 }

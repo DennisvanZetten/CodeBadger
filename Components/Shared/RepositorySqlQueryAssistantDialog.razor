@@ -2,6 +2,7 @@
 @inject AiCommitMessageService Ai
 @inject LocalizationService L
 @inject ISnackbar Snackbar
+@inject IJSRuntime JS
 
 <MudDialog Class="repository-sql-ai-dialog">
     <TitleContent>
@@ -36,7 +37,13 @@
             }
             @if (!string.IsNullOrWhiteSpace(_generatedQuery))
             {
-                <MudText Typo="Typo.subtitle2">@L.T("Generated query")</MudText>
+                <MudStack Row="true" AlignItems="AlignItems.Center" Justify="Justify.SpaceBetween">
+                    <MudText Typo="Typo.subtitle2">@L.T("Generated query")</MudText>
+                    <MudTooltip Text="@L.T("Copy to clipboard")">
+                        <MudIconButton Size="Size.Small" Icon="@Icons.Material.Filled.ContentCopy"
+                                       aria-label="@L.T("Copy to clipboard")" OnClick="CopyGeneratedQueryAsync" />
+                    </MudTooltip>
+                </MudStack>
                 <pre class="repository-sql-ai-context repository-sql-ai-generated">@_generatedQuery</pre>
             }
         </MudStack>
@@ -113,4 +120,21 @@
 
     private void UseQuery() => MudDialog.Close(DialogResult.Ok(_generatedQuery));
     private void Cancel() => MudDialog.Cancel();
+
+    private async Task CopyGeneratedQueryAsync()
+    {
+        try
+        {
+#if MACCATALYST
+            await Microsoft.Maui.ApplicationModel.DataTransfer.Clipboard.Default.SetTextAsync(_generatedQuery);
+#else
+            await JS.InvokeVoidAsync("navigator.clipboard.writeText", _generatedQuery);
+#endif
+            Snackbar.Add(L.T("Message copied."), Severity.Success);
+        }
+        catch (Exception exception)
+        {
+            Snackbar.Add(L.T("Could not copy to clipboard."), Severity.Error);
+        }
+    }
 }

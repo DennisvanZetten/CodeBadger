@@ -229,10 +229,9 @@
                         @if (_queryInProgress)
                         {
                             <div class="repository-sql-query-progress" role="status" aria-live="polite">
-                                <MudProgressLinear Indeterminate="true" Color="Color.Primary" />
                                 <MudText Typo="Typo.caption">@L.T("Running") · @FormatDuration(_queryDuration ?? TimeSpan.Zero)</MudText>
-                                <MudButton Size="Size.Small" Color="Color.Error" Variant="Variant.Text" StartIcon="@Icons.Material.Filled.Stop"
-                                           OnClick="CancelRunningQuery">@L.T("Cancel")</MudButton>
+                                <MudIconButton Size="Size.Small" Color="Color.Error" Icon="@Icons.Material.Filled.Stop"
+                                               aria-label="@L.T("Cancel")" OnClick="CancelRunningQuery" />
                             </div>
                         }
                     </div>
@@ -251,7 +250,7 @@
                             {
                                 <MudText Typo="Typo.caption" Color="Color.Secondary">@L.T("Rows: {0}", _result.Rows.Count)</MudText>
                             }
-                            @if (_queryDuration is { } duration)
+                            @if (!_queryInProgress && _queryDuration is { } duration)
                             {
                                 <span class="repository-sql-results-summary-separator" aria-hidden="true">·</span>
                                 <MudText Class="repository-sql-query-duration" Typo="Typo.caption" Color="Color.Secondary">@FormatDuration(duration)</MudText>
@@ -293,10 +292,6 @@
                             </div>
                         }
                     </div>
-                    @if (_busy)
-                    {
-                        <MudProgressLinear Indeterminate="true" />
-                    }
                     @if (_result is { IsError: true })
                     {
                         <pre class="repository-sql-error">@_result.Message</pre>

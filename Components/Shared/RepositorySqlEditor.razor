@@ -339,6 +339,10 @@
                                 </details>
                             }
                         </div>
+                        <div class="repository-sql-results-scrollbar" @ref="_resultsScrollbar" role="scrollbar" aria-orientation="horizontal"
+                             aria-label="@L.T("Scroll JSON results horizontally")" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" tabindex="0">
+                            <div class="repository-sql-results-scrollbar-thumb"></div>
+                        </div>
                     }
                     else if (_result is { Columns.Count: > 0 } result)
                     {
@@ -939,7 +943,7 @@
         {
             await DetachResultsScrollbarAsync();
             _activeTab.MongoJsonView = jsonView;
-            _resultsScrollbarNeedsAttach = !jsonView && _result is { Columns.Count: > 0 };
+            _resultsScrollbarNeedsAttach = _result is { Columns.Count: > 0 };
             _splittersNeedAttach = true;
             ScheduleQuerySessionSave();
         }
@@ -1504,7 +1508,11 @@
                 await _sqlEditorModule.InvokeVoidAsync("highlightMongoDocuments", _mongoDocumentsHost);
             if (_resultsScrollbarNeedsAttach)
             {
-                if (!(IsMongoResult && _activeTab?.MongoJsonView == true))
+                if (IsMongoResult && _activeTab?.MongoJsonView == true)
+                {
+                    await _sqlEditorModule.InvokeVoidAsync("attachResultsScrollbar", _layoutHost, _mongoDocumentsHost, _resultsScrollbar);
+                }
+                else
                 {
                     await _sqlEditorModule.InvokeVoidAsync("attachResultsScrollbar", _layoutHost, _resultsTableWrap, _resultsScrollbar);
                     await _sqlEditorModule.InvokeVoidAsync("attachColumnResizers", _layoutHost, _resultsTableWrap);

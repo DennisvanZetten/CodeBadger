@@ -4807,7 +4807,7 @@ body.repository-terminal-resizing * {
 .repository-sql-mongo-documents::-webkit-scrollbar-track:vertical { background: var(--mud-palette-background); }
 .repository-sql-mongo-documents::-webkit-scrollbar-thumb:vertical { border: 2px solid var(--mud-palette-background); border-radius: 6px; background: var(--mud-palette-text-secondary); }
 .repository-sql-mongo-documents::-webkit-scrollbar:horizontal { height: 0; }
-.repository-sql-mongo-json { display: block; width: max-content; min-width: 100%; margin: 0; padding: 0.2rem 0.55rem; font: 0.8rem/1.45 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; white-space: pre; }
+.repository-sql-mongo-json { display: block; box-sizing: border-box; width: max-content; min-width: 100%; margin: 0 0 0.3rem; padding: 0.35rem 0.55rem; border: 1px solid var(--mud-palette-lines-default); border-radius: 0.25rem; font: 0.8rem/1.45 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; white-space: pre; }
 .repository-sql-mongo-json code { display: block; font: inherit; }
 .mongo-json-node { width: max-content; min-width: 100%; }
 .mongo-json-node > summary { list-style: disclosure-closed; cursor: pointer; user-select: none; }

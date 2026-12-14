@@ -1,0 +1,55 @@
+@inject LocalizationService L
+
+<MudDialog Class="repository-sql-history-dialog">
+    <TitleContent>
+        <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2">
+            <MudIcon Icon="@Icons.Material.Filled.History" Color="Color.Primary" />
+            <MudText Typo="Typo.h6">@L.T("Query history")</MudText>
+        </MudStack>
+    </TitleContent>
+    <DialogContent>
+        @if (Entries.Count == 0)
+        {
+            <MudText Typo="Typo.body2" Color="Color.Secondary">@L.T("No query history yet.")</MudText>
+        }
+        else
+        {
+            <MudTable Items="Entries" Dense="true" Hover="true" FixedHeader="true" Height="60vh">
+                <HeaderContent>
+                    <MudTh>@L.T("Executed")</MudTh>
+                    <MudTh>@L.T("Connection / database")</MudTh>
+                    <MudTh>@L.T("Duration")</MudTh>
+                    <MudTh>@L.T("Status")</MudTh>
+                    <MudTh>@L.T("Query")</MudTh>
+                    <MudTh></MudTh>
+                </HeaderContent>
+                <RowTemplate>
+                    <MudTd DataLabel="@L.T("Executed")">@context.ExecutedAt.ToLocalTime().ToString("g")</MudTd>
+                    <MudTd DataLabel="@L.T("Connection / database")">@context.ConnectionName<br /><MudText Typo="Typo.caption">@context.Database</MudText></MudTd>
+                    <MudTd DataLabel="@L.T("Duration")">@FormatDuration(context.Duration)</MudTd>
+                    <MudTd DataLabel="@L.T("Status")">
+                        <MudChip T="string" Size="Size.Small" Color="@(context.Succeeded ? Color.Success : Color.Error)" Variant="Variant.Outlined">
+                            @L.T(context.Succeeded ? "Succeeded" : context.WasCanceled ? "Canceled" : "Failed")
+                        </MudChip>
+                    </MudTd>
+                    <MudTd DataLabel="@L.T("Query")"><pre class="repository-sql-history-query">@context.Query</pre></MudTd>
+                    <MudTd><MudButton Size="Size.Small" Variant="Variant.Text" StartIcon="@Icons.Material.Filled.NoteAdd" OnClick="() => Open(context)">@L.T("Open")</MudButton></MudTd>
+                </RowTemplate>
+            </MudTable>
+        }
+    </DialogContent>
+    <DialogActions>
+        <MudButton Size="Size.Small" OnClick="() => MudDialog.Cancel()">@L.T("Close")</MudButton>
+    </DialogActions>
+</MudDialog>
+
+@code {
+    [CascadingParameter] private IMudDialogInstance MudDialog { get; set; } = null!;
+    [Parameter] public IReadOnlyList<RepositorySqlQueryHistoryEntry> Entries { get; set; } = [];
+
+    private static string FormatDuration(TimeSpan duration) => duration.TotalSeconds >= 1
+        ? $"{duration.TotalSeconds:0.000} s"
+        : $"{duration.TotalMilliseconds:0.##} ms";
+
+    private void Open(RepositorySqlQueryHistoryEntry entry) => MudDialog.Close(DialogResult.Ok(entry));
+}

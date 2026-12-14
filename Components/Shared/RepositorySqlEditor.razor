@@ -2,6 +2,8 @@
 @inject DatabaseWorkspaceService DatabaseWorkspace
 @inject RepositorySqlEditorSessionService SqlEditorSessions
 @inject RepositorySqlEditorPreferencesService SqlEditorPreferences
+@inject RepositorySqlQueryHistoryService SqlQueryHistory
+@inject IDialogService DialogService
 @inject LocalizationService L
 @inject IJSRuntime JS
 @inject Microsoft.Extensions.Logging.ILogger<RepositorySqlEditor> Logger
@@ -37,6 +39,9 @@
                         </MudPaper>
                     </MudPopover>
                 </div>
+                <MudIconButton Class="repository-sql-query-history" Icon="@Icons.Material.Filled.History" Size="Size.Medium"
+                               aria-label="@L.T("Query history")" title="@L.T("Query history")"
+                               Disabled="@_busy" OnClick="OpenQueryHistoryAsync" />
             </MudStack>
         </header>
         <div class="repository-sql-editor-layout" @ref="_layoutHost">
@@ -824,6 +829,8 @@
     private async Task ExecuteQueryAsync()
     {
         if (_connectedProfile is null || _activeTab is null || string.IsNullOrWhiteSpace(_activeTab.Text) || _busy) return;
+        var executedQuery = _activeTab.Text;
+        var selectedProfile = _connectedProfile.ForDatabase(_selectedDatabase);
         var cancellation = await BeginQueryProgressAsync();
         await DetachResultsScrollbarAsync();
         _result = null;
@@ -835,9 +842,8 @@
         _resultPage = 0;
         try
         {
-            var selectedProfile = _connectedProfile.ForDatabase(_selectedDatabase);
             var password = await DatabaseWorkspace.GetPasswordAsync(selectedProfile.Id, cancellation.Token);
-            _result = await DatabaseWorkspace.ExecuteAsync(selectedProfile, password, _activeTab.Text, cancellation.Token);
+            _result = await DatabaseWorkspace.ExecuteAsync(selectedProfile, password, executedQuery, cancellation.Token);
             _resultsScrollbarNeedsAttach = _result.Columns.Count > 0;
         }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
@@ -851,8 +857,45 @@
         finally
         {
             await EndQueryProgressAsync(cancellation);
+            try
+            {
+                await SqlQueryHistory.AddAsync(RepositoryId, new RepositorySqlQueryHistoryEntry
+                {
+                    ExecutedAt = DateTimeOffset.Now,
+                    ConnectionName = _profiles.FirstOrDefault(profile => profile.Id == selectedProfile.Id)?.Name ?? selectedProfile.Name,
+                    Database = selectedProfile.Database,
+                    Query = executedQuery,
+                    Duration = _queryDuration ?? TimeSpan.Zero,
+                    Succeeded = _result is { IsError: false },
+                    WasCanceled = _result?.Message == L.T("Query canceled."),
+                    Message = _result?.IsError == true ? _result.Message : string.Empty
+                }, _lifetime.Token);
+            }
+            catch (Exception exception) { Logger.LogWarning(exception, "Could not save SQL query history for repository {RepositoryId}.", RepositoryId); }
             _splittersNeedAttach = true;
         }
+    }
+
+    private async Task OpenQueryHistoryAsync()
+    {
+        var entries = await SqlQueryHistory.LoadAsync(RepositoryId, _lifetime.Token);
+        var dialog = await DialogService.ShowAsync<RepositorySqlQueryHistoryDialog>(L.T("Query history"),
+            new DialogParameters<RepositorySqlQueryHistoryDialog> { { component => component.Entries, entries } },
+            new DialogOptions { FullWidth = true, MaxWidth = MaxWidth.Large, CloseButton = true, CloseOnEscapeKey = true });
+        var result = await dialog.Result;
+        if (result is { Canceled: false, Data: RepositorySqlQueryHistoryEntry entry })
+            await OpenHistoryEntryAsync(entry);
+    }
+
+    private async Task OpenHistoryEntryAsync(RepositorySqlQueryHistoryEntry entry)
+    {
+        await AddQuery();
+        if (_activeTab is not { } tab) return;
+        tab.Text = entry.Query;
+        if (_connectedProfile is not null && _connectedProfile.Name == entry.ConnectionName &&
+            _databases.Contains(entry.Database, StringComparer.Ordinal))
+            await SelectExecutionDatabaseAsync(entry.Database);
+        ScheduleQuerySessionSave();
     }
 
     private async Task<CancellationTokenSource> BeginQueryProgressAsync()

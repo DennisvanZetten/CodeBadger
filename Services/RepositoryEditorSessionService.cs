@@ -174,3 +174,71 @@ public sealed class RepositorySqlEditorPreferences
     public int MongoResultsPageSize { get; set; } = 25;
     public string MongoResultsView { get; set; } = "json";
 }
+
+public sealed class RepositorySqlQueryHistoryService
+{
+    private static readonly ConcurrentDictionary<Guid, SemaphoreSlim> Gates = new();
+    private const int MaximumEntries = 500;
+    private readonly string _directory = Path.Combine(FileSystem.AppDataDirectory, "sql-query-history");
+
+    public async Task<IReadOnlyList<RepositorySqlQueryHistoryEntry>> LoadAsync(Guid repositoryId, CancellationToken cancellationToken = default)
+    {
+        var gate = Gates.GetOrAdd(repositoryId, _ => new SemaphoreSlim(1, 1));
+        await gate.WaitAsync(cancellationToken);
+        try
+        {
+            var path = GetPath(repositoryId);
+            if (!File.Exists(path)) return [];
+            await using var stream = File.OpenRead(path);
+            return await JsonSerializer.DeserializeAsync<List<RepositorySqlQueryHistoryEntry>>(stream, cancellationToken: cancellationToken) ?? [];
+        }
+        catch (JsonException) { return []; }
+        finally { gate.Release(); }
+    }
+
+    public async Task AddAsync(Guid repositoryId, RepositorySqlQueryHistoryEntry entry, CancellationToken cancellationToken = default)
+    {
+        var gate = Gates.GetOrAdd(repositoryId, _ => new SemaphoreSlim(1, 1));
+        await gate.WaitAsync(cancellationToken);
+        try
+        {
+            Directory.CreateDirectory(_directory);
+            var entries = new List<RepositorySqlQueryHistoryEntry>();
+            var path = GetPath(repositoryId);
+            if (File.Exists(path))
+            {
+                try
+                {
+                    await using var stream = File.OpenRead(path);
+                    entries = await JsonSerializer.DeserializeAsync<List<RepositorySqlQueryHistoryEntry>>(stream, cancellationToken: cancellationToken) ?? [];
+                }
+                catch (JsonException) { }
+            }
+            entries.Insert(0, entry);
+            if (entries.Count > MaximumEntries) entries.RemoveRange(MaximumEntries, entries.Count - MaximumEntries);
+            var temporaryPath = path + ".tmp-" + Guid.NewGuid().ToString("N");
+            try
+            {
+                await using (var stream = new FileStream(temporaryPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                    await JsonSerializer.SerializeAsync(stream, entries, cancellationToken: cancellationToken);
+                File.Move(temporaryPath, path, true);
+            }
+            finally { if (File.Exists(temporaryPath)) File.Delete(temporaryPath); }
+        }
+        finally { gate.Release(); }
+    }
+
+    private string GetPath(Guid repositoryId) => Path.Combine(_directory, repositoryId.ToString("N") + ".json");
+}
+
+public sealed class RepositorySqlQueryHistoryEntry
+{
+    public DateTimeOffset ExecutedAt { get; set; }
+    public string ConnectionName { get; set; } = string.Empty;
+    public string Database { get; set; } = string.Empty;
+    public string Query { get; set; } = string.Empty;
+    public TimeSpan Duration { get; set; }
+    public bool Succeeded { get; set; }
+    public bool WasCanceled { get; set; }
+    public string Message { get; set; } = string.Empty;
+}

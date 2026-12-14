@@ -239,6 +239,9 @@
                             }
                         </div>
                     </div>
+                    <MudIconButton Class="repository-sql-ai-query" Size="Size.Small" Icon="@Icons.Material.Filled.AutoAwesome"
+                                   aria-label="@L.T("Build query with AI")" title="@L.T("Build query with AI")"
+                                   Disabled="@(_busy || _connectedProfile is null)" OnClick="OpenAiQueryAssistantAsync" />
                     <MudIconButton Class="repository-sql-new-query" Size="Size.Small" Icon="@Icons.Material.Filled.Add" aria-label="@L.T("New query")" Disabled="@_busy" OnClick="AddQuery" />
                     @if (_activeTab is not null)
                     {
@@ -1139,6 +1142,59 @@
         var result = await dialog.Result;
         if (result is { Canceled: false, Data: RepositorySqlQueryHistoryEntry entry })
             await OpenHistoryEntryAsync(entry);
+    }
+
+    private async Task OpenAiQueryAssistantAsync()
+    {
+        if (_connectedProfile is null) return;
+        var dialog = await DialogService.ShowAsync<RepositorySqlQueryAssistantDialog>(L.T("AI query assistant"),
+            new DialogParameters<RepositorySqlQueryAssistantDialog>
+            {
+                { component => component.Engine, _connectedProfile.Engine },
+                { component => component.Database, _selectedDatabase },
+                { component => component.ConnectionName, _connectedProfile.Name },
+                { component => component.CurrentQuery, _activeTab?.Text ?? string.Empty },
+                { component => component.ResultsContext, CreateAiResultsContext() }
+            },
+            new DialogOptions { FullWidth = true, MaxWidth = MaxWidth.Large, CloseButton = true, CloseOnEscapeKey = true });
+        var result = await dialog.Result;
+        if (result is { Canceled: false, Data: string query } && !string.IsNullOrWhiteSpace(query))
+        {
+            await AddQuery();
+            if (_activeTab is { } tab)
+            {
+                tab.Text = query;
+                ScheduleQuerySessionSave();
+            }
+        }
+    }
+
+    private string CreateAiResultsContext()
+    {
+        if (_result is null && _editableResult is null) return L.T("No query results are currently available.");
+        var builder = new System.Text.StringBuilder();
+        if (_result is { } result)
+        {
+            if (result.IsError)
+                builder.AppendLine("Previous query error:").AppendLine(result.Message);
+            else
+            {
+                builder.AppendLine("Result columns: ").AppendLine(string.Join(", ", result.Columns));
+                builder.AppendLine("Sample rows (maximum 10):");
+                foreach (var row in result.Rows.Take(10))
+                    builder.AppendLine(System.Text.Json.JsonSerializer.Serialize(row));
+                foreach (var document in result.MongoDocuments.Take(10))
+                    builder.AppendLine(document);
+            }
+        }
+        if (_editableResult is { } editable)
+        {
+            builder.AppendLine("Editable result columns: ").AppendLine(string.Join(", ", editable.Columns));
+            foreach (var row in editable.Rows.Take(10))
+                builder.AppendLine(System.Text.Json.JsonSerializer.Serialize(row.Values));
+        }
+        const int maximumCharacters = 12000;
+        return builder.Length <= maximumCharacters ? builder.ToString() : builder.ToString(0, maximumCharacters) + "\n[Results truncated]";
     }
 
     private async Task OpenHistoryEntryAsync(RepositorySqlQueryHistoryEntry entry)

@@ -555,6 +555,19 @@
                             </MudSelect>
                         </MudStack>
                     </MudPaper>
+                    <MudPaper Outlined="true" Elevation="0" Class="pa-4">
+                        <MudStack Spacing="2">
+                            <MudText Typo="Typo.h6">@L.T("AI query assistant")</MudText>
+                            <MudSelect T="string" Label="@L.T("Query assistant model")" Margin="Margin.Dense" Variant="Variant.Outlined" @bind-Value="Settings.AiSqlQueryModel"
+                                       Disabled="@(!_hasTestedConnection || _availableModels.Count == 0)"
+                                       HelperText="@(_hasTestedConnection ? L.T("Choose the model used to build and edit database queries.") : L.T("Test the connection first to load models."))">
+                                @foreach (var model in _availableModels)
+                                {
+                                    <MudSelectItem T="string" Value="@model">@model</MudSelectItem>
+                                }
+                            </MudSelect>
+                        </MudStack>
+                    </MudPaper>
                 </MudStack>
             </MudTabPanel>
             <MudTabPanel Text="@L.T("Notifications")" Icon="@Icons.Material.Filled.NotificationsActive">
@@ -1425,6 +1438,10 @@
                     Settings.AiModel = _availableModels[0];
                 if (!_availableModels.Contains(Settings.AiConflictModel, StringComparer.OrdinalIgnoreCase))
                     Settings.AiConflictModel = _availableModels[0];
+                if (!_availableModels.Contains(Settings.AiSqlQueryModel, StringComparer.OrdinalIgnoreCase))
+                    Settings.AiSqlQueryModel = _availableModels[0];
+                if (!_availableModels.Contains(Settings.AiModel, StringComparer.OrdinalIgnoreCase))
+                    Settings.AiModel = _availableModels[0];
             }
             if (!result.Success)
             {

@@ -39,6 +39,89 @@ public sealed class AiCommitMessageService
             : response;
     }
 
+    public async Task<AiCommitMessageResult> GenerateSqlQueryAsync(LauncherSettings settings, string prompt)
+    {
+        if (string.IsNullOrWhiteSpace(prompt))
+            return new AiCommitMessageResult(false, string.Empty, string.Empty, _localization.T("Enter what you want the query to do."));
+        var model = string.IsNullOrWhiteSpace(settings.AiSqlQueryModel) ? settings.AiModel : settings.AiSqlQueryModel;
+        var endpoint = ResolveCompletionEndpoint(settings, model);
+        if (!Uri.TryCreate(endpoint, UriKind.Absolute, out var uri))
+            return new AiCommitMessageResult(false, string.Empty, string.Empty, _localization.T("Enter a valid provider URL."));
+
+        try
+        {
+            using var client = new HttpClient { Timeout = TimeSpan.FromSeconds(90) };
+            using var request = CreateSqlQueryRequest(settings, uri, model, LimitInput(prompt, settings.AiMaxInputTokens));
+            using var response = await client.SendAsync(request);
+            var responseBody = await response.Content.ReadAsStringAsync();
+            if (!response.IsSuccessStatusCode)
+                return new AiCommitMessageResult(false, string.Empty, string.Empty,
+                    _localization.T("Provider returned status {0}: {1}", (int)response.StatusCode, ExtractError(responseBody)));
+            var content = ExtractAssistantText(settings.AiProvider, responseBody);
+            content = StripMarkdownFence(content);
+            return string.IsNullOrWhiteSpace(content)
+                ? new AiCommitMessageResult(false, string.Empty, string.Empty, _localization.T("The AI provider returned no query."))
+                : new AiCommitMessageResult(true, content, string.Empty, string.Empty);
+        }
+        catch (TaskCanceledException)
+        {
+            return new AiCommitMessageResult(false, string.Empty, string.Empty, _localization.T("The AI provider connection timed out."));
+        }
+        catch (HttpRequestException exception)
+        {
+            return new AiCommitMessageResult(false, string.Empty, string.Empty,
+                _localization.T("Connection to the AI provider failed: {0}", exception.Message));
+        }
+        catch (JsonException exception)
+        {
+            return new AiCommitMessageResult(false, string.Empty, string.Empty,
+                _localization.T("Invalid AI provider response: {0}", exception.Message));
+        }
+    }
+
+    private static HttpRequestMessage CreateSqlQueryRequest(LauncherSettings settings, Uri endpoint, string model, string prompt)
+    {
+        var request = new HttpRequestMessage(HttpMethod.Post, endpoint);
+        if (settings.AiProvider.Equals("Anthropic", StringComparison.OrdinalIgnoreCase))
+        {
+            request.Headers.TryAddWithoutValidation("x-api-key", settings.AiApiKey);
+            request.Headers.TryAddWithoutValidation("anthropic-version", "2023-06-01");
+            request.Content = JsonContent(new { model, max_tokens = 8192, messages = new[] { new { role = "user", content = prompt } } });
+        }
+        else if (settings.AiProvider.Equals("Google Gemini", StringComparison.OrdinalIgnoreCase))
+        {
+            var builder = new UriBuilder(endpoint);
+            builder.Query = string.IsNullOrWhiteSpace(builder.Query)
+                ? $"key={Uri.EscapeDataString(settings.AiApiKey)}"
+                : $"{builder.Query.TrimStart('?')}&key={Uri.EscapeDataString(settings.AiApiKey)}";
+            request.RequestUri = builder.Uri;
+            request.Content = JsonContent(new { contents = new[] { new { parts = new[] { new { text = prompt } } } }, generationConfig = new { maxOutputTokens = 8192 } });
+        }
+        else if (settings.AiProvider.Equals("Ollama", StringComparison.OrdinalIgnoreCase))
+        {
+            request.Content = JsonContent(new { model, stream = false, messages = new[] { new { role = "user", content = prompt } }, options = new { num_predict = 8192 } });
+        }
+        else
+        {
+            AddAuthHeaders(request, settings.AiProvider, settings.AiApiKey);
+            request.Content = JsonContent(new { model, max_tokens = 8192, messages = new[] { new { role = "user", content = prompt } } });
+        }
+        return request;
+    }
+
+    private static string ExtractAssistantText(string provider, string response)
+    {
+        using var document = JsonDocument.Parse(response);
+        var root = document.RootElement;
+        if (provider.Equals("Anthropic", StringComparison.OrdinalIgnoreCase))
+            return root.GetProperty("content").EnumerateArray().FirstOrDefault().GetProperty("text").GetString() ?? string.Empty;
+        if (provider.Equals("Google Gemini", StringComparison.OrdinalIgnoreCase))
+            return root.GetProperty("candidates")[0].GetProperty("content").GetProperty("parts")[0].GetProperty("text").GetString() ?? string.Empty;
+        if (provider.Equals("Ollama", StringComparison.OrdinalIgnoreCase))
+            return root.GetProperty("message").GetProperty("content").GetString() ?? string.Empty;
+        return root.GetProperty("choices")[0].GetProperty("message").GetProperty("content").GetString() ?? string.Empty;
+    }
+
     private async Task<AiCommitMessageResult> GenerateAsync(LauncherSettings settings, string promptText, string? branchName,
         string model, bool commitMessage, string? customInstruction)
     {

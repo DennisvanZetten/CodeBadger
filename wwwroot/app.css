@@ -4970,6 +4970,8 @@ body.repository-sql-resizing-y * { cursor: row-resize !important; }
 .repository-sql-query-toolbar { display: flex; min-width: 0; align-items: center; gap: 0.25rem; padding: 0.15rem 0.35rem; border-bottom: 1px solid var(--mud-palette-lines-default); }
 .repository-sql-query-history { flex: 0 0 auto; }
 .repository-sql-history-query { max-width: 28rem; max-height: 4.5rem; margin: 0; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; font-size: 0.8rem; }
+.repository-sql-ai-context { max-height: 14rem; margin: 0; padding: 0.65rem; overflow: auto; border-radius: 0.35rem; background: var(--mud-palette-background); white-space: pre-wrap; overflow-wrap: anywhere; font: 0.8rem/1.45 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+.repository-sql-ai-generated { max-height: 30vh; }
 .repository-sql-query-tabs-scroll { flex: 1 1 auto; min-width: 0; overflow-x: auto; overflow-y: hidden; scrollbar-width: thin; }
 .repository-sql-query-tabs-scroll::-webkit-scrollbar { height: 5px; }
 .repository-sql-query-tabs-scroll::-webkit-scrollbar-thumb { border-radius: 4px; background: var(--mud-palette-text-disabled); }

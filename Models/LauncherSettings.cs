@@ -37,6 +37,7 @@ public sealed class LauncherSettings
     public string AiCustomUrl { get; set; } = string.Empty;
     public string AiModel { get; set; } = "gpt-4o-mini";
     public string AiConflictModel { get; set; } = "gpt-4o-mini";
+    public string AiSqlQueryModel { get; set; } = "gpt-4o-mini";
     public string CodeBadgerTerminalModel { get; set; } = string.Empty;
     public List<CodeBadgerAgentPreferences> CodeBadgerAgentPreferences { get; set; } = CodeBadgerRoles.CreateAgentDefaults();
     public int AiMaxInputTokens { get; set; } = 12000;

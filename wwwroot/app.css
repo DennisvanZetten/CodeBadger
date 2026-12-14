@@ -4975,11 +4975,13 @@ body.repository-sql-resizing-y * { cursor: row-resize !important; }
     padding: 0.1rem 0.2rem;
 }
 .repository-sql-new-query { flex: 0 0 auto; }
-.repository-sql-query-controls { display: flex; flex: 0 0 auto; min-width: 0; align-items: center; gap: 0.25rem; margin-left: auto; }
+.repository-sql-query-controls { display: flex; flex: 0 0 auto; min-width: 0; height: 2.5rem; align-items: center; gap: 0.25rem; margin-left: auto; }
 .repository-sql-execution-database { width: clamp(7rem, 16vw, 13rem); min-width: 0; }
 .repository-sql-execution-database .mud-input-control { margin-top: 0; }
-.repository-sql-execution-database .mud-input-slot { min-height: 2rem; }
-.repository-sql-run-stop.mud-button-root { flex: 0 0 auto; min-width: 4.5rem; min-height: 2rem; padding: 0.25rem 0.65rem; white-space: nowrap; }
+.repository-sql-execution-database .mud-input-control > .mud-input-control-input-container,
+.repository-sql-execution-database .mud-input-control .mud-input { height: 2rem; min-height: 2rem; }
+.repository-sql-execution-database .mud-input-slot { min-height: 2rem; padding-top: 0; padding-bottom: 0; }
+.repository-sql-run-stop.mud-button-root { flex: 0 0 auto; min-width: 4.5rem; height: 2rem; min-height: 2rem; padding: 0.25rem 0.65rem; white-space: nowrap; }
 
 .repository-sql-query-tab-wrap {
     display: inline-flex;
@@ -5038,7 +5040,7 @@ body.repository-sql-resizing-y * { cursor: row-resize !important; }
 .repository-sql-query-progress::after { position: absolute; top: 0; bottom: 0; left: -35%; width: 35%; background: var(--mud-palette-primary); content: ""; animation: repository-editor-progress-slide 1.1s ease-in-out infinite; }
 .repository-sql-query-progress > .mud-typography,
 .repository-sql-query-progress > .mud-icon-button { position: absolute; bottom: 0.35rem; z-index: 1; padding: 0.1rem 0.35rem; border-radius: 0.25rem; background: var(--mud-palette-surface); }
-.repository-sql-query-progress > .mud-typography { right: 2.8rem; }
+.repository-sql-query-progress > .mud-typography { right: 0.15rem; }
 .repository-sql-query-progress > .mud-icon-button { right: 0.35rem; }
 .repository-sql-no-query { min-width: 0; min-height: 0; background: var(--mud-palette-background); }
 .repository-sql-query-highlight,

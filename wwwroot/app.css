@@ -4954,6 +4954,11 @@ body.repository-sql-resizing-y * { cursor: row-resize !important; }
 }
 
 .repository-sql-status { display: block; padding: 0.5rem 0.75rem; overflow-wrap: anywhere; }
+.repository-sql-bottom-tabs { display: flex; flex: 0 0 auto; align-items: center; gap: 0.35rem; padding: 0.35rem 0.65rem 0; border-bottom: 1px solid var(--mud-palette-lines-default); }
+.repository-sql-bottom-tab { display: inline-flex; align-items: center; gap: 0.35rem; padding: 0.45rem 0.7rem; border: 0; border-bottom: 2px solid transparent; color: var(--mud-palette-text-secondary); background: transparent; cursor: pointer; }
+.repository-sql-bottom-tab.active { border-bottom-color: var(--mud-palette-primary); color: var(--mud-palette-text-primary); }
+.repository-sql-connection-status-indicator { color: var(--mud-palette-success); font-size: 0.75rem; }
+.repository-sql-connection-status-panel { display: flex; flex: 1 1 auto; min-height: 0; flex-direction: column; gap: 0.45rem; padding: 1rem; overflow: auto; }
 
 .repository-sql-query-area {
     display: grid;

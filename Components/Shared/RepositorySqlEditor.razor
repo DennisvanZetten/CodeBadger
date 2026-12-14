@@ -219,10 +219,6 @@
                         </MudStack>
                     </div>
                 }
-                @if (!string.IsNullOrWhiteSpace(_status) && !_status.StartsWith(L.T("Connected."), StringComparison.Ordinal))
-                {
-                    <MudText Class="repository-sql-status" Typo="Typo.caption" Color="@(_statusIsError ? Color.Error : Color.Secondary)">@_status</MudText>
-                }
             </aside>
             <div class="repository-sql-layout-splitter" role="separator" aria-orientation="vertical" aria-label="@L.T("Resize connections panel")" tabindex="0"></div>
             <main class="repository-sql-query-area" style="@(SqlEditorSyntaxStyle + SqlJsonStyle)" @ref="_queryAreaHost">
@@ -291,6 +287,40 @@
                 {
                 <div class="repository-sql-results-splitter" role="separator" aria-orientation="horizontal" aria-label="@L.T("Resize query and results")" tabindex="0"></div>
                 <div class="repository-sql-results" @key="(ResultsKey)">
+                    <div class="repository-sql-bottom-tabs" role="tablist" aria-label="@L.T("Query output panels")">
+                        <button type="button" role="tab" aria-selected="@(!_connectionStatusTabActive)"
+                                class="repository-sql-bottom-tab @(!_connectionStatusTabActive ? "active" : null)"
+                                @onclick="() => _connectionStatusTabActive = false">@L.T("Results")</button>
+                        <button type="button" role="tab" aria-selected="@_connectionStatusTabActive"
+                                class="repository-sql-bottom-tab @(_connectionStatusTabActive ? "active" : null)"
+                                @onclick="() => _connectionStatusTabActive = true">
+                            @L.T("Connection status")
+                            @if (_connectedProfile is not null)
+                            {
+                                <span class="repository-sql-connection-status-indicator" aria-label="@L.T("Connected")">●</span>
+                            }
+                        </button>
+                    </div>
+                    @if (_connectionStatusTabActive)
+                    {
+                        <div class="repository-sql-connection-status-panel" role="tabpanel">
+                            @if (_connectedProfile is not null)
+                            {
+                                <MudText Typo="Typo.body2" Color="Color.Success">@L.T("Connected to {0}", _connectedProfile.Name)</MudText>
+                                <MudText Typo="Typo.caption" Color="Color.Secondary">@L.T("Engine: {0} · Database: {1}", DatabaseEngineName(_connectedProfile.Engine), _selectedDatabase)</MudText>
+                            }
+                            else
+                            {
+                                <MudText Typo="Typo.body2" Color="Color.Secondary">@L.T("Not connected")</MudText>
+                            }
+                            @if (!string.IsNullOrWhiteSpace(_status))
+                            {
+                                <MudText Typo="Typo.caption" Color="@(_statusIsError ? Color.Error : Color.Secondary)">@_status</MudText>
+                            }
+                        </div>
+                    }
+                    else
+                    {
                     <div class="repository-sql-results-header">
                         <div class="repository-sql-results-summary">
                             @if (_editableResult is not null)
@@ -441,6 +471,7 @@
                     {
                         <div class="repository-sql-empty-results">@L.T("Run a query to see results here.")</div>
                     }
+                    }
                 </div>
                 }
             </main>
@@ -579,6 +610,7 @@
     private bool _loadingProfiles = true;
     private bool _busy;
     private bool _queryInProgress;
+    private bool _connectionStatusTabActive;
     private CancellationTokenSource? _activeQueryCancellation;
     private long _queryStartedAt;
     private TaskCompletionSource? _renderCompleted;
@@ -715,6 +747,14 @@
     private static DatabaseConnectionProfile NewProfile() => new() { Database = "" };
     private static string EngineIcon(DatabaseEngine engine) => engine == DatabaseEngine.MongoDb
         ? Icons.Material.Filled.Dataset : Icons.Material.Filled.Storage;
+
+    private string DatabaseEngineName(DatabaseEngine engine) => engine switch
+    {
+        DatabaseEngine.SqlServer => "SQL Server",
+        DatabaseEngine.AzureSql => "Azure SQL",
+        DatabaseEngine.MongoDb => "MongoDB",
+        _ => engine.ToString()
+    };
 
     private void ToggleSqlSettings() => _settingsOpen = !_settingsOpen;
 

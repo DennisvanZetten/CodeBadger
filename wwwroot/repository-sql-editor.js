@@ -81,22 +81,75 @@ export function highlightMongoDocuments(host) {
         const source = code.textContent || "";
         if (code._mongoHighlightedSource === source && code.childElementCount > 0) continue;
         const fragment = document.createDocumentFragment();
-        let lastIndex = 0;
-        for (const match of source.matchAll(tokens)) {
-            fragment.appendChild(document.createTextNode(source.slice(lastIndex, match.index)));
-            const span = document.createElement("span");
-            const text = match[0];
-            span.className = text.startsWith('"')
-                ? source[match.index + text.length] === ":" ? "mongo-json-key" : "mongo-json-string"
-                : /^(true|false|null)$/.test(text) ? "mongo-json-literal" : "mongo-json-number";
-            span.textContent = text;
-            fragment.appendChild(span);
-            lastIndex = match.index + text.length;
+        try {
+            const value = JSON.parse(source);
+            renderMongoJsonValue(value, fragment, "root");
+        } catch {
+            fragment.appendChild(document.createTextNode(source));
         }
-        fragment.appendChild(document.createTextNode(source.slice(lastIndex)));
         code.replaceChildren(fragment);
         code._mongoHighlightedSource = source;
     }
+}
+
+function renderMongoJsonValue(value, parent, path, arrayEntry = false) {
+    if (value === null || typeof value !== "object") {
+        if (path !== "root") {
+            const key = document.createElement("span");
+            key.className = "mongo-json-key";
+            key.textContent = arrayEntry ? `[${path}]` : JSON.stringify(path);
+            parent.append(key, document.createTextNode(": "));
+        }
+        const span = document.createElement("span");
+        span.className = typeof value === "string" ? "mongo-json-string"
+            : typeof value === "number" ? "mongo-json-number" : "mongo-json-literal";
+        span.textContent = JSON.stringify(value);
+        parent.appendChild(span);
+        return;
+    }
+
+    const entries = Array.isArray(value)
+        ? value.map((item, index) => [String(index), item])
+        : Object.entries(value);
+    const isArray = Array.isArray(value);
+    const open = isArray ? "[" : "{";
+    const close = isArray ? "]" : "}";
+    const details = document.createElement("details");
+    details.className = "mongo-json-node";
+    if (path === "root") details.open = true;
+
+    const summary = document.createElement("summary");
+    if (path === "root") {
+        summary.textContent = open;
+    } else {
+        const key = document.createElement("span");
+        key.className = "mongo-json-key";
+        key.textContent = arrayEntry ? `[${path}]` : JSON.stringify(path);
+        summary.append(key, document.createTextNode(`: ${open}`));
+    }
+    const collapsed = document.createElement("span");
+    collapsed.className = "mongo-json-collapsed";
+    collapsed.textContent = ` … ${close}`;
+    summary.appendChild(collapsed);
+    if (entries.length === 0) summary.append(document.createTextNode(close));
+    details.appendChild(summary);
+
+    if (entries.length > 0) {
+        const children = document.createElement("div");
+        children.className = "mongo-json-children";
+        for (const [key, item] of entries) {
+            const child = document.createElement("div");
+            child.className = "mongo-json-entry";
+            renderMongoJsonValue(item, child, key, isArray);
+            children.appendChild(child);
+        }
+        details.appendChild(children);
+        const closing = document.createElement("div");
+        closing.className = "mongo-json-closing";
+        closing.textContent = close;
+        details.appendChild(closing);
+    }
+    parent.appendChild(details);
 }
 
 export function exportResults(format, fileName, columns, rows) {

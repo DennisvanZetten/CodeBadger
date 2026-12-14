@@ -331,12 +331,9 @@
                     else if (IsMongoResult && _activeTab?.MongoJsonView == true && _result is { MongoDocuments.Count: > 0 } mongoResult)
                     {
                         <div class="repository-sql-mongo-documents" @ref="_mongoDocumentsHost" @key="_resultPage">
-                            @foreach (var (document, index) in mongoResult.MongoDocuments.Skip(_resultPage * ActiveResultPageSize).Take(ActiveResultPageSize).Select((value, index) => (value, index)))
+                            @foreach (var document in mongoResult.MongoDocuments.Skip(_resultPage * ActiveResultPageSize).Take(ActiveResultPageSize))
                             {
-                                <details class="repository-sql-mongo-document" open>
-                                    <summary>@L.T("Document {0}", _resultPage * ActiveResultPageSize + index + 1)</summary>
-                                    <pre class="repository-sql-mongo-json"><code>@document</code></pre>
-                                </details>
+                                <pre class="repository-sql-mongo-json"><code>@document</code></pre>
                             }
                         </div>
                         <div class="repository-sql-results-scrollbar" @ref="_resultsScrollbar" role="scrollbar" aria-orientation="horizontal"

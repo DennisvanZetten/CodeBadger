@@ -4803,11 +4803,16 @@ body.repository-terminal-resizing * {
 .repository-sql-edit-cell { width: 100%; min-width: 6rem; border: 1px solid var(--mud-palette-lines-default); border-radius: 0.2rem; padding: 0.25rem; color: var(--mud-palette-text-primary); background: var(--mud-palette-background); }
 .repository-sql-edit-cell:disabled { opacity: 0.7; }
 .repository-sql-mongo-documents { flex: 1 1 auto; min-width: 0; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 0.35rem 0.55rem; }
-.repository-sql-mongo-document { box-sizing: border-box; width: max-content; min-width: 100%; margin: 0 0 0.5rem; border: 1px solid var(--mud-palette-lines-default); border-radius: 0.25rem; background: var(--mud-palette-background); color: var(--mud-palette-text-primary); font: 0.8rem/1.45 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
-.repository-sql-mongo-document summary { padding: 0.35rem 0.65rem; color: var(--mud-palette-text-secondary); cursor: pointer; user-select: none; }
-.repository-sql-mongo-document[open] summary { border-bottom: 1px solid var(--mud-palette-lines-default); }
-.repository-sql-mongo-json { width: max-content; min-width: 100%; margin: 0; padding: 0.55rem 0.8rem; font: inherit; white-space: pre; }
-.repository-sql-mongo-json code { font: inherit; }
+.repository-sql-mongo-json { display: block; width: max-content; min-width: 100%; margin: 0; padding: 0.2rem 0.55rem; font: 0.8rem/1.45 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; white-space: pre; }
+.repository-sql-mongo-json code { display: block; font: inherit; }
+.mongo-json-node { width: max-content; min-width: 100%; }
+.mongo-json-node > summary { list-style: disclosure-closed; cursor: pointer; user-select: none; }
+.mongo-json-node[open] > summary { list-style: disclosure-open; }
+.mongo-json-collapsed { display: none; color: var(--mud-palette-text-secondary); }
+.mongo-json-node:not([open]) > summary .mongo-json-collapsed { display: inline; }
+.mongo-json-children { padding-left: 1.2rem; }
+.mongo-json-entry { min-height: 1.45em; }
+.mongo-json-closing { padding-left: 0.8rem; }
 .repository-sql-mongo-json .mongo-json-key { color: var(--editor-syntax-tag, #9cdcfe); }
 .repository-sql-mongo-json .mongo-json-string { color: var(--editor-syntax-string, #ce9178); }
 .repository-sql-mongo-json .mongo-json-number { color: var(--editor-syntax-number, #b5cea8); }

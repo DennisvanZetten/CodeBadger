@@ -2,6 +2,7 @@ const attached = new WeakMap();
 const resultScrollbars = new WeakMap();
 const columnResizers = new WeakMap();
 const settingsClickAwayListeners = new WeakMap();
+const queryTimers = new WeakMap();
 
 const sqlKeywords = new Set(`add all alter and any as asc authorization backup begin between break browse bulk by cascade case cast check checkpoint close clustered coalesce collate column commit compute constraint contains containstable continue convert create cross current current_date current_time current_timestamp current_user cursor database dbcc deallocate declare default delete deny desc disk distinct distributed drop dump else end errlvl escape except exec execute exists exit external fetch file fillfactor for foreign freetext freetexttable from full function goto grant group having holdlock identity identity_insert if in index inner insert intersect into is join key kill left like lineno load national no nocheck nonclustered not null nullif of off offsets on open option or order outer over percent pivot plan precision primary print proc procedure public raiserror read readtext reconfigure references replication restore restrict return revoke right rollback rowcount rowguidcol rule save schema select session_user set setuser shutdown some statistics system_user table tablesample textsize then to top tran transaction trigger truncate try_convert try_parse union unique unpivot update updlock use user values varying view waitfor when where while with work writetext true false null`.toLowerCase().split(/\s+/));
 
@@ -72,6 +73,34 @@ function renderEditor(editor) {
 
 export function refreshEditor(editor) {
     if (editor) renderEditor(editor);
+}
+
+export function startQueryTimer(host, initialMilliseconds) {
+    if (!host) return;
+    const label = host.querySelector(".repository-sql-query-progress-time");
+    if (!label) return;
+    const existing = queryTimers.get(host);
+    if (existing?.label === label) return;
+    if (existing) clearInterval(existing.timer);
+    const startedAt = performance.now();
+    const initial = Math.max(0, Number(initialMilliseconds) || 0);
+    const update = () => {
+        if (!label.isConnected) {
+            stopQueryTimer(host);
+            return;
+        }
+        const elapsed = initial + performance.now() - startedAt;
+        label.textContent = elapsed >= 1000 ? `${(elapsed / 1000).toFixed(3)} s` : `${elapsed.toFixed(2)} ms`;
+    };
+    update();
+    queryTimers.set(host, { label, timer: setInterval(update, 100) });
+}
+
+export function stopQueryTimer(host) {
+    const existing = host && queryTimers.get(host);
+    if (!existing) return;
+    clearInterval(existing.timer);
+    queryTimers.delete(host);
 }
 
 // Build DOM nodes rather than HTML so document contents can never become markup.
@@ -373,7 +402,7 @@ function setupSplitters(layout, queryArea) {
     return () => cleanups.forEach(cleanup => cleanup());
 }
 
-export function attach(layout, queryArea, editor) {
+export function attach(layout, queryArea, editor, dotNetReference) {
     attached.get(layout)?.();
     attached.delete(layout);
     const cleanup = setupSplitters(layout, queryArea);
@@ -382,14 +411,25 @@ export function attach(layout, queryArea, editor) {
         const input = currentEditor.querySelector(".repository-sql-query-input");
         if (!input) continue;
         const onInput = () => renderEditor(currentEditor);
+        const onContextMenu = event => {
+            const start = input.selectionStart;
+            const end = input.selectionEnd;
+            if (start === end) return;
+            event.preventDefault();
+            event.stopPropagation();
+            dotNetReference?.invokeMethodAsync("ShowListConversionMenuAsync", input.value.slice(start, end),
+                event.clientX, event.clientY, start, end);
+        };
         const onScroll = () => {
             const pre = currentEditor.querySelector(".repository-sql-query-highlight");
             if (pre) { pre.scrollTop = input.scrollTop; pre.scrollLeft = input.scrollLeft; }
         };
         input.addEventListener("input", onInput);
+        input.addEventListener("contextmenu", onContextMenu);
         input.addEventListener("scroll", onScroll);
         listeners.push(() => {
             input.removeEventListener("input", onInput);
+            input.removeEventListener("contextmenu", onContextMenu);
             input.removeEventListener("scroll", onScroll);
         });
         renderEditor(currentEditor);
@@ -400,9 +440,19 @@ export function attach(layout, queryArea, editor) {
     });
 }
 
+export function replaceQuerySelection(editor, start, end, text) {
+    const input = editor?.querySelector(".repository-sql-query-input");
+    if (!input) return;
+    input.focus();
+    input.setRangeText(text, start, end, "end");
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+}
+
 export function detach(layout) {
     attached.get(layout)?.();
     attached.delete(layout);
+    const queryArea = layout?.querySelector(".repository-sql-query-area");
+    if (queryArea) stopQueryTimer(queryArea);
     detachResultsScrollbar(layout);
 }
 

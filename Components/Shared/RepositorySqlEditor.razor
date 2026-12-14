@@ -280,8 +280,8 @@
                         }
                         @if (_queryInProgress)
                         {
-                            <div class="repository-sql-query-progress" role="status" aria-live="polite">
-                            <MudText Typo="Typo.caption">@L.T("Running") · @FormatDuration(CurrentQueryDuration)</MudText>
+                            <div class="repository-sql-query-progress" role="status">
+                                <span class="repository-sql-query-progress-label">@L.T("Running") · <span class="repository-sql-query-progress-time">@FormatDuration(CurrentQueryDuration)</span></span>
                             </div>
                         }
                     </div>
@@ -559,6 +559,20 @@
                 </button>
             </div>
         }
+        @if (_listContextMenu is { } listContextMenu)
+        {
+            <div class="repository-sql-context-backdrop" @onclick="CloseListContextMenu" @oncontextmenu:preventDefault="true"></div>
+            <div class="repository-sql-context-menu git-commit-context-menu repository-sql-list-context-menu" role="menu"
+                 style="--context-menu-x:@(listContextMenu.X.ToString(System.Globalization.CultureInfo.InvariantCulture))px;--context-menu-y:@(listContextMenu.Y.ToString(System.Globalization.CultureInfo.InvariantCulture))px"
+                 @oncontextmenu:preventDefault="true">
+                <button class="git-commit-context-menu-item" role="menuitem" @onclick="() => ConvertSelectionToListAsync(true)">
+                    <MudIcon Icon="@Icons.Material.Filled.DataArray" Size="Size.Small" /><span>@L.T("Convert to SQL list")</span>
+                </button>
+                <button class="git-commit-context-menu-item" role="menuitem" @onclick="() => ConvertSelectionToListAsync(false)">
+                    <MudIcon Icon="@Icons.Material.Filled.DataObject" Size="Size.Small" /><span>@L.T("Convert to Mongo list")</span>
+                </button>
+            </div>
+        }
         @if (_properties is { } properties)
         {
             <div class="repository-sql-context-backdrop" @onclick="() => _properties = null"></div>
@@ -596,6 +610,7 @@
     private Guid? _connectionExpandedProfileId;
     private readonly CancellationTokenSource _lifetime = new();
     private CancellationTokenSource? _querySessionSaveCancellation;
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<Guid, Task> QueryHistorySaveTasks = new();
     private DatabaseConnectionProfile _draft = NewProfile();
     private DatabaseConnectionProfile? _editingProfile;
     private DatabaseConnectionProfile? _connectedProfile;
@@ -604,6 +619,7 @@
     private DatabaseEditableResult? _editableOriginal;
     private (double X, double Y, DatabaseConnectionProfile? Profile, string? ObjectName, string? DatabaseName)? _contextMenu;
     private (double X, double Y, Guid TabId)? _queryTabContextMenu;
+    private (double X, double Y, int Start, int End, string Text)? _listContextMenu;
     private (string Title, IReadOnlyList<string> Lines)? _properties;
     private const int ResultPageSize = 200;
     private bool IsMongoResult => _connectedProfile?.Engine == DatabaseEngine.MongoDb && (_result is { IsError: false } || _editableResult is not null);
@@ -767,7 +783,7 @@
         try
         {
             await Task.Delay(300, cancellationToken);
-            await SqlEditorSessions.SaveAsync(RepositoryId, snapshot, cancellationToken);
+            await Task.Run(() => SqlEditorSessions.SaveAsync(RepositoryId, snapshot, cancellationToken), cancellationToken);
         }
         catch (OperationCanceledException) { }
         catch (Exception exception) { Logger.LogWarning(exception, "Could not save SQL editor query tabs for repository {RepositoryId}.", RepositoryId); }
@@ -1145,15 +1161,12 @@
         var executedQuery = _activeTab.Text;
         var selectedProfile = _connectedProfile.ForDatabase(_selectedDatabase);
         _activeQueryTabId = _activeTab.Id;
-        var queryStartedAt = System.Diagnostics.Stopwatch.GetTimestamp();
         var cancellation = await BeginQueryProgressAsync();
         await DetachResultsScrollbarAsync();
         _result = null;
         _editableResult = null;
         _editableOriginal = null;
         _editingObjectName = string.Empty;
-        _resultPage = 0;
-        ScheduleQuerySessionSave();
         _resultPage = 0;
         try
         {
@@ -1172,34 +1185,70 @@
         finally
         {
             await EndQueryProgressAsync(cancellation);
-            try
+            _splittersNeedAttach = true;
+            _activeQueryTabId = Guid.Empty;
+            var historyResult = _result;
+            var historyDuration = _queryDuration ?? TimeSpan.Zero;
+            var wasCanceled = historyResult?.Message == L.T("Query canceled.");
+            QueueQueryHistorySave(selectedProfile, executedQuery, historyResult, historyDuration, wasCanceled);
+            await InvokeAsync(StateHasChanged);
+            ScheduleQuerySessionSave();
+        }
+    }
+
+    private void QueueQueryHistorySave(DatabaseConnectionProfile profile, string query, DatabaseQueryResult? result,
+        TimeSpan duration, bool wasCanceled)
+    {
+        lock (QueryHistorySaveTasks)
+        {
+            QueryHistorySaveTasks.TryGetValue(RepositoryId, out var previousSave);
+            var save = SaveQueryHistoryAsync(previousSave, profile, query, result, duration, wasCanceled);
+            QueryHistorySaveTasks[RepositoryId] = save;
+            _ = save.ContinueWith(completed =>
             {
+                lock (QueryHistorySaveTasks)
+                {
+                    if (QueryHistorySaveTasks.TryGetValue(RepositoryId, out var current) && ReferenceEquals(current, completed))
+                        QueryHistorySaveTasks.TryRemove(RepositoryId, out _);
+                }
+            }, TaskScheduler.Default);
+        }
+    }
+
+    private async Task SaveQueryHistoryAsync(Task? previousSave, DatabaseConnectionProfile profile, string query, DatabaseQueryResult? result,
+        TimeSpan duration, bool wasCanceled)
+    {
+        try
+        {
+            // History can contain many large result sets. Keep serialization and disk I/O off the UI thread.
+            await Task.Run(async () =>
+            {
+                if (previousSave is not null) await previousSave;
                 await SqlQueryHistory.AddAsync(RepositoryId, new RepositorySqlQueryHistoryEntry
                 {
                     ExecutedAt = DateTimeOffset.Now,
-                    ConnectionName = _profiles.FirstOrDefault(profile => profile.Id == selectedProfile.Id)?.Name ?? selectedProfile.Name,
-                    Database = selectedProfile.Database,
-                    Query = executedQuery,
-                    Columns = _result?.Columns.ToList() ?? [],
-                    Rows = _result?.Rows.Select(row => row.ToList()).ToList() ?? [],
-                    MongoDocuments = _result?.MongoDocuments.ToList() ?? [],
-                    ResultMessage = _result?.Message ?? string.Empty,
-                    ResultIsError = _result?.IsError ?? false,
-                    Duration = System.Diagnostics.Stopwatch.GetElapsedTime(queryStartedAt),
-                    Succeeded = _result is { IsError: false },
-                    WasCanceled = _result?.Message == L.T("Query canceled."),
-                    Message = _result?.IsError == true ? _result.Message : string.Empty
-                }, _lifetime.Token);
-            }
-            catch (Exception exception) { Logger.LogWarning(exception, "Could not save SQL query history for repository {RepositoryId}.", RepositoryId); }
-            _splittersNeedAttach = true;
-            ScheduleQuerySessionSave();
-            _activeQueryTabId = Guid.Empty;
+                    ConnectionName = profile.Name,
+                    Database = profile.Database,
+                    Query = query,
+                    Columns = result?.Columns.ToList() ?? [],
+                    Rows = result?.Rows.Select(row => row.ToList()).ToList() ?? [],
+                    MongoDocuments = result?.MongoDocuments.ToList() ?? [],
+                    ResultMessage = result?.Message ?? string.Empty,
+                    ResultIsError = result?.IsError ?? false,
+                    Duration = duration,
+                    Succeeded = result is { IsError: false },
+                    WasCanceled = wasCanceled,
+                    Message = result?.IsError == true ? result.Message : string.Empty
+                });
+            });
         }
+        catch (Exception exception) { Logger.LogWarning(exception, "Could not save SQL query history for repository {RepositoryId}.", RepositoryId); }
     }
 
     private async Task OpenQueryHistoryAsync()
     {
+        if (QueryHistorySaveTasks.TryGetValue(RepositoryId, out var pendingHistorySave))
+            await pendingHistorySave;
         var entries = await SqlQueryHistory.LoadAsync(RepositoryId, _lifetime.Token);
         var dialog = await DialogService.ShowAsync<RepositorySqlQueryHistoryDialog>(L.T("Query history"),
             new DialogParameters<RepositorySqlQueryHistoryDialog>
@@ -1285,8 +1334,6 @@
         _queryStartedAt = System.Diagnostics.Stopwatch.GetTimestamp();
         _queryInProgress = true;
         _busy = true;
-        _ = RefreshQueryDurationAsync(cancellation.Token);
-        _ = UpdateQueryDurationAsync(cancellation.Token);
         await WaitForRenderAsync();
         return cancellation;
     }
@@ -1297,35 +1344,6 @@
         _renderCompleted = rendered;
         await InvokeAsync(StateHasChanged);
         await rendered.Task;
-    }
-
-    private async Task UpdateQueryDurationAsync(CancellationToken cancellationToken)
-    {
-        using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(250));
-        try
-        {
-            while (await timer.WaitForNextTickAsync(cancellationToken))
-            {
-                await InvokeAsync(() =>
-                {
-                    if (!_queryInProgress || cancellationToken.IsCancellationRequested) return;
-                    StateHasChanged();
-                });
-            }
-        }
-        catch (OperationCanceledException) { }
-        catch (ObjectDisposedException) { }
-    }
-
-    private async Task RefreshQueryDurationAsync(CancellationToken cancellationToken)
-    {
-        try
-        {
-            await Task.Delay(25, cancellationToken);
-            await InvokeAsync(StateHasChanged);
-        }
-        catch (OperationCanceledException) { }
-        catch (ObjectDisposedException) { }
     }
 
     private void CancelRunningQuery() => _activeQueryCancellation?.Cancel();
@@ -1572,6 +1590,36 @@
         _queryTabContextMenu = (args.ClientX, args.ClientY, tabId);
 
     private void CloseQueryTabContextMenu() => _queryTabContextMenu = null;
+
+    [JSInvokable]
+    public Task ShowListConversionMenuAsync(string selectedText, double x, double y, int start, int end)
+    {
+        if (string.IsNullOrWhiteSpace(selectedText)) return Task.CompletedTask;
+        _listContextMenu = (x, y, start, end, selectedText);
+        return InvokeAsync(StateHasChanged);
+    }
+
+    private void CloseListContextMenu() => _listContextMenu = null;
+
+    private async Task ConvertSelectionToListAsync(bool sql)
+    {
+        if (_listContextMenu is not { } selection || _sqlEditorModule is null) return;
+        var values = selection.Text.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries)
+            .Select(value => value.Trim().TrimEnd(',').Trim())
+            .Where(value => value.Length > 0)
+            .ToArray();
+        if (values.Length == 0)
+        {
+            CloseListContextMenu();
+            return;
+        }
+
+        var formatted = sql
+            ? "(\n" + string.Join(",\n", values.Select(value => "    '" + value.Replace("'", "''", StringComparison.Ordinal) + "'")) + "\n)"
+            : "[\n" + string.Join(",\n", values.Select(value => "    " + System.Text.Json.JsonSerializer.Serialize(value))) + "\n]";
+        CloseListContextMenu();
+        await _sqlEditorModule.InvokeVoidAsync("replaceQuerySelection", _activeQueryEditor, selection.Start, selection.End, formatted);
+    }
 
     private Task CloseTabFromMenuAsync(Guid tabId)
     {
@@ -2071,6 +2119,8 @@
         try
         {
             _sqlEditorModule ??= await JS.InvokeAsync<IJSObjectReference>("import", "./repository-sql-editor.js");
+            if (_queryInProgress)
+                await _sqlEditorModule.InvokeVoidAsync("startQueryTimer", _queryAreaHost, CurrentQueryDuration.TotalMilliseconds);
             _dotNetReference ??= DotNetObjectReference.Create(this);
             if (!_settingsClickAwayAttached)
             {
@@ -2080,7 +2130,7 @@
             var editorBindingKey = $"{_activeTabId}:{_connectedProfile?.Engine}";
             if (_editorBindingKey != editorBindingKey || _splittersNeedAttach)
             {
-                await _sqlEditorModule.InvokeVoidAsync("attach", _layoutHost, _queryAreaHost, _activeQueryEditor);
+                await _sqlEditorModule.InvokeVoidAsync("attach", _layoutHost, _queryAreaHost, _activeQueryEditor, _dotNetReference);
                 _editorBindingKey = editorBindingKey;
                 _splittersNeedAttach = false;
             }

@@ -115,8 +115,18 @@ public sealed class RepositorySqlEditorSession
     public List<RepositorySqlEditorSessionTab> Tabs { get; set; } = [];
     public Guid? ActiveTabId { get; set; }
     public int QueryCounter { get; set; }
+    public List<RepositorySqlEditorConnectionSession> Connections { get; set; } = [];
+    public Guid? ActiveConnectionId { get; set; }
+    // Legacy single-connection session fields retained to restore sessions saved by older builds.
     public Guid? ConnectedProfileId { get; set; }
     public string SelectedDatabase { get; set; } = string.Empty;
+}
+
+public sealed class RepositorySqlEditorConnectionSession
+{
+    public Guid ProfileId { get; set; }
+    public string SelectedDatabase { get; set; } = string.Empty;
+    public string ExpandedDatabase { get; set; } = string.Empty;
 }
 
 public sealed class RepositorySqlEditorSessionTab

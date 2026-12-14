@@ -92,21 +92,21 @@
                 {
                     <div class="repository-sql-connection repository-sql-tree-row" style="--tree-indent: 0px">
                         <button type="button" class="repository-sql-connection-button repository-sql-row-button"
-                                aria-expanded="@(_connectedProfile?.Id == profile.Id && _connectionExpanded)"
+                                    aria-expanded="@(_connectedProfiles.ContainsKey(profile.Id) && _connectionExpandedProfileId == profile.Id)"
                                 title="@profile.Name" @onclick="() => HandleConnectionClickAsync(profile)"
                                 @oncontextmenu="args => ShowContextMenu(args, profile)" @oncontextmenu:preventDefault="true">
-                            <MudIcon Class="repository-sql-chevron" Icon="@(_connectedProfile?.Id == profile.Id && _connectionExpanded ? Icons.Material.Filled.ExpandMore : Icons.Material.Filled.ChevronRight)" Size="Size.Small" />
+                            <MudIcon Class="repository-sql-chevron" Icon="@(_connectedProfiles.ContainsKey(profile.Id) && _connectionExpandedProfileId == profile.Id ? Icons.Material.Filled.ExpandMore : Icons.Material.Filled.ChevronRight)" Size="Size.Small" />
                             <span class="repository-sql-server-icon">
                                 <MudIcon Icon="@EngineIcon(profile.Engine)" Size="Size.Small" />
-                                <span class="repository-sql-connection-dot @(_connectedProfile?.Id == profile.Id ? "connected" : null)" aria-hidden="true"></span>
+                                <span class="repository-sql-connection-dot @(_connectedProfiles.ContainsKey(profile.Id) ? "connected" : null)" aria-hidden="true"></span>
                             </span>
                             <span class="repository-sql-tree-label">@profile.Name</span>
                         </button>
                         <div class="repository-sql-row-actions">
-                            @if (_connectedProfile?.Id == profile.Id)
+                            @if (_connectedProfiles.ContainsKey(profile.Id))
                             {
                                 <MudIconButton Size="Size.Small" Icon="@Icons.Material.Filled.LinkOff" aria-label="@L.T("Disconnect")"
-                                               title="@L.T("Disconnect")" Disabled="@_busy" OnClick="Disconnect" />
+                                               title="@L.T("Disconnect")" Disabled="@_busy" OnClick="() => DisconnectProfileAsync(profile.Id)" />
                             }
                             <MudIconButton Size="Size.Small" Icon="@Icons.Material.Filled.Edit" aria-label="@L.T("Edit connection")"
                                            title="@L.T("Edit connection")" OnClick="() => EditProfileAsync(profile)" />
@@ -114,7 +114,7 @@
                                            title="@L.T("Delete connection")" OnClick="() => DeleteProfileAsync(profile)" />
                         </div>
                     </div>
-                    @if (_connectedProfile?.Id == profile.Id && _connectionExpanded)
+                    @if (_connectedProfiles.ContainsKey(profile.Id) && _connectionExpandedProfileId == profile.Id)
                     {
                         <div class="repository-sql-tree">
                             <button type="button" class="repository-sql-tree-row repository-sql-row-button" style="--tree-indent: 16px"
@@ -127,7 +127,7 @@
                             {
                                 @foreach (var database in _databases)
                                 {
-                        <button type="button" class="repository-sql-tree-row repository-sql-row-button @(_selectedDatabase == database ? "selected" : null)"
+                    <button type="button" class="repository-sql-tree-row repository-sql-row-button @(_selectedDatabase == database ? "selected" : null)"
                                             style="--tree-indent: 32px" aria-expanded="@(_expandedDatabase == database)"
                                             title="@database" @onclick="() => ToggleDatabaseAsync(database)"
                                             @oncontextmenu="args => ShowDatabaseContextMenu(args, database)" @oncontextmenu:preventDefault="true">
@@ -281,7 +281,7 @@
                         @if (_queryInProgress)
                         {
                             <div class="repository-sql-query-progress" role="status" aria-live="polite">
-                                <MudText Typo="Typo.caption">@L.T("Running") · @FormatDuration(_queryDuration ?? TimeSpan.Zero)</MudText>
+                            <MudText Typo="Typo.caption">@L.T("Running") · @FormatDuration(CurrentQueryDuration)</MudText>
                             </div>
                         }
                     </div>
@@ -485,7 +485,7 @@
             <div class="repository-sql-context-menu git-commit-context-menu" role="menu" style="--context-menu-x:@(contextMenu.X.ToString(System.Globalization.CultureInfo.InvariantCulture))px;--context-menu-y:@(contextMenu.Y.ToString(System.Globalization.CultureInfo.InvariantCulture))px" @oncontextmenu:preventDefault="true">
                 @if (contextMenu.Profile is { } menuProfile)
                 {
-                    <button class="git-commit-context-menu-item" role="menuitem" @onclick="() => ContextConnectAsync(menuProfile)"><MudIcon Icon="@(_connectedProfile?.Id == menuProfile.Id ? Icons.Material.Filled.LinkOff : Icons.Material.Filled.Link)" Size="Size.Small" /><span>@L.T(_connectedProfile?.Id == menuProfile.Id ? "Disconnect" : "Connect")</span></button>
+                    <button class="git-commit-context-menu-item" role="menuitem" @onclick="() => ContextConnectAsync(menuProfile)"><MudIcon Icon="@(_connectedProfiles.ContainsKey(menuProfile.Id) && _connectedProfile?.Id == menuProfile.Id ? Icons.Material.Filled.LinkOff : Icons.Material.Filled.Link)" Size="Size.Small" /><span>@L.T(_connectedProfiles.ContainsKey(menuProfile.Id) ? (_connectedProfile?.Id == menuProfile.Id ? "Disconnect" : "Switch to connection") : "Connect")</span></button>
                     <button class="git-commit-context-menu-item" role="menuitem" @onclick="CreateQueryTabAsync"><MudIcon Icon="@Icons.Material.Filled.NoteAdd" Size="Size.Small" /><span>@L.T("New query")</span></button>
                     <button class="git-commit-context-menu-item" role="menuitem" @onclick="RefreshConnectionAsync"><MudIcon Icon="@Icons.Material.Filled.Refresh" Size="Size.Small" /><span>@L.T("Refresh")</span></button>
                     @if (menuProfile.Engine == DatabaseEngine.MongoDb)
@@ -579,9 +579,21 @@
 
     private readonly List<DatabaseQueryTab> _tabs = [];
     private readonly Dictionary<Guid, QueryResultState> _tabResults = [];
+    private sealed class SqlConnectionState(DatabaseConnectionProfile profile, IReadOnlyList<string> databases)
+    {
+        public DatabaseConnectionProfile Profile { get; } = profile;
+        public IReadOnlyList<string> Databases { get; } = databases;
+        public IReadOnlyList<string> Objects { get; set; } = [];
+        public IReadOnlyList<string> Columns { get; set; } = [];
+        public string SelectedDatabase { get; set; } = string.Empty;
+        public string ExpandedDatabase { get; set; } = string.Empty;
+        public string ExpandedObject { get; set; } = string.Empty;
+    }
     private sealed record QueryResultState(DatabaseQueryResult? Result, DatabaseEditableResult? EditableResult,
         DatabaseEditableResult? EditableOriginal, string EditingObjectName, int ResultPage, TimeSpan? Duration);
     private readonly List<DatabaseConnectionProfile> _profiles = [];
+    private readonly Dictionary<Guid, SqlConnectionState> _connectedProfiles = [];
+    private Guid? _connectionExpandedProfileId;
     private readonly CancellationTokenSource _lifetime = new();
     private CancellationTokenSource? _querySessionSaveCancellation;
     private DatabaseConnectionProfile _draft = NewProfile();
@@ -598,6 +610,9 @@
     private int ActiveResultPageSize => _connectedProfile?.Engine == DatabaseEngine.MongoDb ? _mongoResultsPageSize : ResultPageSize;
     private int _resultPage;
     private TimeSpan? _queryDuration;
+    private TimeSpan CurrentQueryDuration => _queryInProgress && _queryStartedAt != 0
+        ? System.Diagnostics.Stopwatch.GetElapsedTime(_queryStartedAt)
+        : _queryDuration ?? TimeSpan.Zero;
     private bool _resultsScrollbarNeedsAttach;
     private bool _splittersNeedAttach;
     private IReadOnlyList<string> _columns = [];
@@ -616,6 +631,7 @@
     private bool _connectionStatusTabActive;
     private CancellationTokenSource? _activeQueryCancellation;
     private long _queryStartedAt;
+    private Guid _activeQueryTabId;
     private TaskCompletionSource? _renderCompleted;
     private bool _settingsOpen;
     private bool _restoringSession;
@@ -629,7 +645,6 @@
     private string _mongoResultsView = "json";
     private bool _databasesExpanded = true;
     private bool _objectsExpanded = true;
-    private bool _connectionExpanded = true;
     private int _objectsLoadVersion;
     private IJSObjectReference? _sqlEditorModule;
     private ElementReference _layoutHost;
@@ -671,13 +686,17 @@
                 _activeTabId = _tabs[0].Id;
             _queryCounter = Math.Max(session.QueryCounter, _tabs.Count);
             _restoringSession = true;
-            if (session.ConnectedProfileId is { } profileId && _profiles.FirstOrDefault(profile => profile.Id == profileId) is { } profile)
+            var savedConnections = session.Connections ?? [];
+            if (savedConnections.Count == 0 && session.ConnectedProfileId is { } legacyProfileId)
+                savedConnections = [new RepositorySqlEditorConnectionSession { ProfileId = legacyProfileId, SelectedDatabase = session.SelectedDatabase }];
+            foreach (var savedConnection in savedConnections)
             {
-                await ConnectAsync(profile);
-                if (_connectedProfile is not null && !string.IsNullOrWhiteSpace(session.SelectedDatabase) &&
-                    _databases.Contains(session.SelectedDatabase, StringComparer.OrdinalIgnoreCase))
-                    _selectedDatabase = _databases.First(database => database.Equals(session.SelectedDatabase, StringComparison.OrdinalIgnoreCase));
+                if (_profiles.FirstOrDefault(profile => profile.Id == savedConnection.ProfileId) is { } profile)
+                    await ConnectAsync(profile, false, savedConnection);
             }
+            var activeConnectionId = session.ActiveConnectionId ?? session.ConnectedProfileId;
+            if (activeConnectionId is { } profileId && _connectedProfiles.ContainsKey(profileId))
+                await ActivateConnectionAsync(profileId, false);
             RestoreTabResults(_activeTabId);
             _restoringSession = false;
         }
@@ -690,11 +709,18 @@
     {
         ActiveTabId = tabs.Any(tab => tab.Id == activeTabId) ? activeTabId : null,
         QueryCounter = queryCounter,
+        ActiveConnectionId = _connectedProfile?.Id,
         ConnectedProfileId = _connectedProfile?.Id,
         SelectedDatabase = _selectedDatabase,
+        Connections = _connectedProfiles.Values.Select(connection => new RepositorySqlEditorConnectionSession
+        {
+            ProfileId = connection.Profile.Id,
+            SelectedDatabase = connection.SelectedDatabase,
+            ExpandedDatabase = connection.ExpandedDatabase
+        }).ToList(),
         Tabs = tabs.Select(tab =>
         {
-            var state = tab.Id == _activeTabId
+            var state = tab.Id == _activeTabId && !(_queryInProgress && _activeQueryTabId == tab.Id)
                 ? new QueryResultState(_result, _editableResult, _editableOriginal, _editingObjectName, _resultPage, _queryDuration)
                 : _tabResults.GetValueOrDefault(tab.Id);
             return new RepositorySqlEditorSessionTab
@@ -898,9 +924,14 @@
 
     private async Task HandleConnectionClickAsync(DatabaseConnectionProfile profile)
     {
-        if (_connectedProfile?.Id == profile.Id)
+        if (_connectedProfiles.ContainsKey(profile.Id))
         {
-            _connectionExpanded = !_connectionExpanded;
+            if (_connectionExpandedProfileId == profile.Id)
+            {
+                _connectionExpandedProfileId = null;
+                return;
+            }
+            await ActivateConnectionAsync(profile.Id);
             return;
         }
         await ConnectAsync(profile);
@@ -957,12 +988,11 @@
         }
     }
 
-    private async Task ConnectAsync(DatabaseConnectionProfile profile)
+    private async Task ConnectAsync(DatabaseConnectionProfile profile, bool activate = true,
+        RepositorySqlEditorConnectionSession? savedConnection = null)
     {
         _busy = true;
         _objectsLoadVersion++;
-        await DetachResultsScrollbarAsync();
-        _result = null;
         _status = string.Empty;
         try
         {
@@ -971,27 +1001,19 @@
             if (profile.Engine != DatabaseEngine.MongoDb && string.IsNullOrWhiteSpace(candidate.Database))
                 candidate.Database = "master";
             var databases = await DatabaseWorkspace.GetDatabasesAsync(candidate, password, _lifetime.Token);
-            _connectedProfile = profile;
-            _connectionExpanded = true;
-            _databases = databases;
-            _selectedDatabase = databases.FirstOrDefault(database => database.Equals(profile.Database, StringComparison.OrdinalIgnoreCase))
-                ?? databases.FirstOrDefault() ?? profile.Database;
-            _expandedDatabase = string.Empty;
-            _databasesExpanded = true;
-            _objectsExpanded = true;
-            _expandedObject = string.Empty;
-            _objects = [];
-            _columns = [];
-            _result = null;
-            _editableResult = null;
-            _editingObjectName = string.Empty;
+            var connection = new SqlConnectionState(profile, databases)
+            {
+                SelectedDatabase = databases.FirstOrDefault(database => database.Equals(savedConnection?.SelectedDatabase ?? profile.Database, StringComparison.OrdinalIgnoreCase))
+                    ?? databases.FirstOrDefault() ?? profile.Database,
+                ExpandedDatabase = savedConnection?.ExpandedDatabase ?? string.Empty
+            };
+            _connectedProfiles[profile.Id] = connection;
+            if (activate)
+                await ActivateConnectionAsync(profile.Id, false);
             SetStatus(L.T("Connected."), false);
         }
         catch (Exception exception)
         {
-            _connectedProfile = null;
-            _databases = [];
-            _objects = [];
             SetStatus(exception.Message, true);
         }
         finally
@@ -1001,12 +1023,47 @@
         }
     }
 
+    private async Task ActivateConnectionAsync(Guid profileId, bool saveSession = true)
+    {
+        if (!_connectedProfiles.TryGetValue(profileId, out var next)) return;
+        if (_connectedProfile is not null && _connectedProfile.Id != profileId)
+        {
+            SyncActiveConnectionState();
+            SaveActiveTabResults();
+        }
+        await DetachResultsScrollbarAsync();
+        _connectedProfile = next.Profile;
+        _databases = next.Databases;
+        _objects = next.Objects;
+        _columns = next.Columns;
+        _selectedDatabase = next.SelectedDatabase;
+        _expandedDatabase = next.ExpandedDatabase;
+        _expandedObject = next.ExpandedObject;
+        _connectionExpandedProfileId = profileId;
+        _databasesExpanded = true;
+        _objectsExpanded = true;
+        _status = L.T("Connected.");
+        _statusIsError = false;
+        if (saveSession) ScheduleQuerySessionSave();
+    }
+
+    private void SyncActiveConnectionState()
+    {
+        if (_connectedProfile is null || !_connectedProfiles.TryGetValue(_connectedProfile.Id, out var connection)) return;
+        connection.SelectedDatabase = _selectedDatabase;
+        connection.ExpandedDatabase = _expandedDatabase;
+        connection.ExpandedObject = _expandedObject;
+        connection.Objects = _objects;
+        connection.Columns = _columns;
+    }
+
     private async Task ToggleDatabaseAsync(string database)
     {
         if (_expandedDatabase == database)
         {
             _objectsLoadVersion++;
             _expandedDatabase = string.Empty;
+            SyncActiveConnectionState();
             return;
         }
         var loadVersion = ++_objectsLoadVersion;
@@ -1020,13 +1077,18 @@
         _columns = [];
         _editableResult = null;
         _editingObjectName = string.Empty;
+        SyncActiveConnectionState();
         if (_connectedProfile is null) return;
         try
         {
             var profile = _connectedProfile.ForDatabase(database);
             var password = await DatabaseWorkspace.GetPasswordAsync(profile.Id, _lifetime.Token);
             var objects = await DatabaseWorkspace.GetObjectsAsync(profile, password, database, _lifetime.Token);
-            if (loadVersion == _objectsLoadVersion) _objects = objects;
+            if (loadVersion == _objectsLoadVersion)
+            {
+                _objects = objects;
+                SyncActiveConnectionState();
+            }
         }
         catch (Exception exception)
         {
@@ -1045,6 +1107,7 @@
         _columns = [];
         _editableResult = null;
         _editingObjectName = string.Empty;
+        SyncActiveConnectionState();
         ScheduleQuerySessionSave();
         if (_connectedProfile is null || !reloadObjects) return;
         _expandedDatabase = string.Empty;
@@ -1057,6 +1120,7 @@
         {
             _expandedObject = string.Empty;
             _columns = [];
+            SyncActiveConnectionState();
             return;
         }
         if (_connectedProfile is null) return;
@@ -1064,11 +1128,13 @@
         _columns = [];
         _editableResult = null;
         _editingObjectName = string.Empty;
+        SyncActiveConnectionState();
         try
         {
             var password = await DatabaseWorkspace.GetPasswordAsync(_connectedProfile.Id, _lifetime.Token);
             _columns = await DatabaseWorkspace.GetColumnsAsync(_connectedProfile.ForDatabase(_selectedDatabase), password,
                 _selectedDatabase, item, _lifetime.Token);
+            SyncActiveConnectionState();
         }
         catch (Exception exception) { SetStatus(exception.Message, true); }
     }
@@ -1078,6 +1144,8 @@
         if (_connectedProfile is null || _activeTab is null || string.IsNullOrWhiteSpace(_activeTab.Text) || _busy) return;
         var executedQuery = _activeTab.Text;
         var selectedProfile = _connectedProfile.ForDatabase(_selectedDatabase);
+        _activeQueryTabId = _activeTab.Id;
+        var queryStartedAt = System.Diagnostics.Stopwatch.GetTimestamp();
         var cancellation = await BeginQueryProgressAsync();
         await DetachResultsScrollbarAsync();
         _result = null;
@@ -1117,7 +1185,7 @@
                     MongoDocuments = _result?.MongoDocuments.ToList() ?? [],
                     ResultMessage = _result?.Message ?? string.Empty,
                     ResultIsError = _result?.IsError ?? false,
-                    Duration = _queryDuration ?? TimeSpan.Zero,
+                    Duration = System.Diagnostics.Stopwatch.GetElapsedTime(queryStartedAt),
                     Succeeded = _result is { IsError: false },
                     WasCanceled = _result?.Message == L.T("Query canceled."),
                     Message = _result?.IsError == true ? _result.Message : string.Empty
@@ -1126,6 +1194,7 @@
             catch (Exception exception) { Logger.LogWarning(exception, "Could not save SQL query history for repository {RepositoryId}.", RepositoryId); }
             _splittersNeedAttach = true;
             ScheduleQuerySessionSave();
+            _activeQueryTabId = Guid.Empty;
         }
     }
 
@@ -1212,10 +1281,11 @@
     {
         var cancellation = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
         _activeQueryCancellation = cancellation;
-        _queryStartedAt = System.Diagnostics.Stopwatch.GetTimestamp();
         _queryDuration = TimeSpan.Zero;
+        _queryStartedAt = System.Diagnostics.Stopwatch.GetTimestamp();
         _queryInProgress = true;
         _busy = true;
+        _ = RefreshQueryDurationAsync(cancellation.Token);
         _ = UpdateQueryDurationAsync(cancellation.Token);
         await WaitForRenderAsync();
         return cancellation;
@@ -1231,7 +1301,7 @@
 
     private async Task UpdateQueryDurationAsync(CancellationToken cancellationToken)
     {
-        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(1));
+        using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(250));
         try
         {
             while (await timer.WaitForNextTickAsync(cancellationToken))
@@ -1239,10 +1309,20 @@
                 await InvokeAsync(() =>
                 {
                     if (!_queryInProgress || cancellationToken.IsCancellationRequested) return;
-                    _queryDuration = System.Diagnostics.Stopwatch.GetElapsedTime(_queryStartedAt);
                     StateHasChanged();
                 });
             }
+        }
+        catch (OperationCanceledException) { }
+        catch (ObjectDisposedException) { }
+    }
+
+    private async Task RefreshQueryDurationAsync(CancellationToken cancellationToken)
+    {
+        try
+        {
+            await Task.Delay(25, cancellationToken);
+            await InvokeAsync(StateHasChanged);
         }
         catch (OperationCanceledException) { }
         catch (ObjectDisposedException) { }
@@ -1401,20 +1481,37 @@
         if (_connectedProfile?.Id == profile.Id) _objectsLoadVersion++;
         await DatabaseWorkspace.DeleteProfileAsync(profile.Id, _lifetime.Token);
         _profiles.Remove(profile);
+        _connectedProfiles.Remove(profile.Id);
+        if (_connectionExpandedProfileId == profile.Id) _connectionExpandedProfileId = null;
         if (_connectedProfile?.Id == profile.Id)
         {
-            _connectedProfile = null;
-            _databases = [];
-            _objects = [];
-            _columns = [];
-            _expandedObject = string.Empty;
-            _selectedDatabase = string.Empty;
-            _expandedDatabase = string.Empty;
-            ScheduleQuerySessionSave();
+            await ClearActiveConnectionAsync();
+            _status = string.Empty;
         }
+        ScheduleQuerySessionSave();
     }
 
     private async Task Disconnect()
+    {
+        if (_connectedProfile is null) return;
+        await DisconnectProfileAsync(_connectedProfile.Id);
+    }
+
+    private async Task DisconnectProfileAsync(Guid profileId)
+    {
+        if (!_connectedProfiles.ContainsKey(profileId)) return;
+        if (_connectedProfile?.Id == profileId)
+        {
+            await ClearActiveConnectionAsync();
+            _status = L.T("Disconnected.");
+            _statusIsError = false;
+        }
+        _connectedProfiles.Remove(profileId);
+        if (_connectionExpandedProfileId == profileId) _connectionExpandedProfileId = null;
+        ScheduleQuerySessionSave();
+    }
+
+    private async Task ClearActiveConnectionAsync()
     {
         _objectsLoadVersion++;
         await DetachResultsScrollbarAsync();
@@ -1426,9 +1523,9 @@
         _selectedDatabase = string.Empty;
         _expandedDatabase = string.Empty;
         _result = null;
-        _status = L.T("Disconnected.");
-        _statusIsError = false;
-        ScheduleQuerySessionSave();
+        _editableResult = null;
+        _editableOriginal = null;
+        _editingObjectName = string.Empty;
     }
 
     private async Task EditProfileAsync(DatabaseConnectionProfile profile)
@@ -1564,7 +1661,9 @@
         _editableOriginal = state?.EditableOriginal;
         _editingObjectName = state?.EditingObjectName ?? string.Empty;
         _resultPage = state?.ResultPage ?? 0;
-        _queryDuration = state?.Duration;
+        _queryDuration = _queryInProgress && _activeQueryTabId == id
+            ? System.Diagnostics.Stopwatch.GetElapsedTime(_queryStartedAt)
+            : state?.Duration;
         _resultsScrollbarNeedsAttach = _result is { Columns.Count: > 0, IsError: false } || _editableResult is { Columns.Count: > 0 };
         _splittersNeedAttach = true;
     }
@@ -1686,6 +1785,7 @@
     {
         CloseContextMenu();
         if (_connectedProfile?.Id == profile.Id) await Disconnect();
+        else if (_connectedProfiles.ContainsKey(profile.Id)) await ActivateConnectionAsync(profile.Id);
         else await ConnectAsync(profile);
     }
 
@@ -1717,7 +1817,11 @@
     {
         var profile = _contextMenu?.Profile;
         CloseContextMenu();
-        if (profile is not null && _connectedProfile?.Id == profile.Id) await ConnectAsync(profile);
+        if (profile is null || _connectedProfile?.Id != profile.Id) return;
+        var selectedDatabase = _selectedDatabase;
+        await ConnectAsync(profile);
+        if (_connectedProfile is not null && _databases.Contains(selectedDatabase, StringComparer.OrdinalIgnoreCase))
+            await SelectExecutionDatabaseAsync(selectedDatabase);
     }
 
     private async Task CreateQueryTabAsync()

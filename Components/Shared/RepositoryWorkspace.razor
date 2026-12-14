@@ -772,6 +772,12 @@
         <div class="repository-git-panel">
             <MudStack Row="true" AlignItems="AlignItems.Center" Justify="Justify.SpaceBetween" Class="flex-wrap" Spacing="1">
                 <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="1" Class="flex-wrap">
+                    @if (!IsGroupNonOwner && _isGitExpanded)
+                    {
+                        <MudIconButton Size="Size.Small" Icon="@Icons.Material.Filled.ArrowBack"
+                                       aria-label="@L.T("Hide Git view")"
+                                       OnClick="ToggleGitPanel" />
+                    }
                     <MudText Typo="Typo.subtitle1">@L.T("Git")</MudText>
                     <MudText Typo="Typo.caption" Color="Color.Secondary">@GitBranchLabel</MudText>
                     @if (GitSnapshot is { IsValid: true } snapshot)
@@ -781,11 +787,11 @@
                         <MudChip T="string" Size="Size.Small" Color="Color.Info" Variant="Variant.Outlined">↓ @snapshot.Behind</MudChip>
                     }
                 </MudStack>
-                @if (!IsGroupNonOwner)
+                @if (!IsGroupNonOwner && !_isGitExpanded)
                 {
                     <MudButton Size="Size.Small" Variant="Variant.Outlined" Color="Color.Primary" StartIcon="@Icons.Material.Filled.AccountTree"
-                               OnClick="ToggleGitPanel" Disabled="@(!_isGitExpanded && GitSnapshot is not { IsValid: true })">
-                        @L.T(_isGitExpanded ? "Hide Git view" : "Git overview")
+                               OnClick="ToggleGitPanel" Disabled="@(GitSnapshot is not { IsValid: true })">
+                        @L.T("Git overview")
                     </MudButton>
                 }
             </MudStack>

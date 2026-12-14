@@ -29,7 +29,8 @@
     else
     {
         <header class="repository-editor-header">
-                <MudButton Variant="Variant.Text" StartIcon="@Icons.Material.Filled.ArrowBack" OnClick="GoBackAsync">@L.T("Back to repository")</MudButton>
+            <MudIconButton Icon="@Icons.Material.Filled.ArrowBack" aria-label="@L.T("Back to repository")"
+                           OnClick="GoBackAsync" />
             @if (_searchOpen)
             {
                 <div class="repository-editor-search-host" @ref="_searchHost">

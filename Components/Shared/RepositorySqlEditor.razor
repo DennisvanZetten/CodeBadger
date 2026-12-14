@@ -190,26 +190,44 @@
             </aside>
             <div class="repository-sql-layout-splitter" role="separator" aria-orientation="vertical" aria-label="@L.T("Resize connections panel")" tabindex="0"></div>
             <main class="repository-sql-query-area" @ref="_queryAreaHost">
-                <div class="repository-sql-query-tabs" role="tablist" aria-label="@L.T("Query tabs")">
-                    @foreach (var tab in _tabs)
-                    {
-                        <div @key="tab.Id" class="repository-sql-query-tab-wrap @(_activeTabId == tab.Id ? "active" : null)"
-                             @oncontextmenu="args => ShowQueryTabContextMenu(args, tab.Id)" @oncontextmenu:preventDefault="true">
-                            <button type="button" role="tab" aria-selected="@(_activeTabId == tab.Id)" disabled="@_busy"
-                                    class="repository-sql-query-tab" @onclick="() => SelectQuery(tab.Id)">@tab.Title</button>
-                            <button type="button" class="repository-sql-query-tab-close" aria-label="@L.T("Close {0}", tab.Title)"
-                                    title="@L.T("Close tab")" @onclick="() => CloseQueryTabAsync(tab.Id)">
-                                <MudIcon Icon="@Icons.Material.Filled.Close" Size="Size.Small" />
-                            </button>
+                <div class="repository-sql-query-toolbar">
+                    <div class="repository-sql-query-tabs-scroll">
+                        <div class="repository-sql-query-tabs" role="tablist" aria-label="@L.T("Query tabs")">
+                            @foreach (var tab in _tabs)
+                            {
+                                <div @key="tab.Id" class="repository-sql-query-tab-wrap @(_activeTabId == tab.Id ? "active" : null)"
+                                     @oncontextmenu="args => ShowQueryTabContextMenu(args, tab.Id)" @oncontextmenu:preventDefault="true">
+                                    <button type="button" role="tab" aria-selected="@(_activeTabId == tab.Id)" disabled="@_busy"
+                                            class="repository-sql-query-tab" @onclick="() => SelectQuery(tab.Id)">@tab.Title</button>
+                                    <button type="button" class="repository-sql-query-tab-close" aria-label="@L.T("Close {0}", tab.Title)"
+                                            title="@L.T("Close tab")" @onclick="() => CloseQueryTabAsync(tab.Id)">
+                                        <MudIcon Icon="@Icons.Material.Filled.Close" Size="Size.Small" />
+                                    </button>
+                                </div>
+                            }
                         </div>
-                    }
-                    <MudIconButton Size="Size.Small" Icon="@Icons.Material.Filled.Add" aria-label="@L.T("New query")" Disabled="@_busy" OnClick="AddQuery" />
+                    </div>
+                    <MudIconButton Class="repository-sql-new-query" Size="Size.Small" Icon="@Icons.Material.Filled.Add" aria-label="@L.T("New query")" Disabled="@_busy" OnClick="AddQuery" />
                     @if (_activeTab is not null)
                     {
-                        <MudSpacer />
-                        <MudText Typo="Typo.caption" Color="Color.Secondary">@(_connectedProfile is null ? L.T("Not connected") : $"{_connectedProfile.Name} / {_selectedDatabase}")</MudText>
-                        <MudButton Size="Size.Small" Color="Color.Primary" Variant="Variant.Filled" StartIcon="@Icons.Material.Filled.PlayArrow"
-                                   Disabled="@(_connectedProfile is null || _busy)" OnClick="RunEditedQueryAsync">@L.T("Run")</MudButton>
+                        <div class="repository-sql-query-controls">
+                            <MudSelect T="string" Class="repository-sql-execution-database" Value="_selectedDatabase"
+                                       ValueChanged="SelectExecutionDatabaseAsync" Dense="true" Margin="Margin.Dense"
+                                       Variant="Variant.Outlined" Disabled="@(_connectedProfile is null || _busy)"
+                                       aria-label="@L.T("Execution database")">
+                                @foreach (var database in _databases)
+                                {
+                                    <MudSelectItem T="string" Value="@database">@database</MudSelectItem>
+                                }
+                            </MudSelect>
+                            @if (!_queryInProgress)
+                            {
+                                <MudIconButton Class="repository-sql-run-stop" Size="Size.Small" Icon="@Icons.Material.Filled.PlayArrow"
+                                               Color="Color.Primary" aria-label="@L.T("Run query")" title="@L.T("Run query")"
+                                               Disabled="@(_connectedProfile is null || _busy || string.IsNullOrWhiteSpace(_activeTab?.Text))"
+                                               OnClick="RunOrStopQueryAsync" />
+                            }
+                        </div>
                     }
                 </div>
                 @if (_activeTab is { } activeTab)
@@ -231,7 +249,7 @@
                             <div class="repository-sql-query-progress" role="status" aria-live="polite">
                                 <MudText Typo="Typo.caption">@L.T("Running") · @FormatDuration(_queryDuration ?? TimeSpan.Zero)</MudText>
                                 <MudIconButton Size="Size.Small" Color="Color.Error" Icon="@Icons.Material.Filled.Stop"
-                                               aria-label="@L.T("Cancel")" OnClick="CancelRunningQuery" />
+                                               aria-label="@L.T("Stop query")" title="@L.T("Stop query")" OnClick="RunOrStopQueryAsync" />
                             </div>
                         }
                     </div>
@@ -766,6 +784,22 @@
         {
             if (loadVersion == _objectsLoadVersion) SetStatus(exception.Message, true);
         }
+    }
+
+    private async Task SelectExecutionDatabaseAsync(string database)
+    {
+        if (string.IsNullOrWhiteSpace(database) || database == _selectedDatabase) return;
+        var reloadObjects = _expandedDatabase == _selectedDatabase;
+        _selectedDatabase = database;
+        _objectsLoadVersion++;
+        _expandedObject = string.Empty;
+        _objects = [];
+        _columns = [];
+        _editableResult = null;
+        _editingObjectName = string.Empty;
+        if (_connectedProfile is null || !reloadObjects) return;
+        _expandedDatabase = string.Empty;
+        await ToggleDatabaseAsync(database);
     }
 
     private async Task ToggleObjectAsync(string item)
@@ -1551,6 +1585,16 @@
         _editableOriginal = null;
         _editingObjectName = string.Empty;
         await ExecuteQueryAsync();
+    }
+
+    private async Task RunOrStopQueryAsync()
+    {
+        if (_queryInProgress)
+        {
+            CancelRunningQuery();
+            return;
+        }
+        await RunEditedQueryAsync();
     }
 
     private static string QuoteIdentifier(string identifier) => $"[{identifier.Replace("]", "]]", StringComparison.Ordinal)}]";

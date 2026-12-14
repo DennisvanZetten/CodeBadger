@@ -69,6 +69,7 @@ public sealed class LauncherSettingsService
             foreach (var (language, defaults) in RepositoryEditorLanguageSettings.CreateDefaults())
                 settings.RepositoryEditorLanguages.TryAdd(language, defaults);
             settings.RepositoryEditorSyntaxTheme = NormalizeRepositoryEditorSyntaxTheme(settings.RepositoryEditorSyntaxTheme);
+            settings.RepositorySqlJsonTheme = NormalizeRepositorySqlJsonTheme(settings.RepositorySqlJsonTheme);
             settings.RepositoryEditorFontSize = Math.Clamp(settings.RepositoryEditorFontSize, 10, 24);
             NormalizeLogSettings(settings);
             settings.GitOverviewStartSize = NormalizeGitOverviewStartSize(settings.GitOverviewStartSize);
@@ -385,5 +386,18 @@ public sealed class LauncherSettingsService
         "dracula" => "dracula",
         "high-contrast" => "high-contrast",
         _ => "app"
+    };
+
+    private static string NormalizeRepositorySqlJsonTheme(string? value) => value?.Trim().ToLowerInvariant() switch
+    {
+        "classic" => "classic",
+        "ocean" => "ocean",
+        "forest" => "forest",
+        "sunset" => "sunset",
+        "violet" => "violet",
+        "one-dark-pro" => "one-dark-pro",
+        "dracula" => "dracula",
+        "high-contrast" => "high-contrast",
+        _ => "syntax"
     };
 }

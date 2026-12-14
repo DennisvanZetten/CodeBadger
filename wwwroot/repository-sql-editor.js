@@ -1,6 +1,7 @@
 const attached = new WeakMap();
 const resultScrollbars = new WeakMap();
 const columnResizers = new WeakMap();
+const settingsClickAwayListeners = new WeakMap();
 
 const sqlKeywords = new Set(`add all alter and any as asc authorization backup begin between break browse bulk by cascade case cast check checkpoint close clustered coalesce collate column commit compute constraint contains containstable continue convert create cross current current_date current_time current_timestamp current_user cursor database dbcc deallocate declare default delete deny desc disk distinct distributed drop dump else end errlvl escape except exec execute exists exit external fetch file fillfactor for foreign freetext freetexttable from full function goto grant group having holdlock identity identity_insert if in index inner insert intersect into is join key kill left like lineno load national no nocheck nonclustered not null nullif of off offsets on open option or order outer over percent pivot plan precision primary print proc procedure public raiserror read readtext reconfigure references replication restore restrict return revoke right rollback rowcount rowguidcol rule save schema select session_user set setuser shutdown some statistics system_user table tablesample textsize then to top tran transaction trigger truncate try_convert try_parse union unique unpivot update updlock use user values varying view waitfor when where while with work writetext true false null`.toLowerCase().split(/\s+/));
 
@@ -123,6 +124,56 @@ export function highlightMongoDocuments(host) {
         code._mongoHighlightedSource = source;
         code._mongoRendered = true;
     }
+}
+
+export function highlightJsonViews(host) {
+    if (!host) return;
+    const tokenPattern = /"(?:\\.|[^"\\])*"|-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?|true|false|null/g;
+    for (const code of host.querySelectorAll(".repository-sql-json-view code")) {
+        if (code._jsonRendered && code.firstElementChild) continue;
+        const source = code.textContent || "";
+        if (code._jsonHighlightedSource === source) continue;
+        const fragment = document.createDocumentFragment();
+        let previousIndex = 0;
+        for (const match of source.matchAll(tokenPattern)) {
+            const index = match.index ?? 0;
+            if (index > previousIndex) fragment.appendChild(document.createTextNode(source.slice(previousIndex, index)));
+            const token = match[0];
+            const after = source.slice(index + token.length).match(/^\s*/)?.[0].length ?? 0;
+            const isKey = token.startsWith('"') && source[index + token.length + after] === ":";
+            const span = document.createElement("span");
+            span.className = isKey ? "sql-json-key" : token.startsWith('"') ? "sql-json-string" : /^(?:true|false|null)$/.test(token) ? "sql-json-literal" : "sql-json-number";
+            span.textContent = token;
+            fragment.appendChild(span);
+            previousIndex = index + token.length;
+        }
+        if (previousIndex < source.length) fragment.appendChild(document.createTextNode(source.slice(previousIndex)));
+        code.replaceChildren(fragment);
+        code._jsonHighlightedSource = source;
+        code._jsonRendered = true;
+    }
+}
+
+export function attachSettingsClickAway(anchor, dotNetReference) {
+    if (!anchor || !dotNetReference || settingsClickAwayListeners.has(anchor)) return;
+    const onPointerDown = event => {
+        const path = event.composedPath?.() || [];
+        const selector = ".repository-editor-settings-popover, .repository-editor-settings-paper, .repository-editor-settings-select-popover";
+        const targetInsidePopover = event.target?.closest?.(selector);
+        const insideSettings = path.includes(anchor) ||
+            path.some(node => node instanceof Element && node.matches?.(selector)) ||
+            !!targetInsidePopover || anchor.contains(event.target);
+        if (!insideSettings) dotNetReference.invokeMethodAsync("CloseSqlSettingsPopoverAsync");
+    };
+    document.addEventListener("pointerdown", onPointerDown, true);
+    settingsClickAwayListeners.set(anchor, onPointerDown);
+}
+
+export function detachSettingsClickAway(anchor) {
+    const listener = settingsClickAwayListeners.get(anchor);
+    if (!listener) return;
+    document.removeEventListener("pointerdown", listener, true);
+    settingsClickAwayListeners.delete(anchor);
 }
 
 function renderMongoJsonValue(value, parent, path, arrayEntry = false) {

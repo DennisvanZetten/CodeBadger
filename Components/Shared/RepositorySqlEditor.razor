@@ -40,6 +40,20 @@
                                 <MudSelectItem T="string" Value="@("dracula")"><span class="editor-syntax-palette"><span class="syntax-swatch swatch-dracula-1"></span><span class="syntax-swatch swatch-dracula-2"></span><span class="syntax-swatch swatch-dracula-3"></span>Dracula</span></MudSelectItem>
                                 <MudSelectItem T="string" Value="@("high-contrast")"><span class="editor-syntax-palette"><span class="syntax-swatch swatch-contrast-1"></span><span class="syntax-swatch swatch-contrast-2"></span><span class="syntax-swatch swatch-contrast-3"></span>@L.T("High contrast")</span></MudSelectItem>
                             </MudSelect>
+                            <MudSelect T="string" Value="_sqlJsonTheme" ValueChanged="SetSqlJsonThemeAsync"
+                                       Label="@L.T("JSON colors")" ToStringFunc="SqlJsonThemeName"
+                                       PopoverClass="repository-editor-settings-select-popover"
+                                       Margin="Margin.Dense" Variant="Variant.Outlined">
+                                <MudSelectItem T="string" Value="@("syntax")">@L.T("Match syntax colors")</MudSelectItem>
+                                <MudSelectItem T="string" Value="@("classic")">@L.T("Classic JSON")</MudSelectItem>
+                                <MudSelectItem T="string" Value="@("ocean")">@L.T("Ocean JSON")</MudSelectItem>
+                                <MudSelectItem T="string" Value="@("forest")">@L.T("Forest JSON")</MudSelectItem>
+                                <MudSelectItem T="string" Value="@("sunset")">@L.T("Sunset JSON")</MudSelectItem>
+                                <MudSelectItem T="string" Value="@("violet")">@L.T("Violet JSON")</MudSelectItem>
+                                <MudSelectItem T="string" Value="@("one-dark-pro")">One Dark Pro JSON</MudSelectItem>
+                                <MudSelectItem T="string" Value="@("dracula")">Dracula JSON</MudSelectItem>
+                                <MudSelectItem T="string" Value="@("high-contrast")">@L.T("High contrast JSON")</MudSelectItem>
+                            </MudSelect>
                             <MudDivider Class="my-2" />
                             <MudText Typo="Typo.overline" Class="repository-editor-settings-heading">@L.T("MongoDB results")</MudText>
                             <MudSelect T="int" Value="_mongoResultsPageSize" ValueChanged="SetMongoResultsPageSizeAsync"
@@ -211,7 +225,7 @@
                 }
             </aside>
             <div class="repository-sql-layout-splitter" role="separator" aria-orientation="vertical" aria-label="@L.T("Resize connections panel")" tabindex="0"></div>
-            <main class="repository-sql-query-area" @ref="_queryAreaHost">
+            <main class="repository-sql-query-area" style="@(SqlEditorSyntaxStyle + SqlJsonStyle)" @ref="_queryAreaHost">
                 <div class="repository-sql-query-toolbar">
                     <div class="repository-sql-query-tabs-scroll">
                         <div class="repository-sql-query-tabs" role="tablist" aria-label="@L.T("Query tabs")">
@@ -256,7 +270,7 @@
                         <div class="repository-sql-query-editor" data-engine="@(_connectedProfile?.Engine == DatabaseEngine.MongoDb ? "mongodb" : "sql")" style="@SqlEditorSyntaxStyle" @key="activeTab.Id" @ref="_activeQueryEditor">
                         @if (activeTab.IsJsonView)
                         {
-                            <pre class="repository-sql-json-view">@activeTab.JsonContent</pre>
+                            <pre class="repository-sql-json-view"><code>@activeTab.JsonContent</code></pre>
                         }
                         else
                         {
@@ -571,7 +585,10 @@
     private bool _settingsOpen;
     private ElementReference _settingsAnchor;
     private string _sqlSyntaxTheme = "app";
+    private string _sqlJsonTheme = "syntax";
     private string _applicationTheme = LauncherThemes.DefaultId;
+    private DotNetObjectReference<RepositorySqlEditor>? _dotNetReference;
+    private bool _settingsClickAwayAttached;
     private int _mongoResultsPageSize = 25;
     private string _mongoResultsView = "json";
     private bool _databasesExpanded = true;
@@ -597,6 +614,7 @@
         _profiles.AddRange(await profilesTask);
         var launcherSettings = await SettingsService.LoadAsync();
         _sqlSyntaxTheme = launcherSettings.RepositoryEditorSyntaxTheme;
+        _sqlJsonTheme = launcherSettings.RepositorySqlJsonTheme;
         _applicationTheme = launcherSettings.Theme;
         var preferences = await SqlEditorPreferences.LoadAsync(_lifetime.Token);
         _mongoResultsPageSize = preferences.MongoResultsPageSize;
@@ -652,6 +670,14 @@
 
     private void ToggleSqlSettings() => _settingsOpen = !_settingsOpen;
 
+    [JSInvokable]
+    public Task CloseSqlSettingsPopoverAsync()
+    {
+        if (!_settingsOpen) return Task.CompletedTask;
+        _settingsOpen = false;
+        return InvokeAsync(StateHasChanged);
+    }
+
     private async Task SetSqlSyntaxThemeAsync(string syntaxTheme)
     {
         var settings = await SettingsService.LoadAsync();
@@ -659,6 +685,58 @@
         await SettingsService.SaveAsync(settings);
         _sqlSyntaxTheme = settings.RepositoryEditorSyntaxTheme;
         _applicationTheme = settings.Theme;
+    }
+
+    private async Task SetSqlJsonThemeAsync(string jsonTheme)
+    {
+        var settings = await SettingsService.LoadAsync();
+        settings.RepositorySqlJsonTheme = jsonTheme;
+        await SettingsService.SaveAsync(settings);
+        _sqlJsonTheme = settings.RepositorySqlJsonTheme;
+    }
+
+    private string SqlJsonThemeName(string? theme) => L.T(theme switch
+    {
+        "classic" => "Classic JSON",
+        "ocean" => "Ocean JSON",
+        "forest" => "Forest JSON",
+        "sunset" => "Sunset JSON",
+        "violet" => "Violet JSON",
+        "one-dark-pro" => "One Dark Pro JSON",
+        "dracula" => "Dracula JSON",
+        "high-contrast" => "High contrast JSON",
+        _ => "Match syntax colors"
+    });
+
+    private string SqlJsonStyle
+    {
+        get
+        {
+            if (_sqlJsonTheme == "syntax")
+                return SqlEditorSyntaxStyle;
+            var isDark = LauncherThemes.Get(_applicationTheme).IsDark;
+            var colors = (_sqlJsonTheme, isDark) switch
+            {
+                ("classic", true) => ("#9cdcfe", "#ce9178", "#b5cea8", "#569cd6"),
+                ("classic", false) => ("#075b9a", "#a33b12", "#536c1b", "#7b2e83"),
+                ("ocean", true) => ("#66aaff", "#ffd166", "#f4a6ff", "#6fdcff"),
+                ("ocean", false) => ("#13569a", "#865500", "#773c91", "#005f83"),
+                ("forest", true) => ("#85c9ff", "#ffd479", "#ff9a78", "#a8e063"),
+                ("forest", false) => ("#145d82", "#805300", "#a23b1c", "#416b00"),
+                ("sunset", true) => ("#77cfff", "#ffd166", "#ffb36b", "#ff8c82"),
+                ("sunset", false) => ("#075d83", "#815000", "#a14b00", "#a83245"),
+                ("violet", true) => ("#82c9ff", "#ffb878", "#ffd56b", "#e6a0ff"),
+                ("violet", false) => ("#145c91", "#9a4510", "#805800", "#762b91"),
+                ("one-dark-pro", true) => ("#56b6c2", "#e5c07b", "#d19a66", "#61afef"),
+                ("one-dark-pro", false) => ("#007580", "#8a5a00", "#995700", "#0066b3"),
+                ("dracula", true) => ("#8be9fd", "#f1fa8c", "#ffb86c", "#bd93f9"),
+                ("dracula", false) => ("#006b80", "#6f6100", "#965000", "#7040a0"),
+                ("high-contrast", true) => ("#79c9ff", "#ffc27a", "#e5e56b", "#ff8aff"),
+                ("high-contrast", false) => ("#004e8a", "#852600", "#555000", "#710078"),
+                _ => ("#a8d8ff", "#e9a080", "#c4d98a", "#80baff")
+            };
+            return $"--sql-json-key:{colors.Item1};--sql-json-string:{colors.Item2};--sql-json-number:{colors.Item3};--sql-json-literal:{colors.Item4};";
+        }
     }
 
     private string SqlSyntaxThemeName(string? theme) => L.T(theme switch
@@ -1733,6 +1811,12 @@
         try
         {
             _sqlEditorModule ??= await JS.InvokeAsync<IJSObjectReference>("import", "./repository-sql-editor.js");
+            _dotNetReference ??= DotNetObjectReference.Create(this);
+            if (!_settingsClickAwayAttached)
+            {
+                await _sqlEditorModule.InvokeVoidAsync("attachSettingsClickAway", _settingsAnchor, _dotNetReference);
+                _settingsClickAwayAttached = true;
+            }
             var editorBindingKey = $"{_activeTabId}:{_connectedProfile?.Engine}";
             if (_editorBindingKey != editorBindingKey || _splittersNeedAttach)
             {
@@ -1747,6 +1831,7 @@
             }
             if (IsMongoResult && _activeTab?.MongoJsonView == true && _result is { MongoDocuments.Count: > 0 })
                 await _sqlEditorModule.InvokeVoidAsync("highlightMongoDocuments", _mongoDocumentsHost);
+            await _sqlEditorModule.InvokeVoidAsync("highlightJsonViews", _queryAreaHost);
             if (_resultsScrollbarNeedsAttach)
             {
                 if (IsMongoResult && _activeTab?.MongoJsonView == true)
@@ -1776,9 +1861,12 @@
         catch (Exception exception) { Logger.LogWarning(exception, "Could not persist SQL editor tabs while closing repository {RepositoryId}.", RepositoryId); }
         _lifetime.Cancel();
         _lifetime.Dispose();
+        _dotNetReference?.Dispose();
         if (_sqlEditorModule is not null)
         {
             try { await _sqlEditorModule.InvokeVoidAsync("detach", _layoutHost); }
+            catch (JSDisconnectedException) { }
+            try { await _sqlEditorModule.InvokeVoidAsync("detachSettingsClickAway", _settingsAnchor); }
             catch (JSDisconnectedException) { }
             await _sqlEditorModule.DisposeAsync();
         }

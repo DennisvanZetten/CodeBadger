@@ -4825,10 +4825,10 @@ body.repository-terminal-resizing * {
 .mongo-json-children { padding-left: 1.2rem; }
 .mongo-json-entry { min-height: 1.45em; }
 .mongo-json-closing { padding-left: 0.8rem; }
-.repository-sql-mongo-json .mongo-json-key { color: var(--editor-syntax-tag, #9cdcfe); }
-.repository-sql-mongo-json .mongo-json-string { color: var(--editor-syntax-string, #ce9178); }
-.repository-sql-mongo-json .mongo-json-number { color: var(--editor-syntax-number, #b5cea8); }
-.repository-sql-mongo-json .mongo-json-literal { color: var(--editor-syntax-keyword, #c586c0); }
+.repository-sql-mongo-json .mongo-json-key { color: var(--sql-json-key, var(--editor-syntax-tag, #9cdcfe)); }
+.repository-sql-mongo-json .mongo-json-string { color: var(--sql-json-string, var(--editor-syntax-string, #ce9178)); }
+.repository-sql-mongo-json .mongo-json-number { color: var(--sql-json-number, var(--editor-syntax-number, #b5cea8)); }
+.repository-sql-mongo-json .mongo-json-literal { color: var(--sql-json-literal, var(--editor-syntax-keyword, #c586c0)); }
 .repository-sql-edit-actions { display: flex; justify-content: flex-end; gap: 0.5rem; padding: 0.5rem; }
 
 .repository-sql-layout-splitter,
@@ -5111,6 +5111,11 @@ body.repository-sql-column-resizing * { cursor: col-resize !important; user-sele
 .repository-sql-json-cell { display: block; width: 100%; overflow: hidden; padding: 0; border: 0; color: var(--mud-palette-info); background: transparent; text-align: left; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; font: inherit; }
 .repository-sql-json-cell:hover { text-decoration: underline; }
 .repository-sql-json-view { width: 100%; height: 100%; overflow: auto; margin: 0; padding: 1rem; color: var(--mud-palette-text-primary); background: var(--mud-palette-background); font: inherit; white-space: pre; }
+.repository-sql-json-view code { font: inherit; }
+.repository-sql-json-view .sql-json-key { color: var(--sql-json-key, var(--editor-syntax-tag, #9cdcfe)); }
+.repository-sql-json-view .sql-json-string { color: var(--sql-json-string, var(--editor-syntax-string, #ce9178)); }
+.repository-sql-json-view .sql-json-number { color: var(--sql-json-number, var(--editor-syntax-number, #b5cea8)); }
+.repository-sql-json-view .sql-json-literal { color: var(--sql-json-literal, var(--editor-syntax-keyword, #c586c0)); }
 .repository-sql-results-scrollbar {
     position: relative;
     flex: 0 0 20px;

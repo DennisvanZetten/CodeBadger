@@ -228,11 +228,59 @@ public sealed class RepositorySqlQueryHistoryService
         finally { gate.Release(); }
     }
 
+    public async Task RemoveAsync(Guid repositoryId, RepositorySqlQueryHistoryEntry entry, CancellationToken cancellationToken = default)
+    {
+        await UpdateAsync(repositoryId, entries => entries.RemoveAll(item => item.Id == entry.Id) > 0, cancellationToken);
+    }
+
+    public async Task ClearAsync(Guid repositoryId, CancellationToken cancellationToken = default)
+    {
+        await UpdateAsync(repositoryId, entries =>
+        {
+            var hadEntries = entries.Count > 0;
+            entries.Clear();
+            return hadEntries;
+        }, cancellationToken);
+    }
+
+    private async Task UpdateAsync(Guid repositoryId, Func<List<RepositorySqlQueryHistoryEntry>, bool> update,
+        CancellationToken cancellationToken)
+    {
+        var gate = Gates.GetOrAdd(repositoryId, _ => new SemaphoreSlim(1, 1));
+        await gate.WaitAsync(cancellationToken);
+        try
+        {
+            var path = GetPath(repositoryId);
+            var entries = new List<RepositorySqlQueryHistoryEntry>();
+            if (File.Exists(path))
+            {
+                try
+                {
+                    await using var input = File.OpenRead(path);
+                    entries = await JsonSerializer.DeserializeAsync<List<RepositorySqlQueryHistoryEntry>>(input, cancellationToken: cancellationToken) ?? [];
+                }
+                catch (JsonException) { }
+            }
+            if (!update(entries)) return;
+            Directory.CreateDirectory(_directory);
+            var temporaryPath = path + ".tmp-" + Guid.NewGuid().ToString("N");
+            try
+            {
+                await using (var output = new FileStream(temporaryPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                    await JsonSerializer.SerializeAsync(output, entries, cancellationToken: cancellationToken);
+                File.Move(temporaryPath, path, true);
+            }
+            finally { if (File.Exists(temporaryPath)) File.Delete(temporaryPath); }
+        }
+        finally { gate.Release(); }
+    }
+
     private string GetPath(Guid repositoryId) => Path.Combine(_directory, repositoryId.ToString("N") + ".json");
 }
 
 public sealed class RepositorySqlQueryHistoryEntry
 {
+    public Guid Id { get; set; } = Guid.NewGuid();
     public DateTimeOffset ExecutedAt { get; set; }
     public string ConnectionName { get; set; } = string.Empty;
     public string Database { get; set; } = string.Empty;

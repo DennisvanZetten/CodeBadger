@@ -880,7 +880,11 @@
     {
         var entries = await SqlQueryHistory.LoadAsync(RepositoryId, _lifetime.Token);
         var dialog = await DialogService.ShowAsync<RepositorySqlQueryHistoryDialog>(L.T("Query history"),
-            new DialogParameters<RepositorySqlQueryHistoryDialog> { { component => component.Entries, entries } },
+            new DialogParameters<RepositorySqlQueryHistoryDialog>
+            {
+                { component => component.Entries, entries },
+                { component => component.RepositoryId, RepositoryId }
+            },
             new DialogOptions { FullWidth = true, MaxWidth = MaxWidth.Large, CloseButton = true, CloseOnEscapeKey = true });
         var result = await dialog.Result;
         if (result is { Canceled: false, Data: RepositorySqlQueryHistoryEntry entry })

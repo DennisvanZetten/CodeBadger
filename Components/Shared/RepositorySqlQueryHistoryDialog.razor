@@ -1,4 +1,7 @@
 @inject LocalizationService L
+@inject RepositorySqlQueryHistoryService History
+@inject IDialogService Dialogs
+@inject ISnackbar Snackbar
 
 <MudDialog Class="repository-sql-history-dialog">
     <TitleContent>
@@ -8,13 +11,19 @@
         </MudStack>
     </TitleContent>
     <DialogContent>
-        @if (Entries.Count == 0)
+        <MudStack Row="true" AlignItems="AlignItems.Center" Justify="Justify.SpaceBetween" Class="mb-2">
+            <MudText Typo="Typo.caption" Color="Color.Secondary">@L.T("Saved queries: {0}", _entries.Count)</MudText>
+            <MudButton Size="Size.Small" Color="Color.Error" Variant="Variant.Outlined"
+                       StartIcon="@Icons.Material.Filled.DeleteSweep" Disabled="@(_entries.Count == 0)"
+                       OnClick="ClearAllAsync">@L.T("Clear all")</MudButton>
+        </MudStack>
+        @if (_entries.Count == 0)
         {
             <MudText Typo="Typo.body2" Color="Color.Secondary">@L.T("No query history yet.")</MudText>
         }
         else
         {
-            <MudTable Items="Entries" Dense="true" Hover="true" FixedHeader="true" Height="60vh">
+            <MudTable Items="_entries" Dense="true" Hover="true" FixedHeader="true" Height="60vh">
                 <HeaderContent>
                     <MudTh>@L.T("Executed")</MudTh>
                     <MudTh>@L.T("Connection / database")</MudTh>
@@ -33,7 +42,19 @@
                         </MudChip>
                     </MudTd>
                     <MudTd DataLabel="@L.T("Query")"><pre class="repository-sql-history-query">@context.Query</pre></MudTd>
-                    <MudTd><MudButton Size="Size.Small" Variant="Variant.Text" StartIcon="@Icons.Material.Filled.NoteAdd" OnClick="() => Open(context)">@L.T("Open")</MudButton></MudTd>
+                    <MudTd>
+                        <MudStack Row="true" Spacing="0" AlignItems="AlignItems.Center">
+                            <MudIconButton Size="Size.Small" Icon="@Icons.Material.Filled.SaveAlt"
+                                           aria-label="@L.T("Save query")" title="@L.T("Save query")"
+                                           OnClick="() => SaveQueryAsync(context)" />
+                            <MudIconButton Size="Size.Small" Icon="@Icons.Material.Filled.NoteAdd"
+                                           aria-label="@L.T("Open")" title="@L.T("Open")"
+                                           OnClick="() => Open(context)" />
+                            <MudIconButton Size="Size.Small" Icon="@Icons.Material.Filled.DeleteOutline" Color="Color.Error"
+                                           aria-label="@L.T("Remove from history")" title="@L.T("Remove from history")"
+                                           OnClick="() => RemoveAsync(context)" />
+                        </MudStack>
+                    </MudTd>
                 </RowTemplate>
             </MudTable>
         }
@@ -46,10 +67,88 @@
 @code {
     [CascadingParameter] private IMudDialogInstance MudDialog { get; set; } = null!;
     [Parameter] public IReadOnlyList<RepositorySqlQueryHistoryEntry> Entries { get; set; } = [];
+    [Parameter] public Guid RepositoryId { get; set; }
+
+    private readonly List<RepositorySqlQueryHistoryEntry> _entries = [];
+
+    protected override void OnParametersSet()
+    {
+        _entries.Clear();
+        _entries.AddRange(Entries);
+    }
 
     private static string FormatDuration(TimeSpan duration) => duration.TotalSeconds >= 1
         ? $"{duration.TotalSeconds:0.000} s"
         : $"{duration.TotalMilliseconds:0.##} ms";
 
     private void Open(RepositorySqlQueryHistoryEntry entry) => MudDialog.Close(DialogResult.Ok(entry));
+
+    private async Task RemoveAsync(RepositorySqlQueryHistoryEntry entry)
+    {
+        try
+        {
+            await History.RemoveAsync(RepositoryId, entry);
+            _entries.RemoveAll(item => item.Id == entry.Id);
+        }
+        catch (Exception exception) { Snackbar.Add(L.T("Could not remove query from history: {0}", exception.Message), Severity.Error); }
+    }
+
+    private async Task ClearAllAsync()
+    {
+        var confirmed = await Dialogs.ShowMessageBoxAsync(L.T("Clear query history?"),
+            L.T("This permanently removes all saved query history for this repository."),
+            yesText: L.T("Clear all"), cancelText: L.T("Cancel"),
+            options: new DialogOptions { CloseOnEscapeKey = true });
+        if (confirmed != true) return;
+        try
+        {
+            await History.ClearAsync(RepositoryId);
+            _entries.Clear();
+        }
+        catch (Exception exception) { Snackbar.Add(L.T("Could not clear query history: {0}", exception.Message), Severity.Error); }
+    }
+
+    private async Task SaveQueryAsync(RepositorySqlQueryHistoryEntry entry)
+    {
+        var fileName = $"{SanitizeFileName(entry.ConnectionName)}-{entry.ExecutedAt:yyyyMMdd-HHmmss}.sql";
+        var temporaryPath = Path.Combine(FileSystem.CacheDirectory, "sql-query-" + Guid.NewGuid().ToString("N") + ".sql");
+        try
+        {
+            await File.WriteAllTextAsync(temporaryPath, entry.Query, new System.Text.UTF8Encoding(true));
+#if MACCATALYST
+            if (await MacCatalystExportPicker.SaveAsync(temporaryPath))
+                Snackbar.Add(L.T("Query saved."), Severity.Success);
+#elif WINDOWS
+            var nativeWindow = Application.Current?.Windows.FirstOrDefault()?.Handler?.PlatformView as Microsoft.UI.Xaml.Window
+                ?? throw new InvalidOperationException("The native save dialog is unavailable.");
+            var picker = new Windows.Storage.Pickers.FileSavePicker
+            {
+                SuggestedStartLocation = Windows.Storage.Pickers.PickerLocationId.DocumentsLibrary,
+                SuggestedFileName = Path.GetFileNameWithoutExtension(fileName)
+            };
+            picker.FileTypeChoices.Add("SQL", [".sql"]);
+            WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(nativeWindow));
+            var file = await picker.PickSaveFileAsync();
+            if (file is not null)
+            {
+                await using var output = await file.OpenStreamForWriteAsync();
+                output.SetLength(0);
+                await using var input = File.OpenRead(temporaryPath);
+                await input.CopyToAsync(output);
+                Snackbar.Add(L.T("Query saved."), Severity.Success);
+            }
+#else
+            throw new PlatformNotSupportedException("A native save dialog is not available on this platform.");
+#endif
+        }
+        catch (Exception exception) { Snackbar.Add(L.T("Could not save query: {0}", exception.Message), Severity.Error); }
+        finally { if (File.Exists(temporaryPath)) File.Delete(temporaryPath); }
+    }
+
+    private static string SanitizeFileName(string value)
+    {
+        var invalid = Path.GetInvalidFileNameChars();
+        var sanitized = new string(value.Select(character => invalid.Contains(character) ? '-' : character).ToArray()).Trim();
+        return string.IsNullOrWhiteSpace(sanitized) ? "query" : sanitized;
+    }
 }

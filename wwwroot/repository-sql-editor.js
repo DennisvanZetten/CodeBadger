@@ -76,25 +76,32 @@ export function refreshEditor(editor) {
 // Build DOM nodes rather than HTML so document contents can never become markup.
 export function highlightMongoDocuments(host) {
     if (!host) return;
-    const tokens = /"(?:\\.|[^"\\])*"\s*(?=:)|"(?:\\.|[^"\\])*"|-?\b\d+(?:\.\d+)?(?:[eE][+-]?\d+)?\b|\b(?:true|false|null)\b/g;
     for (const code of host.querySelectorAll(".repository-sql-mongo-json code")) {
+        // Blazor replaces the generated children with a text node if the source changes.
+        if (code._mongoRendered && code.firstElementChild) continue;
         const source = code.textContent || "";
-        if (code._mongoHighlightedSource === source && code.childElementCount > 0) continue;
+        if (code._mongoRendered && code._mongoHighlightedSource === source) continue;
         const fragment = document.createDocumentFragment();
         try {
             const value = JSON.parse(source);
-            renderMongoJsonValue(value, fragment, "root");
+            renderMongoJsonValue(value, fragment, null);
         } catch {
             fragment.appendChild(document.createTextNode(source));
         }
+        if (fragment.firstChild && !fragment.firstElementChild) {
+            const fallback = document.createElement("span");
+            fallback.appendChild(fragment.firstChild);
+            fragment.appendChild(fallback);
+        }
         code.replaceChildren(fragment);
         code._mongoHighlightedSource = source;
+        code._mongoRendered = true;
     }
 }
 
 function renderMongoJsonValue(value, parent, path, arrayEntry = false) {
     if (value === null || typeof value !== "object") {
-        if (path !== "root") {
+        if (path !== null) {
             const key = document.createElement("span");
             key.className = "mongo-json-key";
             key.textContent = arrayEntry ? `[${path}]` : JSON.stringify(path);
@@ -114,12 +121,24 @@ function renderMongoJsonValue(value, parent, path, arrayEntry = false) {
     const isArray = Array.isArray(value);
     const open = isArray ? "[" : "{";
     const close = isArray ? "]" : "}";
+    if (entries.length === 0) {
+        const line = document.createElement("span");
+        if (path !== null) {
+            const key = document.createElement("span");
+            key.className = "mongo-json-key";
+            key.textContent = arrayEntry ? `[${path}]` : JSON.stringify(path);
+            line.append(key, document.createTextNode(": "));
+        }
+        line.appendChild(document.createTextNode(open + close));
+        parent.appendChild(line);
+        return;
+    }
     const details = document.createElement("details");
     details.className = "mongo-json-node";
-    if (path === "root") details.open = true;
+    if (path === null) details.open = true;
 
     const summary = document.createElement("summary");
-    if (path === "root") {
+    if (path === null) {
         summary.textContent = open;
     } else {
         const key = document.createElement("span");
@@ -131,10 +150,12 @@ function renderMongoJsonValue(value, parent, path, arrayEntry = false) {
     collapsed.className = "mongo-json-collapsed";
     collapsed.textContent = ` … ${close}`;
     summary.appendChild(collapsed);
-    if (entries.length === 0) summary.append(document.createTextNode(close));
     details.appendChild(summary);
 
-    if (entries.length > 0) {
+    let populated = false;
+    const populate = () => {
+        if (populated) return;
+        populated = true;
         const children = document.createElement("div");
         children.className = "mongo-json-children";
         for (const [key, item] of entries) {
@@ -148,7 +169,9 @@ function renderMongoJsonValue(value, parent, path, arrayEntry = false) {
         closing.className = "mongo-json-closing";
         closing.textContent = close;
         details.appendChild(closing);
-    }
+    };
+    if (details.open) populate();
+    else details.addEventListener("toggle", () => { if (details.open) populate(); });
     parent.appendChild(details);
 }
 
@@ -372,6 +395,7 @@ export function attachResultsScrollbar(layout, scroller, track) {
     observer.observe(track);
     const table = scroller.querySelector("table");
     if (table) observer.observe(table);
+    for (const document of scroller.querySelectorAll(".repository-sql-mongo-json")) observer.observe(document);
     scroller.addEventListener("scroll", update);
     track.addEventListener("pointerdown", start);
     track.addEventListener("keydown", keydown);

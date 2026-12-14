@@ -4979,7 +4979,7 @@ body.repository-sql-resizing-y * { cursor: row-resize !important; }
 .repository-sql-execution-database { width: clamp(7rem, 16vw, 13rem); min-width: 0; }
 .repository-sql-execution-database .mud-input-control { margin-top: 0; }
 .repository-sql-execution-database .mud-input-slot { min-height: 2rem; }
-.repository-sql-run-stop { flex: 0 0 auto; }
+.repository-sql-run-stop.mud-button-root { flex: 0 0 auto; min-width: 4.5rem; min-height: 2rem; padding: 0.25rem 0.65rem; white-space: nowrap; }
 
 .repository-sql-query-tab-wrap {
     display: inline-flex;

@@ -220,13 +220,12 @@
                                     <MudSelectItem T="string" Value="@database">@database</MudSelectItem>
                                 }
                             </MudSelect>
-                            @if (!_queryInProgress)
-                            {
-                                <MudIconButton Class="repository-sql-run-stop" Size="Size.Small" Icon="@Icons.Material.Filled.PlayArrow"
-                                               Color="Color.Primary" aria-label="@L.T("Run query")" title="@L.T("Run query")"
-                                               Disabled="@(_connectedProfile is null || _busy || string.IsNullOrWhiteSpace(_activeTab?.Text))"
-                                               OnClick="RunOrStopQueryAsync" />
-                            }
+                            <MudButton Class="repository-sql-run-stop" Size="Size.Small"
+                                       Variant="Variant.Filled" Color="@(_queryInProgress ? Color.Error : Color.Primary)"
+                                       StartIcon="@(_queryInProgress ? Icons.Material.Filled.Stop : Icons.Material.Filled.PlayArrow)"
+                                       aria-label="@L.T(_queryInProgress ? "Stop query" : "Run query")"
+                                       Disabled="@(!_queryInProgress && (_connectedProfile is null || _busy || string.IsNullOrWhiteSpace(_activeTab?.Text)))"
+                                       OnClick="RunOrStopQueryAsync">@L.T(_queryInProgress ? "Stop" : "Run")</MudButton>
                         </div>
                     }
                 </div>
@@ -248,8 +247,6 @@
                         {
                             <div class="repository-sql-query-progress" role="status" aria-live="polite">
                                 <MudText Typo="Typo.caption">@L.T("Running") · @FormatDuration(_queryDuration ?? TimeSpan.Zero)</MudText>
-                                <MudIconButton Size="Size.Small" Color="Color.Error" Icon="@Icons.Material.Filled.Stop"
-                                               aria-label="@L.T("Stop query")" title="@L.T("Stop query")" OnClick="RunOrStopQueryAsync" />
                             </div>
                         }
                     </div>

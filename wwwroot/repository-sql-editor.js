@@ -73,6 +73,32 @@ export function refreshEditor(editor) {
     if (editor) renderEditor(editor);
 }
 
+// Build DOM nodes rather than HTML so document contents can never become markup.
+export function highlightMongoDocuments(host) {
+    if (!host) return;
+    const tokens = /"(?:\\.|[^"\\])*"\s*(?=:)|"(?:\\.|[^"\\])*"|-?\b\d+(?:\.\d+)?(?:[eE][+-]?\d+)?\b|\b(?:true|false|null)\b/g;
+    for (const code of host.querySelectorAll(".repository-sql-mongo-json code")) {
+        const source = code.textContent || "";
+        if (code._mongoHighlightedSource === source && code.childElementCount > 0) continue;
+        const fragment = document.createDocumentFragment();
+        let lastIndex = 0;
+        for (const match of source.matchAll(tokens)) {
+            fragment.appendChild(document.createTextNode(source.slice(lastIndex, match.index)));
+            const span = document.createElement("span");
+            const text = match[0];
+            span.className = text.startsWith('"')
+                ? source[match.index + text.length] === ":" ? "mongo-json-key" : "mongo-json-string"
+                : /^(true|false|null)$/.test(text) ? "mongo-json-literal" : "mongo-json-number";
+            span.textContent = text;
+            fragment.appendChild(span);
+            lastIndex = match.index + text.length;
+        }
+        fragment.appendChild(document.createTextNode(source.slice(lastIndex)));
+        code.replaceChildren(fragment);
+        code._mongoHighlightedSource = source;
+    }
+}
+
 export function exportResults(format, fileName, columns, rows) {
     const escapeCsv = value => {
         if (value === null || value === undefined) return "";

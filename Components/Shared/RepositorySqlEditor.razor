@@ -231,7 +231,7 @@
                 @if (_activeTab is not null)
                 {
                 <div class="repository-sql-results-splitter" role="separator" aria-orientation="horizontal" aria-label="@L.T("Resize query and results")" tabindex="0"></div>
-                <div class="repository-sql-results" @key="_activeTabId">
+                <div class="repository-sql-results" @key="(ResultsKey)">
                     <div class="repository-sql-results-header">
                         <div class="repository-sql-results-summary">
                             @if (_editableResult is not null)
@@ -330,10 +330,13 @@
                     }
                     else if (IsMongoResult && _activeTab?.MongoJsonView == true && _result is { MongoDocuments.Count: > 0 } mongoResult)
                     {
-                        <div class="repository-sql-mongo-documents">
-                            @foreach (var document in mongoResult.MongoDocuments.Skip(_resultPage * ActiveResultPageSize).Take(ActiveResultPageSize))
+                        <div class="repository-sql-mongo-documents" @ref="_mongoDocumentsHost" @key="_resultPage">
+                            @foreach (var (document, index) in mongoResult.MongoDocuments.Skip(_resultPage * ActiveResultPageSize).Take(ActiveResultPageSize).Select((value, index) => (value, index)))
                             {
-                                <pre class="repository-sql-mongo-document">@document</pre>
+                                <details class="repository-sql-mongo-document" open>
+                                    <summary>@L.T("Document {0}", _resultPage * ActiveResultPageSize + index + 1)</summary>
+                                    <pre class="repository-sql-mongo-json"><code>@document</code></pre>
+                                </details>
                             }
                         </div>
                     }
@@ -529,10 +532,12 @@
     private ElementReference _activeQueryEditor;
     private ElementReference _resultsTableWrap;
     private ElementReference _resultsScrollbar;
+    private ElementReference _mongoDocumentsHost;
     private string _editorBindingKey = string.Empty;
     private int _queryCounter;
     private Guid _activeTabId;
     private DatabaseQueryTab? _activeTab => _tabs.FirstOrDefault(tab => tab.Id == _activeTabId);
+    private string ResultsKey => $"results:{_activeTabId}";
 
     protected override async Task OnInitializedAsync()
     {
@@ -801,6 +806,7 @@
         {
             _queryDuration = System.Diagnostics.Stopwatch.GetElapsedTime(startedAt);
             _busy = false;
+            _splittersNeedAttach = true;
         }
     }
 
@@ -914,7 +920,7 @@
 
     private void PreviousResultPage()
     {
-        if (_resultPage > 0) { _resultPage--; _resultsScrollbarNeedsAttach = true; }
+        if (_resultPage > 0) { _resultPage--; _resultsScrollbarNeedsAttach = true; _splittersNeedAttach = true; }
     }
 
     private void NextResultPage()
@@ -923,17 +929,20 @@
         {
             _resultPage++;
             _resultsScrollbarNeedsAttach = true;
+            _splittersNeedAttach = true;
         }
     }
 
-    private Task SetActiveMongoResultViewAsync(bool jsonView)
+    private async Task SetActiveMongoResultViewAsync(bool jsonView)
     {
         if (_activeTab is not null)
         {
+            await DetachResultsScrollbarAsync();
             _activeTab.MongoJsonView = jsonView;
+            _resultsScrollbarNeedsAttach = !jsonView && _result is { Columns.Count: > 0 };
+            _splittersNeedAttach = true;
             ScheduleQuerySessionSave();
         }
-        return Task.CompletedTask;
     }
 
     private async Task DeleteProfileAsync(DatabaseConnectionProfile profile)
@@ -1491,10 +1500,15 @@
                 // The textarea can also be updated by Blazor, without an input event.
                 await _sqlEditorModule.InvokeVoidAsync("refreshEditor", _activeQueryEditor);
             }
+            if (IsMongoResult && _activeTab?.MongoJsonView == true && _result is { MongoDocuments.Count: > 0 })
+                await _sqlEditorModule.InvokeVoidAsync("highlightMongoDocuments", _mongoDocumentsHost);
             if (_resultsScrollbarNeedsAttach)
             {
-                await _sqlEditorModule.InvokeVoidAsync("attachResultsScrollbar", _layoutHost, _resultsTableWrap, _resultsScrollbar);
-                await _sqlEditorModule.InvokeVoidAsync("attachColumnResizers", _layoutHost, _resultsTableWrap);
+                if (!(IsMongoResult && _activeTab?.MongoJsonView == true))
+                {
+                    await _sqlEditorModule.InvokeVoidAsync("attachResultsScrollbar", _layoutHost, _resultsTableWrap, _resultsScrollbar);
+                    await _sqlEditorModule.InvokeVoidAsync("attachColumnResizers", _layoutHost, _resultsTableWrap);
+                }
                 _resultsScrollbarNeedsAttach = false;
             }
         }

@@ -333,12 +333,16 @@
                         <div class="repository-sql-mongo-documents" @ref="_mongoDocumentsHost" @key="_resultPage">
                             @foreach (var document in mongoResult.MongoDocuments.Skip(_resultPage * ActiveResultPageSize).Take(ActiveResultPageSize))
                             {
-                                <pre class="repository-sql-mongo-json"><code>@document</code></pre>
+                                <div class="repository-sql-mongo-document">
+                                    <button type="button" class="repository-sql-mongo-expand-all" title="@L.T("Expand all document fields")"
+                                            aria-label="@L.T("Expand all document fields")" aria-pressed="false"
+                                            data-expand-label="@L.T("Expand all document fields")" data-collapse-label="@L.T("Collapse all document fields")">
+                                        <span class="repository-sql-mongo-expand-icon"><MudIcon Icon="@Icons.Material.Filled.UnfoldMore" Size="Size.Small" /></span>
+                                        <span class="repository-sql-mongo-collapse-icon"><MudIcon Icon="@Icons.Material.Filled.UnfoldLess" Size="Size.Small" /></span>
+                                    </button>
+                                    <pre class="repository-sql-mongo-json" tabindex="0" aria-label="@L.T("MongoDB document")"><code>@document</code></pre>
+                                </div>
                             }
-                        </div>
-                        <div class="repository-sql-results-scrollbar" @ref="_resultsScrollbar" role="scrollbar" aria-orientation="horizontal"
-                             aria-label="@L.T("Scroll JSON results horizontally")" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" tabindex="0">
-                            <div class="repository-sql-results-scrollbar-thumb"></div>
                         </div>
                     }
                     else if (_result is { Columns.Count: > 0 } result)
@@ -1507,7 +1511,7 @@
             {
                 if (IsMongoResult && _activeTab?.MongoJsonView == true)
                 {
-                    await _sqlEditorModule.InvokeVoidAsync("attachResultsScrollbar", _layoutHost, _mongoDocumentsHost, _resultsScrollbar);
+                    await _sqlEditorModule.InvokeVoidAsync("detachResultsScrollbar", _layoutHost);
                 }
                 else
                 {

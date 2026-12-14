@@ -77,6 +77,32 @@ export function refreshEditor(editor) {
 export function highlightMongoDocuments(host) {
     if (!host) return;
     for (const code of host.querySelectorAll(".repository-sql-mongo-json code")) {
+        const button = code.closest(".repository-sql-mongo-document")?.querySelector(".repository-sql-mongo-expand-all");
+        if (button && !button._mongoExpandAttached) {
+            button.addEventListener("click", () => {
+                const root = code.querySelector(".mongo-json-node");
+                if (!root) return;
+                if (button.getAttribute("aria-pressed") === "true") {
+                    for (const node of root.querySelectorAll(".mongo-json-node")) node.open = false;
+                    root.open = true;
+                    button.setAttribute("aria-pressed", "false");
+                    button.setAttribute("aria-label", button.dataset.expandLabel);
+                    button.title = button.dataset.expandLabel;
+                    return;
+                }
+                const expand = node => {
+                    node.open = true;
+                    node._mongoPopulate?.();
+                    for (const child of node.querySelectorAll(":scope > .mongo-json-children > .mongo-json-entry > .mongo-json-node"))
+                        expand(child);
+                };
+                expand(root);
+                button.setAttribute("aria-pressed", "true");
+                button.setAttribute("aria-label", button.dataset.collapseLabel);
+                button.title = button.dataset.collapseLabel;
+            });
+            button._mongoExpandAttached = true;
+        }
         // Blazor replaces the generated children with a text node if the source changes.
         if (code._mongoRendered && code.firstElementChild) continue;
         const source = code.textContent || "";
@@ -170,6 +196,7 @@ function renderMongoJsonValue(value, parent, path, arrayEntry = false) {
         closing.textContent = close;
         details.appendChild(closing);
     };
+    details._mongoPopulate = populate;
     if (details.open) populate();
     else details.addEventListener("toggle", () => { if (details.open) populate(); });
     parent.appendChild(details);
@@ -395,7 +422,6 @@ export function attachResultsScrollbar(layout, scroller, track) {
     observer.observe(track);
     const table = scroller.querySelector("table");
     if (table) observer.observe(table);
-    for (const document of scroller.querySelectorAll(".repository-sql-mongo-json")) observer.observe(document);
     scroller.addEventListener("scroll", update);
     track.addEventListener("pointerdown", start);
     track.addEventListener("keydown", keydown);

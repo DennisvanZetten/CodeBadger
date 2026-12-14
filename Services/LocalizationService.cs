@@ -152,6 +152,8 @@ public sealed class LocalizationService
         ["Resize query and results"] = ["Resize query and results", "Query en resultaten aanpassen", "Abfrage und Ergebnisse ändern", "Redimensionner la requête et les résultats"],
         ["Previous result page"] = ["Previous result page", "Vorige resultatenpagina", "Vorherige Ergebnisseite", "Page de résultats précédente"],
         ["Next result page"] = ["Next result page", "Volgende resultatenpagina", "Nächste Ergebnisseite", "Page de résultats suivante"],
+        ["Running"] = ["Running", "Bezig", "Wird ausgeführt", "En cours"],
+        ["Query canceled."] = ["Query canceled.", "Query geannuleerd.", "Abfrage abgebrochen.", "Requête annulée."],
         ["Rows {0}–{1} of {2}"] = ["Rows {0}–{1} of {2}", "Rijen {0}–{1} van {2}", "Zeilen {0}–{1} von {2}", "Lignes {0}–{1} sur {2}"],
         ["Scroll results horizontally"] = ["Scroll results horizontally", "Resultaten horizontaal scrollen", "Ergebnisse horizontal scrollen", "Faire défiler les résultats horizontalement"],
         ["Expand all document fields"] = ["Expand all document fields", "Alle documentvelden uitklappen", "Alle Dokumentfelder ausklappen", "Développer tous les champs du document"],

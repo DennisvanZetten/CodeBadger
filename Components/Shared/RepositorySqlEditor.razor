@@ -195,7 +195,7 @@
                     {
                         <div @key="tab.Id" class="repository-sql-query-tab-wrap @(_activeTabId == tab.Id ? "active" : null)"
                              @oncontextmenu="args => ShowQueryTabContextMenu(args, tab.Id)" @oncontextmenu:preventDefault="true">
-                            <button type="button" role="tab" aria-selected="@(_activeTabId == tab.Id)"
+                            <button type="button" role="tab" aria-selected="@(_activeTabId == tab.Id)" disabled="@_busy"
                                     class="repository-sql-query-tab" @onclick="() => SelectQuery(tab.Id)">@tab.Title</button>
                             <button type="button" class="repository-sql-query-tab-close" aria-label="@L.T("Close {0}", tab.Title)"
                                     title="@L.T("Close tab")" @onclick="() => CloseQueryTabAsync(tab.Id)">
@@ -203,7 +203,7 @@
                             </button>
                         </div>
                     }
-                    <MudIconButton Size="Size.Small" Icon="@Icons.Material.Filled.Add" aria-label="@L.T("New query")" OnClick="AddQuery" />
+                    <MudIconButton Size="Size.Small" Icon="@Icons.Material.Filled.Add" aria-label="@L.T("New query")" Disabled="@_busy" OnClick="AddQuery" />
                     @if (_activeTab is not null)
                     {
                         <MudSpacer />
@@ -214,7 +214,7 @@
                 </div>
                 @if (_activeTab is { } activeTab)
                 {
-                    <div class="repository-sql-query-editor" data-engine="@(_connectedProfile?.Engine == DatabaseEngine.MongoDb ? "mongodb" : "sql")" @key="activeTab.Id" @ref="_activeQueryEditor">
+                        <div class="repository-sql-query-editor" data-engine="@(_connectedProfile?.Engine == DatabaseEngine.MongoDb ? "mongodb" : "sql")" @key="activeTab.Id" @ref="_activeQueryEditor">
                         @if (activeTab.IsJsonView)
                         {
                             <pre class="repository-sql-json-view">@activeTab.JsonContent</pre>
@@ -225,6 +225,15 @@
                             <textarea class="repository-sql-query-input" spellcheck="false" aria-label="@L.T("Query editor")"
                                       placeholder="@(_connectedProfile?.Engine == DatabaseEngine.MongoDb ? "db.collection.find({})" : "SELECT TOP (100) * FROM dbo.TableName;")"
                                       @bind="activeTab.Text" @bind:event="oninput" @bind:after="ScheduleQuerySessionSave"></textarea>
+                        }
+                        @if (_queryInProgress)
+                        {
+                            <div class="repository-sql-query-progress" role="status" aria-live="polite">
+                                <MudProgressLinear Indeterminate="true" Color="Color.Primary" />
+                                <MudText Typo="Typo.caption">@L.T("Running") · @FormatDuration(_queryDuration ?? TimeSpan.Zero)</MudText>
+                                <MudButton Size="Size.Small" Color="Color.Error" Variant="Variant.Text" StartIcon="@Icons.Material.Filled.Stop"
+                                           OnClick="CancelRunningQuery">@L.T("Cancel")</MudButton>
+                            </div>
                         }
                     </div>
                 }
@@ -523,6 +532,10 @@
     private bool _showWizard;
     private bool _loadingProfiles = true;
     private bool _busy;
+    private bool _queryInProgress;
+    private CancellationTokenSource? _activeQueryCancellation;
+    private long _queryStartedAt;
+    private TaskCompletionSource? _renderCompleted;
     private bool _settingsOpen;
     private ElementReference _settingsAnchor;
     private int _mongoResultsPageSize = 25;
@@ -784,24 +797,26 @@
 
     private async Task ExecuteQueryAsync()
     {
-        if (_connectedProfile is null || _activeTab is null || string.IsNullOrWhiteSpace(_activeTab.Text)) return;
-        var startedAt = System.Diagnostics.Stopwatch.GetTimestamp();
-        _busy = true;
+        if (_connectedProfile is null || _activeTab is null || string.IsNullOrWhiteSpace(_activeTab.Text) || _busy) return;
+        var cancellation = await BeginQueryProgressAsync();
         await DetachResultsScrollbarAsync();
         _result = null;
         _editableResult = null;
         _editableOriginal = null;
         _editingObjectName = string.Empty;
         _resultPage = 0;
-        _queryDuration = null;
         ScheduleQuerySessionSave();
         _resultPage = 0;
         try
         {
             var selectedProfile = _connectedProfile.ForDatabase(_selectedDatabase);
-            var password = await DatabaseWorkspace.GetPasswordAsync(selectedProfile.Id, _lifetime.Token);
-            _result = await DatabaseWorkspace.ExecuteAsync(selectedProfile, password, _activeTab.Text, _lifetime.Token);
+            var password = await DatabaseWorkspace.GetPasswordAsync(selectedProfile.Id, cancellation.Token);
+            _result = await DatabaseWorkspace.ExecuteAsync(selectedProfile, password, _activeTab.Text, cancellation.Token);
             _resultsScrollbarNeedsAttach = _result.Columns.Count > 0;
+        }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
+        {
+            _result = new DatabaseQueryResult { Message = L.T("Query canceled."), IsError = true };
         }
         catch (Exception exception)
         {
@@ -809,10 +824,62 @@
         }
         finally
         {
-            _queryDuration = System.Diagnostics.Stopwatch.GetElapsedTime(startedAt);
-            _busy = false;
+            await EndQueryProgressAsync(cancellation);
             _splittersNeedAttach = true;
         }
+    }
+
+    private async Task<CancellationTokenSource> BeginQueryProgressAsync()
+    {
+        var cancellation = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
+        _activeQueryCancellation = cancellation;
+        _queryStartedAt = System.Diagnostics.Stopwatch.GetTimestamp();
+        _queryDuration = TimeSpan.Zero;
+        _queryInProgress = true;
+        _busy = true;
+        _ = UpdateQueryDurationAsync(cancellation.Token);
+        await WaitForRenderAsync();
+        return cancellation;
+    }
+
+    private async Task WaitForRenderAsync()
+    {
+        var rendered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _renderCompleted = rendered;
+        await InvokeAsync(StateHasChanged);
+        await rendered.Task;
+    }
+
+    private async Task UpdateQueryDurationAsync(CancellationToken cancellationToken)
+    {
+        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(1));
+        try
+        {
+            while (await timer.WaitForNextTickAsync(cancellationToken))
+            {
+                await InvokeAsync(() =>
+                {
+                    if (!_queryInProgress || cancellationToken.IsCancellationRequested) return;
+                    _queryDuration = System.Diagnostics.Stopwatch.GetElapsedTime(_queryStartedAt);
+                    StateHasChanged();
+                });
+            }
+        }
+        catch (OperationCanceledException) { }
+        catch (ObjectDisposedException) { }
+    }
+
+    private void CancelRunningQuery() => _activeQueryCancellation?.Cancel();
+
+    private Task EndQueryProgressAsync(CancellationTokenSource cancellation)
+    {
+        _queryDuration = System.Diagnostics.Stopwatch.GetElapsedTime(_queryStartedAt);
+        _queryInProgress = false;
+        _busy = false;
+        cancellation.Cancel();
+        if (ReferenceEquals(_activeQueryCancellation, cancellation)) _activeQueryCancellation = null;
+        cancellation.Dispose();
+        return Task.CompletedTask;
     }
 
     private static string FormatDuration(TimeSpan duration) => duration.TotalSeconds >= 1
@@ -1336,13 +1403,14 @@
     private async Task OpenObjectQueryAsync(string objectName, int limit, bool editRows)
     {
         CloseContextMenu();
-        if (_connectedProfile is null) return;
+        if (_connectedProfile is null || _busy) return;
         await AddQuery();
         if (_connectedProfile.Engine == DatabaseEngine.MongoDb)
         {
             _activeTab!.Text = $"db.{objectName}.find({{}}){(editRows ? string.Empty : ".limit(1000)")}";
             _activeTab.MongoJsonView = !editRows && _mongoResultsView == "json";
             ScheduleQuerySessionSave();
+            await ShowPreparedQueryAsync();
             if (!editRows) await ExecuteQueryAsync();
             else { _editingObjectName = objectName; await LoadEditableRowsAsync(objectName); }
             return;
@@ -1350,27 +1418,40 @@
         var quoted = string.Join('.', objectName.Split('.').Select(QuoteIdentifier));
         _activeTab!.Text = $"SELECT TOP ({limit}) * FROM {quoted};";
         ScheduleQuerySessionSave();
+        await ShowPreparedQueryAsync();
         if (editRows) { _editingObjectName = objectName; await LoadEditableRowsAsync(objectName); }
         else await ExecuteQueryAsync();
+    }
+
+    private async Task ShowPreparedQueryAsync()
+    {
+        await WaitForRenderAsync();
     }
 
     private async Task LoadEditableRowsAsync(string objectName)
     {
         if (_connectedProfile is null) return;
-        _busy = true;
+        var cancellation = await BeginQueryProgressAsync();
         _result = null;
+        _editableResult = null;
+        _editableOriginal = null;
         await DetachResultsScrollbarAsync();
         try
         {
-            var password = await DatabaseWorkspace.GetPasswordAsync(_connectedProfile.Id, _lifetime.Token);
+            var password = await DatabaseWorkspace.GetPasswordAsync(_connectedProfile.Id, cancellation.Token);
             _editableResult = await DatabaseWorkspace.GetEditableRowsAsync(_connectedProfile.ForDatabase(_selectedDatabase), password,
-                _selectedDatabase, objectName, 200, _lifetime.Token);
+                _selectedDatabase, objectName, 200, cancellation.Token);
             _editableOriginal = CloneEditableResult(_editableResult);
             _resultsScrollbarNeedsAttach = _editableResult.Columns.Count > 0;
             SetStatus(L.T("Loaded {0} editable rows. Only changed values will be saved.", _editableResult.Rows.Count), false);
         }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
+        {
+            _editableResult = null;
+            SetStatus(L.T("Query canceled."), true);
+        }
         catch (Exception exception) { _editableResult = null; SetStatus(exception.Message, true); }
-        finally { _busy = false; }
+        finally { await EndQueryProgressAsync(cancellation); }
     }
 
     private static DatabaseEditableResult CloneEditableResult(DatabaseEditableResult result) => new()
@@ -1490,6 +1571,8 @@
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
+        _renderCompleted?.TrySetResult();
+        _renderCompleted = null;
         try
         {
             _sqlEditorModule ??= await JS.InvokeAsync<IJSObjectReference>("import", "./repository-sql-editor.js");
@@ -1527,6 +1610,7 @@
 
     public async ValueTask DisposeAsync()
     {
+        _activeQueryCancellation?.Cancel();
         var finalSession = CreateQuerySessionSnapshot(_tabs, _activeTabId, _queryCounter);
         _querySessionSaveCancellation?.Cancel();
         _querySessionSaveCancellation?.Dispose();

@@ -536,7 +536,7 @@ export function attachResultsScrollbar(layout, scroller, track) {
     });
 }
 
-export function attachColumnResizers(layout, tableWrap) {
+export function attachColumnResizers(layout, tableWrap, dotNetReference) {
     columnResizers.get(layout)?.();
     if (!tableWrap) return;
     const table = tableWrap.querySelector(".repository-sql-results-table");
@@ -590,9 +590,97 @@ export function attachColumnResizers(layout, tableWrap) {
         window.addEventListener("pointerup", end);
         window.addEventListener("pointercancel", end);
     };
+    let selection = null;
+    let selecting = false;
+    let dragged = false;
+    let startPoint = null;
+    let suppressJsonClick = false;
+    const cellCoordinates = cell => ({ row: cell.parentElement.sectionRowIndex, column: cell.cellIndex });
+    const clearSelection = () => {
+        table.querySelectorAll("td.repository-sql-cell-selected").forEach(cell => cell.classList.remove("repository-sql-cell-selected"));
+        selection = null;
+    };
+    const updateSelection = end => {
+        selection.end = end;
+        const firstRow = Math.min(selection.start.row, end.row);
+        const lastRow = Math.max(selection.start.row, end.row);
+        const firstColumn = Math.min(selection.start.column, end.column);
+        const lastColumn = Math.max(selection.start.column, end.column);
+        for (const row of table.tBodies[0].rows) {
+            for (const cell of row.cells) {
+                cell.classList.toggle("repository-sql-cell-selected", row.sectionRowIndex >= firstRow && row.sectionRowIndex <= lastRow &&
+                    cell.cellIndex >= firstColumn && cell.cellIndex <= lastColumn);
+            }
+        }
+    };
+    const selectDown = event => {
+        if (event.button !== 0 || event.target.closest("input, textarea, .repository-sql-column-resizer")) return;
+        const cell = event.target.closest("tbody td");
+        if (!cell || !table.contains(cell)) return;
+        if (!event.target.closest(".repository-sql-json-cell")) event.preventDefault();
+        table.focus({ preventScroll: true });
+        window.getSelection()?.removeAllRanges();
+        clearSelection();
+        const start = cellCoordinates(cell);
+        selection = { start, end: start };
+        selecting = true;
+        dragged = false;
+        startPoint = { x: event.clientX, y: event.clientY };
+        updateSelection(start);
+        window.addEventListener("pointermove", selectMove);
+        window.addEventListener("pointerup", selectEnd);
+        window.addEventListener("pointercancel", selectEnd);
+    };
+    const selectMove = event => {
+        if (!selecting) return;
+        const cell = document.elementFromPoint(event.clientX, event.clientY)?.closest("tbody td");
+        if (!cell || !table.contains(cell)) return;
+        const end = cellCoordinates(cell);
+        if (end.row !== selection.start.row || end.column !== selection.start.column ||
+            Math.abs(event.clientX - startPoint.x) > 4 || Math.abs(event.clientY - startPoint.y) > 4) dragged = true;
+        updateSelection(end);
+    };
+    const selectEnd = () => {
+        if (dragged) {
+            suppressJsonClick = true;
+            setTimeout(() => { suppressJsonClick = false; }, 0);
+        }
+        selecting = false;
+        window.removeEventListener("pointermove", selectMove);
+        window.removeEventListener("pointerup", selectEnd);
+        window.removeEventListener("pointercancel", selectEnd);
+    };
+    const preventDraggedClick = event => {
+        if (suppressJsonClick && event.target.closest(".repository-sql-json-cell")) {
+            event.preventDefault();
+            event.stopImmediatePropagation();
+        }
+        suppressJsonClick = false;
+    };
+    const keydown = event => {
+        if (event.key.toLowerCase() !== "c" || !(event.metaKey || event.ctrlKey)) return;
+        const header = event.target.closest("thead th");
+        if (header && table.contains(header)) {
+            event.preventDefault();
+            dotNetReference?.invokeMethodAsync("CopyResultColumnAsync", header.cellIndex);
+        } else if (selection && event.target === table) {
+            event.preventDefault();
+            dotNetReference?.invokeMethodAsync("CopyResultCellsAsync",
+                Math.min(selection.start.row, selection.end.row), Math.max(selection.start.row, selection.end.row),
+                Math.min(selection.start.column, selection.end.column), Math.max(selection.start.column, selection.end.column));
+        }
+    };
     table.addEventListener("pointerdown", down);
+    table.addEventListener("pointerdown", selectDown);
+    table.addEventListener("click", preventDraggedClick, true);
+    table.addEventListener("keydown", keydown);
     columnResizers.set(layout, () => {
         end();
+        selectEnd();
+        clearSelection();
         table.removeEventListener("pointerdown", down);
+        table.removeEventListener("pointerdown", selectDown);
+        table.removeEventListener("click", preventDraggedClick, true);
+        table.removeEventListener("keydown", keydown);
     });
 }

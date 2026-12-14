@@ -384,9 +384,9 @@
                     {
                         <MudText Typo="Typo.caption" Color="Color.Secondary">@L.T("Edit TOP 200: {0}", _editingObjectName)</MudText>
                         <div class="repository-sql-results-table-wrap" @ref="_resultsTableWrap">
-                            <table class="repository-sql-results-table">
+                            <table class="repository-sql-results-table" tabindex="0" aria-label="@L.T("Results: drag to select cells, then copy")">
                                 <colgroup>@foreach (var _ in editableResult.Columns) { <col style="width:14rem" /> }</colgroup>
-                                <thead><tr>@for (var columnIndex = 0; columnIndex < editableResult.Columns.Count; columnIndex++) { <th><span class="repository-sql-column-label">@editableResult.Columns[columnIndex]</span><span class="repository-sql-column-resizer" data-column-index="@columnIndex" aria-hidden="true"></span></th> }</tr></thead>
+                                <thead><tr>@for (var columnIndex = 0; columnIndex < editableResult.Columns.Count; columnIndex++) { <th tabindex="0" title="@L.T("Focus and press Cmd+C or Ctrl+C to copy column")"><span class="repository-sql-column-label">@editableResult.Columns[columnIndex]</span><span class="repository-sql-column-resizer" data-column-index="@columnIndex" aria-hidden="true"></span></th> }</tr></thead>
                                 <tbody>
                                     @foreach (var row in editableResult.Rows)
                                     {
@@ -437,9 +437,9 @@
                     {
                         @* SQL NULL and an empty string must remain distinguishable. *@
                         <div class="repository-sql-results-table-wrap" @ref="_resultsTableWrap">
-                            <table class="repository-sql-results-table">
+                            <table class="repository-sql-results-table" tabindex="0" aria-label="@L.T("Results: drag to select cells, then copy")">
                                 <colgroup>@foreach (var _ in result.Columns) { <col style="width:14rem" /> }</colgroup>
-                                <thead><tr>@for (var columnIndex = 0; columnIndex < result.Columns.Count; columnIndex++) { <th><span class="repository-sql-column-label">@result.Columns[columnIndex]</span><span class="repository-sql-column-resizer" data-column-index="@columnIndex" aria-hidden="true"></span></th> }</tr></thead>
+                                <thead><tr>@for (var columnIndex = 0; columnIndex < result.Columns.Count; columnIndex++) { <th tabindex="0" title="@L.T("Focus and press Cmd+C or Ctrl+C to copy column")"><span class="repository-sql-column-label">@result.Columns[columnIndex]</span><span class="repository-sql-column-resizer" data-column-index="@columnIndex" aria-hidden="true"></span></th> }</tr></thead>
                                 <tbody>
                                     @foreach (var row in result.Rows.Skip(_resultPage * ActiveResultPageSize).Take(ActiveResultPageSize))
                                     {
@@ -590,6 +590,7 @@
     [Parameter, EditorRequired] public string RepositoryPath { get; set; } = string.Empty;
     [Parameter] public EventCallback OnClose { get; set; }
     [Parameter] public EventCallback<string> OnShareResults { get; set; }
+    [Inject] private ISnackbar Snackbar { get; set; } = default!;
 
     private readonly List<DatabaseQueryTab> _tabs = [];
     private readonly Dictionary<Guid, QueryResultState> _tabResults = [];
@@ -1933,6 +1934,69 @@
         catch (JSException exception) { SetStatus(exception.Message, true); }
     }
 
+    [JSInvokable]
+    public async Task CopyResultColumnAsync(int columnIndex)
+    {
+        string? text = null;
+        if (_editableResult is { } editable && columnIndex >= 0 && columnIndex < editable.Columns.Count)
+        {
+            var column = editable.Columns[columnIndex];
+            text = string.Join(Environment.NewLine, editable.Rows.Select(row => row.Values.GetValueOrDefault(column) ?? "NULL"));
+        }
+        else if (_result is { IsError: false } result && columnIndex >= 0 && columnIndex < result.Columns.Count)
+        {
+            text = string.Join(Environment.NewLine, result.Rows.Select(row => columnIndex < row.Count ? row[columnIndex] ?? "NULL" : "NULL"));
+        }
+
+        if (text is null) return;
+        await CopyResultTextAsync(text);
+    }
+
+    [JSInvokable]
+    public async Task CopyResultCellsAsync(int firstRow, int lastRow, int firstColumn, int lastColumn)
+    {
+        var columnCount = _editableResult?.Columns.Count ?? (_result is { IsError: false } ? _result.Columns.Count : 0);
+        var rowCount = _editableResult?.Rows.Count ?? (_result is { IsError: false } ? _result.Rows.Count : 0);
+        var pageOffset = _editableResult is null ? _resultPage * ActiveResultPageSize : 0;
+        var pageRows = _editableResult is null ? Math.Min(ActiveResultPageSize, Math.Max(0, rowCount - pageOffset)) : rowCount;
+        if (firstRow < 0 || lastRow < firstRow || lastRow >= pageRows ||
+            firstColumn < 0 || lastColumn < firstColumn || lastColumn >= columnCount) return;
+
+        var lines = new List<string>(lastRow - firstRow + 1);
+        for (var rowIndex = firstRow + pageOffset; rowIndex <= lastRow + pageOffset; rowIndex++)
+        {
+            var cells = new List<string>(lastColumn - firstColumn + 1);
+            for (var columnIndex = firstColumn; columnIndex <= lastColumn; columnIndex++)
+            {
+                string? value;
+                if (_editableResult is { } editable)
+                    value = editable.Rows[rowIndex].Values.GetValueOrDefault(editable.Columns[columnIndex]);
+                else
+                    value = columnIndex < _result!.Rows[rowIndex].Count ? _result.Rows[rowIndex][columnIndex] : null;
+                cells.Add(value ?? "NULL");
+            }
+            lines.Add(string.Join('\t', cells));
+        }
+        await CopyResultTextAsync(string.Join(Environment.NewLine, lines));
+    }
+
+    private async Task CopyResultTextAsync(string text)
+    {
+        try
+        {
+            if (OperatingSystem.IsMacCatalyst())
+                await Microsoft.Maui.ApplicationModel.DataTransfer.Clipboard.Default.SetTextAsync(text);
+            else
+                await JS.InvokeVoidAsync("navigator.clipboard.writeText", text);
+            Snackbar.Add(L.T("Copied results to clipboard."), Severity.Success);
+        }
+        catch (Exception exception)
+        {
+            Logger.LogWarning(exception, "Could not copy SQL results to the clipboard.");
+            Snackbar.Add(L.T("Could not copy results to clipboard."), Severity.Error);
+        }
+    }
+
     private async Task OpenObjectQueryAsync(string objectName, int limit, bool editRows)
     {
         CloseContextMenu();
@@ -2151,7 +2215,7 @@
                 else
                 {
                     await _sqlEditorModule.InvokeVoidAsync("attachResultsScrollbar", _layoutHost, _resultsTableWrap, _resultsScrollbar);
-                    await _sqlEditorModule.InvokeVoidAsync("attachColumnResizers", _layoutHost, _resultsTableWrap);
+                    await _sqlEditorModule.InvokeVoidAsync("attachColumnResizers", _layoutHost, _resultsTableWrap, _dotNetReference);
                 }
                 _resultsScrollbarNeedsAttach = false;
             }

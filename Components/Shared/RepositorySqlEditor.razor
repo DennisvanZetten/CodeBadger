@@ -3,6 +3,7 @@
 @inject RepositorySqlEditorSessionService SqlEditorSessions
 @inject RepositorySqlEditorPreferencesService SqlEditorPreferences
 @inject RepositorySqlQueryHistoryService SqlQueryHistory
+@inject LauncherSettingsService SettingsService
 @inject IDialogService DialogService
 @inject LocalizationService L
 @inject IJSRuntime JS
@@ -24,6 +25,22 @@
                     <MudPopover Open="@_settingsOpen" Fixed="true" Class="repository-editor-settings-popover repository-sql-settings-popover"
                                 AnchorOrigin="Origin.BottomRight" TransformOrigin="Origin.TopRight">
                         <MudPaper Elevation="8" Outlined="true" Class="repository-editor-settings-paper">
+                            <MudText Typo="Typo.overline" Class="repository-editor-settings-heading">@L.T("Text Editor")</MudText>
+                            <MudSelect T="string" Value="_sqlSyntaxTheme" ValueChanged="SetSqlSyntaxThemeAsync"
+                                       Label="@L.T("Syntax colors")" ToStringFunc="SqlSyntaxThemeName"
+                                       PopoverClass="repository-editor-settings-select-popover"
+                                       Margin="Margin.Dense" Variant="Variant.Outlined">
+                                <MudSelectItem T="string" Value="@("app")"><span class="editor-syntax-palette"><span class="syntax-swatch swatch-app-1"></span><span class="syntax-swatch swatch-app-2"></span><span class="syntax-swatch swatch-app-3"></span>@L.T("Match app theme")</span></MudSelectItem>
+                                <MudSelectItem T="string" Value="@("classic")"><span class="editor-syntax-palette"><span class="syntax-swatch swatch-classic-1"></span><span class="syntax-swatch swatch-classic-2"></span><span class="syntax-swatch swatch-classic-3"></span>@L.T("Classic")</span></MudSelectItem>
+                                <MudSelectItem T="string" Value="@("ocean")"><span class="editor-syntax-palette"><span class="syntax-swatch swatch-ocean-1"></span><span class="syntax-swatch swatch-ocean-2"></span><span class="syntax-swatch swatch-ocean-3"></span>@L.T("Ocean")</span></MudSelectItem>
+                                <MudSelectItem T="string" Value="@("forest")"><span class="editor-syntax-palette"><span class="syntax-swatch swatch-forest-1"></span><span class="syntax-swatch swatch-forest-2"></span><span class="syntax-swatch swatch-forest-3"></span>@L.T("Forest")</span></MudSelectItem>
+                                <MudSelectItem T="string" Value="@("sunset")"><span class="editor-syntax-palette"><span class="syntax-swatch swatch-sunset-1"></span><span class="syntax-swatch swatch-sunset-2"></span><span class="syntax-swatch swatch-sunset-3"></span>@L.T("Sunset")</span></MudSelectItem>
+                                <MudSelectItem T="string" Value="@("violet")"><span class="editor-syntax-palette"><span class="syntax-swatch swatch-violet-1"></span><span class="syntax-swatch swatch-violet-2"></span><span class="syntax-swatch swatch-violet-3"></span>@L.T("Violet")</span></MudSelectItem>
+                                <MudSelectItem T="string" Value="@("one-dark-pro")"><span class="editor-syntax-palette"><span class="syntax-swatch swatch-one-dark-1"></span><span class="syntax-swatch swatch-one-dark-2"></span><span class="syntax-swatch swatch-one-dark-3"></span>One Dark Pro</span></MudSelectItem>
+                                <MudSelectItem T="string" Value="@("dracula")"><span class="editor-syntax-palette"><span class="syntax-swatch swatch-dracula-1"></span><span class="syntax-swatch swatch-dracula-2"></span><span class="syntax-swatch swatch-dracula-3"></span>Dracula</span></MudSelectItem>
+                                <MudSelectItem T="string" Value="@("high-contrast")"><span class="editor-syntax-palette"><span class="syntax-swatch swatch-contrast-1"></span><span class="syntax-swatch swatch-contrast-2"></span><span class="syntax-swatch swatch-contrast-3"></span>@L.T("High contrast")</span></MudSelectItem>
+                            </MudSelect>
+                            <MudDivider Class="my-2" />
                             <MudText Typo="Typo.overline" Class="repository-editor-settings-heading">@L.T("MongoDB results")</MudText>
                             <MudSelect T="int" Value="_mongoResultsPageSize" ValueChanged="SetMongoResultsPageSizeAsync"
                                        Label="@L.T("Rows per page")" Margin="Margin.Dense" Variant="Variant.Outlined">
@@ -236,7 +253,7 @@
                 </div>
                 @if (_activeTab is { } activeTab)
                 {
-                        <div class="repository-sql-query-editor" data-engine="@(_connectedProfile?.Engine == DatabaseEngine.MongoDb ? "mongodb" : "sql")" @key="activeTab.Id" @ref="_activeQueryEditor">
+                        <div class="repository-sql-query-editor" data-engine="@(_connectedProfile?.Engine == DatabaseEngine.MongoDb ? "mongodb" : "sql")" style="@SqlEditorSyntaxStyle" @key="activeTab.Id" @ref="_activeQueryEditor">
                         @if (activeTab.IsJsonView)
                         {
                             <pre class="repository-sql-json-view">@activeTab.JsonContent</pre>
@@ -553,6 +570,8 @@
     private TaskCompletionSource? _renderCompleted;
     private bool _settingsOpen;
     private ElementReference _settingsAnchor;
+    private string _sqlSyntaxTheme = "app";
+    private string _applicationTheme = LauncherThemes.DefaultId;
     private int _mongoResultsPageSize = 25;
     private string _mongoResultsView = "json";
     private bool _databasesExpanded = true;
@@ -576,12 +595,15 @@
     {
         var profilesTask = DatabaseWorkspace.LoadProfilesAsync(_lifetime.Token);
         _profiles.AddRange(await profilesTask);
+        var launcherSettings = await SettingsService.LoadAsync();
+        _sqlSyntaxTheme = launcherSettings.RepositoryEditorSyntaxTheme;
+        _applicationTheme = launcherSettings.Theme;
         var preferences = await SqlEditorPreferences.LoadAsync(_lifetime.Token);
         _mongoResultsPageSize = preferences.MongoResultsPageSize;
         _mongoResultsView = preferences.MongoResultsView;
         RepositorySqlEditorSession? session = null;
         try { session = await SqlEditorSessions.LoadAsync(RepositoryId, _lifetime.Token); }
-        catch (Exception exception) { Logger.LogWarning(exception, "Could not load SQL editor tabs for repository {RepositoryId}.", RepositoryId); }
+                    catch (Exception exception) { Logger.LogWarning(exception, "Could not load SQL editor tabs for repository {RepositoryId}.", RepositoryId); }
         if (session is not null)
         {
             _tabs.AddRange(session.Tabs.Where(tab => tab.Id != Guid.Empty)
@@ -629,6 +651,58 @@
         ? Icons.Material.Filled.Dataset : Icons.Material.Filled.Storage;
 
     private void ToggleSqlSettings() => _settingsOpen = !_settingsOpen;
+
+    private async Task SetSqlSyntaxThemeAsync(string syntaxTheme)
+    {
+        var settings = await SettingsService.LoadAsync();
+        settings.RepositoryEditorSyntaxTheme = syntaxTheme;
+        await SettingsService.SaveAsync(settings);
+        _sqlSyntaxTheme = settings.RepositoryEditorSyntaxTheme;
+        _applicationTheme = settings.Theme;
+    }
+
+    private string SqlSyntaxThemeName(string? theme) => L.T(theme switch
+    {
+        "classic" => "Classic",
+        "ocean" => "Ocean",
+        "forest" => "Forest",
+        "sunset" => "Sunset",
+        "violet" => "Violet",
+        "one-dark-pro" => "One Dark Pro",
+        "dracula" => "Dracula",
+        "high-contrast" => "High contrast",
+        _ => "Match app theme"
+    });
+
+    private string SqlEditorSyntaxStyle
+    {
+        get
+        {
+            var isDark = LauncherThemes.Get(_applicationTheme).IsDark;
+            var colors = (_sqlSyntaxTheme, isDark) switch
+            {
+                ("classic", true) => ("#c586c0", "#ce9178", "#6a9955", "#b5cea8", "#569cd6", "#4ec9b0"),
+                ("classic", false) => ("#7b2e83", "#a33b12", "#3f6b3c", "#536c1b", "#075b9a", "#08705e"),
+                ("ocean", true) => ("#6fdcff", "#ffd166", "#83d6b5", "#f4a6ff", "#66aaff", "#64ead8"),
+                ("ocean", false) => ("#005f83", "#865500", "#27634d", "#773c91", "#13569a", "#006b70"),
+                ("forest", true) => ("#a8e063", "#ffd479", "#79d5a2", "#ff9a78", "#85c9ff", "#74e0d0"),
+                ("forest", false) => ("#416b00", "#805300", "#24623f", "#a23b1c", "#145d82", "#006c61"),
+                ("sunset", true) => ("#ff8c82", "#ffd166", "#a8d879", "#ffb36b", "#77cfff", "#e6a5ff"),
+                ("sunset", false) => ("#a83245", "#815000", "#4d6d26", "#a14b00", "#075d83", "#733f91"),
+                ("violet", true) => ("#e6a0ff", "#ffb878", "#a9dc91", "#ffd56b", "#82c9ff", "#73e0d1"),
+                ("violet", false) => ("#762b91", "#9a4510", "#456b36", "#805800", "#145c91", "#006d63"),
+                ("one-dark-pro", true) => ("#61afef", "#e5c07b", "#98c379", "#d19a66", "#56b6c2", "#c678dd"),
+                ("one-dark-pro", false) => ("#0066b3", "#8a5a00", "#356b26", "#995700", "#007580", "#8a3ca0"),
+                ("dracula", true) => ("#bd93f9", "#f1fa8c", "#8be9a0", "#ffb86c", "#8be9fd", "#ff79c6"),
+                ("dracula", false) => ("#7040a0", "#6f6100", "#287044", "#965000", "#006b80", "#a12b70"),
+                ("high-contrast", true) => ("#ff8aff", "#ffc27a", "#a8e6a3", "#e5e56b", "#79c9ff", "#67ead2"),
+                ("high-contrast", false) => ("#710078", "#852600", "#285d20", "#555000", "#004e8a", "#005c4a"),
+                _ when isDark => ("#80baff", "#e9a080", "#8fbc8f", "#c4d98a", "#a8d8ff", "#c4d98a"),
+                _ => ("#3457a4", "#9a3412", "#4b6f52", "#7450a8", "#176b8a", "#7450a8")
+            };
+            return $"--editor-syntax-keyword:{colors.Item1};--editor-syntax-string:{colors.Item2};--editor-syntax-comment:{colors.Item3};--editor-syntax-number:{colors.Item4};--editor-syntax-tag:{colors.Item5};--editor-syntax-type:{colors.Item6};";
+        }
+    }
 
     private async Task SetMongoResultsPageSizeAsync(int pageSize)
     {

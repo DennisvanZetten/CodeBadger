@@ -583,6 +583,7 @@
     private long _queryStartedAt;
     private TaskCompletionSource? _renderCompleted;
     private bool _settingsOpen;
+    private bool _restoringSession;
     private ElementReference _settingsAnchor;
     private string _sqlSyntaxTheme = "app";
     private string _sqlJsonTheme = "syntax";
@@ -621,30 +622,77 @@
         _mongoResultsView = preferences.MongoResultsView;
         RepositorySqlEditorSession? session = null;
         try { session = await SqlEditorSessions.LoadAsync(RepositoryId, _lifetime.Token); }
-                    catch (Exception exception) { Logger.LogWarning(exception, "Could not load SQL editor tabs for repository {RepositoryId}.", RepositoryId); }
+        catch (Exception exception) { Logger.LogWarning(exception, "Could not load SQL editor tabs for repository {RepositoryId}.", RepositoryId); }
         if (session is not null)
         {
             _tabs.AddRange(session.Tabs.Where(tab => tab.Id != Guid.Empty)
                 .Select(tab => new DatabaseQueryTab { Id = tab.Id, Title = tab.Title, Text = tab.Text, IsJsonView = tab.IsJsonView, JsonContent = tab.JsonContent, MongoJsonView = tab.MongoJsonView }));
+            foreach (var savedTab in session.Tabs.Where(tab => tab.Id != Guid.Empty && tab.Result is not null))
+                _tabResults[savedTab.Id] = new QueryResultState(RestoreQueryResult(savedTab.Result!), null, null,
+                    string.Empty, 0, savedTab.DurationMilliseconds is { } duration ? TimeSpan.FromMilliseconds(duration) : null);
             if (session.ActiveTabId is { } activeId && _tabs.Any(tab => tab.Id == activeId))
                 _activeTabId = activeId;
             else if (_tabs.Count > 0)
                 _activeTabId = _tabs[0].Id;
             _queryCounter = Math.Max(session.QueryCounter, _tabs.Count);
+            _restoringSession = true;
+            if (session.ConnectedProfileId is { } profileId && _profiles.FirstOrDefault(profile => profile.Id == profileId) is { } profile)
+            {
+                await ConnectAsync(profile);
+                if (_connectedProfile is not null && !string.IsNullOrWhiteSpace(session.SelectedDatabase) &&
+                    _databases.Contains(session.SelectedDatabase, StringComparer.OrdinalIgnoreCase))
+                    _selectedDatabase = _databases.First(database => database.Equals(session.SelectedDatabase, StringComparison.OrdinalIgnoreCase));
+            }
+            RestoreTabResults(_activeTabId);
+            _restoringSession = false;
         }
         _loadingProfiles = false;
         ScheduleQuerySessionSave();
     }
 
-    private static RepositorySqlEditorSession CreateQuerySessionSnapshot(List<DatabaseQueryTab> tabs, Guid activeTabId, int queryCounter) => new()
+    private RepositorySqlEditorSession CreateQuerySessionSnapshot(List<DatabaseQueryTab> tabs, Guid activeTabId, int queryCounter)
+        => new()
     {
         ActiveTabId = tabs.Any(tab => tab.Id == activeTabId) ? activeTabId : null,
         QueryCounter = queryCounter,
-        Tabs = tabs.Select(tab => new RepositorySqlEditorSessionTab { Id = tab.Id, Title = tab.Title, Text = tab.Text, IsJsonView = tab.IsJsonView, JsonContent = tab.JsonContent, MongoJsonView = tab.MongoJsonView }).ToList()
+        ConnectedProfileId = _connectedProfile?.Id,
+        SelectedDatabase = _selectedDatabase,
+        Tabs = tabs.Select(tab =>
+        {
+            var state = tab.Id == _activeTabId
+                ? new QueryResultState(_result, _editableResult, _editableOriginal, _editingObjectName, _resultPage, _queryDuration)
+                : _tabResults.GetValueOrDefault(tab.Id);
+            return new RepositorySqlEditorSessionTab
+            {
+                Id = tab.Id, Title = tab.Title, Text = tab.Text, IsJsonView = tab.IsJsonView,
+                JsonContent = tab.JsonContent, MongoJsonView = tab.MongoJsonView,
+                Result = SnapshotQueryResult(state?.Result),
+                DurationMilliseconds = state?.Duration?.TotalMilliseconds
+            };
+        }).ToList()
+    };
+
+    private static DatabaseQueryResultSnapshot? SnapshotQueryResult(DatabaseQueryResult? result) => result is null ? null : new()
+    {
+        Columns = result.Columns.ToList(),
+        Rows = result.Rows.Select(row => row.ToList()).ToList(),
+        MongoDocuments = result.MongoDocuments.ToList(),
+        Message = result.Message,
+        IsError = result.IsError
+    };
+
+    private static DatabaseQueryResult RestoreQueryResult(DatabaseQueryResultSnapshot snapshot) => new()
+    {
+        Columns = snapshot.Columns,
+        Rows = snapshot.Rows.Select(row => (IReadOnlyList<string?>)row).ToList(),
+        MongoDocuments = snapshot.MongoDocuments,
+        Message = snapshot.Message,
+        IsError = snapshot.IsError
     };
 
     private void ScheduleQuerySessionSave()
     {
+        if (_restoringSession) return;
         var snapshot = CreateQuerySessionSnapshot(_tabs, _activeTabId, _queryCounter);
         _querySessionSaveCancellation?.Cancel();
         _querySessionSaveCancellation?.Dispose();
@@ -862,6 +910,7 @@
         finally
         {
             _busy = false;
+            ScheduleQuerySessionSave();
         }
     }
 
@@ -905,6 +954,7 @@
         finally
         {
             _busy = false;
+            ScheduleQuerySessionSave();
         }
     }
 
@@ -918,6 +968,7 @@
         }
         var loadVersion = ++_objectsLoadVersion;
         _selectedDatabase = database;
+        ScheduleQuerySessionSave();
         _expandedDatabase = database;
         _databasesExpanded = true;
         _objectsExpanded = true;
@@ -951,6 +1002,7 @@
         _columns = [];
         _editableResult = null;
         _editingObjectName = string.Empty;
+        ScheduleQuerySessionSave();
         if (_connectedProfile is null || !reloadObjects) return;
         _expandedDatabase = string.Empty;
         await ToggleDatabaseAsync(database);
@@ -1017,6 +1069,11 @@
                     ConnectionName = _profiles.FirstOrDefault(profile => profile.Id == selectedProfile.Id)?.Name ?? selectedProfile.Name,
                     Database = selectedProfile.Database,
                     Query = executedQuery,
+                    Columns = _result?.Columns.ToList() ?? [],
+                    Rows = _result?.Rows.Select(row => row.ToList()).ToList() ?? [],
+                    MongoDocuments = _result?.MongoDocuments.ToList() ?? [],
+                    ResultMessage = _result?.Message ?? string.Empty,
+                    ResultIsError = _result?.IsError ?? false,
                     Duration = _queryDuration ?? TimeSpan.Zero,
                     Succeeded = _result is { IsError: false },
                     WasCanceled = _result?.Message == L.T("Query canceled."),
@@ -1025,6 +1082,7 @@
             }
             catch (Exception exception) { Logger.LogWarning(exception, "Could not save SQL query history for repository {RepositoryId}.", RepositoryId); }
             _splittersNeedAttach = true;
+            ScheduleQuerySessionSave();
         }
     }
 
@@ -1256,6 +1314,7 @@
             _expandedObject = string.Empty;
             _selectedDatabase = string.Empty;
             _expandedDatabase = string.Empty;
+            ScheduleQuerySessionSave();
         }
     }
 
@@ -1273,6 +1332,7 @@
         _result = null;
         _status = L.T("Disconnected.");
         _statusIsError = false;
+        ScheduleQuerySessionSave();
     }
 
     private async Task EditProfileAsync(DatabaseConnectionProfile profile)

@@ -115,6 +115,8 @@ public sealed class RepositorySqlEditorSession
     public List<RepositorySqlEditorSessionTab> Tabs { get; set; } = [];
     public Guid? ActiveTabId { get; set; }
     public int QueryCounter { get; set; }
+    public Guid? ConnectedProfileId { get; set; }
+    public string SelectedDatabase { get; set; } = string.Empty;
 }
 
 public sealed class RepositorySqlEditorSessionTab
@@ -125,6 +127,17 @@ public sealed class RepositorySqlEditorSessionTab
     public bool IsJsonView { get; set; }
     public string? JsonContent { get; set; }
     public bool MongoJsonView { get; set; }
+    public DatabaseQueryResultSnapshot? Result { get; set; }
+    public double? DurationMilliseconds { get; set; }
+}
+
+public sealed class DatabaseQueryResultSnapshot
+{
+    public List<string> Columns { get; set; } = [];
+    public List<List<string?>> Rows { get; set; } = [];
+    public List<string> MongoDocuments { get; set; } = [];
+    public string Message { get; set; } = string.Empty;
+    public bool IsError { get; set; }
 }
 
 public sealed class RepositorySqlEditorPreferencesService
@@ -285,6 +298,11 @@ public sealed class RepositorySqlQueryHistoryEntry
     public string ConnectionName { get; set; } = string.Empty;
     public string Database { get; set; } = string.Empty;
     public string Query { get; set; } = string.Empty;
+    public List<string> Columns { get; set; } = [];
+    public List<List<string?>> Rows { get; set; } = [];
+    public List<string> MongoDocuments { get; set; } = [];
+    public string ResultMessage { get; set; } = string.Empty;
+    public bool ResultIsError { get; set; }
     public TimeSpan Duration { get; set; }
     public bool Succeeded { get; set; }
     public bool WasCanceled { get; set; }

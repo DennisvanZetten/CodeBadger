@@ -30,9 +30,15 @@ export function attach(explorerSplitter, terminalSplitter, dotnet) {
         const finish = event => {
             if (!dragging || (event?.pointerId != null && pointerId !== null && event.pointerId !== pointerId)) return;
             const value = event?.type === 'pointerup' ? valueFromEvent(event) : null;
+            const completedPointerId = pointerId;
             dragging = false;
             pointerId = null;
+            if (completedPointerId !== null && splitter.hasPointerCapture?.(completedPointerId)) {
+                try { splitter.releasePointerCapture(completedPointerId); } catch { }
+            }
             document.body.classList.remove(`repository-editor-resizing-${axis}`);
+            document.removeEventListener('selectstart', preventSelection, true);
+            window.getSelection()?.removeAllRanges();
             document.removeEventListener('pointermove', move, true);
             document.removeEventListener('pointerup', finish, true);
             document.removeEventListener('pointercancel', finish, true);
@@ -43,7 +49,13 @@ export function attach(explorerSplitter, terminalSplitter, dotnet) {
             event.preventDefault();
             dragging = true;
             pointerId = event.pointerId;
+            splitter.focus({ preventScroll: true });
+            if (document.documentElement.dataset.platform === 'macos') {
+                try { splitter.setPointerCapture(event.pointerId); } catch { }
+            }
+            window.getSelection()?.removeAllRanges();
             document.body.classList.add(`repository-editor-resizing-${axis}`);
+            document.addEventListener('selectstart', preventSelection, true);
             // Capture-phase document listeners work reliably in the macOS WebView.
             document.addEventListener('pointermove', move, true);
             document.addEventListener('pointerup', finish, true);
@@ -65,11 +77,16 @@ export function attach(explorerSplitter, terminalSplitter, dotnet) {
             splitter.setAttribute('aria-valuenow', `${next}`);
             dotnet.invokeMethodAsync(callback, next);
         };
+        const preventSelection = event => {
+            if (!dragging) return;
+            event.preventDefault();
+        };
 
         splitter.addEventListener('pointerdown', start);
         splitter.addEventListener('keydown', keydown);
         cleanups.push(() => {
             finish();
+            document.removeEventListener('selectstart', preventSelection, true);
             splitter.removeEventListener('pointerdown', start);
             splitter.removeEventListener('keydown', keydown);
         });

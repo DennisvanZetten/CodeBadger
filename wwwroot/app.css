@@ -2796,8 +2796,8 @@ html[data-platform="macos"] .repository-activity-spinner-opencode::before {
 html[data-platform="macos"] .repository-editor-explorer-splitter::before, html[data-platform="macos"] .repository-editor-terminal-splitter::before { content: ""; position: absolute; z-index: 0; }
 html[data-platform="macos"] .repository-editor-explorer-splitter::before { inset: 0 -6px; }
 html[data-platform="macos"] .repository-editor-terminal-splitter::before { inset: -6px 0; }
-body.repository-editor-resizing-x, body.repository-editor-resizing-x * { cursor: col-resize !important; user-select: none !important; }
-body.repository-editor-resizing-y, body.repository-editor-resizing-y * { cursor: row-resize !important; user-select: none !important; }
+body.repository-editor-resizing-x, body.repository-editor-resizing-x * { cursor: col-resize !important; -webkit-user-select: none !important; user-select: none !important; }
+body.repository-editor-resizing-y, body.repository-editor-resizing-y * { cursor: row-resize !important; -webkit-user-select: none !important; user-select: none !important; }
 .repository-editor-tab, .repository-editor-sidebar-heading { display: flex; align-items: center; gap: 0.5rem; min-height: 2.5rem; padding: 0 0.8rem; border-bottom: 1px solid var(--mud-palette-divider); }
 .repository-editor-tab { font-family: var(--mud-typography-default-family); font-size: 0.82rem; }
 .repository-editor-file-view { display: flex; flex: 1 1 0; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; }

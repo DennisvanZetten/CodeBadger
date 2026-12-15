@@ -2636,12 +2636,12 @@ html[data-platform="macos"] .repository-activity-spinner-opencode::before {
     flex-direction: column;
     height: calc(100dvh - 64px);
     min-height: 0;
-    padding: 0.5rem;
+    padding: 0.25rem 0.5rem 0.5rem;
     box-sizing: border-box;
 }
 
 .native-titlebar-content .repository-editor-page { height: 100dvh; }
-.repository-editor-header { display: flex; align-items: center; gap: 0.65rem; min-height: 2.75rem; margin-bottom: 0.5rem; }
+.repository-editor-header { display: flex; align-items: center; gap: 0.65rem; min-height: 2.25rem; margin-bottom: 0.25rem; }
 .repository-editor-run-button { flex: 0 0 auto; }
 .repository-editor-run-menu { flex: 0 0 auto; margin-left: -0.45rem; }
 .repository-editor-build-menu { flex: 0 0 auto; margin-left: -0.45rem; }

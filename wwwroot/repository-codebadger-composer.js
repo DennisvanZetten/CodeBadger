@@ -52,7 +52,7 @@ function getEditorParts(editor) {
     };
     const visit = node => {
         if (isChip(node)) {
-            parts.push({ text: node.dataset.pasteText ?? "", isPaste: true });
+            parts.push({ text: node.dataset.pasteText ?? "", isPaste: true, label: node.dataset.pasteLabel ?? "" });
         } else if (node.nodeType === Node.ELEMENT_NODE &&
             !node.classList.contains("repository-codebadger-caret-anchor") && node.tagName !== "BR") {
             Array.from(node.childNodes).forEach(visit);
@@ -105,11 +105,12 @@ function syncModel(editor, editorChanged = true, deferNotification = false) {
     }
 }
 
-function makeChip(editor, text) {
+function makeChip(editor, text, customLabel = "") {
     const chip = document.createElement("span");
     chip.className = "repository-codebadger-paste-chip";
     chip.contentEditable = "false";
     chip.dataset.pasteText = text;
+    if (customLabel) chip.dataset.pasteLabel = customLabel;
 
     const label = document.createElement("span");
     label.className = "repository-codebadger-paste-chip-label";
@@ -117,7 +118,7 @@ function makeChip(editor, text) {
     const format = count === 1
         ? editor.dataset.pastedSummarySingular ?? "{0} line"
         : editor.dataset.pastedSummaryPlural ?? "{0} lines";
-    label.textContent = `[${format.replace("{0}", String(count))}]`;
+    label.textContent = customLabel || `[${format.replace("{0}", String(count))}]`;
 
     const previewButton = document.createElement("button");
     previewButton.type = "button";
@@ -689,14 +690,24 @@ export function clear(root, sessionId) {
     editor.dataset.syncedValue = "";
 }
 
-export function setInput(root, sessionId, value) {
+export function setInput(root, sessionId, value, chipText = "", chipLabel = "") {
     const editor = root?.querySelector(`.repository-codebadger-input[data-session-id="${CSS.escape(sessionId)}"]`);
     if (!editor) return;
     cancelModelUpdate(editor);
     const model = getModel(editor);
     const text = value ?? "";
     if (model) model.value = text;
-    editor.replaceChildren(...(text ? [document.createTextNode(text)] : []));
+    if (chipText && text.includes(chipText)) {
+        const index = text.lastIndexOf(chipText);
+        const nodes = [];
+        if (index > 0) nodes.push(document.createTextNode(text.slice(0, index)));
+        nodes.push(makeChip(editor, chipText, chipLabel));
+        const suffix = text.slice(index + chipText.length);
+        if (suffix) nodes.push(document.createTextNode(suffix));
+        editor.replaceChildren(...nodes);
+    } else {
+        editor.replaceChildren(...(text ? [document.createTextNode(text)] : []));
+    }
     editor.dataset.syncedValue = text;
     editor.focus({ preventScroll: true });
     const selection = window.getSelection();

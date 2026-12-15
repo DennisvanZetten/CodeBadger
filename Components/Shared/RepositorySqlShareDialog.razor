@@ -10,8 +10,19 @@
     <DialogContent>
         <MudStack Spacing="2">
             <MudText Typo="Typo.body2">@L.T("Choose what to add to the CodeBadger prompt and which session to use. Nothing is sent until you submit it there.")</MudText>
+            @if (_includeResults)
+            {
+                <MudText Typo="Typo.caption" Color="Color.Secondary">@L.T("All returned results are saved in a repository temp file and referenced in the prompt.")</MudText>
+            }
             <MudCheckBox T="bool" @bind-Value="_includeQuery" Label="@L.T("Include query")" />
             <MudCheckBox T="bool" @bind-Value="_includeResults" Label="@L.T("Include results")" />
+            @if (_includeResults)
+            {
+                <MudRadioGroup T="string" @bind-Value="_resultsFormat" Label="@L.T("Result file format")">
+                    <MudRadio T="string" Value="@("csv")">CSV</MudRadio>
+                    <MudRadio T="string" Value="@("json")">JSON</MudRadio>
+                </MudRadioGroup>
+            }
             <MudSelect T="Guid" Value="_sessionId" ValueChanged="SelectSession" Label="@L.T("CodeBadger session")" Dense="true" Variant="Variant.Outlined">
                 @foreach (var session in Sessions)
                 {
@@ -40,6 +51,7 @@
 
     private bool _includeQuery = true;
     private bool _includeResults = true;
+    private string _resultsFormat = "json";
     private Guid _sessionId;
 
     protected override void OnParametersSet()
@@ -52,5 +64,5 @@
 
     private void SelectSession(Guid sessionId) => _sessionId = sessionId;
     private void Cancel() => MudDialog.Cancel();
-    private void Share() => MudDialog.Close(DialogResult.Ok(new RepositorySqlShareSelection(_includeQuery, _includeResults, _sessionId)));
+    private void Share() => MudDialog.Close(DialogResult.Ok(new RepositorySqlShareSelection(_includeQuery, _includeResults, _resultsFormat, _sessionId)));
 }

@@ -13,8 +13,8 @@ public sealed class RepositorySqlResultsShareBridge
     }
 }
 
-public sealed record RepositorySqlShareRequest(string Query, string Results);
+public sealed record RepositorySqlShareRequest(string Query, CodeBadger.Models.DatabaseQueryResult Results, string Database, string Engine);
 
 public sealed record RepositorySqlShareSession(Guid Id, string Title, bool IsBusy);
 
-public sealed record RepositorySqlShareSelection(bool IncludeQuery, bool IncludeResults, Guid? SessionId);
+public sealed record RepositorySqlShareSelection(bool IncludeQuery, bool IncludeResults, string ResultsFormat, Guid? SessionId);

@@ -358,10 +358,10 @@
                                                Disabled="@((_resultPage + 1) * ActiveResultPageSize >= _result.Rows.Count)" OnClick="NextResultPage" />
                             }
                         }
-                        @if ((_result is { IsError: false, Columns.Count: > 0 }) || _editableResult is { Columns.Count: > 0 })
+                        @if ((_result is { IsError: false } && (_result.Columns.Count > 0 || _result.MongoDocuments.Count > 0)) || _editableResult is { Columns.Count: > 0 })
                         {
                             <div class="repository-sql-results-actions">
-                                @if (_result is { IsError: false, Columns.Count: > 0 })
+                                @if (_result is { IsError: false } shareableResult && (shareableResult.Columns.Count > 0 || shareableResult.MongoDocuments.Count > 0))
                                 {
                                     <MudButton Class="repository-sql-results-action" Size="Size.Small" Variant="Variant.Text" StartIcon="@Icons.Material.Filled.Share"
                                                OnClick="ShareResultsAsync">@L.T("Share with CodeBadger")</MudButton>
@@ -1777,31 +1777,13 @@
 
     private async Task ShareResultsAsync()
     {
-        if (_result is null || _result.IsError || _activeTab is null) return;
-        var builder = new System.Text.StringBuilder();
-        builder.AppendLine("Results (maximum 50 rows and 20 columns; values truncated to 500 characters):");
-        var columns = _result.Columns.Take(20).ToArray();
-        builder.AppendLine(string.Join(" | ", columns));
-        foreach (var row in _result.Rows.Take(50))
-        {
-            if (builder.Length >= 18_000)
-                break;
-            builder.AppendLine(string.Join(" | ", row.Take(columns.Length).Select(value => FormatSharedValue(value))));
-        }
-        if (_result.Rows.Count > 50)
-            builder.AppendLine($"[{_result.Rows.Count - 50} additional rows omitted]");
-        if (_result.Columns.Count > 20 || builder.Length >= 18_000)
-            builder.AppendLine("[Additional result data omitted to keep the agent context bounded]");
-        if (builder.Length > 20_000)
-            builder.Length = 20_000;
-        await OnShareResults.InvokeAsync(new RepositorySqlShareRequest(_activeTab.Text, builder.ToString()));
-    }
-
-    private static string FormatSharedValue(string? value)
-    {
-        if (value is null) return "NULL";
-        var normalized = value.Replace('\n', ' ').Replace('\r', ' ');
-        return normalized.Length > 500 ? normalized[..500] + "…" : normalized;
+        if (_result is null || _result.IsError || _activeTab is null ||
+            (_result.Columns.Count == 0 && _result.MongoDocuments.Count == 0)) return;
+        var databaseName = _selectedDatabase;
+        var profileName = _connectedProfile?.Name ?? string.Empty;
+        var engine = _connectedProfile?.Engine.ToString() ?? string.Empty;
+        await OnShareResults.InvokeAsync(new RepositorySqlShareRequest(_activeTab.Text, _result, databaseName,
+            string.IsNullOrWhiteSpace(profileName) ? engine : $"{profileName} ({engine})"));
     }
 
     private void SetStatus(string message, bool isError)

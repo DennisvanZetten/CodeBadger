@@ -350,6 +350,7 @@ public sealed class CodeBadgerMessageInputPart
 {
     public string Text { get; set; } = string.Empty;
     public bool IsPaste { get; set; }
+    public string Label { get; set; } = string.Empty;
 }
 
 public static class TicketSystems

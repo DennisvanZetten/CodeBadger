@@ -38,6 +38,7 @@ public static class MauiProgram
 		builder.Services.AddSingleton<RepositorySqlQueryHistoryService>();
 		builder.Services.AddSingleton<RepositorySqlEditorPreferencesService>();
 		builder.Services.AddSingleton<RepositorySqlResultsShareBridge>();
+		builder.Services.AddSingleton<RepositorySqlResultsExportService>();
 		builder.Services.AddSingleton<ApplicationLogService>(services =>
 			new ApplicationLogService(() => services.GetRequiredService<LauncherSettingsService>()));
 		builder.Services.AddSingleton<ILoggerProvider>(services => services.GetRequiredService<ApplicationLogService>());

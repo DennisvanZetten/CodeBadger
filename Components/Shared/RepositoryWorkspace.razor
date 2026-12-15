@@ -21,6 +21,7 @@
 @inject IJSRuntime JS
 @inject NavigationManager Navigation
 @inject RepositorySqlResultsShareBridge SqlResultsShareBridge
+@inject RepositorySqlResultsExportService SqlResultsExport
 
 <MudPaper Outlined="true" Elevation="0" Class="repository-tool-shell"
           data-repository-id="@Repository.Id">
@@ -1542,14 +1543,41 @@
         }
         if (selection.IncludeResults)
         {
-            context.AppendLine("Query results:");
-            context.AppendLine(request.Results);
+            ExportedDatabaseResults export;
+            try
+            {
+                export = await SqlResultsExport.ExportAsync(Repository.Path, request.Results, selection.ResultsFormat);
+            }
+            catch (Exception exception)
+            {
+                Logger.LogWarning(exception, "Could not export database results for CodeBadger in repository {RepositoryPath}.", Repository.Path);
+                Snackbar.Add(L.T("Could not prepare the database results file: {0}", exception.Message), Severity.Error);
+                return;
+            }
+            var agentRelativePath = Path.GetRelativePath(AgentWorkingDirectory, export.FullPath).Replace(Path.DirectorySeparatorChar, '/');
+            var rowCount = request.Results.Rows.Count > 0 ? request.Results.Rows.Count : request.Results.MongoDocuments.Count;
+            context.AppendLine($"Full query results: {agentRelativePath} ({rowCount} rows/documents, {export.ColumnCount} columns, {export.Format.ToUpperInvariant()}). Read this complete file; it is the full result set, not a sample.");
+            if (!string.IsNullOrWhiteSpace(request.Database))
+                context.AppendLine($"Database: {request.Database}");
+            if (!string.IsNullOrWhiteSpace(request.Engine))
+                context.AppendLine($"Connection: {request.Engine}");
         }
 
         await SelectTerminalSession(session.Id);
-        session.Input = string.IsNullOrWhiteSpace(session.Input)
-            ? context.ToString().TrimEnd()
-            : session.Input.TrimEnd() + "\n\n" + context.ToString().TrimEnd();
+        var sharedText = context.ToString().TrimEnd();
+        var sharedRowCount = request.Results.Rows.Count > 0 ? request.Results.Rows.Count : request.Results.MongoDocuments.Count;
+        var label = selection.IncludeResults
+            ? L.T("Database results · {0} rows · {1}", sharedRowCount, selection.ResultsFormat.ToUpperInvariant())
+            : L.T("Database query");
+        var existingInput = session.Input.TrimEnd();
+        var chipValue = string.IsNullOrWhiteSpace(existingInput)
+            ? $"{label}\n{sharedText}"
+            : $"\n\n{label}\n{sharedText}";
+        session.Input = existingInput + chipValue;
+        session.InputParts = [];
+        if (!string.IsNullOrWhiteSpace(existingInput))
+            session.InputParts.Add(new CodeBadgerMessageInputPart { Text = existingInput });
+        session.InputParts.Add(new CodeBadgerMessageInputPart { Text = chipValue, IsPaste = true, Label = label });
         _pendingSqlShareInputSessionId = session.Id;
         await PersistTerminalStateAsync();
         SelectTool("AI");
@@ -1803,7 +1831,9 @@
             {
                 try
                 {
-                    await _composerModule.InvokeVoidAsync("setInput", _terminalStack, sqlShareSessionId.ToString(), pendingSession.Input);
+                    var sharePart = pendingSession.InputParts.LastOrDefault(part => !string.IsNullOrWhiteSpace(part.Label));
+                    await _composerModule.InvokeVoidAsync("setInput", _terminalStack, sqlShareSessionId.ToString(),
+                        pendingSession.Input, sharePart?.Text ?? string.Empty, sharePart?.Label ?? string.Empty);
                     _pendingSqlShareInputSessionId = null;
                 }
                 catch (JSException exception)
@@ -2007,6 +2037,27 @@
                 builder.AddContent(1, part.Text);
                 continue;
             }
+            if (!string.IsNullOrWhiteSpace(part.Label))
+            {
+                builder.OpenElement(2, "span");
+                builder.AddAttribute(3, "class", "repository-codebadger-paste-chip repository-codebadger-database-share-chip");
+                builder.AddAttribute(4, "data-paste-text", part.Text);
+                builder.OpenElement(5, "span");
+                builder.AddAttribute(6, "class", "repository-codebadger-paste-chip-label");
+                builder.AddContent(7, part.Label);
+                builder.CloseElement();
+                builder.OpenElement(8, "button");
+                builder.AddAttribute(9, "type", "button");
+                builder.AddAttribute(10, "class", "repository-codebadger-paste-preview-toggle");
+                builder.AddAttribute(11, "aria-label", L.T("Preview shared database context"));
+                builder.AddAttribute(12, "aria-expanded", "false");
+                builder.OpenComponent<MudIcon>(13);
+                builder.AddAttribute(14, "Icon", Icons.Material.Filled.Visibility);
+                builder.CloseComponent();
+                builder.CloseElement();
+                builder.CloseElement();
+                continue;
+            }
             var lineCount = part.Text.Split('\n').Length;
             builder.OpenElement(2, "span");
             builder.AddAttribute(3, "class", "repository-codebadger-paste-chip repository-codebadger-message-paste-chip");
@@ -2018,7 +2069,7 @@
             builder.OpenElement(8, "button");
             builder.AddAttribute(9, "type", "button");
             builder.AddAttribute(10, "class", "repository-codebadger-paste-preview-toggle");
-            builder.AddAttribute(11, "aria-label", L.T("Preview pasted text"));
+            builder.AddAttribute(11, "aria-label", L.T(string.IsNullOrWhiteSpace(part.Label) ? "Preview pasted text" : "Preview shared database context"));
             builder.AddAttribute(12, "aria-expanded", "false");
             builder.OpenComponent<MudIcon>(13);
             builder.AddAttribute(14, "Icon", Icons.Material.Filled.Visibility);

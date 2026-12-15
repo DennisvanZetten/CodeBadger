@@ -219,6 +219,25 @@ public sealed class RepositorySqlQueryHistoryService
         finally { gate.Release(); }
     }
 
+    public async Task<IReadOnlyList<RepositorySqlQueryHistoryEntrySummary>> LoadSummariesAsync(Guid repositoryId,
+        CancellationToken cancellationToken = default)
+    {
+        var path = GetPath(repositoryId);
+        if (!File.Exists(path)) return [];
+
+        try
+        {
+            // History updates replace the file atomically, so the dialog can read the previous
+            // complete version without waiting for a potentially large result-set save.
+            await using var stream = new FileStream(path, FileMode.Open, FileAccess.Read,
+                FileShare.ReadWrite | FileShare.Delete, 64 * 1024, FileOptions.Asynchronous | FileOptions.SequentialScan);
+            return await JsonSerializer.DeserializeAsync<List<RepositorySqlQueryHistoryEntrySummary>>(stream,
+                cancellationToken: cancellationToken) ?? [];
+        }
+        catch (JsonException) { return []; }
+        catch (FileNotFoundException) { return []; }
+    }
+
     public async Task AddAsync(Guid repositoryId, RepositorySqlQueryHistoryEntry entry, CancellationToken cancellationToken = default)
     {
         var gate = Gates.GetOrAdd(repositoryId, _ => new SemaphoreSlim(1, 1));
@@ -251,9 +270,9 @@ public sealed class RepositorySqlQueryHistoryService
         finally { gate.Release(); }
     }
 
-    public async Task RemoveAsync(Guid repositoryId, RepositorySqlQueryHistoryEntry entry, CancellationToken cancellationToken = default)
+    public async Task RemoveAsync(Guid repositoryId, Guid entryId, CancellationToken cancellationToken = default)
     {
-        await UpdateAsync(repositoryId, entries => entries.RemoveAll(item => item.Id == entry.Id) > 0, cancellationToken);
+        await UpdateAsync(repositoryId, entries => entries.RemoveAll(item => item.Id == entryId) > 0, cancellationToken);
     }
 
     public async Task ClearAsync(Guid repositoryId, CancellationToken cancellationToken = default)
@@ -299,6 +318,18 @@ public sealed class RepositorySqlQueryHistoryService
     }
 
     private string GetPath(Guid repositoryId) => Path.Combine(_directory, repositoryId.ToString("N") + ".json");
+}
+
+public sealed class RepositorySqlQueryHistoryEntrySummary
+{
+    public Guid Id { get; set; }
+    public DateTimeOffset ExecutedAt { get; set; }
+    public string ConnectionName { get; set; } = string.Empty;
+    public string Database { get; set; } = string.Empty;
+    public string Query { get; set; } = string.Empty;
+    public TimeSpan Duration { get; set; }
+    public bool Succeeded { get; set; }
+    public bool WasCanceled { get; set; }
 }
 
 public sealed class RepositorySqlQueryHistoryEntry

@@ -1252,18 +1252,14 @@
 
     private async Task OpenQueryHistoryAsync()
     {
-        if (QueryHistorySaveTasks.TryGetValue(RepositoryId, out var pendingHistorySave))
-            await pendingHistorySave;
-        var entries = await SqlQueryHistory.LoadAsync(RepositoryId, _lifetime.Token);
         var dialog = await DialogService.ShowAsync<RepositorySqlQueryHistoryDialog>(L.T("Query history"),
             new DialogParameters<RepositorySqlQueryHistoryDialog>
             {
-                { component => component.Entries, entries },
                 { component => component.RepositoryId, RepositoryId }
             },
             new DialogOptions { FullWidth = true, MaxWidth = MaxWidth.Large, CloseButton = true, CloseOnEscapeKey = true });
         var result = await dialog.Result;
-        if (result is { Canceled: false, Data: RepositorySqlQueryHistoryEntry entry })
+        if (result is { Canceled: false, Data: RepositorySqlQueryHistoryEntrySummary entry })
             await OpenHistoryEntryAsync(entry);
     }
 
@@ -1320,7 +1316,7 @@
         return builder.Length <= maximumCharacters ? builder.ToString() : builder.ToString(0, maximumCharacters) + "\n[Results truncated]";
     }
 
-    private async Task OpenHistoryEntryAsync(RepositorySqlQueryHistoryEntry entry)
+    private async Task OpenHistoryEntryAsync(RepositorySqlQueryHistoryEntrySummary entry)
     {
         await AddQuery();
         if (_activeTab is not { } tab) return;

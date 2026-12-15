@@ -19,7 +19,16 @@
         </MudStack>
         @if (_entries.Count == 0)
         {
-            <MudText Typo="Typo.body2" Color="Color.Secondary">@L.T("No query history yet.")</MudText>
+            @if (_loading)
+            {
+                <MudStack AlignItems="AlignItems.Center" Class="pa-6">
+                    <MudProgressCircular Indeterminate="true" Color="Color.Primary" />
+                </MudStack>
+            }
+            else
+            {
+                <MudText Typo="Typo.body2" Color="Color.Secondary">@L.T("No query history yet.")</MudText>
+            }
         }
         else
         {
@@ -66,28 +75,41 @@
 
 @code {
     [CascadingParameter] private IMudDialogInstance MudDialog { get; set; } = null!;
-    [Parameter] public IReadOnlyList<RepositorySqlQueryHistoryEntry> Entries { get; set; } = [];
     [Parameter] public Guid RepositoryId { get; set; }
 
-    private readonly List<RepositorySqlQueryHistoryEntry> _entries = [];
+    private readonly List<RepositorySqlQueryHistoryEntrySummary> _entries = [];
+    private bool _loading = true;
 
-    protected override void OnParametersSet()
+    protected override async Task OnAfterRenderAsync(bool firstRender)
     {
-        _entries.Clear();
-        _entries.AddRange(Entries);
+        if (!firstRender) return;
+
+        try
+        {
+            _entries.AddRange(await Task.Run(() => History.LoadSummariesAsync(RepositoryId)));
+        }
+        catch (Exception exception)
+        {
+            Snackbar.Add(L.T("Could not load query history: {0}", exception.Message), Severity.Error);
+        }
+        finally
+        {
+            _loading = false;
+            StateHasChanged();
+        }
     }
 
     private static string FormatDuration(TimeSpan duration) => duration.TotalSeconds >= 1
         ? $"{duration.TotalSeconds:0.000} s"
         : $"{duration.TotalMilliseconds:0.##} ms";
 
-    private void Open(RepositorySqlQueryHistoryEntry entry) => MudDialog.Close(DialogResult.Ok(entry));
+    private void Open(RepositorySqlQueryHistoryEntrySummary entry) => MudDialog.Close(DialogResult.Ok(entry));
 
-    private async Task RemoveAsync(RepositorySqlQueryHistoryEntry entry)
+    private async Task RemoveAsync(RepositorySqlQueryHistoryEntrySummary entry)
     {
         try
         {
-            await History.RemoveAsync(RepositoryId, entry);
+            await History.RemoveAsync(RepositoryId, entry.Id);
             _entries.RemoveAll(item => item.Id == entry.Id);
         }
         catch (Exception exception) { Snackbar.Add(L.T("Could not remove query from history: {0}", exception.Message), Severity.Error); }
@@ -108,7 +130,7 @@
         catch (Exception exception) { Snackbar.Add(L.T("Could not clear query history: {0}", exception.Message), Severity.Error); }
     }
 
-    private async Task SaveQueryAsync(RepositorySqlQueryHistoryEntry entry)
+    private async Task SaveQueryAsync(RepositorySqlQueryHistoryEntrySummary entry)
     {
         var fileName = $"{SanitizeFileName(entry.ConnectionName)}-{entry.ExecutedAt:yyyyMMdd-HHmmss}.sql";
         var temporaryPath = Path.Combine(FileSystem.CacheDirectory, "sql-query-" + Guid.NewGuid().ToString("N") + ".sql");

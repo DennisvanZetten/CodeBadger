@@ -87,9 +87,11 @@
                     }
                 }
             </MudMenu>
-            <MudButton Class="repository-editor-build-button" Variant="Variant.Outlined" Color="Color.Primary"
-                        StartIcon="@Icons.Material.Filled.Build" Disabled="@(!CanRunBuild || _isRunningBuildTest || _isRunningProject)"
-                       OnClick="RunBuildAsync">@L.T(_isRunningBuildTest ? "Running..." : BuildButtonLabel)</MudButton>
+            <MudTooltip Text="@L.T(_isRunningBuildTest ? "Running..." : BuildButtonFullLabel)" Delay="300">
+                <MudButton Class="repository-editor-build-button" Variant="Variant.Outlined" Color="Color.Primary"
+                           StartIcon="@Icons.Material.Filled.Build" Disabled="@(!CanRunBuild || _isRunningBuildTest || _isRunningProject)"
+                           OnClick="RunBuildAsync">@L.T(_isRunningBuildTest ? "Running..." : BuildButtonLabel)</MudButton>
+            </MudTooltip>
             @if (HasBuildChoices)
             {
                 <MudMenu Icon="@Icons.Material.Filled.ArrowDropDown" Size="Size.Small" Dense="true"
@@ -114,7 +116,7 @@
                         @foreach (var command in FrontendBuildCommands)
                         {
                             <MudMenuItem @key="command" Icon="@(ReferenceEquals(_selectedBuildCommand, command) ? Icons.Material.Filled.Check : null)"
-                                         OnClick="@(() => SelectBuildCommand(command))">@command.Name</MudMenuItem>
+                                         OnClick="@(() => SelectBuildCommand(command))">@FrontendBuildCommandLabel(command)</MudMenuItem>
                         }
                     }
                 </MudMenu>
@@ -757,8 +759,19 @@
     private int _testCommandsCompleted;
     private RepositoryBuildScope _selectedBuildScope = RepositoryBuildScope.All;
     private RepositoryBuildCommand? _selectedBuildCommand;
-    private IReadOnlyList<RepositoryBuildCommand> BuildCommands => _repository?.BuildCommands?.Where(command =>
-        RepositoryBuildCommandCategories.Resolve(command) == RepositoryBuildCommandCategories.Build && IsRunnable(command)).ToArray() ?? [];
+    private IReadOnlyList<RepositoryBuildCommand> _detectedBuildCommands = [];
+    private IReadOnlyList<RepositoryBuildCommand> BuildCommands
+    {
+        get
+        {
+            var saved = _repository?.BuildCommands?.Where(command =>
+                RepositoryBuildCommandCategories.Resolve(command) == RepositoryBuildCommandCategories.Build && IsRunnable(command)).ToList() ?? [];
+            foreach (var detected in _detectedBuildCommands)
+                if (!saved.Any(command => string.Equals(command.Name, detected.Name, StringComparison.OrdinalIgnoreCase)))
+                    saved.Add(detected);
+            return saved;
+        }
+    }
     private IReadOnlyList<RepositoryBuildCommand> BackendBuildCommands => BuildCommands.Where(command =>
         string.Equals(command.ProjectType, ".NET", StringComparison.OrdinalIgnoreCase)).ToArray();
     private IReadOnlyList<RepositoryBuildCommand> FrontendBuildCommands => BuildCommands.Where(command =>
@@ -779,8 +792,8 @@
                 string.Equals(command.ProjectType, "React", StringComparison.OrdinalIgnoreCase)).ToArray(),
             _ => DefaultBuildCommands
         };
-    private string BuildButtonLabel => _selectedBuildCommand is not null
-        ? L.T("Build: {0}", _selectedBuildCommand.Name.Replace("Build ", string.Empty, StringComparison.Ordinal))
+    private string BuildButtonFullLabel => _selectedBuildCommand is not null
+        ? L.T("Build: {0}", FrontendBuildCommandLabel(_selectedBuildCommand))
         : HasBackendAndFrontendBuilds
             ? _selectedBuildScope switch
         {
@@ -793,6 +806,21 @@
                 : FrontendBuildCommands.Count > 0
                     ? "Build frontend"
                     : "Build all";
+    private string BuildButtonLabel => _selectedBuildCommand is not null
+        ? L.T("Build {0}", FrontendBuildScriptName(_selectedBuildCommand))
+        : L.T(BuildButtonFullLabel);
+    private string FrontendBuildCommandLabel(RepositoryBuildCommand command)
+    {
+        var script = FrontendBuildScriptName(command);
+        return $"{script} — {command.Name.Replace("Build ", string.Empty, StringComparison.Ordinal)}";
+    }
+    private static string FrontendBuildScriptName(RepositoryBuildCommand command)
+    {
+        var script = command.Command.Split(' ', StringSplitOptions.RemoveEmptyEntries).LastOrDefault() ?? "build";
+        if (script.StartsWith("run", StringComparison.OrdinalIgnoreCase))
+            script = "build";
+        return script;
+    }
     private IReadOnlyList<RepositoryBuildCommand> RunCommands => _runCommands;
     private static string ShortRunTargetName(string? name)
     {
@@ -873,7 +901,10 @@
             string.IsNullOrWhiteSpace(_repository.Name) ? Path.GetFileName(_repository.Path) : _repository.Name;
         if (_repository is not null && Directory.Exists(_repository.Path))
         {
-            _runCommands = EditorProjectDetection.Detect(_repository.Path).Where(command =>
+            var detectedCommands = EditorProjectDetection.Detect(_repository.Path);
+            _detectedBuildCommands = detectedCommands.Where(command =>
+                RepositoryBuildCommandCategories.Resolve(command) == RepositoryBuildCommandCategories.Build && IsRunnable(command)).ToArray();
+            _runCommands = detectedCommands.Where(command =>
                 RepositoryBuildCommandCategories.Resolve(command) == RepositoryBuildCommandCategories.Run && IsRunnable(command)).ToArray();
             var rememberedCommand = settings.RepositoryEditorRunCommands.GetValueOrDefault(RepositoryId.ToString("N"));
             _repository.RunConfigurations ??= [];

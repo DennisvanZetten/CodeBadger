@@ -2609,7 +2609,7 @@ html[data-platform="macos"] .repository-activity-spinner-opencode::before {
 .repository-editor-run-button { flex: 0 0 auto; }
 .repository-editor-run-menu { flex: 0 0 auto; margin-left: -0.45rem; }
 .repository-editor-build-menu { flex: 0 0 auto; margin-left: -0.45rem; }
-.repository-editor-build-button { max-width: 20rem; }
+.repository-editor-build-button { flex: 0 1 auto; min-width: 7rem; max-width: 11rem; }
 .repository-editor-build-button .mud-button-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .repository-editor-run-target-name { max-width: 12rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .repository-run-configuration-services { max-height: 18rem; overflow: auto; padding: 0.65rem; }

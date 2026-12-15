@@ -59,6 +59,7 @@ public sealed class LocalizationService
         ["Build backend"] = ["Build backend", "Backend bouwen", "Backend bauen", "Construire le backend"],
         ["Build frontend"] = ["Build frontend", "Frontend bouwen", "Frontend bauen", "Construire le frontend"],
         ["Build: {0}"] = ["Build: {0}", "Bouwen: {0}", "Build: {0}", "Build : {0}"],
+        ["Build {0}"] = ["Build {0}", "Bouwen: {0}", "Build {0}", "Build : {0}"],
         ["Frontend build scripts"] = ["Frontend build scripts", "Frontend-buildscripts", "Frontend-Buildskripte", "Scripts de build frontend"],
         ["Choose build targets"] = ["Choose build targets", "Kies wat je wilt bouwen", "Build-Ziele auswählen", "Choisir les cibles de build"],
         ["Build & Test settings"] = ["Build & Test settings", "Build- en testinstellingen", "Build- und Testeinstellungen", "Paramètres de build et de test"],

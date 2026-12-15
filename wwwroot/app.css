@@ -2746,8 +2746,8 @@ html[data-platform="macos"] .repository-activity-spinner-opencode::before {
 .repository-editor-peek header strong { flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .repository-editor-peek pre { min-height: 0; overflow: auto; margin: 0; padding: 0.65rem; color: var(--mud-palette-text-primary); font: inherit; white-space: pre; }
 .repository-editor-terminal-host[hidden] { display: none !important; }
-.repository-editor-terminal-host { flex: 1 1 0; min-height: 0; padding: 0.25rem; }
-.repository-editor-terminal-host .repository-terminal { height: 100%; min-height: 0; padding-bottom: 1rem; }
+.repository-editor-terminal-host { position: relative; flex: 1 1 0; min-height: 0; padding: 0.25rem; }
+.repository-editor-terminal-host .repository-terminal { position: absolute; inset: 0.25rem; width: auto; height: auto; min-height: 0; padding: 0; }
 .repository-editor-explorer-splitter, .repository-editor-terminal-splitter { position: relative; z-index: 3; flex: 0 0 8px; touch-action: none; outline: none; }
 .repository-editor-explorer-splitter { cursor: col-resize; }
 .repository-editor-terminal-splitter { cursor: row-resize; }

@@ -31,6 +31,7 @@ namespace GitBranchCheckout
                 await Git(root, "clone", "--branch", "main", remote, work);
 
                 var service = new GitBranchService(new LocalizationService(), NullLogger<GitBranchService>.Instance);
+                await TestHistoryOrderAsync(root, service);
                 var result = await service.CheckoutRemoteBranchAndPullAsync(work, "origin/feature/remote-only");
                 AssertSuccess(result);
                 await AssertGit(work, "feature/remote-only", "branch", "--show-current");
@@ -193,6 +194,50 @@ namespace GitBranchCheckout
             }
         }
 
+        private static async Task TestHistoryOrderAsync(string root, GitBranchService service)
+        {
+            var repository = Path.Combine(root, "history-order");
+            Directory.CreateDirectory(repository);
+            await Git(repository, "init", "--initial-branch=main");
+            await Git(repository, "config", "user.name", "Test");
+            await Git(repository, "config", "user.email", "test@example.com");
+            await GitWithDates(repository, "2026-01-01T12:00:00Z", "2026-01-01T12:00:00Z",
+                "commit", "--allow-empty", "-m", "base");
+            var baseHash = (await Git(repository, "rev-parse", "HEAD")).Trim();
+            await Git(repository, "switch", "-c", "feature");
+            await GitWithDates(repository, "2026-01-02T12:00:00Z", "2026-01-05T12:00:00Z",
+                "commit", "--allow-empty", "-m", "recent cherry-picked feature");
+            var featureHash = (await Git(repository, "rev-parse", "HEAD")).Trim();
+            await Git(repository, "switch", "main");
+            await GitWithDates(repository, "2026-01-04T12:00:00Z", "2026-01-04T12:00:00Z",
+                "commit", "--allow-empty", "-m", "older main commit");
+            var mainHash = (await Git(repository, "rev-parse", "HEAD")).Trim();
+            // Even with a clock-skewed merge date, both parents must stay below the merge.
+            await GitWithDates(repository, "2026-01-03T12:00:00Z", "2026-01-03T12:00:00Z",
+                "merge", "--no-ff", "feature", "-m", "merge feature");
+            var mergeHash = (await Git(repository, "rev-parse", "HEAD")).Trim();
+            await Git(repository, "tag", "release", featureHash);
+
+            var expected = new[] { mergeHash, featureHash, mainHash, baseHash };
+            for (var refresh = 0; refresh < 3; refresh++)
+            {
+                var snapshot = await service.GetRepositorySnapshotAsync(repository, fetch: refresh == 2);
+                if (!snapshot.IsValid)
+                    throw new InvalidOperationException($"History snapshot failed: {snapshot.Error}");
+                if (!snapshot.Commits.Select(commit => commit.Hash).SequenceEqual(expected))
+                    throw new InvalidOperationException($"Incorrect history order on refresh {refresh}: {string.Join(", ", snapshot.Commits.Select(commit => commit.Subject))}");
+                var indices = snapshot.Commits.Select((commit, index) => (commit.Hash, index))
+                    .ToDictionary(item => item.Hash, item => item.index);
+                foreach (var commit in snapshot.Commits)
+                    foreach (var parent in commit.Parents)
+                        if (indices.TryGetValue(parent, out var parentIndex) && parentIndex <= indices[commit.Hash])
+                            throw new InvalidOperationException("A parent was rendered above its child.");
+                if (snapshot.Commits[1].Tags?.Any(tag => tag.Name == "release") != true)
+                    throw new InvalidOperationException("Release tag was not attached to its commit.");
+            }
+            Console.WriteLine("Git history ordering tests passed.");
+        }
+
         private static void AssertSuccess(GitOperationResult result)
         {
             if (!result.Success)
@@ -206,9 +251,17 @@ namespace GitBranchCheckout
                 throw new InvalidOperationException($"Expected '{expected}', got '{actual.Trim()}'.");
         }
 
-        private static async Task<string> Git(string directory, params string[] arguments)
+        private static Task<string> Git(string directory, params string[] arguments) =>
+            GitCore(directory, null, null, arguments);
+
+        private static Task<string> GitWithDates(string directory, string authorDate, string committerDate, params string[] arguments) =>
+            GitCore(directory, authorDate, committerDate, arguments);
+
+        private static async Task<string> GitCore(string directory, string? authorDate, string? committerDate, params string[] arguments)
         {
             var start = new ProcessStartInfo("git") { WorkingDirectory = directory, UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true };
+            if (authorDate is not null) start.Environment["GIT_AUTHOR_DATE"] = authorDate;
+            if (committerDate is not null) start.Environment["GIT_COMMITTER_DATE"] = committerDate;
             foreach (var argument in arguments) start.ArgumentList.Add(argument);
             using var process = Process.Start(start) ?? throw new InvalidOperationException("Could not start Git.");
             var output = process.StandardOutput.ReadToEndAsync();

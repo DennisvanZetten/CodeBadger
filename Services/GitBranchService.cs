@@ -63,7 +63,9 @@ public sealed class GitBranchService
         if (branchesResult.Success)
         await ReportProgressAsync(progress, "Loading recent commits...", branchCount);
         cancellationToken.ThrowIfCancellationRequested();
-        var historyResult = await RunGitAsync(path, "log", "--exclude=refs/stash", "--all", "--author-date-order", "-n", "100", "--date=iso-strict", "--format=%H%x1f%P%x1f%h%x1f%s%x1f%an%x1f%ad");
+        // Order by committer date while keeping children above their parents. Author
+        // dates survive cherry-picks/rebases and can misorder otherwise recent commits.
+        var historyResult = await RunGitAsync(path, "log", "--exclude=refs/stash", "--all", "--date-order", "-n", "100", "--date=iso-strict", "--format=%H%x1f%P%x1f%h%x1f%s%x1f%an%x1f%ad");
 
         if (!statusResult.Success)
             return GitRepositorySnapshot.Invalid(_localization.T("Could not load the Git working tree: {0}", GitFailureDetail(statusResult)));

@@ -13,6 +13,7 @@
 @inject ISnackbar Snackbar
 @inject ILogger<GitRepositoryPanel> Logger
 @inject WindowsTerminalSessionService TerminalService
+@inject NavigationManager Navigation
 @implements IAsyncDisposable
 
 <div class="git-overview-inline git-overview-content" @ref="_overviewElement">
@@ -873,7 +874,8 @@
                 else if (_view == GitView.Commit)
                 {
                     <GitCommitPanel @key="RepositoryPath" RepositoryPath="@RepositoryPath" AiSettings="@AiSettings" RepositorySettings="@RepositorySettings"
-                                    InitialFiles="@_files" IsRefreshing="@_isLoading" OnGitStatusRefresh="RefreshCommitStatusAsync" />
+                                    InitialFiles="@_files" IsRefreshing="@_isLoading" OnGitStatusRefresh="RefreshCommitStatusAsync"
+                                    OpenInCodeEditor="OpenInCodeEditorAsync" />
                 }
                 <MudText Typo="Typo.caption" Color="Color.Secondary" Class="git-overview-status">
                     @_snapshot.ChangedFiles @L.T("changed") · @_snapshot.StagedFiles @L.T("Staged changes") · @_snapshot.UnstagedFiles @L.T("Unstaged changes") · @_snapshot.Ahead @L.T("Ahead") / @_snapshot.Behind @L.T("Behind")
@@ -889,6 +891,7 @@
     [Parameter] public RepositoryEntry? RepositorySettings { get; set; }
     [Parameter] public GitRepositorySnapshot? GitStatus { get; set; }
     [Parameter] public EventCallback OnGitStatusRefresh { get; set; }
+    [Parameter] public EventCallback<string> OpenInCodeEditor { get; set; }
 
     private GitRepositorySnapshot? _snapshot;
     private GitSubmoduleSnapshot _submodules = new([]);
@@ -904,6 +907,16 @@
     private bool _isLoadingSubmodules = true;
     private int _submoduleRefreshVersion;
     private bool _isDisposed;
+
+    private async Task OpenInCodeEditorAsync(string path)
+    {
+        if (OpenInCodeEditor.HasDelegate)
+        {
+            await OpenInCodeEditor.InvokeAsync(path);
+            return;
+        }
+        Navigation.NavigateTo($"/repository/{RepositorySettings?.Id}/editor?file={Uri.EscapeDataString(path)}");
+    }
     private string _loadingStage = "Checking repository...";
     private int? _loadedBranchCount;
     private bool _isOperating;

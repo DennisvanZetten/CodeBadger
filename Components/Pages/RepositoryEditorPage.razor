@@ -33,8 +33,6 @@
     else
     {
         <header class="repository-editor-header">
-            <MudIconButton Icon="@Icons.Material.Filled.ArrowBack" aria-label="@L.T("Back to repository")"
-                           OnClick="GoBackAsync" />
             @if (_searchOpen)
             {
                 <div class="repository-editor-search-host" @ref="_searchHost">
@@ -992,6 +990,23 @@
 
     private bool _isEditorRendered;
     private RepositoryEditorSearchResult? _pendingSearchResult;
+    private string? _pendingGitFilePath;
+
+    public Task OpenFileFromGitAsync(string path) => InvokeAsync(async () =>
+    {
+        if (_repository is null || string.IsNullOrWhiteSpace(path)) return;
+        var fullPath = Path.GetFullPath(Path.Combine(_repository.Path, path));
+        var root = Path.GetFullPath(_repository.Path).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+        if (!fullPath.StartsWith(root, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal) || !File.Exists(fullPath))
+        {
+            Snackbar.Add(L.T("The selected file is outside the repository."), Severity.Warning);
+            return;
+        }
+        var relativePath = Path.GetRelativePath(_repository.Path, fullPath);
+        _testsTabActive = false;
+        _pendingGitFilePath = relativePath;
+        StateHasChanged();
+    });
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
@@ -1108,6 +1123,13 @@
             _pendingSearchResult = null;
             try { await JS.InvokeVoidAsync("codeBadgerEditor.goToSearchResult", _editorHost, result.Index, _searchQuery.Length, true); }
             catch (JSException) { }
+        }
+
+        if (_isEditorRendered && _pendingGitFilePath is { } gitFilePath)
+        {
+            _pendingGitFilePath = null;
+            await SelectFileAsync(gitFilePath);
+            await InvokeAsync(StateHasChanged);
         }
 
         if (_isEditorRendered && _pendingDiagnosticNavigation is { } diagnostic)

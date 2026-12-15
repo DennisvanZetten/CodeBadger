@@ -9,7 +9,16 @@
 <div class="git-commit-workspace repository-inline-commit-workspace" inert="@IsRefreshing" aria-busy="@(IsRefreshing ? "true" : "false")">
     <MudPaper Class="pa-3 git-dialog-panel git-diff-panel" Outlined="true" Elevation="0">
         <MudStack Spacing="2" Class="git-diff-section">
-            <MudText Typo="Typo.subtitle1">@L.T("Diff {0}", _selectedFile is null ? "" : $"— {_selectedFile.Path}")</MudText>
+            <MudStack Row="true" AlignItems="AlignItems.Center" Justify="Justify.SpaceBetween">
+                <MudText Typo="Typo.subtitle1">@L.T("Diff {0}", _selectedFile is null ? "" : $"— {_selectedFile.Path}")</MudText>
+                @if (_selectedFile is not null)
+                {
+                    <MudTooltip Text="@L.T("Open in code editor")">
+                        <MudIconButton Size="Size.Small" Icon="@Icons.Material.Filled.Code" aria-label="@L.T("Open in code editor")"
+                                       OnClick="() => OpenInCodeEditorAsync(_selectedFile.Path)" />
+                    </MudTooltip>
+                }
+            </MudStack>
             @if (_selectedFile is null)
             {
                 <MudText Typo="Typo.body2" Color="Color.Secondary">@L.T("Select a file to view its diff.")</MudText>
@@ -111,6 +120,7 @@
     [Parameter] public IReadOnlyList<GitFileChange>? InitialFiles { get; set; }
     [Parameter] public bool IsRefreshing { get; set; }
     [Parameter] public EventCallback OnGitStatusRefresh { get; set; }
+    [Parameter] public EventCallback<string> OpenInCodeEditor { get; set; }
 
     private IReadOnlyList<GitFileChange> _files = [];
     private GitFileChange? _selectedFile;
@@ -200,6 +210,8 @@
         _selectedFileIsStaged = staged;
         await LoadDiffAsync(file, staged);
     }
+
+    private Task OpenInCodeEditorAsync(string path) => OpenInCodeEditor.InvokeAsync(path);
 
     private async Task LoadDiffAsync(GitFileChange file, bool? staged = null)
     {

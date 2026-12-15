@@ -32,7 +32,7 @@
     else
     {
         <nav class="repository-tool-navigation" aria-label="@L.T("Repository tools")">
-            @foreach (var tool in new[] { "CodeBadger", "Git", "Code", "Database" })
+            @foreach (var tool in new[] { "AI", "Git", "Code", "Database" })
             {
                 <button type="button" class="@(_activeTool == tool ? "is-active" : null)"
                         title="@L.T(ToolTitle(tool))" aria-label="@L.T(ToolTitle(tool))"
@@ -318,7 +318,7 @@
                             </div>
                         }
                     <div class="repository-codebadger-session-content">
-                        @foreach (var session in _terminalSessions.Where(session => IsWorkspaceActive && (_activeTool is "CodeBadger" or "Git") && session.Id == _selectedTerminalSessionId))
+                        @foreach (var session in _terminalSessions.Where(session => IsWorkspaceActive && (_activeTool is "AI" or "Git") && session.Id == _selectedTerminalSessionId))
                         {
                             <div @key="session.Id" class="repository-codebadger-terminal-view" style="display:@(session.Id == _selectedTerminalSessionId ? "flex" : "none");--codebadger-chat-scale:@(_settings.CodeBadgerChatScale.ToString(System.Globalization.CultureInfo.InvariantCulture))">
                                 <div class="repository-codebadger-conversation-shell">
@@ -739,14 +739,15 @@
             @if (_gitPanelWasOpened)
             {
                 <GitRepositoryPanel @key="Repository.Path" RepositoryName="@RepositoryTitle" RepositoryPath="@Repository.Path" AiSettings="@_settings"
-                                    RepositorySettings="@Repository" GitStatus="@GitSnapshot" OnGitStatusRefresh="OnGitStatusRefresh" />
+                                    RepositorySettings="@Repository" GitStatus="@GitSnapshot" OnGitStatusRefresh="OnGitStatusRefresh"
+                                    OpenInCodeEditor="OpenGitFileInCodeEditorAsync" />
             }
         </div>
         </div>
         @if (_codeToolOpened)
         {
             <div class="repository-tool-editor" hidden="@(_activeTool != "Code")">
-                <RepositoryEditorPage RepositoryId="@Repository.Id" IsActive="@(IsWorkspaceActive && _activeTool == "Code")"
+                <RepositoryEditorPage @ref="_codeEditorReference" RepositoryId="@Repository.Id" IsActive="@(IsWorkspaceActive && _activeTool == "Code")"
                                       OnClose="ReturnToTerminal" />
             </div>
         }
@@ -767,7 +768,7 @@
                     <span class="repository-unified-behind" title="@L.T("Behind")">↓ @snapshot.Behind</span>
                 }
             </div>
-            @if (_activeTool == "CodeBadger" && ShowCodeBadgerTerminal &&
+            @if (_activeTool == "AI" && ShowCodeBadgerTerminal &&
                  _terminalSessions.FirstOrDefault(candidate => candidate.Id == _selectedTerminalSessionId) is { } statusSession)
             {
                 <div class="repository-unified-agent-status">
@@ -833,15 +834,17 @@
     private double _gitPanelHeight = 100;
     private bool _isGitExpanded;
     private bool _gitPanelWasOpened;
-    private string _activeTool = "CodeBadger";
+    private string _activeTool = "AI";
+    private RepositoryEditorPage? _codeEditorReference;
     private string? _lastRequestedTool;
     private bool _codeToolOpened;
     private bool _databaseToolOpened;
-    private bool IsTerminalVisible => IsVisible && _activeTool is "CodeBadger" or "Git";
+    private string? _pendingCodeEditorPath;
+    private bool IsTerminalVisible => IsVisible && _activeTool is "AI" or "Git";
 
     private static string ToolIcon(string tool) => tool switch
     {
-        "CodeBadger" => Icons.Material.Filled.Terminal,
+        "AI" => Icons.Material.Filled.Terminal,
         "Git" => Icons.Material.Filled.AccountTree,
         "Code" => Icons.Material.Filled.Code,
         "Database" => Icons.Material.Filled.Storage,
@@ -850,7 +853,7 @@
 
     private static string ToolTitle(string tool) => tool switch
     {
-        "CodeBadger" => "CodeBadger terminal",
+        "AI" => "AI terminal",
         "Git" => "Git overview",
         "Code" => "Code editor",
         "Database" => "Database editor",
@@ -862,7 +865,7 @@
         _activeTool = tool;
         _codeToolOpened |= tool == "Code";
         _databaseToolOpened |= tool == "Database";
-        if (tool is "CodeBadger" or "Git")
+        if (tool is "AI" or "Git")
         {
             _isGitExpanded = tool == "Git" || IsGroupNonOwner;
             if (_isGitExpanded)
@@ -873,7 +876,18 @@
         }
     }
 
-    private void ReturnToTerminal() => SelectTool("CodeBadger");
+    private void ReturnToTerminal() => SelectTool("AI");
+
+    private async Task OpenGitFileInCodeEditorAsync(string path)
+    {
+        SelectTool("Code");
+        if (_codeEditorReference is not null)
+        {
+            await _codeEditorReference.OpenFileFromGitAsync(path);
+            return;
+        }
+        _pendingCodeEditorPath = path;
+    }
     private bool _wasGroupNonOwner;
     private bool EffectiveTerminalEnabled => RepositoryGroup?.CodeBadgerTerminalEnabled ?? Repository.CodeBadgerTerminalEnabled;
     private RepositoryEntry GroupTerminalOwner => RepositoryGroup is null
@@ -1411,7 +1425,12 @@
     }
 
     private Task HandleSqlResultsSharedAsync(Guid repositoryId, string prompt) => repositoryId == Repository.Id
-        ? InvokeAsync(() => ShareSqlResultsWithAgentAsync(prompt))
+        ? InvokeAsync(async () =>
+        {
+            if (!IsWorkspaceActive) return;
+            SelectTool("AI");
+            await ShareSqlResultsWithAgentAsync(prompt);
+        })
         : Task.CompletedTask;
 
     private void HandleSessionSelectionRequested(Guid repositoryId, Guid terminalSessionId)
@@ -1450,7 +1469,7 @@
             return;
         }
         await SubmitTerminalInputAsync(session.Id.ToString(), prompt);
-        SelectTool("CodeBadger");
+        SelectTool("AI");
     }
 
     protected override async Task OnParametersSetAsync()
@@ -1582,6 +1601,12 @@
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
         SynchronizeAgentStatusRotationTimer();
+
+        if (_activeTool == "Code" && _pendingCodeEditorPath is { } pendingPath && _codeEditorReference is not null)
+        {
+            _pendingCodeEditorPath = null;
+            await _codeEditorReference.OpenFileFromGitAsync(pendingPath);
+        }
 
         if (!_gitWorkspaceSplitterAttached && _workspaceSplitterGrip.Id is not null)
         {

@@ -2608,6 +2608,7 @@ html[data-platform="macos"] .repository-activity-spinner-opencode::before {
 .repository-editor-header { display: flex; align-items: center; gap: 0.65rem; min-height: 2.75rem; margin-bottom: 0.5rem; }
 .repository-editor-run-button { flex: 0 0 auto; }
 .repository-editor-run-menu { flex: 0 0 auto; margin-left: -0.45rem; }
+.repository-editor-build-menu { flex: 0 0 auto; margin-left: -0.45rem; }
 .repository-editor-run-target-name { max-width: 12rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .repository-run-configuration-services { max-height: 18rem; overflow: auto; padding: 0.65rem; }
 .repository-run-project-list { display: flex; flex-direction: column; align-items: stretch; gap: 0.1rem; padding-top: 0.35rem; }

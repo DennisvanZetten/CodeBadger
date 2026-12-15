@@ -90,6 +90,16 @@
             <MudButton Class="repository-editor-build-button" Variant="Variant.Outlined" Color="Color.Primary"
                         StartIcon="@Icons.Material.Filled.Build" Disabled="@(!CanRunBuild || _isRunningBuildTest || _isRunningProject)"
                        OnClick="RunBuildAsync">@L.T(_isRunningBuildTest ? "Running..." : "Build")</MudButton>
+            @if (HasBackendAndFrontendBuilds)
+            {
+                <MudMenu Icon="@Icons.Material.Filled.ArrowDropDown" Size="Size.Small" Dense="true"
+                         Class="repository-editor-build-menu" Disabled="@(_isRunningBuildTest || _isRunningProject)"
+                         aria-label="@L.T("Choose build targets")">
+                    <MudMenuItem OnClick="RunBuildAsync">@L.T("Build all")</MudMenuItem>
+                    <MudMenuItem OnClick="@(() => RunBuildAsync(BackendBuildCommands))">@L.T("Build backend")</MudMenuItem>
+                    <MudMenuItem OnClick="@(() => RunBuildAsync(FrontendBuildCommands))">@L.T("Build frontend")</MudMenuItem>
+                </MudMenu>
+            }
             <MudButton Class="repository-editor-tests-button" Variant="@(_unitTestsTabOpen ? Variant.Filled : Variant.Outlined)"
                        Color="Color.Primary" StartIcon="@Icons.Material.Filled.Science"
                        aria-pressed="@_unitTestsTabOpen" OnClick="OpenUnitTestsView">@L.T("Unit tests")</MudButton>
@@ -728,6 +738,11 @@
     private int _testCommandsCompleted;
     private IReadOnlyList<RepositoryBuildCommand> BuildCommands => _repository?.BuildCommands?.Where(command =>
         RepositoryBuildCommandCategories.Resolve(command) == RepositoryBuildCommandCategories.Build && IsRunnable(command)).ToArray() ?? [];
+    private IReadOnlyList<RepositoryBuildCommand> BackendBuildCommands => BuildCommands.Where(command =>
+        string.Equals(command.ProjectType, ".NET", StringComparison.OrdinalIgnoreCase)).ToArray();
+    private IReadOnlyList<RepositoryBuildCommand> FrontendBuildCommands => BuildCommands.Where(command =>
+        string.Equals(command.ProjectType, "React", StringComparison.OrdinalIgnoreCase)).ToArray();
+    private bool HasBackendAndFrontendBuilds => BackendBuildCommands.Count > 0 && FrontendBuildCommands.Count > 0;
     private IReadOnlyList<RepositoryBuildCommand> RunCommands => _runCommands;
     private static string ShortRunTargetName(string? name)
     {
@@ -2306,10 +2321,15 @@
 
     private async Task RunBuildAsync()
     {
-        if (_isRunningBuildTest || !CanRunBuild)
+        await RunBuildAsync(BuildCommands);
+    }
+
+    private async Task RunBuildAsync(IReadOnlyList<RepositoryBuildCommand> commands)
+    {
+        if (_isRunningBuildTest || commands.Count == 0)
             return;
         _testsTabActive = false;
-        await QueueBuildTestCommandsAsync(BuildCommands, areTests: false);
+        await QueueBuildTestCommandsAsync(commands, areTests: false);
     }
 
     private async Task CopyTerminalSelectionAsync()

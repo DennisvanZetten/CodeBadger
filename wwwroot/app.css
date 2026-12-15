@@ -2772,14 +2772,15 @@ body.repository-editor-resizing-y, body.repository-editor-resizing-y * { cursor:
 .repository-editor-completion { display: flex; align-items: center; gap: 0.6rem; padding: 0.2rem 0.45rem; border-radius: 0.2rem; }
 .repository-editor-completion.is-active { background: color-mix(in srgb, var(--mud-palette-primary) 25%, transparent); }
 .repository-editor-completion-kind { margin-left: auto; color: var(--mud-palette-text-secondary); font: 0.68rem var(--mud-typography-default-family); }
-.repository-code-highlight, .repository-code-input, .repository-code-gutter { position: absolute; inset: 0; box-sizing: border-box; height: 100%; margin: 0; padding: 12px 16px; border: 0; white-space: pre; overflow: auto; font: inherit; line-height: 1.54 !important; letter-spacing: normal; word-spacing: normal; font-variant-ligatures: none; tab-size: inherit; }
+.repository-code-highlight, .repository-code-input, .repository-code-gutter { position: absolute; inset: 0; box-sizing: border-box; height: 100%; margin: 0; padding: 12px 16px; border: 0; white-space: pre; overflow: auto; font: inherit; line-height: var(--repository-editor-line-height, 20px) !important; letter-spacing: normal; word-spacing: normal; font-variant-ligatures: none; tab-size: inherit; }
 .repository-code-highlight, .repository-code-input { left: 3.7rem; width: calc(100% - 3.7rem); }
 .repository-code-highlight { color: var(--mud-palette-text-primary); pointer-events: none; }
 .repository-code-diagnostic { text-decoration-line: underline; text-decoration-style: wavy; text-decoration-color: var(--mud-palette-error); text-decoration-thickness: 1.5px; text-underline-offset: 2px; }
 .repository-code-diagnostic-warning { text-decoration-color: var(--mud-palette-warning); }
 .repository-code-gutter { z-index: 1; right: auto; width: 3.7rem; overflow: hidden; border-right: 1px solid var(--mud-palette-divider); background: var(--mud-palette-surface); color: var(--mud-palette-text-secondary); text-align: right; user-select: none; pointer-events: none; }
-.repository-code-highlight code, .repository-code-gutter code { display: block; font: inherit; line-height: 1.54 !important; letter-spacing: inherit; word-spacing: inherit; font-variant-ligatures: inherit; }
-.repository-code-gutter code > span { display: block; height: 1.54em; line-height: 1.54 !important; }
+.repository-code-highlight code, .repository-code-gutter code { display: block; font: inherit; line-height: var(--repository-editor-line-height, 20px) !important; letter-spacing: inherit; word-spacing: inherit; font-variant-ligatures: inherit; }
+.repository-code-highlight code::after { content: "\200b"; }
+.repository-code-gutter code > span { display: block; height: var(--repository-editor-line-height, 20px); line-height: var(--repository-editor-line-height, 20px) !important; }
 .repository-code-input { resize: none; background: transparent; color: transparent; caret-color: var(--mud-palette-text-primary); -webkit-text-fill-color: transparent; outline: none; }
 .repository-code-input::selection { background: color-mix(in srgb, var(--mud-palette-primary) 38%, transparent); }
 .syntax-keyword { color: var(--editor-syntax-keyword, #c586c0); }

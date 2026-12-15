@@ -46,15 +46,18 @@ window.codeBadgerEditor = {
         if (!code || !gutter || !input) return;
 
         input.value = source;
+        // Browsers normalize textarea line endings to LF. Keep the visible layer
+        // and the textarea's character offsets identical for CRLF source files.
+        const editorSource = input.value;
         host.dataset.filePath = filePath;
         host._diagnostics = [];
-        renderEditorHighlight(host, source);
+        renderEditorHighlight(host, editorSource);
         window.codeBadgerEditor.setOptions(host, options || {});
-        const lineCount = Math.max(1, source.split("\n").length);
+        const lineCount = Math.max(1, editorSource.split("\n").length);
         gutter.innerHTML = Array.from({ length: lineCount }, (_, index) => `<span>${index + 1}</span>`).join("");
-        host.dataset.originalContent = originalSource ?? source;
+        host.dataset.originalContent = normalizeEditorLineEndings(originalSource ?? source);
         host._requestDiagnostics?.();
-        updateEditorStatus(host, source);
+        updateEditorStatus(host, editorSource);
         gutter.parentElement.scrollTop = input.scrollTop;
         code.parentElement.scrollTop = input.scrollTop;
         code.parentElement.scrollLeft = input.scrollLeft;
@@ -275,7 +278,7 @@ window.codeBadgerEditor = {
     },
     markSaved: function (host, content) {
         if (!host) return;
-        host.dataset.originalContent = content;
+        host.dataset.originalContent = normalizeEditorLineEndings(content);
         const input = host.querySelector(".repository-code-input");
         updateEditorStatus(host, input?.value ?? content);
     },
@@ -323,8 +326,12 @@ window.codeBadgerEditor = {
         const input = host?.querySelector(".repository-code-input");
         if (!input || input.dataset.completionKeysAttached) return;
         input.dataset.completionKeysAttached = "true";
+        // Scrolling (including automatic caret scrolling) must move both layers
+        // in the same browser event, not after a round trip through Blazor.
+        input.addEventListener("scroll", () => window.codeBadgerEditor.syncScroll(host));
         input.addEventListener("input", event => {
             scheduleEditorUpdate(host, input);
+            window.codeBadgerEditor.syncScroll(host);
             updateEditorStatus(host, input.value);
             if (!event.isComposing) scheduleEditorCompletions(host, input);
         });
@@ -528,6 +535,10 @@ window.codeBadgerEditor = {
     }
 };
 
+function normalizeEditorLineEndings(source) {
+    return source.replace(/\r\n?/g, "\n");
+}
+
 function handleAutoClosing(input, event, filePath) {
     if (event.isComposing || event.ctrlKey || event.metaKey || event.altKey || input.selectionStart !== input.selectionEnd)
         return false;
@@ -621,69 +632,18 @@ function updateGutter(gutter, source) {
 function scheduleEditorUpdate(host, input) {
     host._editorPendingSource = input.value;
     window.clearTimeout(host._editorUpdateTimer);
-    // Patch just the changed text in the highlighted layer so existing colours stay
-    // visible while the complete syntax highlighting is refreshed after typing.
-    if (!patchEditorHighlight(host, input.value))
-        renderEditorHighlight(host, input.value);
+    // The textarea text is transparent and the highlighted layer is what the user
+    // sees. Update it synchronously on every edit so its text positions always
+    // match the textarea's selection and caret (incremental DOM range patches can
+    // drift when edits cross syntax-highlight spans).
+    renderEditorHighlight(host, input.value);
     host._editorUpdateTimer = window.setTimeout(() => {
         if (!host.isConnected) return;
         const source = host._editorPendingSource;
-        const code = host.querySelector(".repository-code-highlight code");
         const gutter = host.querySelector(".repository-code-gutter code");
-        if (code) renderEditorHighlight(host, source);
         if (gutter) updateGutter(gutter, source);
         window.codeBadgerEditor.syncScroll(host);
     }, 120);
-}
-
-function patchEditorHighlight(host, source) {
-    const code = host.querySelector(".repository-code-highlight code");
-    const previous = host._editorRenderedSource;
-    if (!code || typeof previous !== "string") return false;
-    if (previous === source) return true;
-
-    let start = 0;
-    const commonLength = Math.min(previous.length, source.length);
-    while (start < commonLength && previous[start] === source[start]) start++;
-    let oldEnd = previous.length;
-    let newEnd = source.length;
-    while (oldEnd > start && newEnd > start && previous[oldEnd - 1] === source[newEnd - 1]) {
-        oldEnd--;
-        newEnd--;
-    }
-
-    const walker = document.createTreeWalker(code, NodeFilter.SHOW_TEXT);
-    let node;
-    let offset = 0;
-    let startNode = null, endNode = null, startOffset = 0, endOffset = 0;
-    while ((node = walker.nextNode())) {
-        const end = offset + node.length;
-        if (!startNode && start < end) { startNode = node; startOffset = start - offset; }
-        if (oldEnd <= end) {
-            endNode = node;
-            endOffset = oldEnd - offset;
-            if (!startNode) { startNode = node; startOffset = start - offset; }
-            break;
-        }
-        offset = end;
-    }
-    if (!startNode && previous.length === 0) {
-        code.textContent = source;
-        host._editorRenderedSource = source;
-        return true;
-    }
-    if (!startNode || !endNode) return false;
-    const range = document.createRange();
-    range.setStart(startNode, startOffset);
-    range.setEnd(endNode, endOffset);
-    range.deleteContents();
-    const inserted = source.slice(start, newEnd);
-    if (inserted) range.insertNode(document.createTextNode(inserted));
-    // Never leave text in the mirror that is absent from the textarea: even an
-    // invisible trailing sentinel can appear as a character that cannot be deleted.
-    if (code.textContent !== source) return false;
-    host._editorRenderedSource = source;
-    return true;
 }
 
 function renderEditorHighlight(host, source) {
@@ -708,6 +668,8 @@ function renderEditorHighlight(host, source) {
     html += renderDiagnosticSource(source.slice(last), last, diagnostics, filePath);
     code.innerHTML = html;
     host._editorRenderedSource = source;
+    // Rebuilding the mirror can clamp its scroll position, especially at EOF.
+    window.codeBadgerEditor.syncScroll(host);
 }
 
 function renderDiagnosticSource(source, offset, diagnostics, filePath) {

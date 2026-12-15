@@ -327,14 +327,13 @@
                         <span class="repository-editor-language">@_language</span>
                     </div>
                 <div class="repository-code-editor" @key="_selectedPath" @ref="_editorHost"
-                     style="@($"--repository-editor-font-size: {_editorFontSize}px")"
+                     style="@($"--repository-editor-font-size: {_editorFontSize}px; --repository-editor-line-height: {Math.Round(_editorFontSize * 1.54)}px")"
                      data-unsaved-label="@L.T("Unsaved changes")" data-saved-label="@L.T("All changes saved")">
                             <div class="repository-editor-completions" role="listbox" aria-label="@L.T("Code completions")" hidden></div>
                             <pre class="repository-code-gutter" aria-hidden="true"><code></code></pre>
                             <pre class="repository-code-highlight" style="@EditorSyntaxStyle" aria-hidden="true"><code></code></pre>
                             <textarea class="repository-code-input" spellcheck="false" autocomplete="off" autocapitalize="off" wrap="off"
-                                      aria-label="@L.T("Code editor")"
-                                      @onscroll="EditorScrolled"></textarea>
+                                      aria-label="@L.T("Code editor")"></textarea>
                         @if (_peekDefinition is not null)
                         {
                             <aside class="repository-editor-peek" style="--peek-anchor-x:@(_peekAnchorX)px;--peek-anchor-y:@(_peekAnchorY)px"
@@ -1823,12 +1822,6 @@
             await SaveTabsAsync();
         }
         finally { _opening = false; }
-    }
-
-    private async Task EditorScrolled()
-    {
-        try { await JS.InvokeVoidAsync("codeBadgerEditor.syncScroll", _editorHost); }
-        catch (JSException) { }
     }
 
     private async Task RefreshTree()

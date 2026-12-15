@@ -6,6 +6,7 @@ public sealed class RepositorySqlResultsShareBridge
 
     public async Task PublishAsync(Guid repositoryId, RepositorySqlShareRequest request)
     {
+        request = request with { RepositoryId = repositoryId };
         var handlers = ResultsShared;
         if (handlers is null) return;
         foreach (Func<Guid, RepositorySqlShareRequest, Task> handler in handlers.GetInvocationList())
@@ -13,7 +14,7 @@ public sealed class RepositorySqlResultsShareBridge
     }
 }
 
-public sealed record RepositorySqlShareRequest(string Query, CodeBadger.Models.DatabaseQueryResult Results, string Database, string Engine);
+public sealed record RepositorySqlShareRequest(Guid RepositoryId, string Query, CodeBadger.Models.DatabaseQueryResult Results, string Database, string Engine);
 
 public sealed record RepositorySqlShareSession(Guid Id, string Title, bool IsBusy);
 

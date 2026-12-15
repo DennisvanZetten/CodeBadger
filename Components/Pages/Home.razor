@@ -56,6 +56,8 @@
                     : null;
                 var hasGroupTerminal = groupTerminalOwner is not null && _settings.RepositoryGroups
                     .FirstOrDefault(group => group.Id == repository.GroupId)?.CodeBadgerTerminalEnabled == true;
+                var activeDockedRepository = DockedRepositories.ElementAtOrDefault(_activeTabIndex);
+                var groupIsActive = hasGroupTerminal && activeDockedRepository?.GroupId == repository.GroupId;
                 @* Changing the tag ensures the kept-alive tab panel renders updated Git status. *@
                     <MudTabPanel @key="repository.Id" ID="@repository.Id" Tag="@(_gitSnapshots.TryGetValue(repository, out var panelSnapshot) ? panelSnapshot : null)">
                     <TabContent>
@@ -154,10 +156,25 @@
                                               GroupTerminalOwnerRepository="@groupTerminalOwner"
                                               RepositoryExists="@Directory.Exists(repository.Path)"
                                                AgentAvailable="@StartupDetection.IsAgentAvailable(hasGroupTerminal && groupTerminalOwner is not null ? groupTerminalOwner.AgentTool : repository.AgentTool)"
-                                                IsVisible="@(DockedRepositories.IndexOf(repository) == _activeTabIndex && (!hasGroupTerminal || groupTerminalOwner?.Id == repository.Id))"
-                                                IsWorkspaceActive="@(DockedRepositories.IndexOf(repository) == _activeTabIndex)"
-                                                RequestedTool="@(EditorRepositoryId == repository.Id ? "Code" : SqlRepositoryId == repository.Id ? "Database" : null)"
-                                               OpenCodeSessionId="@SelectedOpenCodeSession(repository)"
+                                                IsWorkspaceActive="@(DockedRepositories.IndexOf(repository) == _activeTabIndex || (groupIsActive && groupTerminalOwner?.Id == repository.Id))"
+                                                IsVisible="@(DockedRepositories.IndexOf(repository) == _activeTabIndex || (groupIsActive && groupTerminalOwner?.Id == repository.Id))"
+                                                 RequestedTool="@(EditorRepositoryId == repository.Id ? "Code" : SqlRepositoryId == repository.Id ? "Database" : hasGroupTerminal && groupTerminalOwner?.Id != repository.Id ? "Git" : null)"
+                                                RequestedFilePath="@(_requestedFileRepositoryId == repository.Id ? _requestedFilePath : null)"
+                                                RequestedFileLine="@(_requestedFileRepositoryId == repository.Id ? _requestedFileLine : null)"
+                                                RequestedFileRepositoryId="@_requestedFileRepositoryId"
+                                                SharedAiTargetRepositoryId="@(hasGroupTerminal && groupTerminalOwner?.Id == repository.Id ? GetSharedAiTargetId(repository.GroupId!.Value) : null)"
+                                                SharedAiOwnerActiveTargetId="@(hasGroupTerminal && groupTerminalOwner?.Id == repository.Id && groupIsActive ? GetSharedAiTargetId(repository.GroupId!.Value) : null)"
+                                                IsSharedAiOwnerActive="@groupIsActive"
+                                                SharedAiActivationVersion="@(hasGroupTerminal && groupTerminalOwner?.Id == repository.Id ? _sharedAiActivationVersions.GetValueOrDefault(repository.GroupId!.Value) : 0)"
+                                                IsSharedAiOwnerParameter="@(hasGroupTerminal && groupTerminalOwner?.Id == repository.Id)"
+                                                IsSharedAiTarget="@(hasGroupTerminal && groupTerminalOwner?.Id != repository.Id && groupIsActive)"
+                                                 IsSharedAiGroupActive="@groupIsActive"
+                                                OnSelectSharedAi="SelectSharedAiAsync"
+                                                OnSharedAiTargetChanged="SetSharedAiTargetAsync"
+                                                OnOpenSharedAiCodeReference="OpenSharedAiCodeReferenceAsync"
+                                                OnCodeReferenceNavigation="OpenSharedAiCodeReferenceAsync"
+                                                OnSharedAiReferenceRequested="OpenSharedAiReferenceRequestedAsync"
+                                                OpenCodeSessionId="@SelectedOpenCodeSession(repository)"
                                                GitBranchLabel="@BranchLabel(repository)"
                                                 GitSnapshot="@(_gitSnapshots.TryGetValue(repository, out var workspaceSnapshot) ? workspaceSnapshot : null)"
                                                 OnSearchSessionSelected="OpenSavedTerminalSessionAsync"
@@ -222,6 +239,9 @@
     private readonly Dictionary<string, DateTime> _lastSlackMessageSync = new(StringComparer.Ordinal);
     private readonly HashSet<string> _slackStartedSessions = new(StringComparer.Ordinal);
     private readonly Dictionary<Guid, string> _selectedOpenCodeSessions = [];
+    private readonly Dictionary<Guid, Guid> _sharedAiTargetRepositories = [];
+    private readonly Dictionary<Guid, int> _sharedAiActivationVersions = [];
+    private readonly HashSet<Guid> _preserveSharedAiTargetOnTabChange = [];
     private bool _activityNeedsBaseline = true;
     private bool _isRefreshingBranches;
     private bool _isDockDragActive;
@@ -230,6 +250,9 @@
     private int _activeTabIndex;
     private Guid? _requestedTerminalSessionId;
     private Guid _requestedTerminalOwnerId;
+    private Guid? _requestedFileRepositoryId;
+    private string? _requestedFilePath;
+    private int? _requestedFileLine;
     private RepositoryEntry? _contextMenuRepository;
     private double _contextMenuX;
     private double _contextMenuY;
@@ -308,12 +331,31 @@
         if (EditorRepositoryId is null || _buildTestOverlayRepositoryId != EditorRepositoryId)
             _showBuildTestOverlay = false;
         if (_activeRepositories.Count > 0 && (SelectLinkedSessionFromUri() || SelectSqlRepositoryFromUri()))
+        {
+            if (DockedRepositories.ElementAtOrDefault(_activeTabIndex)?.GroupId is { } selectedGroupId &&
+                _settings.RepositoryGroups.Any(group => group.Id == selectedGroupId && group.CodeBadgerTerminalEnabled))
+                _preserveSharedAiTargetOnTabChange.Add(selectedGroupId);
             StateHasChanged();
+        }
+        if (_requestedFileRepositoryId is { } requestedRepositoryId &&
+            _activeRepositories.Any(repository => repository.Id == requestedRepositoryId && repository.GroupId is { } groupId &&
+                _settings.RepositoryGroups.Any(group => group.Id == groupId && group.CodeBadgerTerminalEnabled)))
+        {
+            var repository = _activeRepositories.First(candidate => candidate.Id == requestedRepositoryId);
+            if (repository.GroupId is { } groupId)
+            {
+                _sharedAiTargetRepositories[groupId] = repository.Id;
+                _preserveSharedAiTargetOnTabChange.Add(groupId);
+            }
+        }
     }
 
     private bool SelectSqlRepositoryFromUri()
     {
-        if ((EditorRepositoryId ?? SqlRepositoryId) is not { } repositoryId) return false;
+        var query = new Uri(Navigation.Uri).Query;
+        Guid? linkedRepositoryId = Guid.TryParse(GetQueryValue(query, "repository"), out var parsedLinkedRepositoryId)
+            ? parsedLinkedRepositoryId : null;
+        if ((EditorRepositoryId ?? SqlRepositoryId ?? linkedRepositoryId) is not { } repositoryId) return false;
         var index = DockedRepositories.FindIndex(repository => repository.Id == repositoryId);
         if (index < 0) return false;
         _activeTabIndex = index;
@@ -485,6 +527,9 @@
             _settings = await SettingsService.LoadAsync();
             await SlackNotifications.ConfigureAsync(_settings);
             SyncRepositories();
+            foreach (var groupId in _sharedAiTargetRepositories.Keys.ToArray())
+                if (!_activeRepositories.Any(repository => repository.Id == _sharedAiTargetRepositories[groupId] && repository.GroupId == groupId))
+                    _sharedAiTargetRepositories.Remove(groupId);
             _runningSessions.Clear();
             _questionSessions.Clear();
             _runningGroups.Clear();
@@ -504,15 +549,118 @@
 
     private void HandleActiveTabChanged(int index)
     {
-        _activeTabIndex = index;
         if (index < 0 || index >= DockedRepositories.Count)
+        {
+            _activeTabIndex = index;
             return;
+        }
 
         var repository = DockedRepositories[index];
+        _activeTabIndex = index;
+        var changedTarget = false;
+        if (repository.GroupId is { } groupId &&
+            _settings.RepositoryGroups.Any(group => group.Id == groupId && group.CodeBadgerTerminalEnabled) &&
+            GetSharedAiTargetId(groupId) != repository.Id)
+        {
+            if (!_preserveSharedAiTargetOnTabChange.Remove(groupId))
+            {
+                _sharedAiTargetRepositories[groupId] = repository.Id;
+                changedTarget = true;
+            }
+        }
         Preferences.Default.Set(LastRepositoryPreferenceKey, repository.Id.ToString());
         if (!_gitSnapshots.ContainsKey(repository))
             _ = LoadRepositoryStatusAsync(repository, _statusMonitorCancellation.Token);
         ScheduleGroupPreload();
+        if (changedTarget)
+            _ = InvokeAsync(StateHasChanged);
+    }
+
+    private Guid? GetSharedAiTargetId(Guid groupId)
+    {
+        if (_sharedAiTargetRepositories.TryGetValue(groupId, out var selectedId) &&
+            _activeRepositories.Any(repository => repository.Id == selectedId && repository.GroupId == groupId))
+            return selectedId;
+        return _activeRepositories.FirstOrDefault(repository => repository.GroupId == groupId && repository.IsActive)?.Id;
+    }
+
+    private Task SetSharedAiTargetAsync(Guid repositoryId)
+    {
+        var repository = _activeRepositories.FirstOrDefault(candidate => candidate.Id == repositoryId);
+        if (repository?.GroupId is not { } groupId ||
+            !_settings.RepositoryGroups.Any(group => group.Id == groupId && group.CodeBadgerTerminalEnabled))
+            return Task.CompletedTask;
+        _sharedAiTargetRepositories[groupId] = repositoryId;
+        return InvokeAsync(StateHasChanged);
+    }
+
+    private Task SelectSharedAiAsync(Guid targetRepositoryId)
+    {
+        var target = _activeRepositories.FirstOrDefault(candidate => candidate.Id == targetRepositoryId);
+        if (target?.GroupId is not { } groupId ||
+            !_settings.RepositoryGroups.Any(group => group.Id == groupId && group.CodeBadgerTerminalEnabled))
+            return Task.CompletedTask;
+
+        _sharedAiTargetRepositories[groupId] = target.Id;
+        var owner = DockedRepositories.FirstOrDefault(repository => repository.GroupId == groupId);
+        if (owner is null)
+            return Task.CompletedTask;
+        _preserveSharedAiTargetOnTabChange.Add(groupId);
+        var index = DockedRepositories.FindIndex(repository => repository.Id == owner.Id);
+        if (index >= 0)
+        {
+            _activeTabIndex = index;
+            Preferences.Default.Set(LastRepositoryPreferenceKey, owner.Id.ToString());
+        }
+        _sharedAiActivationVersions[groupId] = _sharedAiActivationVersions.GetValueOrDefault(groupId) + 1;
+        return InvokeAsync(StateHasChanged);
+    }
+
+    private async Task OpenSharedAiCodeReferenceAsync(RepositoryWorkspace.SharedAiCodeNavigationRequest request)
+    {
+        var target = _activeRepositories.FirstOrDefault(repository => repository.Id == request.RepositoryId);
+        if (target is null)
+            return;
+        var index = DockedRepositories.FindIndex(repository => repository.Id == target.Id);
+        if (index >= 0)
+        {
+            _activeTabIndex = index;
+            Preferences.Default.Set(LastRepositoryPreferenceKey, target.Id.ToString());
+        }
+        if (target.GroupId is { } targetGroupId &&
+            _settings.RepositoryGroups.Any(group => group.Id == targetGroupId && group.CodeBadgerTerminalEnabled))
+        {
+            _sharedAiTargetRepositories[targetGroupId] = target.Id;
+            _preserveSharedAiTargetOnTabChange.Add(targetGroupId);
+        }
+        _requestedFileRepositoryId = request.RepositoryId;
+        _requestedFilePath = request.Path;
+        _requestedFileLine = request.Line;
+        await InvokeAsync(StateHasChanged);
+    }
+
+    private Task OpenSharedAiReferenceRequestedAsync((string Path, int Line) reference)
+    {
+        var activeRepository = DockedRepositories.ElementAtOrDefault(_activeTabIndex);
+        if (activeRepository?.GroupId is not { } groupId ||
+            !_settings.RepositoryGroups.Any(group => group.Id == groupId && group.CodeBadgerTerminalEnabled))
+            return Task.CompletedTask;
+        var candidates = _activeRepositories.Where(repository => repository.GroupId == groupId && repository.IsActive)
+            .Select(repository => (Repository: repository, FullPath: Path.GetFullPath(Path.Combine(repository.Path,
+                reference.Path.Replace('\\', Path.DirectorySeparatorChar).Replace('/', Path.DirectorySeparatorChar)))))
+            .Where(item => item.FullPath.StartsWith(Path.TrimEndingDirectorySeparator(Path.GetFullPath(item.Repository.Path)) + Path.DirectorySeparatorChar,
+                OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
+            .Where(item => File.Exists(item.FullPath)).ToArray();
+        var preferredTarget = GetSharedAiTargetId(groupId);
+        var matchingCandidates = candidates.Length == 1
+            ? candidates
+            : candidates.Where(candidate => candidate.Repository.Id == preferredTarget).ToArray();
+        if (matchingCandidates.Length == 0)
+            return Task.CompletedTask;
+        var selectedCandidate = matchingCandidates[0];
+        var target = selectedCandidate.Repository;
+        var relativePath = Path.GetRelativePath(target.Path, selectedCandidate.FullPath);
+        return OpenSharedAiCodeReferenceAsync(new RepositoryWorkspace.SharedAiCodeNavigationRequest(target.Id, relativePath, reference.Line));
     }
 
     private void CloseRepositoryOverlay()

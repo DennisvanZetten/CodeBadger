@@ -1782,7 +1782,7 @@
         var databaseName = _selectedDatabase;
         var profileName = _connectedProfile?.Name ?? string.Empty;
         var engine = _connectedProfile?.Engine.ToString() ?? string.Empty;
-        await OnShareResults.InvokeAsync(new RepositorySqlShareRequest(_activeTab.Text, _result, databaseName,
+        await OnShareResults.InvokeAsync(new RepositorySqlShareRequest(RepositoryId, _activeTab.Text, _result, databaseName,
             string.IsNullOrWhiteSpace(profileName) ? engine : $"{profileName} ({engine})"));
     }
 

@@ -2544,12 +2544,18 @@ html[data-platform="macos"] .repository-activity-spinner-opencode::before {
 .repository-tool-navigation button { display: inline-flex; align-items: center; justify-content: center; gap: 0.35rem; min-height: 30px; padding: 0.2rem 0.55rem; border: 0; border-radius: 0.3rem; background: transparent; color: var(--mud-palette-text-secondary); font: inherit; font-size: 0.78rem; white-space: nowrap; cursor: pointer; }
 .repository-tool-navigation button .mud-icon-root { font-size: 1.1rem; }
 .repository-tool-navigation button:hover, .repository-tool-navigation button.is-active { background: var(--mud-palette-action-default-hover); color: var(--mud-palette-primary); }
+.repository-tool-navigation button.repository-tool-shared-ai-target { position: relative; color: var(--mud-palette-primary); }
+.repository-tool-navigation button.repository-tool-shared-ai-target::after { position: absolute; right: 0.32rem; top: 0.25rem; width: 0.38rem; height: 0.38rem; border-radius: 50%; background: var(--mud-palette-info); content: ""; }
 .repository-tool-navigation button:focus-visible { outline: 2px solid var(--mud-palette-primary); outline-offset: -2px; }
+.repository-shared-ai-target-bar { display: flex; align-items: center; flex: 0 0 auto; gap: 0.45rem; min-height: 2rem; padding: 0.15rem 0.65rem; border-bottom: 1px solid var(--mud-palette-divider); color: var(--mud-palette-text-secondary); }
+.repository-shared-ai-target-bar .mud-input-control { width: min(22rem, 60vw); margin-top: 0; }
+.repository-shared-ai-target-bar .mud-input-slot { min-height: 2rem; }
 .repository-tool-shell > .repository-tool-workspace, .repository-tool-editor { flex: 1 1 0; min-height: 0; min-width: 0; overflow: hidden; }
 .repository-tool-editor { display: flex; }
 .repository-tool-workspace[hidden], .repository-tool-editor[hidden] { display: none !important; }
 .repository-editor-host { display: flex; flex: 1 1 auto; min-height: 0; min-width: 0; }
 .repository-tool-editor .repository-editor-page { width: 100%; height: 100%; }
+.repository-tool-editor .repository-sql-editor-page { width: 100%; height: 100%; }
 .detached-repository-home > .repository-tool-shell { flex: 1 1 auto; }
 .repository-unified-statusbar { display: flex; align-items: center; flex: 0 0 auto; gap: 0.75rem; min-height: 30px; padding: 0 0.5rem; border-top: 1px solid var(--mud-palette-divider); color: var(--mud-palette-text-secondary); font-size: 0.72rem; white-space: nowrap; overflow: hidden; }
 .repository-unified-git-status, .repository-unified-agent-status, .repository-unified-actions { display: flex; align-items: center; gap: 0.4rem; min-width: 0; }

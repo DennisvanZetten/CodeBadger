@@ -990,11 +990,22 @@
 
     private bool _isEditorRendered;
     private RepositoryEditorSearchResult? _pendingSearchResult;
-    private string? _pendingGitFilePath;
+    private int? _pendingNavigationLine;
+    private string? _pendingExternalFilePath;
+    private int? _pendingExternalFileLine;
 
-    public Task OpenFileFromGitAsync(string path) => InvokeAsync(async () =>
+    public Task OpenFileFromGitAsync(string path) => OpenFileFromAgentAsync(path);
+
+    public Task OpenFileFromAgentAsync(string path, int? line = null) => InvokeAsync(async () =>
     {
-        if (_repository is null || string.IsNullOrWhiteSpace(path)) return;
+        if (string.IsNullOrWhiteSpace(path)) return;
+        if (_repository is null)
+        {
+            _pendingExternalFilePath = path;
+            _pendingExternalFileLine = line;
+            StateHasChanged();
+            return;
+        }
         var fullPath = Path.GetFullPath(Path.Combine(_repository.Path, path));
         var root = Path.GetFullPath(_repository.Path).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
         if (!fullPath.StartsWith(root, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal) || !File.Exists(fullPath))
@@ -1004,12 +1015,22 @@
         }
         var relativePath = Path.GetRelativePath(_repository.Path, fullPath);
         _testsTabActive = false;
-        _pendingGitFilePath = relativePath;
+        await SelectFileAsync(relativePath);
+        if (line is { } requestedLine)
+            _pendingNavigationLine = requestedLine;
         StateHasChanged();
     });
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
+        if (_repository is not null && _pendingExternalFilePath is { } pendingPath)
+        {
+            var pendingLine = _pendingExternalFileLine;
+            _pendingExternalFilePath = null;
+            _pendingExternalFileLine = null;
+            await OpenFileFromAgentAsync(pendingPath, pendingLine);
+        }
+
         if (firstRender)
         {
             _dotNetReference = DotNetObjectReference.Create(this);
@@ -1125,11 +1146,11 @@
             catch (JSException) { }
         }
 
-        if (_isEditorRendered && _pendingGitFilePath is { } gitFilePath)
+        if (_isEditorRendered && _pendingNavigationLine is { } line)
         {
-            _pendingGitFilePath = null;
-            await SelectFileAsync(gitFilePath);
-            await InvokeAsync(StateHasChanged);
+            _pendingNavigationLine = null;
+            try { await JS.InvokeVoidAsync("codeBadgerEditor.goToLocation", _editorHost, Math.Max(0, line - 1), 0); }
+            catch (JSException) { }
         }
 
         if (_isEditorRendered && _pendingDiagnosticNavigation is { } diagnostic)

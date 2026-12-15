@@ -442,6 +442,16 @@ export function attach(root, dotNetReference) {
     };
     const onClick = event => {
         const target = event.target;
+        const codeReference = target.closest?.(".markdown-code-reference-link");
+        if (codeReference && root.contains(codeReference)) {
+            event.preventDefault();
+            event.stopPropagation();
+            const path = codeReference.dataset.codeReferencePath;
+            const line = Number.parseInt(codeReference.dataset.codeReferenceLine || "", 10);
+            if (path && Number.isInteger(line) && line > 0)
+                dotNetReference.invokeMethodAsync("OpenCodeReferenceFromMessageAsync", path, line);
+            return;
+        }
         const previewButton = target.closest?.(".repository-codebadger-paste-preview-toggle");
         if (previewButton) {
             event.preventDefault();

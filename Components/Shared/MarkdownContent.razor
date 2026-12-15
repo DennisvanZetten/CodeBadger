@@ -16,12 +16,40 @@
 
     [Parameter] public string Content { get; set; } = string.Empty;
     [Parameter] public bool Compact { get; set; }
-
+    [Parameter] public string? RepositoryPath { get; set; }
     private string RenderedHtml
     {
         get
         {
-            var html = Markdown.ToHtml(Content ?? string.Empty, Pipeline);
+            var markdown = Content ?? string.Empty;
+            var codeReferences = new Dictionary<string, (string Path, int Line)>();
+            if (Compact && !string.IsNullOrWhiteSpace(RepositoryPath))
+            {
+                markdown = Regex.Replace(markdown,
+                    @"(?<![\w])(?<path>(?:(?:[A-Za-z]:)?[/\\])?(?:[\w@.+-]+[/\\])*[\w@.+-]+\.[A-Za-z0-9]+):(?<line>\d+)(?!\d)",
+                    match =>
+                    {
+                        var path = match.Groups["path"].Value.Replace('\\', Path.DirectorySeparatorChar)
+                            .Replace('/', Path.DirectorySeparatorChar);
+                        var repositoryRoot = Path.GetFullPath(RepositoryPath).TrimEnd(Path.DirectorySeparatorChar);
+                        var fullPath = Path.GetFullPath(Path.IsPathRooted(path) ? path : Path.Combine(repositoryRoot, path));
+                        var root = repositoryRoot + Path.DirectorySeparatorChar;
+                        if (!fullPath.StartsWith(root, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal) ||
+                            !File.Exists(fullPath) || !int.TryParse(match.Groups["line"].Value, out var line) || line < 1)
+                            return match.Value;
+                        var token = $"CODEBADGERFILEREF{Guid.NewGuid():N}TOKEN";
+                        codeReferences[token] = (Path.GetRelativePath(repositoryRoot, fullPath), line);
+                        return token;
+                    }, RegexOptions.CultureInvariant);
+            }
+
+            var html = Markdown.ToHtml(markdown, Pipeline);
+            foreach (var (token, reference) in codeReferences)
+            {
+                var encodedPath = WebUtility.HtmlEncode(reference.Path);
+                var link = $"<a href=\"#\" class=\"markdown-code-reference-link\" data-code-reference-path=\"{encodedPath}\" data-code-reference-line=\"{reference.Line}\" title=\"{WebUtility.HtmlEncode(L.T("Open {0} at line {1}", reference.Path, reference.Line))}\">{encodedPath}:{reference.Line}</a>";
+                html = html.Replace(token, link, StringComparison.Ordinal);
+            }
             if (!Compact)
                 return html;
 
@@ -39,4 +67,5 @@
             }, RegexOptions.Singleline | RegexOptions.CultureInvariant);
         }
     }
+
 }

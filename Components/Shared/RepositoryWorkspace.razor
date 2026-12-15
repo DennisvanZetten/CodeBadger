@@ -1,5 +1,6 @@
 @implements IAsyncDisposable
 @using System.Text
+@using System.Text.RegularExpressions
 @using System.Diagnostics
 @using CodeBadger.Components.Pages
 @inject LocalizationService L
@@ -438,10 +439,10 @@
                                                                  @RenderTerminalCommandList(session, GetAvailableGitTerminalCommands())
                                                              </div>
                                                          }
-                                                        else if (message.Role == "assistant")
-                                                        {
-                                                            <MarkdownContent Content="@message.Text" Compact="true" />
-                                                        }
+                                                         else if (message.Role == "assistant")
+                                                         {
+                                                             <MarkdownContent Content="@message.Text" Compact="true" RepositoryPath="@Repository.Path" />
+                                                         }
                                                         else
                                                         {
                                                             <div class="repository-codebadger-user-text">@RenderUserMessageText(message)</div>
@@ -840,6 +841,7 @@
     private bool _codeToolOpened;
     private bool _databaseToolOpened;
     private string? _pendingCodeEditorPath;
+    private int? _pendingCodeEditorLine;
     private bool IsTerminalVisible => IsVisible && _activeTool is "AI" or "Git";
 
     private static string ToolIcon(string tool) => tool switch
@@ -887,6 +889,46 @@
             return;
         }
         _pendingCodeEditorPath = path;
+    }
+
+    [JSInvokable]
+    public async Task OpenCodeReferenceFromMessageAsync(string path, int line)
+    {
+        await InvokeAsync(async () =>
+        {
+            SelectTool("Code");
+            if (_codeEditorReference is not null)
+            {
+                await _codeEditorReference.OpenFileFromAgentAsync(path, line);
+                return;
+            }
+            _pendingCodeEditorPath = path;
+            _pendingCodeEditorLine = line;
+            StateHasChanged();
+        });
+    }
+
+    private IReadOnlyList<(string Path, int Line)> FindAgentCodeReferences(string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text) || string.IsNullOrWhiteSpace(Repository.Path)) return [];
+        var results = new List<(string Path, int Line)>();
+        foreach (Match match in Regex.Matches(text,
+                     @"(?<![\w])(?<path>(?:(?:[A-Za-z]:)?[/\\])?(?:[\w@.+-]+[/\\])*[\w@.+-]+\.[A-Za-z0-9]+):(?<line>\d+)(?!\d)",
+                     RegexOptions.CultureInvariant))
+        {
+            var path = match.Groups["path"].Value.Replace('\\', Path.DirectorySeparatorChar).Replace('/', Path.DirectorySeparatorChar);
+            var repositoryRoot = Path.GetFullPath(Repository.Path).TrimEnd(Path.DirectorySeparatorChar);
+            var fullPath = Path.GetFullPath(Path.IsPathRooted(path) ? path : Path.Combine(repositoryRoot, path));
+            var root = repositoryRoot + Path.DirectorySeparatorChar;
+            if (!fullPath.StartsWith(root, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal) || !File.Exists(fullPath))
+                continue;
+            var relativePath = Path.GetRelativePath(repositoryRoot, fullPath);
+            var line = int.TryParse(match.Groups["line"].Value, out var parsedLine) ? parsedLine : 0;
+            if (line > 0 && !results.Any(result => result.Path == relativePath && result.Line == line))
+                results.Add((relativePath, line));
+            if (results.Count == 3) break;
+        }
+        return results;
     }
     private bool _wasGroupNonOwner;
     private bool EffectiveTerminalEnabled => RepositoryGroup?.CodeBadgerTerminalEnabled ?? Repository.CodeBadgerTerminalEnabled;
@@ -1605,7 +1647,9 @@
         if (_activeTool == "Code" && _pendingCodeEditorPath is { } pendingPath && _codeEditorReference is not null)
         {
             _pendingCodeEditorPath = null;
-            await _codeEditorReference.OpenFileFromGitAsync(pendingPath);
+            var line = _pendingCodeEditorLine;
+            _pendingCodeEditorLine = null;
+            await _codeEditorReference.OpenFileFromAgentAsync(pendingPath, line);
         }
 
         if (!_gitWorkspaceSplitterAttached && _workspaceSplitterGrip.Id is not null)

@@ -4182,6 +4182,8 @@ body.repository-terminal-resizing * {
 .markdown-content-terminal p,
 .markdown-content-terminal ul,
 .markdown-content-terminal ol { margin: 0.5em 0 0.75em; }
+.markdown-code-reference-link { color: var(--mud-palette-primary); text-decoration: underline; text-decoration-style: dotted; text-underline-offset: 2px; cursor: pointer; }
+.markdown-code-reference-link:hover { text-decoration-style: solid; }
 .markdown-content-terminal ul,
 .markdown-content-terminal ol { padding-inline-start: 1.5em; }
 .markdown-content-terminal li + li { margin-top: 0.2em; }

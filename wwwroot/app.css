@@ -5108,6 +5108,8 @@ html[data-platform="macos"] .repository-sql-results-table-wrap::-webkit-scrollba
 .repository-sql-results-table td { box-sizing: border-box; height: 2rem; max-height: 2rem; padding: 0.3rem 0.55rem; border-right: 1px solid var(--mud-palette-lines-default); border-bottom: 1px solid var(--mud-palette-lines-default); text-align: left; vertical-align: middle; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .repository-sql-results-table td { user-select: none; -webkit-user-select: none; }
 .repository-sql-results-table td.repository-sql-cell-selected { background: color-mix(in srgb, var(--mud-palette-primary) 25%, var(--mud-palette-surface)); }
+.repository-sql-results-table th.repository-sql-column-selected { background: color-mix(in srgb, var(--mud-palette-primary) 25%, var(--mud-palette-background)); }
+.repository-sql-results-context-menu.git-commit-context-menu { position: fixed; z-index: 1599; }
 .repository-sql-results-table:focus { outline: none; }
 .repository-sql-results-table th[tabindex="0"]:focus-visible { outline: 2px solid var(--mud-palette-primary); outline-offset: -2px; }
 .repository-sql-results-table th { position: sticky; top: 0; z-index: 2; padding-right: 0.85rem; overflow: visible; background: var(--mud-palette-background); }

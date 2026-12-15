@@ -598,7 +598,36 @@ export function attachColumnResizers(layout, tableWrap, dotNetReference) {
     const cellCoordinates = cell => ({ row: cell.parentElement.sectionRowIndex, column: cell.cellIndex });
     const clearSelection = () => {
         table.querySelectorAll("td.repository-sql-cell-selected").forEach(cell => cell.classList.remove("repository-sql-cell-selected"));
+        headers.forEach(header => header.classList.remove("repository-sql-column-selected"));
         selection = null;
+    };
+    const selectColumn = index => {
+        clearSelection();
+        headers[index]?.classList.add("repository-sql-column-selected");
+        const rows = table.tBodies[0]?.rows.length ?? 0;
+        if (rows) {
+            selection = { start: { row: 0, column: index }, end: { row: rows - 1, column: index }, entireColumn: index };
+            updateSelection(selection.end);
+        }
+        table.focus({ preventScroll: true });
+    };
+    const selectAll = () => {
+        clearSelection();
+        const rows = table.tBodies[0]?.rows.length ?? 0;
+        if (!rows || !headers.length) return;
+        selection = { start: { row: 0, column: 0 }, end: { row: rows - 1, column: headers.length - 1 } };
+        updateSelection(selection.end);
+        table.focus({ preventScroll: true });
+    };
+    const copySelection = () => {
+        if (!selection) return;
+        if (selection.entireColumn !== undefined) {
+            dotNetReference?.invokeMethodAsync("CopyResultColumnAsync", selection.entireColumn);
+        } else {
+            dotNetReference?.invokeMethodAsync("CopyResultCellsAsync",
+                Math.min(selection.start.row, selection.end.row), Math.max(selection.start.row, selection.end.row),
+                Math.min(selection.start.column, selection.end.column), Math.max(selection.start.column, selection.end.column));
+        }
     };
     const updateSelection = end => {
         selection.end = end;
@@ -657,6 +686,63 @@ export function attachColumnResizers(layout, tableWrap, dotNetReference) {
         }
         suppressJsonClick = false;
     };
+    const clickHeader = event => {
+        const header = event.target.closest("thead th");
+        if (!header || event.target.closest(".repository-sql-column-resizer")) return;
+        selectColumn(header.cellIndex);
+    };
+    let menu = null;
+    const closeMenu = () => {
+        menu?.remove();
+        menu = null;
+        document.removeEventListener("pointerdown", closeOnOutside, true);
+        document.removeEventListener("keydown", closeOnEscape, true);
+    };
+    const closeOnOutside = event => { if (!menu?.contains(event.target)) closeMenu(); };
+    const closeOnEscape = event => { if (event.key === "Escape") { closeMenu(); table.focus({ preventScroll: true }); } };
+    const contextmenu = event => {
+        if (event.target.closest("input, textarea, .repository-sql-column-resizer")) return;
+        const header = event.target.closest("thead th");
+        const cell = event.target.closest("tbody td");
+        if ((!header && !cell) || !table.contains(header || cell)) return;
+        event.preventDefault();
+        event.stopPropagation();
+        if (cell && !cell.classList.contains("repository-sql-cell-selected")) {
+            clearSelection();
+            const start = cellCoordinates(cell);
+            selection = { start, end: start };
+            updateSelection(start);
+        }
+        closeMenu();
+        menu = document.createElement("div");
+        menu.className = "repository-sql-results-context-menu git-commit-context-menu";
+        menu.setAttribute("role", "menu");
+        const addItem = (label, action) => {
+            const button = document.createElement("button");
+            button.type = "button";
+            button.className = "git-commit-context-menu-item";
+            button.setAttribute("role", "menuitem");
+            button.textContent = label;
+            button.addEventListener("click", () => { closeMenu(); action(); });
+            menu.appendChild(button);
+        };
+        if (header) {
+            addItem(tableWrap.dataset.selectColumn, () => selectColumn(header.cellIndex));
+            addItem(tableWrap.dataset.selectAll, selectAll);
+            addItem(tableWrap.dataset.copyColumn, () => dotNetReference?.invokeMethodAsync("CopyResultColumnAsync", header.cellIndex));
+        } else {
+            addItem(tableWrap.dataset.copySelection, copySelection);
+            addItem(tableWrap.dataset.copyColumn, () => dotNetReference?.invokeMethodAsync("CopyResultColumnAsync", cell.cellIndex));
+            addItem(tableWrap.dataset.selectAll, selectAll);
+        }
+        document.body.appendChild(menu);
+        const bounds = menu.getBoundingClientRect();
+        menu.style.left = `${Math.max(0, Math.min(event.clientX, window.innerWidth - bounds.width))}px`;
+        menu.style.top = `${Math.max(0, Math.min(event.clientY, window.innerHeight - bounds.height))}px`;
+        document.addEventListener("pointerdown", closeOnOutside, true);
+        document.addEventListener("keydown", closeOnEscape, true);
+        menu.querySelector("button")?.focus();
+    };
     const keydown = event => {
         if (event.key.toLowerCase() !== "c" || !(event.metaKey || event.ctrlKey)) return;
         const header = event.target.closest("thead th");
@@ -665,22 +751,25 @@ export function attachColumnResizers(layout, tableWrap, dotNetReference) {
             dotNetReference?.invokeMethodAsync("CopyResultColumnAsync", header.cellIndex);
         } else if (selection && event.target === table) {
             event.preventDefault();
-            dotNetReference?.invokeMethodAsync("CopyResultCellsAsync",
-                Math.min(selection.start.row, selection.end.row), Math.max(selection.start.row, selection.end.row),
-                Math.min(selection.start.column, selection.end.column), Math.max(selection.start.column, selection.end.column));
+            copySelection();
         }
     };
     table.addEventListener("pointerdown", down);
     table.addEventListener("pointerdown", selectDown);
     table.addEventListener("click", preventDraggedClick, true);
+    table.addEventListener("click", clickHeader);
+    table.addEventListener("contextmenu", contextmenu);
     table.addEventListener("keydown", keydown);
     columnResizers.set(layout, () => {
         end();
         selectEnd();
+        closeMenu();
         clearSelection();
         table.removeEventListener("pointerdown", down);
         table.removeEventListener("pointerdown", selectDown);
         table.removeEventListener("click", preventDraggedClick, true);
+        table.removeEventListener("click", clickHeader);
+        table.removeEventListener("contextmenu", contextmenu);
         table.removeEventListener("keydown", keydown);
     });
 }

@@ -383,10 +383,12 @@
                     else if (_editableResult is { Columns.Count: > 0 } editableResult)
                     {
                         <MudText Typo="Typo.caption" Color="Color.Secondary">@L.T("Edit TOP 200: {0}", _editingObjectName)</MudText>
-                        <div class="repository-sql-results-table-wrap" @ref="_resultsTableWrap">
+                        <div class="repository-sql-results-table-wrap" @ref="_resultsTableWrap"
+                             data-copy-selection="@L.T("Copy selection")" data-copy-column="@L.T("Copy entire column")"
+                             data-select-column="@L.T("Select entire column")" data-select-all="@L.T("Select all cells on this page")">
                             <table class="repository-sql-results-table" tabindex="0" aria-label="@L.T("Results: drag to select cells, then copy")">
                                 <colgroup>@foreach (var _ in editableResult.Columns) { <col style="width:14rem" /> }</colgroup>
-                                <thead><tr>@for (var columnIndex = 0; columnIndex < editableResult.Columns.Count; columnIndex++) { <th tabindex="0" title="@L.T("Focus and press Cmd+C or Ctrl+C to copy column")"><span class="repository-sql-column-label">@editableResult.Columns[columnIndex]</span><span class="repository-sql-column-resizer" data-column-index="@columnIndex" aria-hidden="true"></span></th> }</tr></thead>
+                                <thead><tr>@for (var columnIndex = 0; columnIndex < editableResult.Columns.Count; columnIndex++) { <th tabindex="0" title="@L.T("Click to select the entire column; right-click for options")"><span class="repository-sql-column-label">@editableResult.Columns[columnIndex]</span><span class="repository-sql-column-resizer" data-column-index="@columnIndex" aria-hidden="true"></span></th> }</tr></thead>
                                 <tbody>
                                     @foreach (var row in editableResult.Rows)
                                     {
@@ -436,10 +438,12 @@
                     else if (_result is { Columns.Count: > 0 } result)
                     {
                         @* SQL NULL and an empty string must remain distinguishable. *@
-                        <div class="repository-sql-results-table-wrap" @ref="_resultsTableWrap">
+                        <div class="repository-sql-results-table-wrap" @ref="_resultsTableWrap"
+                             data-copy-selection="@L.T("Copy selection")" data-copy-column="@L.T("Copy entire column")"
+                             data-select-column="@L.T("Select entire column")" data-select-all="@L.T("Select all cells on this page")">
                             <table class="repository-sql-results-table" tabindex="0" aria-label="@L.T("Results: drag to select cells, then copy")">
                                 <colgroup>@foreach (var _ in result.Columns) { <col style="width:14rem" /> }</colgroup>
-                                <thead><tr>@for (var columnIndex = 0; columnIndex < result.Columns.Count; columnIndex++) { <th tabindex="0" title="@L.T("Focus and press Cmd+C or Ctrl+C to copy column")"><span class="repository-sql-column-label">@result.Columns[columnIndex]</span><span class="repository-sql-column-resizer" data-column-index="@columnIndex" aria-hidden="true"></span></th> }</tr></thead>
+                                <thead><tr>@for (var columnIndex = 0; columnIndex < result.Columns.Count; columnIndex++) { <th tabindex="0" title="@L.T("Click to select the entire column; right-click for options")"><span class="repository-sql-column-label">@result.Columns[columnIndex]</span><span class="repository-sql-column-resizer" data-column-index="@columnIndex" aria-hidden="true"></span></th> }</tr></thead>
                                 <tbody>
                                     @foreach (var row in result.Rows.Skip(_resultPage * ActiveResultPageSize).Take(ActiveResultPageSize))
                                     {

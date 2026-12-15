@@ -2194,14 +2194,17 @@
             var editorBindingKey = $"{_activeTabId}:{_connectedProfile?.Engine}";
             if (_editorBindingKey != editorBindingKey || _splittersNeedAttach)
             {
-                await _sqlEditorModule.InvokeVoidAsync("attach", _layoutHost, _queryAreaHost, _activeQueryEditor, _dotNetReference);
+                // Resolve the editor from the current query-area DOM. During loading
+                // or after closing the last tab, _activeQueryEditor may be unset or stale.
+                await _sqlEditorModule.InvokeVoidAsync("attach", _layoutHost, _queryAreaHost, null, _dotNetReference);
                 _editorBindingKey = editorBindingKey;
                 _splittersNeedAttach = false;
             }
             else
             {
                 // The textarea can also be updated by Blazor, without an input event.
-                await _sqlEditorModule.InvokeVoidAsync("refreshEditor", _activeQueryEditor);
+                if (_activeTab is not null)
+                    await _sqlEditorModule.InvokeVoidAsync("refreshEditor", _activeQueryEditor);
             }
             if (IsMongoResult && _activeTab?.MongoJsonView == true && _result is { MongoDocuments.Count: > 0 })
                 await _sqlEditorModule.InvokeVoidAsync("highlightMongoDocuments", _mongoDocumentsHost);

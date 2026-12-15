@@ -61,6 +61,7 @@ function highlight(source, isMongo) {
 const mongoKeywords = new Set("db find findone aggregate collection project match sort limit skip count insertone insertmany updateone updatemany deleteone deletemany true false null and or in nin gt gte lt lte ne exists set unset inc push pull".split(" "));
 
 function renderEditor(editor) {
+    if (typeof editor?.querySelector !== "function") return;
     const input = editor.querySelector(".repository-sql-query-input");
     const code = editor.querySelector(".repository-sql-query-highlight code");
     if (!input || !code) return;
@@ -403,11 +404,16 @@ function setupSplitters(layout, queryArea) {
 }
 
 export function attach(layout, queryArea, editor, dotNetReference) {
+    // An ElementReference whose conditional Razor element has not rendered yet
+    // arrives as a plain object, not null. Do not treat it as a DOM element.
+    if (typeof layout?.querySelector !== "function" || typeof queryArea?.querySelector !== "function") return;
     attached.get(layout)?.();
     attached.delete(layout);
     const cleanup = setupSplitters(layout, queryArea);
     const listeners = [];
-    for (const currentEditor of editor ? [editor] : queryArea.querySelectorAll(".repository-sql-query-editor")) {
+    const editors = typeof editor?.querySelector === "function" && queryArea.contains(editor)
+        ? [editor] : queryArea.querySelectorAll(".repository-sql-query-editor");
+    for (const currentEditor of editors) {
         const input = currentEditor.querySelector(".repository-sql-query-input");
         if (!input) continue;
         const onInput = () => renderEditor(currentEditor);
@@ -441,6 +447,7 @@ export function attach(layout, queryArea, editor, dotNetReference) {
 }
 
 export function replaceQuerySelection(editor, start, end, text) {
+    if (typeof editor?.querySelector !== "function") return;
     const input = editor?.querySelector(".repository-sql-query-input");
     if (!input) return;
     input.focus();

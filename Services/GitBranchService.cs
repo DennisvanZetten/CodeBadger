@@ -1870,12 +1870,46 @@ public sealed class GitBranchService
             return (null, new GitOperationResult(false, _localization.T("Invalid conflict file."), string.Empty));
 
         var unmerged = await RunGitAsync(repositoryPath, "ls-files", "-u", "--", relativePath);
-        if (!unmerged.Success || string.IsNullOrWhiteSpace(unmerged.Output))
+        if (!unmerged.Success)
             return (null, new GitOperationResult(false, _localization.T("This file is no longer marked as conflicted."), string.Empty));
 
-        var ours = await RunGitAsync(repositoryPath, "show", $":2:{relativePath}");
-        var theirs = await RunGitAsync(repositoryPath, "show", $":3:{relativePath}");
-        if (!ours.Success || !theirs.Success)
+        if (string.IsNullOrWhiteSpace(unmerged.Output))
+        {
+            try
+            {
+                var workingBytes = await File.ReadAllBytesAsync(fullPath);
+                var workingContent = Encoding.UTF8.GetString(workingBytes);
+                if (workingContent.Contains('\0'))
+                    return (null, new GitOperationResult(false, _localization.T("Binary conflict files cannot be edited here."), string.Empty));
+
+                var lineEnding = workingContent.Contains("\r\n", StringComparison.Ordinal) ? "\r\n" : "\n";
+                var hasUtf8Bom = workingBytes.AsSpan().StartsWith(Encoding.UTF8.GetPreamble());
+                if (hasUtf8Bom && workingContent.Length > 0 && workingContent[0] == '\uFEFF')
+                    workingContent = workingContent[1..];
+                var fingerprint = Convert.ToHexString(SHA256.HashData(workingBytes));
+                return (new GitConflictVersions(string.Empty, string.Empty, workingContent, fingerprint, lineEnding, hasUtf8Bom, IsAlreadyResolved: true),
+                    new GitOperationResult(true, string.Empty, string.Empty));
+            }
+            catch (IOException exception)
+            {
+                return (null, new GitOperationResult(false, exception.Message, string.Empty));
+            }
+        }
+
+        var availableStages = unmerged.Output.Split('\n', StringSplitOptions.RemoveEmptyEntries)
+            .Select(line => line.TrimEnd('\r'))
+            .Select(line => line.IndexOf('\t') is var separator && separator >= 0
+                ? line[..separator].Split(' ', StringSplitOptions.RemoveEmptyEntries).LastOrDefault()
+                : null)
+            .Where(stage => stage is not null)
+            .ToHashSet(StringComparer.Ordinal);
+        var ours = availableStages.Contains("2")
+            ? await RunGitAsync(repositoryPath, "show", $":2:{relativePath}")
+            : new GitOperationResult(true, string.Empty, string.Empty);
+        var theirs = availableStages.Contains("3")
+            ? await RunGitAsync(repositoryPath, "show", $":3:{relativePath}")
+            : new GitOperationResult(true, string.Empty, string.Empty);
+        if (!ours.Success || !theirs.Success || (!availableStages.Contains("2") && !availableStages.Contains("3")))
             return (null, new GitOperationResult(false, _localization.T("Conflict versions could not be read from Git (possibly a new file)."), string.Empty));
 
         try
@@ -1906,8 +1940,11 @@ public sealed class GitBranchService
         try
         {
             var unmerged = await RunGitAsync(repositoryPath, "ls-files", "-u", "--", relativePath);
-            if (!unmerged.Success || string.IsNullOrWhiteSpace(unmerged.Output))
+            if (!unmerged.Success)
                 return new GitOperationResult(false, _localization.T("This file is no longer marked as conflicted."), string.Empty);
+
+            if (string.IsNullOrWhiteSpace(unmerged.Output))
+                return new GitOperationResult(true, _localization.T("Conflict was already resolved. Refreshing Git status."), string.Empty, AlreadyResolved: true);
 
             var currentBytes = await File.ReadAllBytesAsync(fullPath);
             var currentFingerprint = Convert.ToHexString(SHA256.HashData(currentBytes));
@@ -1925,6 +1962,21 @@ public sealed class GitBranchService
         {
             return new GitOperationResult(false, exception.Message, string.Empty);
         }
+    }
+
+    public async Task<GitOperationResult> KeepCurrentConflictFileAsync(string repositoryPath, string relativePath)
+    {
+        if (!TryGetConflictFilePath(repositoryPath, relativePath, out _))
+            return new GitOperationResult(false, _localization.T("Invalid conflict file."), string.Empty);
+
+        var unmerged = await RunGitAsync(repositoryPath, "ls-files", "-u", "--", relativePath);
+        if (!unmerged.Success)
+            return new GitOperationResult(false, _localization.T("Unable to check whether the file is still conflicted."), string.Empty);
+
+        if (string.IsNullOrWhiteSpace(unmerged.Output))
+            return new GitOperationResult(true, _localization.T("Conflict was already resolved. Refreshing Git status."), string.Empty, AlreadyResolved: true);
+
+        return await RunGitAsync(repositoryPath, "add", "--", relativePath);
     }
 
     private static bool TryGetConflictFilePath(string repositoryPath, string relativePath, out string fullPath)
@@ -2153,7 +2205,7 @@ public sealed record GitFileChange(string Path, bool IsStaged, bool IsUnstaged, 
     public bool IsUntracked => Status == "??";
 }
 public sealed record GitStashEntry(string Reference, string Message, string Date, string CommitHash);
-public sealed record GitOperationResult(bool Success, string Message, string Output, int ExitCode = 0, bool Cancelled = false);
+public sealed record GitOperationResult(bool Success, string Message, string Output, int ExitCode = 0, bool Cancelled = false, bool AlreadyResolved = false);
 public sealed record GitMaintenanceSnapshot(
     string GitVersion,
     long LooseObjectCount,
@@ -2169,7 +2221,7 @@ public sealed record GitCliUpdateCheck(string LatestVersion, bool IsUpdateAvaila
 public sealed record GitMaintenanceBranch(string Name, int AgeDays);
 public sealed record GitRemoteMaintenanceSnapshot(bool Success, string Message, string? DefaultBranchName, IReadOnlyList<GitRemoteMaintenanceBranch> OldMergedBranches);
 public sealed record GitRemoteMaintenanceBranch(string Name, int AgeDays, string Author, string AuthorEmail, string TipHash);
-public sealed record GitConflictVersions(string Ours, string Theirs, string WorkingContent, string Fingerprint, string LineEnding, bool HasUtf8Bom);
+public sealed record GitConflictVersions(string Ours, string Theirs, string WorkingContent, string Fingerprint, string LineEnding, bool HasUtf8Bom, bool IsAlreadyResolved = false);
 public sealed record GitCommitBranchCheck(bool? IsOnCurrentBranch, string? Error);
 public sealed record GitSubmoduleSnapshot(IReadOnlyList<GitSubmoduleEntry> Entries, IReadOnlyList<GitSubmoduleScanError>? ScanErrors = null)
 {

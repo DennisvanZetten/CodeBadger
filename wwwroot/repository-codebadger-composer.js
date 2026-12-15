@@ -610,8 +610,7 @@ export function attach(root, dotNetReference) {
             if (model?.value) editor.append(document.createTextNode(model.value));
             editor.dataset.syncedValue = model?.value ?? "";
         } else if (!editorChanged && model) {
-            const currentText = getEditorText(editor, true);
-            if (model.value !== editor.dataset.syncedValue || currentText !== model.value) {
+            if (model.value !== editor.dataset.syncedValue) {
                 editor.replaceChildren(...(model.value ? [document.createTextNode(model.value)] : []));
                 editor.dataset.syncedValue = model.value;
             }
@@ -697,25 +696,27 @@ export function setInput(root, sessionId, value, chipText = "", chipLabel = "") 
     const model = getModel(editor);
     const text = value ?? "";
     if (model) model.value = text;
+    editor.focus({ preventScroll: true });
     if (chipText && text.includes(chipText)) {
         const index = text.lastIndexOf(chipText);
         const nodes = [];
         if (index > 0) nodes.push(document.createTextNode(text.slice(0, index)));
-        nodes.push(makeChip(editor, chipText, chipLabel));
+        const chip = makeChip(editor, chipText, chipLabel);
+        nodes.push(chip);
         const suffix = text.slice(index + chipText.length);
-        if (suffix) nodes.push(document.createTextNode(suffix));
+        const caret = document.createTextNode(suffix);
+        nodes.push(caret);
         editor.replaceChildren(...nodes);
+        const range = document.createRange();
+        range.setStart(caret, caret.length);
+        range.collapse(true);
+        const selection = window.getSelection();
+        selection?.removeAllRanges();
+        selection?.addRange(range);
     } else {
         editor.replaceChildren(...(text ? [document.createTextNode(text)] : []));
     }
     editor.dataset.syncedValue = text;
-    editor.focus({ preventScroll: true });
-    const selection = window.getSelection();
-    const range = document.createRange();
-    range.selectNodeContents(editor);
-    range.collapse(false);
-    selection?.removeAllRanges();
-    selection?.addRange(range);
 }
 
 export function sync(root) {
@@ -727,8 +728,11 @@ export function sync(root) {
             model.value = editor.dataset.syncedValue ?? "";
             continue;
         }
-        if (editor.dataset.syncedValue === undefined || editor.dataset.syncedValue !== model.value ||
-            getEditorText(editor, true) !== model.value) {
+        // A visual compact chip intentionally has no raw text children. Its
+        // source is already represented in the hidden model, so only rebuild
+        // when Blazor actually changed that model; a tool return alone must
+        // not flatten the chip into its full text.
+        if (editor.dataset.syncedValue === undefined || editor.dataset.syncedValue !== model.value) {
             editor.replaceChildren(...(model.value ? [document.createTextNode(model.value)] : []));
             editor.dataset.syncedValue = model.value;
         }

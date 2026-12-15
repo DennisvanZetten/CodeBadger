@@ -35,12 +35,10 @@
             @foreach (var tool in new[] { "CodeBadger", "Git", "Code", "Database" })
             {
                 <button type="button" class="@(_activeTool == tool ? "is-active" : null)"
+                        title="@L.T(ToolTitle(tool))" aria-label="@L.T(ToolTitle(tool))"
                         aria-pressed="@(_activeTool == tool)" @onclick="() => SelectTool(tool)">
-                    @tool
-                    @if (tool == "Git" && GitSnapshot is { IsValid: true } toolSnapshot)
-                    {
-                        <span class="repository-tool-count">@toolSnapshot.ChangedFiles</span>
-                    }
+                    <MudIcon Icon="@ToolIcon(tool)" Size="Size.Small" aria-hidden="true" />
+                    <span>@tool</span>
                 </button>
             }
         </nav>
@@ -679,56 +677,6 @@
                                         }
                                     </div>
                                 </div>
-                                <footer class="repository-codebadger-statusbar">
-                                    <div class="repository-codebadger-statusbar-left">
-                                        @if (CodeBadgerOrchestrationModes.Normalize(Repository.CodeBadgerOrchestrationMode) != CodeBadgerOrchestrationModes.Full)
-                                        {
-                                            <MudButton Size="Size.Small" Variant="Variant.Text" StartIcon="@Icons.Material.Filled.SwapHoriz"
-                                                       aria-label="@L.T("Switch between Plan and Build mode")"
-                                                       title="@L.T("Switch between Plan and Build mode (Shift+Tab)")"
-                                                       OnClick="() => ToggleSessionMode(session)">
-                                                @L.T(session.Mode == TerminalMode.Plan ? "Plan" : "Build")
-                                            </MudButton>
-                                        }
-                                        else
-                                        {
-                                            <MudText Typo="Typo.button">@L.T("Full orchestration")</MudText>
-                                        }
-                                        @if (session.IsBusy)
-                                        {
-                                            <MudButton Size="Size.Small" Variant="Variant.Text" Color="Color.Error"
-                                                       StartIcon="@Icons.Material.Filled.StopCircle" OnClick="() => CancelPromptAsync(session)">
-                                                @L.T("Stop agent")
-                                            </MudButton>
-                                        }
-                                    </div>
-                                    <div class="repository-codebadger-statusbar-right">
-                                        <div class="repository-codebadger-session-info" title="@SessionAgentModelLabel(session)">
-                                            <MudText Typo="Typo.caption" Color="Color.Secondary">@SessionAgentModelLabel(session)</MudText>
-                                        </div>
-                                         <MudTooltip Text="@L.T("Open code editor")">
-                                            <MudIconButton Size="Size.Small" Icon="@Icons.Material.Filled.Code"
-                                                           aria-label="@L.T("Open code editor")"
-                                                           OnClick="OpenEditorPage" />
-                                        </MudTooltip>
-                                         <MudTooltip Text="@L.T("Open SQL editor")">
-                                            <MudIconButton Size="Size.Small" Icon="@Icons.Material.Filled.Storage"
-                                                           aria-label="@L.T("Open SQL editor")"
-                                                           OnClick="OpenSqlEditor" />
-                                        </MudTooltip>
-                                        <div class="repository-codebadger-chat-scale" aria-label="@L.T("Chat size")">
-                                            <MudTooltip Text="@L.T("Decrease chat size")">
-                                                <MudIconButton Size="Size.Small" Icon="@Icons.Material.Filled.Remove" aria-label="@L.T("Decrease chat size")"
-                                                               Disabled="@(_settings.CodeBadgerChatScale <= 0.7)" OnClick="() => ChangeChatScaleAsync(-0.1)" />
-                                            </MudTooltip>
-                                            <span class="repository-codebadger-chat-scale-value">@((int)Math.Round(_settings.CodeBadgerChatScale * 100))%</span>
-                                            <MudTooltip Text="@L.T("Increase chat size")">
-                                                <MudIconButton Size="Size.Small" Icon="@Icons.Material.Filled.Add" aria-label="@L.T("Increase chat size")"
-                                                               Disabled="@(_settings.CodeBadgerChatScale >= 1.5)" OnClick="() => ChangeChatScaleAsync(0.1)" />
-                                            </MudTooltip>
-                                        </div>
-                                    </div>
-                                </footer>
                             </div>
                         }
                     </div>
@@ -782,31 +730,6 @@
         </div>
 
         <div class="repository-git-panel">
-            <MudStack Row="true" AlignItems="AlignItems.Center" Justify="Justify.SpaceBetween" Class="flex-wrap" Spacing="1">
-                <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="1" Class="flex-wrap">
-                    @if (!IsGroupNonOwner && _isGitExpanded)
-                    {
-                        <MudIconButton Size="Size.Small" Icon="@Icons.Material.Filled.ArrowBack"
-                                       aria-label="@L.T("Hide Git view")"
-                                       OnClick="ToggleGitPanel" />
-                    }
-                    <MudText Typo="Typo.subtitle1">@L.T("Git")</MudText>
-                    <MudText Typo="Typo.caption" Color="Color.Secondary">@GitBranchLabel</MudText>
-                    @if (GitSnapshot is { IsValid: true } snapshot)
-                    {
-                        <MudChip T="string" Size="Size.Small" Variant="Variant.Outlined">@snapshot.ChangedFiles @L.T("changed")</MudChip>
-                        <MudChip T="string" Size="Size.Small" Color="Color.Success" Variant="Variant.Outlined">↑ @snapshot.Ahead</MudChip>
-                        <MudChip T="string" Size="Size.Small" Color="Color.Info" Variant="Variant.Outlined">↓ @snapshot.Behind</MudChip>
-                    }
-                </MudStack>
-                @if (!IsGroupNonOwner && !_isGitExpanded)
-                {
-                    <MudButton Size="Size.Small" Variant="Variant.Outlined" Color="Color.Primary" StartIcon="@Icons.Material.Filled.AccountTree"
-                               OnClick="ToggleGitPanel" Disabled="@(GitSnapshot is not { IsValid: true })">
-                        @L.T("Git overview")
-                    </MudButton>
-                }
-            </MudStack>
             @if (GitSnapshot is { IsValid: false } status)
             {
                 <MudAlert Dense="true" Severity="Severity.Warning" Variant="Variant.Outlined" Class="mt-2">
@@ -833,6 +756,55 @@
                 <RepositorySqlEditorPage RepositoryId="@Repository.Id" OnClose="ReturnToTerminal" />
             </div>
         }
+        <footer class="repository-unified-statusbar" aria-label="@L.T("Repository status")">
+            <div class="repository-unified-git-status">
+                <MudIcon Icon="@Icons.Material.Filled.AccountTree" Size="Size.Small" aria-hidden="true" />
+                <span class="repository-unified-branch" title="@GitBranchLabel">@GitBranchLabel</span>
+                @if (GitSnapshot is { IsValid: true } snapshot)
+                {
+                    <span class="repository-unified-changes">@snapshot.ChangedFiles @L.T("changed")</span>
+                    <span class="repository-unified-ahead" title="@L.T("Ahead")">↑ @snapshot.Ahead</span>
+                    <span class="repository-unified-behind" title="@L.T("Behind")">↓ @snapshot.Behind</span>
+                }
+            </div>
+            @if (_activeTool == "CodeBadger" && ShowCodeBadgerTerminal &&
+                 _terminalSessions.FirstOrDefault(candidate => candidate.Id == _selectedTerminalSessionId) is { } statusSession)
+            {
+                <div class="repository-unified-agent-status">
+                    @if (CodeBadgerOrchestrationModes.Normalize(Repository.CodeBadgerOrchestrationMode) != CodeBadgerOrchestrationModes.Full)
+                    {
+                        <MudButton Size="Size.Small" Variant="Variant.Text" StartIcon="@Icons.Material.Filled.SwapHoriz"
+                                   aria-label="@L.T("Switch between Plan and Build mode")"
+                                   title="@L.T("Switch between Plan and Build mode (Shift+Tab)")"
+                                   OnClick="() => ToggleSessionMode(statusSession)">
+                            @L.T(statusSession.Mode == TerminalMode.Plan ? "Plan" : "Build")
+                        </MudButton>
+                    }
+                    else
+                    {
+                        <span>@L.T("Full orchestration")</span>
+                    }
+                    <span class="repository-unified-model" title="@SessionAgentModelLabel(statusSession)">@SessionAgentModelLabel(statusSession)</span>
+                </div>
+                <div class="repository-unified-actions">
+                    @if (statusSession.IsBusy)
+                    {
+                        <MudIconButton Size="Size.Small" Color="Color.Error" Icon="@Icons.Material.Filled.StopCircle"
+                                       title="@L.T("Stop agent")" aria-label="@L.T("Stop agent")"
+                                       OnClick="() => CancelPromptAsync(statusSession)" />
+                    }
+                    <div class="repository-codebadger-chat-scale" aria-label="@L.T("Chat size")">
+                        <MudIconButton Size="Size.Small" Icon="@Icons.Material.Filled.Remove"
+                                       title="@L.T("Decrease chat size")" aria-label="@L.T("Decrease chat size")"
+                                       Disabled="@(_settings.CodeBadgerChatScale <= 0.7)" OnClick="() => ChangeChatScaleAsync(-0.1)" />
+                        <span class="repository-codebadger-chat-scale-value">@((int)Math.Round(_settings.CodeBadgerChatScale * 100))%</span>
+                        <MudIconButton Size="Size.Small" Icon="@Icons.Material.Filled.Add"
+                                       title="@L.T("Increase chat size")" aria-label="@L.T("Increase chat size")"
+                                       Disabled="@(_settings.CodeBadgerChatScale >= 1.5)" OnClick="() => ChangeChatScaleAsync(0.1)" />
+                    </div>
+                </div>
+            }
+        </footer>
 
     }
 </MudPaper>
@@ -866,6 +838,24 @@
     private bool _codeToolOpened;
     private bool _databaseToolOpened;
     private bool IsTerminalVisible => IsVisible && _activeTool is "CodeBadger" or "Git";
+
+    private static string ToolIcon(string tool) => tool switch
+    {
+        "CodeBadger" => Icons.Material.Filled.Terminal,
+        "Git" => Icons.Material.Filled.AccountTree,
+        "Code" => Icons.Material.Filled.Code,
+        "Database" => Icons.Material.Filled.Storage,
+        _ => Icons.Material.Filled.Apps
+    };
+
+    private static string ToolTitle(string tool) => tool switch
+    {
+        "CodeBadger" => "CodeBadger terminal",
+        "Git" => "Git overview",
+        "Code" => "Code editor",
+        "Database" => "Database editor",
+        _ => tool
+    };
 
     private void SelectTool(string tool)
     {
@@ -1445,8 +1435,6 @@
         StateHasChanged();
     });
 
-    private void OpenEditorPage() => SelectTool("Code");
-    private void OpenSqlEditor() => SelectTool("Database");
 
     private async Task ShareSqlResultsWithAgentAsync(string prompt)
     {
@@ -1559,17 +1547,6 @@
         else
         {
             _notificationSetupError = null;
-        }
-    }
-
-    private void ToggleGitPanel()
-    {
-        _activeTool = _isGitExpanded ? "CodeBadger" : "Git";
-        _isGitExpanded = !_isGitExpanded;
-        if (_isGitExpanded)
-        {
-            _gitPanelWasOpened = true;
-            _gitPanelHeight = 100;
         }
     }
 

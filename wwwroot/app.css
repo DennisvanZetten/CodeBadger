@@ -2540,17 +2540,32 @@ html[data-platform="macos"] .repository-activity-spinner-opencode::before {
 }
 
 .repository-tool-shell { display: flex; flex-direction: column; height: 100%; min-height: 0; overflow: hidden; }
-.repository-tool-navigation { display: flex; flex: 0 0 auto; gap: 0.25rem; padding: 0.35rem 0.5rem; border-bottom: 1px solid var(--mud-palette-divider); }
-.repository-tool-navigation button { display: inline-flex; align-items: center; gap: 0.5rem; padding: 0.45rem 0.8rem; border: 0; border-radius: 0.3rem; background: transparent; color: var(--mud-palette-text-secondary); font: inherit; cursor: pointer; }
+.repository-tool-navigation { display: flex; flex: 0 0 auto; gap: 0.2rem; padding: 0.15rem 0.35rem; border-bottom: 1px solid var(--mud-palette-divider); }
+.repository-tool-navigation button { display: inline-flex; align-items: center; justify-content: center; gap: 0.35rem; min-height: 30px; padding: 0.2rem 0.55rem; border: 0; border-radius: 0.3rem; background: transparent; color: var(--mud-palette-text-secondary); font: inherit; font-size: 0.78rem; white-space: nowrap; cursor: pointer; }
+.repository-tool-navigation button .mud-icon-root { font-size: 1.1rem; }
 .repository-tool-navigation button:hover, .repository-tool-navigation button.is-active { background: var(--mud-palette-action-default-hover); color: var(--mud-palette-primary); }
 .repository-tool-navigation button:focus-visible { outline: 2px solid var(--mud-palette-primary); outline-offset: -2px; }
-.repository-tool-count { font-size: 0.75rem; }
 .repository-tool-shell > .repository-tool-workspace, .repository-tool-editor { flex: 1 1 0; min-height: 0; min-width: 0; overflow: hidden; }
 .repository-tool-editor { display: flex; }
 .repository-tool-workspace[hidden], .repository-tool-editor[hidden] { display: none !important; }
 .repository-editor-host { display: flex; flex: 1 1 auto; min-height: 0; min-width: 0; }
 .repository-tool-editor .repository-editor-page { width: 100%; height: 100%; }
 .detached-repository-home > .repository-tool-shell { flex: 1 1 auto; }
+.repository-unified-statusbar { display: flex; align-items: center; flex: 0 0 auto; gap: 0.75rem; min-height: 30px; padding: 0 0.5rem; border-top: 1px solid var(--mud-palette-divider); color: var(--mud-palette-text-secondary); font-size: 0.72rem; white-space: nowrap; overflow: hidden; }
+.repository-unified-git-status, .repository-unified-agent-status, .repository-unified-actions { display: flex; align-items: center; gap: 0.4rem; min-width: 0; }
+.repository-unified-git-status { flex: 0 1 auto; }
+.repository-unified-branch { overflow: hidden; text-overflow: ellipsis; max-width: 24rem; }
+.repository-unified-changes, .repository-unified-ahead, .repository-unified-behind { flex-shrink: 0; }
+.repository-unified-ahead { color: var(--mud-palette-success); }
+.repository-unified-behind { color: var(--mud-palette-info); }
+.repository-unified-agent-status { flex: 1 1 0; justify-content: flex-end; overflow: hidden; }
+.repository-unified-model { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.repository-unified-actions { flex: 0 0 auto; }
+.repository-unified-statusbar .mud-button-root { min-width: 0; padding: 2px 6px; font-size: 0.72rem; flex-shrink: 0; }
+.repository-unified-statusbar .mud-icon-button { padding: 3px; }
+.repository-tool-workspace.repository-workspace-git-collapsed { grid-template-rows: minmax(0, 1fr); }
+.repository-tool-workspace.repository-workspace-git-collapsed > .repository-workspace-git-splitter,
+.repository-tool-workspace.repository-workspace-git-collapsed > .repository-git-panel { display: none; }
 
 .repository-workspace {
     display: grid;

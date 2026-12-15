@@ -89,15 +89,18 @@
             </MudMenu>
             <MudButton Class="repository-editor-build-button" Variant="Variant.Outlined" Color="Color.Primary"
                         StartIcon="@Icons.Material.Filled.Build" Disabled="@(!CanRunBuild || _isRunningBuildTest || _isRunningProject)"
-                       OnClick="RunBuildAsync">@L.T(_isRunningBuildTest ? "Running..." : "Build")</MudButton>
+                       OnClick="RunBuildAsync">@L.T(_isRunningBuildTest ? "Running..." : BuildButtonLabel)</MudButton>
             @if (HasBackendAndFrontendBuilds)
             {
                 <MudMenu Icon="@Icons.Material.Filled.ArrowDropDown" Size="Size.Small" Dense="true"
                          Class="repository-editor-build-menu" Disabled="@(_isRunningBuildTest || _isRunningProject)"
                          aria-label="@L.T("Choose build targets")">
-                    <MudMenuItem OnClick="RunBuildAsync">@L.T("Build all")</MudMenuItem>
-                    <MudMenuItem OnClick="@(() => RunBuildAsync(BackendBuildCommands))">@L.T("Build backend")</MudMenuItem>
-                    <MudMenuItem OnClick="@(() => RunBuildAsync(FrontendBuildCommands))">@L.T("Build frontend")</MudMenuItem>
+                    <MudMenuItem Icon="@(_selectedBuildScope == RepositoryBuildScope.All ? Icons.Material.Filled.Check : null)"
+                                 OnClick="@(() => SelectBuildScope(RepositoryBuildScope.All))">@L.T("Build all")</MudMenuItem>
+                    <MudMenuItem Icon="@(_selectedBuildScope == RepositoryBuildScope.Backend ? Icons.Material.Filled.Check : null)"
+                                 OnClick="@(() => SelectBuildScope(RepositoryBuildScope.Backend))">@L.T("Build backend")</MudMenuItem>
+                    <MudMenuItem Icon="@(_selectedBuildScope == RepositoryBuildScope.Frontend ? Icons.Material.Filled.Check : null)"
+                                 OnClick="@(() => SelectBuildScope(RepositoryBuildScope.Frontend))">@L.T("Build frontend")</MudMenuItem>
                 </MudMenu>
             }
             <MudButton Class="repository-editor-tests-button" Variant="@(_unitTestsTabOpen ? Variant.Filled : Variant.Outlined)"
@@ -736,6 +739,7 @@
     private bool _cancelRequested;
     private int _testCommandsTotal;
     private int _testCommandsCompleted;
+    private RepositoryBuildScope _selectedBuildScope = RepositoryBuildScope.All;
     private IReadOnlyList<RepositoryBuildCommand> BuildCommands => _repository?.BuildCommands?.Where(command =>
         RepositoryBuildCommandCategories.Resolve(command) == RepositoryBuildCommandCategories.Build && IsRunnable(command)).ToArray() ?? [];
     private IReadOnlyList<RepositoryBuildCommand> BackendBuildCommands => BuildCommands.Where(command =>
@@ -743,6 +747,26 @@
     private IReadOnlyList<RepositoryBuildCommand> FrontendBuildCommands => BuildCommands.Where(command =>
         string.Equals(command.ProjectType, "React", StringComparison.OrdinalIgnoreCase)).ToArray();
     private bool HasBackendAndFrontendBuilds => BackendBuildCommands.Count > 0 && FrontendBuildCommands.Count > 0;
+    private IReadOnlyList<RepositoryBuildCommand> SelectedBuildCommands => !HasBackendAndFrontendBuilds
+        ? BuildCommands
+        : _selectedBuildScope switch
+        {
+            RepositoryBuildScope.Backend => BackendBuildCommands,
+            RepositoryBuildScope.Frontend => FrontendBuildCommands,
+            _ => BuildCommands
+        };
+    private string BuildButtonLabel => HasBackendAndFrontendBuilds
+        ? _selectedBuildScope switch
+        {
+            RepositoryBuildScope.Backend => "Build backend",
+            RepositoryBuildScope.Frontend => "Build frontend",
+            _ => "Build all"
+        }
+        : BackendBuildCommands.Count > 0
+            ? "Build backend"
+            : FrontendBuildCommands.Count > 0
+                ? "Build frontend"
+                : "Build all";
     private IReadOnlyList<RepositoryBuildCommand> RunCommands => _runCommands;
     private static string ShortRunTargetName(string? name)
     {
@@ -2321,7 +2345,7 @@
 
     private async Task RunBuildAsync()
     {
-        await RunBuildAsync(BuildCommands);
+        await RunBuildAsync(SelectedBuildCommands);
     }
 
     private async Task RunBuildAsync(IReadOnlyList<RepositoryBuildCommand> commands)
@@ -2330,6 +2354,18 @@
             return;
         _testsTabActive = false;
         await QueueBuildTestCommandsAsync(commands, areTests: false);
+    }
+
+    private void SelectBuildScope(RepositoryBuildScope scope)
+    {
+        _selectedBuildScope = scope;
+    }
+
+    private enum RepositoryBuildScope
+    {
+        All,
+        Backend,
+        Frontend
     }
 
     private async Task CopyTerminalSelectionAsync()

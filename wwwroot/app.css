@@ -2539,6 +2539,19 @@ html[data-platform="macos"] .repository-activity-spinner-opencode::before {
     overflow: hidden;
 }
 
+.repository-tool-shell { display: flex; flex-direction: column; height: 100%; min-height: 0; overflow: hidden; }
+.repository-tool-navigation { display: flex; flex: 0 0 auto; gap: 0.25rem; padding: 0.35rem 0.5rem; border-bottom: 1px solid var(--mud-palette-divider); }
+.repository-tool-navigation button { display: inline-flex; align-items: center; gap: 0.5rem; padding: 0.45rem 0.8rem; border: 0; border-radius: 0.3rem; background: transparent; color: var(--mud-palette-text-secondary); font: inherit; cursor: pointer; }
+.repository-tool-navigation button:hover, .repository-tool-navigation button.is-active { background: var(--mud-palette-action-default-hover); color: var(--mud-palette-primary); }
+.repository-tool-navigation button:focus-visible { outline: 2px solid var(--mud-palette-primary); outline-offset: -2px; }
+.repository-tool-count { font-size: 0.75rem; }
+.repository-tool-shell > .repository-tool-workspace, .repository-tool-editor { flex: 1 1 0; min-height: 0; min-width: 0; overflow: hidden; }
+.repository-tool-editor { display: flex; }
+.repository-tool-workspace[hidden], .repository-tool-editor[hidden] { display: none !important; }
+.repository-editor-host { display: flex; flex: 1 1 auto; min-height: 0; min-width: 0; }
+.repository-tool-editor .repository-editor-page { width: 100%; height: 100%; }
+.detached-repository-home > .repository-tool-shell { flex: 1 1 auto; }
+
 .repository-workspace {
     display: grid;
     grid-template-rows: minmax(280px, 1fr) auto;

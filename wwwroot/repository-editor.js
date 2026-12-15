@@ -452,6 +452,7 @@ window.codeBadgerEditor = {
         if (!anchor || !dotNetReference || anchor.dataset.clickAwayAttached) return;
         anchor.dataset.clickAwayAttached = "true";
         const onPointerDown = event => {
+            if (!anchor.isConnected || anchor.getClientRects().length === 0) return;
             const path = event.composedPath?.() || [];
             const settingsSelector = ".repository-editor-settings-popover, .repository-editor-settings-paper, .repository-editor-settings-nav, .repository-editor-settings-select-popover";
             const targetInsidePopover = event.target?.closest?.(settingsSelector);
@@ -475,6 +476,7 @@ window.codeBadgerEditor = {
     attachSearchClickAway: function (host, dotNetReference) {
         if (!host || !dotNetReference || host.dataset.searchClickAwayAttached) return;
         const onPointerDown = event => {
+            if (!host.isConnected || host.getClientRects().length === 0) return;
             if (!host.contains(event.target))
                 dotNetReference.invokeMethodAsync("CloseSearchOnClickAwayAsync");
         };
@@ -490,11 +492,10 @@ window.codeBadgerEditor = {
             delete host.dataset.searchClickAwayAttached;
         });
     },
-    attachSearchShortcuts: function (dotNetReference, findEnabled, searchAllEnabled) {
-        if (window._codeBadgerSearchShortcuts) {
-            window.codeBadgerEditor.detachSearchShortcuts();
-        }
+    attachSearchShortcuts: function (dotNetReference, findEnabled, searchAllEnabled, host = window) {
+        window.codeBadgerEditor.detachSearchShortcuts(host);
         const onKeyDown = event => {
+            if (host !== window && (!host.isConnected || host.getClientRects().length === 0)) return;
             if (!(event.metaKey || event.ctrlKey) || event.altKey || event.isComposing) return;
             if (event.key.toLowerCase() !== "f") return;
             if (event.shiftKey ? !searchAllEnabled : !findEnabled) return;
@@ -503,16 +504,17 @@ window.codeBadgerEditor = {
             dotNetReference.invokeMethodAsync("OpenSearchShortcutAsync", event.shiftKey);
         };
         document.addEventListener("keydown", onKeyDown, true);
-        window._codeBadgerSearchShortcuts = onKeyDown;
+        host._codeBadgerSearchShortcuts = onKeyDown;
     },
-    detachSearchShortcuts: function () {
-        if (!window._codeBadgerSearchShortcuts) return;
-        document.removeEventListener("keydown", window._codeBadgerSearchShortcuts, true);
-        delete window._codeBadgerSearchShortcuts;
+    detachSearchShortcuts: function (host = window) {
+        if (!host._codeBadgerSearchShortcuts) return;
+        document.removeEventListener("keydown", host._codeBadgerSearchShortcuts, true);
+        delete host._codeBadgerSearchShortcuts;
     },
-    attachExplorerClipboardShortcuts: function (dotNetReference) {
-        window.codeBadgerEditor.detachExplorerClipboardShortcuts();
+    attachExplorerClipboardShortcuts: function (dotNetReference, host = window) {
+        window.codeBadgerEditor.detachExplorerClipboardShortcuts(host);
         const onKeyDown = event => {
+            if (host !== window && (!host.isConnected || host.getClientRects().length === 0 || !host.contains(event.target))) return;
             if (!(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey || event.isComposing) return;
             const key = event.key.toLowerCase();
             if (!["x", "c", "v"].includes(key)) return;
@@ -525,13 +527,13 @@ window.codeBadgerEditor = {
                 entry.dataset.editorEntryPath, entry.dataset.editorEntryDirectory === "true");
         };
         document.addEventListener("keydown", onKeyDown, true);
-        window._codeBadgerExplorerClipboardShortcuts = onKeyDown;
+        host._codeBadgerExplorerClipboardShortcuts = onKeyDown;
     },
-    detachExplorerClipboardShortcuts: function () {
-        const handler = window._codeBadgerExplorerClipboardShortcuts;
+    detachExplorerClipboardShortcuts: function (host = window) {
+        const handler = host._codeBadgerExplorerClipboardShortcuts;
         if (!handler) return;
         document.removeEventListener("keydown", handler, true);
-        delete window._codeBadgerExplorerClipboardShortcuts;
+        delete host._codeBadgerExplorerClipboardShortcuts;
     }
 };
 

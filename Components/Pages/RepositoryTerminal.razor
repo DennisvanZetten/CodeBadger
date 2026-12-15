@@ -66,8 +66,9 @@
                     return;
                 if (!created)
                     throw new InvalidOperationException(L.T("The terminal display could not be initialized."));
-                foreach (var output in TerminalService.GetRecentOutput(SessionId))
-                    await _module.InvokeVoidAsync("write", SessionId.ToString(), output);
+                var recentOutput = string.Concat(TerminalService.GetRecentOutput(SessionId));
+                if (recentOutput.Length > 0)
+                    await _module.InvokeVoidAsync("write", SessionId.ToString(), recentOutput);
                 _displayReady = true;
             }
             catch (Exception exception)

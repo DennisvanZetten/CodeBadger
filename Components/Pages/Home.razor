@@ -156,6 +156,7 @@
                                                AgentAvailable="@StartupDetection.IsAgentAvailable(hasGroupTerminal && groupTerminalOwner is not null ? groupTerminalOwner.AgentTool : repository.AgentTool)"
                                                 IsVisible="@(DockedRepositories.IndexOf(repository) == _activeTabIndex && (!hasGroupTerminal || groupTerminalOwner?.Id == repository.Id))"
                                                 IsWorkspaceActive="@(DockedRepositories.IndexOf(repository) == _activeTabIndex)"
+                                                RequestedTool="@(EditorRepositoryId == repository.Id ? "Code" : SqlRepositoryId == repository.Id ? "Database" : null)"
                                                OpenCodeSessionId="@SelectedOpenCodeSession(repository)"
                                                GitBranchLabel="@BranchLabel(repository)"
                                                 GitSnapshot="@(_gitSnapshots.TryGetValue(repository, out var workspaceSnapshot) ? workspaceSnapshot : null)"
@@ -194,19 +195,6 @@
         @if (_isDockDragActive)
         {
             <div class="repository-dock-drop-hint" role="status">@L.T("Drop tab here to dock")</div>
-        }
-        @if (EditorRepositoryId is { } editorId && _activeRepositories.Any(repository => repository.Id == editorId))
-        {
-            <div class="repository-editor-overlay">
-                <RepositoryEditorPage @key="editorId" RepositoryId="@editorId" OnClose="CloseRepositoryOverlay"
-                                      OnOpenBuildTest="OpenBuildTestOverlay" />
-            </div>
-        }
-        @if (SqlRepositoryId is { } sqlEditorId && _activeRepositories.Any(repository => repository.Id == sqlEditorId))
-        {
-            <div class="repository-editor-overlay repository-sql-editor-overlay">
-                <RepositorySqlEditorPage @key="sqlEditorId" RepositoryId="@sqlEditorId" OnClose="CloseSqlEditorOverlay" />
-            </div>
         }
         @if (_showBuildTestOverlay && _buildTestOverlayRepositoryId is { } buildTestRepositoryId)
         {
@@ -325,7 +313,7 @@
 
     private bool SelectSqlRepositoryFromUri()
     {
-        if (SqlRepositoryId is not { } repositoryId) return false;
+        if ((EditorRepositoryId ?? SqlRepositoryId) is not { } repositoryId) return false;
         var index = DockedRepositories.FindIndex(repository => repository.Id == repositoryId);
         if (index < 0) return false;
         _activeTabIndex = index;

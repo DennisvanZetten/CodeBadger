@@ -13,8 +13,12 @@
 @inject DotNetTestRunnerService DotNetTestRunner
 @inject RepositoryProjectDetectionService EditorProjectDetection
 
-<PageTitle>@L.T("Code editor") - @_title</PageTitle>
+@if (IsActive)
+{
+    <PageTitle>@L.T("Code editor") - @_title</PageTitle>
+}
 
+<div @ref="_pageHost" class="repository-editor-host">
 <MudContainer MaxWidth="MaxWidth.False" Class="repository-editor-page">
     @if (_repository is null)
     {
@@ -485,7 +489,7 @@
                 </header>
                 <div class="repository-editor-terminal-host" hidden="@(_terminalCollapsed || _diagnosticsTabActive || _referencesTabActive)">
                     <RepositoryTerminal @key="_buildTerminalId" @ref="_buildTerminal" SessionId="_buildTerminalId" RepositoryPath="@_repository.Path"
-                                        Command="" IsVisible="true" PreserveSession="true" SessionReadyChanged="SetBuildTerminalReady" />
+                                        Command="" IsVisible="@IsActive" PreserveSession="true" SessionReadyChanged="SetBuildTerminalReady" />
                 </div>
                 <section class="repository-editor-problems" hidden="@(_terminalCollapsed || !_diagnosticsTabActive)"
                          aria-label="@L.T("Problems")">
@@ -632,10 +636,13 @@
         }
     }
 </MudContainer>
+</div>
 
 @code {
     [Parameter] public Guid RepositoryId { get; set; }
     [Parameter] public EventCallback OnClose { get; set; }
+    [Parameter] public bool IsActive { get; set; } = true;
+    private ElementReference _pageHost;
     [Parameter] public EventCallback OnOpenBuildTest { get; set; }
 
     private RepositoryEntry? _repository;
@@ -900,6 +907,7 @@
             string.IsNullOrWhiteSpace(_repository.Name) ? Path.GetFileName(_repository.Path) : _repository.Name;
         if (_repository is not null && Directory.Exists(_repository.Path))
         {
+            if (_restoredRepositoryId == RepositoryId && _tree is not null) return;
             var detectedCommands = EditorProjectDetection.Detect(_repository.Path);
             _detectedBuildCommands = detectedCommands.Where(command =>
                 RepositoryBuildCommandCategories.Resolve(command) == RepositoryBuildCommandCategories.Build && IsRunnable(command)).ToArray();
@@ -1005,7 +1013,7 @@
             {
                 try
                 {
-                    await JS.InvokeVoidAsync("codeBadgerEditor.attachExplorerClipboardShortcuts", _dotNetReference);
+                    await JS.InvokeVoidAsync("codeBadgerEditor.attachExplorerClipboardShortcuts", _dotNetReference, _pageHost);
                     _explorerClipboardShortcutsAttached = true;
                 }
                 catch (JSException) { }
@@ -1044,9 +1052,9 @@
             {
                 if (shortcutsEnabled && _searchShortcutReference is not null)
                     await JS.InvokeVoidAsync("codeBadgerEditor.attachSearchShortcuts", _searchShortcutReference,
-                        _settings!.RepositoryEditorFindEnabled, _settings.RepositoryEditorSearchAllEnabled);
+                        _settings!.RepositoryEditorFindEnabled, _settings.RepositoryEditorSearchAllEnabled, _pageHost);
                 else
-                    await JS.InvokeVoidAsync("codeBadgerEditor.detachSearchShortcuts");
+                    await JS.InvokeVoidAsync("codeBadgerEditor.detachSearchShortcuts", _pageHost);
                 _searchShortcutAttached = shortcutsEnabled;
             }
             catch (JSException) { }
@@ -2269,12 +2277,12 @@
             if (_settings.RepositoryEditorFindEnabled || _settings.RepositoryEditorSearchAllEnabled)
             {
                 await JS.InvokeVoidAsync("codeBadgerEditor.attachSearchShortcuts", _searchShortcutReference,
-                    _settings.RepositoryEditorFindEnabled, _settings.RepositoryEditorSearchAllEnabled);
+                    _settings.RepositoryEditorFindEnabled, _settings.RepositoryEditorSearchAllEnabled, _pageHost);
                 _searchShortcutAttached = true;
             }
             else if (_searchShortcutAttached)
             {
-                await JS.InvokeVoidAsync("codeBadgerEditor.detachSearchShortcuts");
+                await JS.InvokeVoidAsync("codeBadgerEditor.detachSearchShortcuts", _pageHost);
                 _searchShortcutAttached = false;
             }
         }
@@ -2966,9 +2974,9 @@
         catch (JSException) { }
         try { await JS.InvokeVoidAsync("codeBadgerEditor.detachSearchClickAway"); }
         catch (JSException) { }
-        try { await JS.InvokeVoidAsync("codeBadgerEditor.detachSearchShortcuts"); }
+        try { await JS.InvokeVoidAsync("codeBadgerEditor.detachSearchShortcuts", _pageHost); }
         catch (JSException) { }
-        try { await JS.InvokeVoidAsync("codeBadgerEditor.detachExplorerClipboardShortcuts"); }
+        try { await JS.InvokeVoidAsync("codeBadgerEditor.detachExplorerClipboardShortcuts", _pageHost); }
         catch (JSException) { }
         _dotNetReference?.Dispose();
         _searchShortcutReference?.Dispose();

@@ -26,6 +26,7 @@
 
     protected override async Task OnParametersSetAsync()
     {
+        if (_repository?.Id == RepositoryId) return;
         var settings = await SettingsService.LoadAsync();
         _repository = settings.Repositories.FirstOrDefault(repository => repository.Id == RepositoryId);
         _title = _repository is null ? string.Empty :

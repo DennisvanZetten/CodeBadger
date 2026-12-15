@@ -48,6 +48,14 @@ export function create(id, element, dotnet) {
     element.addEventListener('pointerdown', focusOnPointerDown, true);
     element.addEventListener('click', focusOnClick);
     let resizeFrame = 0;
+    let lastColumns = 0;
+    let lastRows = 0;
+    const notifyResize = (columns, rows) => {
+        if (columns === lastColumns && rows === lastRows) return;
+        lastColumns = columns;
+        lastRows = rows;
+        dotnet.invokeMethodAsync('Resize', columns, rows).catch(() => {});
+    };
     const fitWhenVisible = () => {
         if (resizeFrame) return;
         resizeFrame = requestAnimationFrame(() => {
@@ -57,16 +65,17 @@ export function create(id, element, dotnet) {
             fitAddon.fit();
             // The first fit may happen before the PTY exists. Send its current
             // dimensions again after the session starts even if xterm did not resize.
-            dotnet.invokeMethodAsync('Resize', terminal.cols, terminal.rows).catch(() => {});
+            notifyResize(terminal.cols, terminal.rows);
         });
     };
     terminal.onData(data => dotnet.invokeMethodAsync('SendInput', data));
-    terminal.onResize(size => dotnet.invokeMethodAsync('Resize', size.cols, size.rows));
+    terminal.onResize(size => notifyResize(size.cols, size.rows));
     const observer = new ResizeObserver(() => {
         fitWhenVisible();
     });
     observer.observe(element);
-    terminals.set(id, { terminal, fitAddon, observer, dotnet, element, fitWhenVisible, focusOnPointerDown, focusOnClick, get resizeFrame() { return resizeFrame; } });
+    terminals.set(id, { terminal, fitAddon, observer, dotnet, element, fitWhenVisible, focusOnPointerDown, focusOnClick,
+        visible: false, resetResize: () => { lastColumns = 0; lastRows = 0; }, get resizeFrame() { return resizeFrame; } });
     fitWhenVisible();
     return true;
 }
@@ -88,7 +97,13 @@ export function getSelection(id) {
 
 export function setVisible(id, visible) {
     const entry = terminals.get(id);
-    if (visible && entry) entry.fitWhenVisible();
+    if (!entry || entry.visible === visible) return;
+    entry.visible = visible;
+    if (visible) {
+        // Re-send dimensions when first shown, after the PTY has started.
+        entry.resetResize();
+        entry.fitWhenVisible();
+    }
 }
 
 export function dispose(id) {

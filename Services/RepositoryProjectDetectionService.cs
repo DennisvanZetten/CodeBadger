@@ -152,8 +152,22 @@ public sealed class RepositoryProjectDetectionService
                 };
                 var packageName = Path.GetRelativePath(repositoryPath, packageDirectory) == "."
                     ? "React frontend" : $"React frontend ({Path.GetRelativePath(repositoryPath, packageDirectory)})";
-                if (HasScript(scripts, "build"))
-                    results.Add(new RepositoryBuildCommand { Name = $"Build {packageName}", Command = $"{manager} {directoryArgument}run build", ProjectType = "React", Category = RepositoryBuildCommandCategories.Build });
+                foreach (var script in scripts.EnumerateObject()
+                             .Where(property => property.Name.StartsWith("build", StringComparison.OrdinalIgnoreCase) &&
+                                                property.Value.ValueKind == JsonValueKind.String &&
+                                                !string.IsNullOrWhiteSpace(property.Value.GetString()))
+                             .OrderBy(property => property.Name, StringComparer.OrdinalIgnoreCase))
+                {
+                    results.Add(new RepositoryBuildCommand
+                    {
+                        Name = script.Name.Equals("build", StringComparison.OrdinalIgnoreCase)
+                            ? $"Build {packageName}"
+                            : $"Build {packageName} ({script.Name})",
+                        Command = $"{manager} {directoryArgument}run {script.Name}",
+                        ProjectType = "React",
+                        Category = RepositoryBuildCommandCategories.Build
+                    });
+                }
                 if (HasScript(scripts, "test"))
                     results.Add(new RepositoryBuildCommand { Name = $"Test {packageName}", Command = $"{manager} {directoryArgument}run test", ProjectType = "React", Category = RepositoryBuildCommandCategories.Tests });
                 if (HasScript(scripts, "test:ci"))

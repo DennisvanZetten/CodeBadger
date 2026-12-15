@@ -38,6 +38,7 @@ namespace ProjectDetection
                 Add(root, "node_modules/ignored/Bad.csproj", "<Project><PropertyGroup><IsTestProject>true</IsTestProject></PropertyGroup></Project>");
                 Add(root, "src/Other/NotTest.csproj", "<Project><PropertyGroup><IsTestProject>false</IsTestProject></PropertyGroup><ItemGroup><PackageReference Include=\"Microsoft.NET.Test.Sdk\" /></ItemGroup></Project>");
                 Add(root, "src/SmokeTest/SmokeTest.csproj", "<Project><PropertyGroup><OutputType>Exe</OutputType></PropertyGroup></Project>");
+                Add(root, "web/package.json", "{\"dependencies\":{\"react\":\"19.0.0\"},\"scripts\":{\"build\":\"next build\",\"build-local\":\"tsc --build --force && next build\",\"build:ci\":\"next build\",\"lint\":\"eslint .\"}}");
                 var actions = new RepositoryProjectDetectionService().Detect(root);
                 var detectedServices = new RepositoryProjectDetectionService().DetectComposeServices(root);
                 Add(root, "App.sln", "Project(\"{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}\") = \"App\", \"src/App/App.csproj\", \"{11111111-1111-1111-1111-111111111111}\"\nEndProject");
@@ -52,6 +53,9 @@ namespace ProjectDetection
                 else if (OperatingSystem.IsWindows())
                     Expect(actions, "dotnet run --project \"RootApp.csproj\" --launch-profile \"Windows Machine\"");
                 Expect(actions, "docker compose --project-directory \"deploy\" -f \"deploy/docker-compose.yml\" up --build");
+                Expect(actions, "npm --prefix \"web\" run build");
+                Expect(actions, "npm --prefix \"web\" run build-local");
+                Expect(actions, "npm --prefix \"web\" run build:ci");
                 if (!detectedServices.Contains("api", StringComparer.OrdinalIgnoreCase))
                     throw new InvalidOperationException("Compose services were not detected for the multi-service configuration picker.");
                 if (!projectTargets.Any(project => project.RelativePath == "src/App/App.csproj") || projectTargets.Any(project => project.RelativePath == "RootApp.csproj"))

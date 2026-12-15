@@ -90,17 +90,33 @@
             <MudButton Class="repository-editor-build-button" Variant="Variant.Outlined" Color="Color.Primary"
                         StartIcon="@Icons.Material.Filled.Build" Disabled="@(!CanRunBuild || _isRunningBuildTest || _isRunningProject)"
                        OnClick="RunBuildAsync">@L.T(_isRunningBuildTest ? "Running..." : BuildButtonLabel)</MudButton>
-            @if (HasBackendAndFrontendBuilds)
+            @if (HasBuildChoices)
             {
                 <MudMenu Icon="@Icons.Material.Filled.ArrowDropDown" Size="Size.Small" Dense="true"
                          Class="repository-editor-build-menu" Disabled="@(_isRunningBuildTest || _isRunningProject)"
                          aria-label="@L.T("Choose build targets")">
-                    <MudMenuItem Icon="@(_selectedBuildScope == RepositoryBuildScope.All ? Icons.Material.Filled.Check : null)"
+                    <MudMenuItem Icon="@(_selectedBuildCommand is null && _selectedBuildScope == RepositoryBuildScope.All ? Icons.Material.Filled.Check : null)"
                                  OnClick="@(() => SelectBuildScope(RepositoryBuildScope.All))">@L.T("Build all")</MudMenuItem>
-                    <MudMenuItem Icon="@(_selectedBuildScope == RepositoryBuildScope.Backend ? Icons.Material.Filled.Check : null)"
-                                 OnClick="@(() => SelectBuildScope(RepositoryBuildScope.Backend))">@L.T("Build backend")</MudMenuItem>
-                    <MudMenuItem Icon="@(_selectedBuildScope == RepositoryBuildScope.Frontend ? Icons.Material.Filled.Check : null)"
-                                 OnClick="@(() => SelectBuildScope(RepositoryBuildScope.Frontend))">@L.T("Build frontend")</MudMenuItem>
+                    @if (BackendBuildCommands.Count > 0)
+                    {
+                        <MudMenuItem Icon="@(_selectedBuildCommand is null && _selectedBuildScope == RepositoryBuildScope.Backend ? Icons.Material.Filled.Check : null)"
+                                     OnClick="@(() => SelectBuildScope(RepositoryBuildScope.Backend))">@L.T("Build backend")</MudMenuItem>
+                    }
+                    @if (FrontendBuildCommands.Count > 0)
+                    {
+                        <MudMenuItem Icon="@(_selectedBuildCommand is null && _selectedBuildScope == RepositoryBuildScope.Frontend ? Icons.Material.Filled.Check : null)"
+                                     OnClick="@(() => SelectBuildScope(RepositoryBuildScope.Frontend))">@L.T("Build frontend")</MudMenuItem>
+                    }
+                    @if (FrontendBuildCommands.Count > 0)
+                    {
+                        <MudDivider />
+                        <MudMenuItem Disabled="true">@L.T("Frontend build scripts")</MudMenuItem>
+                        @foreach (var command in FrontendBuildCommands)
+                        {
+                            <MudMenuItem @key="command" Icon="@(ReferenceEquals(_selectedBuildCommand, command) ? Icons.Material.Filled.Check : null)"
+                                         OnClick="@(() => SelectBuildCommand(command))">@command.Name</MudMenuItem>
+                        }
+                    }
                 </MudMenu>
             }
             <MudButton Class="repository-editor-tests-button" Variant="@(_unitTestsTabOpen ? Variant.Filled : Variant.Outlined)"
@@ -740,33 +756,43 @@
     private int _testCommandsTotal;
     private int _testCommandsCompleted;
     private RepositoryBuildScope _selectedBuildScope = RepositoryBuildScope.All;
+    private RepositoryBuildCommand? _selectedBuildCommand;
     private IReadOnlyList<RepositoryBuildCommand> BuildCommands => _repository?.BuildCommands?.Where(command =>
         RepositoryBuildCommandCategories.Resolve(command) == RepositoryBuildCommandCategories.Build && IsRunnable(command)).ToArray() ?? [];
     private IReadOnlyList<RepositoryBuildCommand> BackendBuildCommands => BuildCommands.Where(command =>
         string.Equals(command.ProjectType, ".NET", StringComparison.OrdinalIgnoreCase)).ToArray();
     private IReadOnlyList<RepositoryBuildCommand> FrontendBuildCommands => BuildCommands.Where(command =>
         string.Equals(command.ProjectType, "React", StringComparison.OrdinalIgnoreCase)).ToArray();
+    private IReadOnlyList<RepositoryBuildCommand> DefaultBuildCommands => BuildCommands.Where(command =>
+        !string.Equals(command.ProjectType, "React", StringComparison.OrdinalIgnoreCase) ||
+        command.Command.TrimEnd().EndsWith("run build", StringComparison.OrdinalIgnoreCase)).ToArray();
     private bool HasBackendAndFrontendBuilds => BackendBuildCommands.Count > 0 && FrontendBuildCommands.Count > 0;
-    private IReadOnlyList<RepositoryBuildCommand> SelectedBuildCommands => !HasBackendAndFrontendBuilds
-        ? BuildCommands
-        : _selectedBuildScope switch
+    private bool HasBuildChoices => HasBackendAndFrontendBuilds || FrontendBuildCommands.Count > 1;
+    private IReadOnlyList<RepositoryBuildCommand> SelectedBuildCommands => _selectedBuildCommand is not null
+        ? [_selectedBuildCommand]
+            : !HasBackendAndFrontendBuilds
+            ? DefaultBuildCommands
+            : _selectedBuildScope switch
         {
             RepositoryBuildScope.Backend => BackendBuildCommands,
-            RepositoryBuildScope.Frontend => FrontendBuildCommands,
-            _ => BuildCommands
+            RepositoryBuildScope.Frontend => DefaultBuildCommands.Where(command =>
+                string.Equals(command.ProjectType, "React", StringComparison.OrdinalIgnoreCase)).ToArray(),
+            _ => DefaultBuildCommands
         };
-    private string BuildButtonLabel => HasBackendAndFrontendBuilds
-        ? _selectedBuildScope switch
+    private string BuildButtonLabel => _selectedBuildCommand is not null
+        ? L.T("Build: {0}", _selectedBuildCommand.Name.Replace("Build ", string.Empty, StringComparison.Ordinal))
+        : HasBackendAndFrontendBuilds
+            ? _selectedBuildScope switch
         {
             RepositoryBuildScope.Backend => "Build backend",
             RepositoryBuildScope.Frontend => "Build frontend",
             _ => "Build all"
         }
-        : BackendBuildCommands.Count > 0
-            ? "Build backend"
-            : FrontendBuildCommands.Count > 0
-                ? "Build frontend"
-                : "Build all";
+            : BackendBuildCommands.Count > 0
+                ? "Build backend"
+                : FrontendBuildCommands.Count > 0
+                    ? "Build frontend"
+                    : "Build all";
     private IReadOnlyList<RepositoryBuildCommand> RunCommands => _runCommands;
     private static string ShortRunTargetName(string? name)
     {
@@ -2358,7 +2384,13 @@
 
     private void SelectBuildScope(RepositoryBuildScope scope)
     {
+        _selectedBuildCommand = null;
         _selectedBuildScope = scope;
+    }
+
+    private void SelectBuildCommand(RepositoryBuildCommand command)
+    {
+        _selectedBuildCommand = command;
     }
 
     private enum RepositoryBuildScope

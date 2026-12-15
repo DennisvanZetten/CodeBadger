@@ -1,0 +1,56 @@
+@inject LocalizationService L
+
+<MudDialog Class="repository-sql-share-dialog">
+    <TitleContent>
+        <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2">
+            <MudIcon Icon="@Icons.Material.Filled.Share" Color="Color.Primary" />
+            <MudText Typo="Typo.h6">@L.T("Share with CodeBadger")</MudText>
+        </MudStack>
+    </TitleContent>
+    <DialogContent>
+        <MudStack Spacing="2">
+            <MudText Typo="Typo.body2">@L.T("Choose what to add to the CodeBadger prompt and which session to use. Nothing is sent until you submit it there.")</MudText>
+            <MudCheckBox T="bool" @bind-Value="_includeQuery" Label="@L.T("Include query")" />
+            <MudCheckBox T="bool" @bind-Value="_includeResults" Label="@L.T("Include results")" />
+            <MudSelect T="Guid" Value="_sessionId" ValueChanged="SelectSession" Label="@L.T("CodeBadger session")" Dense="true" Variant="Variant.Outlined">
+                @foreach (var session in Sessions)
+                {
+                    <MudSelectItem T="Guid" Value="@session.Id" Disabled="@(session.Id != Guid.Empty && session.IsBusy)">@session.Title@(session.IsBusy ? $" · {L.T("Busy")}" : string.Empty)</MudSelectItem>
+                }
+            </MudSelect>
+            @if (Sessions.Count == 0)
+            {
+                <MudText Typo="Typo.caption" Color="Color.Warning">@L.T("No CodeBadger session is available for this repository.")</MudText>
+            }
+        </MudStack>
+    </DialogContent>
+    <DialogActions>
+        <MudButton Size="Size.Small" OnClick="Cancel">@L.T("Cancel")</MudButton>
+        <MudButton Size="Size.Small" Color="Color.Primary" Variant="Variant.Filled"
+                   Disabled="@(Sessions.Count == 0 || (!_includeQuery && !_includeResults))" OnClick="Share">
+            @L.T("Add to prompt")
+        </MudButton>
+    </DialogActions>
+</MudDialog>
+
+@code {
+    [CascadingParameter] private IMudDialogInstance MudDialog { get; set; } = null!;
+    [Parameter] public IReadOnlyList<RepositorySqlShareSession> Sessions { get; set; } = [];
+    [Parameter] public Guid SelectedSessionId { get; set; }
+
+    private bool _includeQuery = true;
+    private bool _includeResults = true;
+    private Guid _sessionId;
+
+    protected override void OnParametersSet()
+    {
+        if (Sessions.Any(session => session.Id == SelectedSessionId))
+            _sessionId = SelectedSessionId;
+        else if (Sessions.Count > 0)
+            _sessionId = Sessions[0].Id;
+    }
+
+    private void SelectSession(Guid sessionId) => _sessionId = sessionId;
+    private void Cancel() => MudDialog.Cancel();
+    private void Share() => MudDialog.Close(DialogResult.Ok(new RepositorySqlShareSelection(_includeQuery, _includeResults, _sessionId)));
+}

@@ -689,6 +689,24 @@ export function clear(root, sessionId) {
     editor.dataset.syncedValue = "";
 }
 
+export function setInput(root, sessionId, value) {
+    const editor = root?.querySelector(`.repository-codebadger-input[data-session-id="${CSS.escape(sessionId)}"]`);
+    if (!editor) return;
+    cancelModelUpdate(editor);
+    const model = getModel(editor);
+    const text = value ?? "";
+    if (model) model.value = text;
+    editor.replaceChildren(...(text ? [document.createTextNode(text)] : []));
+    editor.dataset.syncedValue = text;
+    editor.focus({ preventScroll: true });
+    const selection = window.getSelection();
+    const range = document.createRange();
+    range.selectNodeContents(editor);
+    range.collapse(false);
+    selection?.removeAllRanges();
+    selection?.addRange(range);
+}
+
 export function sync(root) {
     if (!root) return;
     for (const editor of root.querySelectorAll(".repository-codebadger-input")) {

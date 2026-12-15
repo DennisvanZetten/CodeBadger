@@ -37,5 +37,5 @@
         }
     }
 
-    private Task ShareResultsAsync(string prompt) => ShareBridge.PublishAsync(RepositoryId, prompt);
+    private Task ShareResultsAsync(RepositorySqlShareRequest request) => ShareBridge.PublishAsync(RepositoryId, request);
 }

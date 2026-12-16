@@ -185,10 +185,11 @@
             <section class="repository-editor-main" aria-label="@L.T("Code editor")">
                 @if (_tabs.Count > 0 || _unitTestsTabOpen)
                 {
-                    <div class="repository-editor-tabs" role="tablist" aria-label="@L.T("Open files")">
+                            <div class="repository-editor-tabs" role="tablist" aria-label="@L.T("Open files")">
                         @foreach (var tab in _tabs)
                         {
-                            <div class="repository-editor-tab-item @(tab.Path == _selectedPath && !_testsTabActive ? "is-active" : null)" data-tab-path="@tab.Path" @key="tab.Path">
+                            <div class="repository-editor-tab-item @(tab.Path == _selectedPath && !_testsTabActive ? "is-active" : null)" data-tab-path="@tab.Path" @key="tab.Path"
+                                 @oncontextmenu="args => ShowTabContextMenu(args, tab.Path)" @oncontextmenu:preventDefault="true">
                                 <button type="button" class="repository-editor-tab-select" role="tab" aria-selected="@(!_testsTabActive && tab.Path == _selectedPath)"
                                         title="@tab.Path" @onclick="() => SelectFileAsync(tab.Path)">@Path.GetFileName(tab.Path)</button>
                                 <span class="repository-editor-unsaved" data-tab-unsaved title="@L.T("Unsaved changes")" hidden="@(!tab.IsDirty)">●</span>
@@ -603,6 +604,22 @@
                 }
             </div>
         }
+        @if (_tabContextMenuPath is not null)
+        {
+            <div class="repository-editor-context-menu-backdrop" @onclick="CloseTabContextMenu" @oncontextmenu:preventDefault="true"></div>
+            <div class="repository-editor-context-menu repository-editor-tab-context-menu" role="menu"
+                 style="--context-menu-x:@(_tabContextMenuX)px;--context-menu-y:@(_tabContextMenuY)px"
+                 @oncontextmenu:preventDefault="true">
+                <MudButton Variant="Variant.Text" Disabled="@(_opening || _saving)"
+                           OnClick="() => CloseTabContextMenuActionAsync(CloseContextTabAsync)">@L.T("Close tab")</MudButton>
+                <MudButton Variant="Variant.Text" Disabled="@(_opening || _saving || _tabs.Count == 0)"
+                           OnClick="() => CloseTabContextMenuActionAsync(CloseAllTabsAsync)">@L.T("Close all tabs")</MudButton>
+                <MudButton Variant="Variant.Text" Disabled="@(_opening || _saving || _tabs.Count <= 1)"
+                           OnClick="() => CloseTabContextMenuActionAsync(CloseOtherTabsAsync)">@L.T("Close other tabs")</MudButton>
+                <MudButton Variant="Variant.Text" Disabled="@(_opening || _saving || IsLastTabToRight)"
+                           OnClick="() => CloseTabContextMenuActionAsync(CloseTabsToRightAsync)">@L.T("Close tabs to the right")</MudButton>
+            </div>
+        }
         @if (_editorContextMenuOpen)
         {
             <div class="repository-editor-symbol-menu-backdrop" @onclick="CloseEditorContextMenu" @oncontextmenu:preventDefault="true"></div>
@@ -712,6 +729,9 @@
     private bool _editorContextMenuOpen;
     private double _editorContextMenuX;
     private double _editorContextMenuY;
+    private string? _tabContextMenuPath;
+    private double _tabContextMenuX;
+    private double _tabContextMenuY;
     private List<RepositoryEditorDiagnostic> _diagnostics = [];
     private Dictionary<string, List<RepositoryEditorDiagnostic>> _diagnosticsByFile = new(StringComparer.Ordinal);
     private bool _projectDiagnosticsLoaded;
@@ -1867,6 +1887,95 @@
             await SaveTabsAsync();
         }
         finally { _opening = false; }
+    }
+
+    private bool IsLastTabToRight
+    {
+        get
+        {
+            var index = _tabs.FindIndex(tab => tab.Path == _tabContextMenuPath);
+            return index < 0 || index == _tabs.Count - 1;
+        }
+    }
+
+    private void ShowTabContextMenu(MouseEventArgs args, string path)
+    {
+        _tabContextMenuPath = path;
+        _tabContextMenuX = args.ClientX;
+        _tabContextMenuY = args.ClientY;
+    }
+
+    private void CloseTabContextMenu() => _tabContextMenuPath = null;
+
+    private async Task CloseTabContextMenuActionAsync(Func<string?, Task> action)
+    {
+        var path = _tabContextMenuPath;
+        CloseTabContextMenu();
+        await action(path);
+    }
+
+    private Task CloseContextTabAsync(string? path)
+    {
+        var tab = _tabs.FirstOrDefault(item => item.Path == path);
+        return tab is null ? Task.CompletedTask : CloseTabAsync(tab);
+    }
+
+    private async Task CloseAllTabsAsync(string? _)
+    {
+        if (_opening || _saving || !await CaptureActiveTabAsync()) return;
+        var tabsToClose = _tabs.ToArray();
+        if (tabsToClose.Any(tab => tab.IsDirty) && await DialogService.ShowMessageBoxAsync(
+                L.T("Discard unsaved changes?"), L.T("Closing these tabs will discard unsaved changes."),
+                yesText: L.T("Discard"), cancelText: L.T("Cancel")) != true)
+            return;
+
+        _tabs.Clear();
+        _selectedPath = null;
+        _content = _originalContent = string.Empty;
+        _isEditorRendered = false;
+        _testsTabActive = false;
+        await SaveTabsAsync();
+    }
+
+    private Task CloseOtherTabsAsync(string? keepPath) => CloseTabGroupAsync(tab => tab.Path != keepPath);
+
+    private Task CloseTabsToRightAsync(string? path)
+    {
+        var index = _tabs.FindIndex(tab => tab.Path == path);
+        return index < 0 ? Task.CompletedTask : CloseTabGroupAsync(tab => _tabs.IndexOf(tab) > index);
+    }
+
+    private async Task CloseTabGroupAsync(Func<EditorTab, bool> shouldClose)
+    {
+        if (_opening || _saving || !await CaptureActiveTabAsync()) return;
+        var tabsToClose = _tabs.Where(shouldClose).ToArray();
+        if (tabsToClose.Length == 0) return;
+        if (tabsToClose.Any(tab => tab.IsDirty) && await DialogService.ShowMessageBoxAsync(
+                L.T("Discard unsaved changes?"), L.T("Closing these tabs will discard unsaved changes."),
+                yesText: L.T("Discard"), cancelText: L.T("Cancel")) != true)
+            return;
+
+        var activeWillClose = _selectedPath is not null && tabsToClose.Any(tab => tab.Path == _selectedPath);
+        var activeIndex = _selectedPath is null ? -1 : _tabs.FindIndex(tab => tab.Path == _selectedPath);
+        foreach (var tab in tabsToClose)
+            _tabs.Remove(tab);
+
+        if (activeWillClose)
+        {
+            var nextTab = _tabs.Count == 0 ? null : _tabs[Math.Min(activeIndex, _tabs.Count - 1)];
+            if (nextTab is null)
+            {
+                _selectedPath = null;
+                _content = _originalContent = string.Empty;
+                _isEditorRendered = false;
+                _testsTabActive = false;
+            }
+            else
+            {
+                ActivateTab(nextTab);
+            }
+        }
+        await SaveTabsAsync();
     }
 
     private async Task RefreshTree()

@@ -314,21 +314,38 @@
         {
             var file = await FilePicker.Default.PickAsync(new PickOptions
             {
-                PickerTitle = L.T("Choose a text or data file")
+                PickerTitle = L.T("Choose a file")
             });
             if (file is null) return;
 
-            var allowedExtensions = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
-                { ".txt", ".csv", ".tsv", ".json", ".jsonl", ".sql", ".xml", ".md", ".yaml", ".yml", ".log" };
-            if (!allowedExtensions.Contains(Path.GetExtension(file.FileName)))
+            var extension = Path.GetExtension(file.FileName);
+            if (extension.Equals(".xls", StringComparison.OrdinalIgnoreCase)
+                || extension.Equals(".xlsx", StringComparison.OrdinalIgnoreCase))
             {
-                _error = L.T("This file type is not supported. Choose a text, CSV, JSON, SQL, XML, Markdown, YAML or log file.");
-                return;
+                System.Text.Encoding.RegisterProvider(System.Text.CodePagesEncodingProvider.Instance);
+                await using var spreadsheetStream = await file.OpenReadAsync();
+                using var reader = ExcelDataReader.ExcelReaderFactory.CreateReader(spreadsheetStream);
+                var workbook = new System.Text.StringBuilder();
+                var sheetIndex = 0;
+                do
+                {
+                    if (sheetIndex++ > 0) workbook.AppendLine();
+                    workbook.AppendLine($"Worksheet: {reader.Name}");
+                    while (reader.Read())
+                    {
+                        var cells = Enumerable.Range(0, reader.FieldCount)
+                            .Select(index => Convert.ToString(reader.GetValue(index), System.Globalization.CultureInfo.InvariantCulture) ?? string.Empty);
+                        workbook.AppendLine(string.Join("\t", cells));
+                    }
+                } while (reader.NextResult());
+                _attachedFileContent = workbook.ToString();
             }
-
-            await using var stream = await file.OpenReadAsync();
-            using var reader = new System.IO.StreamReader(stream, detectEncodingFromByteOrderMarks: true);
-            _attachedFileContent = await reader.ReadToEndAsync();
+            else
+            {
+                await using var stream = await file.OpenReadAsync();
+                using var reader = new System.IO.StreamReader(stream, detectEncodingFromByteOrderMarks: true);
+                _attachedFileContent = await reader.ReadToEndAsync();
+            }
             _attachedFileName = file.FileName;
             _error = string.Empty;
         }

@@ -86,8 +86,15 @@
                 {
                     <MudProgressLinear Indeterminate="true" />
                 }
-                @foreach (var profile in _profiles)
+                @foreach (var folder in _profiles.GroupBy(profile => profile.Folder?.Trim() ?? string.Empty, StringComparer.OrdinalIgnoreCase)
+                    .OrderBy(group => group.Key, StringComparer.OrdinalIgnoreCase))
                 {
+                    @if (!string.IsNullOrWhiteSpace(folder.Key))
+                    {
+                        <MudText Typo="Typo.overline" Class="repository-sql-connection-folder">@folder.Key</MudText>
+                    }
+                    @foreach (var profile in folder)
+                    {
                     <div class="repository-sql-connection repository-sql-tree-row" style="--tree-indent: 0px">
                         <button type="button" class="repository-sql-connection-button repository-sql-row-button"
                                     aria-expanded="@(_connectedProfiles.ContainsKey(profile.Id) && _connectionExpandedProfileId == profile.Id)"
@@ -171,6 +178,28 @@
                             }
                         </div>
                     }
+                    }
+                }
+                @if (_unassignedProfiles.Count > 0)
+                {
+                    <MudText Typo="Typo.overline" Class="repository-sql-connection-folder">@L.T("Unassigned connections")</MudText>
+                    @foreach (var profile in _unassignedProfiles)
+                    {
+                        <div class="repository-sql-connection repository-sql-tree-row" style="--tree-indent: 0px">
+                            <span class="repository-sql-connection-button repository-sql-row-button" title="@profile.Name">
+                                <MudIcon Icon="@EngineIcon(profile.Engine)" Size="Size.Small" />
+                                <span class="repository-sql-tree-label">@profile.Name</span>
+                            </span>
+                            <div class="repository-sql-row-actions">
+                                <MudIconButton Size="Size.Small" Icon="@Icons.Material.Filled.FolderShared" aria-label="@L.T("Assign connection")"
+                                               title="@L.T("Assign connection")" OnClick="() => AssignUnassignedProfileAsync(profile)" />
+                            </div>
+                        </div>
+                    }
+                }
+                @if (_profiles.Count == 0 && _unassignedProfiles.Count == 0)
+                {
+                    <MudText Typo="Typo.caption" Class="pa-2" Color="Color.Secondary">@L.T("No connections assigned to this repository or group.")</MudText>
                 }
                 @if (_showWizard)
                 {
@@ -182,6 +211,18 @@
                             <MudSelectItem Value="DatabaseEngine.MongoDb">MongoDB</MudSelectItem>
                         </MudSelect>
                         <MudTextField T="string" Label="@L.T("Connection name")" Margin="Margin.Dense" @bind-Value="_draft.Name" />
+                        <MudSelect T="DatabaseConnectionScope" Label="@L.T("Connection scope")" Dense="true" @bind-Value="_draft.Scope">
+                            <MudSelectItem Value="DatabaseConnectionScope.Repository">@L.T("This repository")</MudSelectItem>
+                            @if (RepositoryGroupId is not null)
+                            {
+                                <MudSelectItem Value="DatabaseConnectionScope.Group">@L.T("Repository group")</MudSelectItem>
+                            }
+                            @if (_editingProfile?.Scope == DatabaseConnectionScope.Unassigned)
+                            {
+                                <MudSelectItem Value="DatabaseConnectionScope.Unassigned">@L.T("Unassigned — choose a scope")</MudSelectItem>
+                            }
+                        </MudSelect>
+                        <MudTextField T="string" Label="@L.T("Connection folder (optional)")" Margin="Margin.Dense" @bind-Value="_draft.Folder" />
                         <MudTextField T="string" Label="@L.T(_draft.Engine == DatabaseEngine.MongoDb ? "MongoDB URI or host" : "Server / host")"
                                       Margin="Margin.Dense" @bind-Value="_draft.Endpoint" />
                         <MudTextField T="string" Label="@L.T("Database (optional)")" Margin="Margin.Dense" @bind-Value="_draft.Database" />
@@ -590,6 +631,7 @@
 @code {
     [Parameter, EditorRequired] public Guid RepositoryId { get; set; }
     [Parameter, EditorRequired] public string RepositoryPath { get; set; } = string.Empty;
+    [Parameter] public Guid? RepositoryGroupId { get; set; }
     [Parameter] public EventCallback OnClose { get; set; }
     [Parameter] public EventCallback<RepositorySqlShareRequest> OnShareResults { get; set; }
     [Inject] private ISnackbar Snackbar { get; set; } = default!;
@@ -609,6 +651,7 @@
     private sealed record QueryResultState(DatabaseQueryResult? Result, DatabaseEditableResult? EditableResult,
         DatabaseEditableResult? EditableOriginal, string EditingObjectName, int ResultPage, TimeSpan? Duration);
     private readonly List<DatabaseConnectionProfile> _profiles = [];
+    private readonly List<DatabaseConnectionProfile> _unassignedProfiles = [];
     private readonly Dictionary<Guid, SqlConnectionState> _connectedProfiles = [];
     private Guid? _connectionExpandedProfileId;
     private readonly CancellationTokenSource _lifetime = new();
@@ -680,8 +723,10 @@
 
     protected override async Task OnInitializedAsync()
     {
-        var profilesTask = DatabaseWorkspace.LoadProfilesAsync(_lifetime.Token);
+        var profilesTask = DatabaseWorkspace.LoadProfilesAsync(RepositoryId, RepositoryGroupId, _lifetime.Token);
         _profiles.AddRange(await profilesTask);
+        _unassignedProfiles.AddRange((await DatabaseWorkspace.LoadProfilesAsync(_lifetime.Token))
+            .Where(profile => profile.Scope == DatabaseConnectionScope.Unassigned));
         var launcherSettings = await SettingsService.LoadAsync();
         _sqlSyntaxTheme = launcherSettings.RepositoryEditorSyntaxTheme;
         _sqlJsonTheme = launcherSettings.RepositorySqlJsonTheme;
@@ -960,6 +1005,9 @@
     {
         _editingProfile = null;
         _draft = NewProfile();
+        _draft.Scope = DatabaseConnectionScope.Repository;
+        _draft.RepositoryId = RepositoryId;
+        _draft.GroupId = null;
         _draftPassword = string.Empty;
         _showWizard = true;
         _status = string.Empty;
@@ -974,6 +1022,14 @@
             SetStatus(L.T("A connection name and server/host are required."), true);
             return;
         }
+        if (_draft.Scope == DatabaseConnectionScope.Unassigned ||
+            _draft.Scope == DatabaseConnectionScope.Group && RepositoryGroupId is null)
+        {
+            SetStatus(L.T("Choose a valid repository or group scope before saving."), true);
+            return;
+        }
+        _draft.RepositoryId = _draft.Scope == DatabaseConnectionScope.Repository ? RepositoryId : null;
+        _draft.GroupId = _draft.Scope == DatabaseConnectionScope.Group ? RepositoryGroupId : null;
         if (_draft.Engine == DatabaseEngine.AzureSql &&
             _draft.AzureAuthentication == AzureSqlAuthentication.MicrosoftEntraInteractive && string.IsNullOrWhiteSpace(_draft.UserName))
         {
@@ -991,6 +1047,7 @@
                 _profiles.Add(_draft);
             else
                 _profiles[_profiles.IndexOf(saved)] = _draft;
+            _unassignedProfiles.RemoveAll(profile => profile.Id == _draft.Id);
             _showWizard = false;
             await ConnectAsync(_draft);
             if (!passwordPersistedSecurely && !string.IsNullOrEmpty(_draftPassword) && _connectedProfile is not null)
@@ -1570,7 +1627,33 @@
             Database = profile.Database,
             UserName = profile.UserName,
             UseIntegratedSecurity = profile.UseIntegratedSecurity,
-            AzureAuthentication = profile.AzureAuthentication
+            AzureAuthentication = profile.AzureAuthentication,
+            Scope = profile.Scope,
+            RepositoryId = profile.RepositoryId,
+            GroupId = profile.GroupId,
+            Folder = profile.Folder
+        };
+        _draftPassword = await DatabaseWorkspace.GetPasswordAsync(profile.Id, _lifetime.Token);
+        _showWizard = true;
+        _status = string.Empty;
+    }
+
+    private async Task AssignUnassignedProfileAsync(DatabaseConnectionProfile profile)
+    {
+        _editingProfile = profile;
+        _draft = new DatabaseConnectionProfile
+        {
+            Id = profile.Id,
+            Name = profile.Name,
+            Engine = profile.Engine,
+            Endpoint = profile.Endpoint,
+            Database = profile.Database,
+            UserName = profile.UserName,
+            UseIntegratedSecurity = profile.UseIntegratedSecurity,
+            AzureAuthentication = profile.AzureAuthentication,
+            Scope = DatabaseConnectionScope.Repository,
+            RepositoryId = RepositoryId,
+            Folder = profile.Folder
         };
         _draftPassword = await DatabaseWorkspace.GetPasswordAsync(profile.Id, _lifetime.Token);
         _showWizard = true;

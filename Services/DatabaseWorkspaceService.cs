@@ -41,6 +41,18 @@ public sealed class DatabaseWorkspaceService
         }
     }
 
+    public async Task<IReadOnlyList<DatabaseConnectionProfile>> LoadProfilesAsync(Guid repositoryId, Guid? groupId,
+        CancellationToken cancellationToken = default)
+    {
+        var profiles = await LoadProfilesAsync(cancellationToken);
+        return profiles.Where(profile => profile.Scope switch
+        {
+            DatabaseConnectionScope.Repository => profile.RepositoryId == repositoryId,
+            DatabaseConnectionScope.Group => groupId is not null && profile.GroupId == groupId,
+            _ => false
+        }).ToArray();
+    }
+
     public async Task<bool> SaveProfileAsync(DatabaseConnectionProfile profile, string password,
         CancellationToken cancellationToken = default)
     {

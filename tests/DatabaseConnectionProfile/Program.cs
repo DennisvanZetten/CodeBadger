@@ -6,12 +6,14 @@ foreach (var authentication in Enum.GetValues<AzureSqlAuthentication>())
     {
         Id = Guid.NewGuid(), Name = "Azure", Engine = DatabaseEngine.AzureSql,
         Endpoint = "example.database.windows.net", Database = "master", UserName = "user@example.com",
-        UseIntegratedSecurity = false, AzureAuthentication = authentication
+        UseIntegratedSecurity = false, AzureAuthentication = authentication,
+        Scope = DatabaseConnectionScope.Group, GroupId = Guid.NewGuid(), Folder = "Production"
     };
     var scoped = source.ForDatabase("target");
     if (scoped.Id != source.Id || scoped.Name != source.Name || scoped.Engine != source.Engine ||
         scoped.Endpoint != source.Endpoint || scoped.Database != "target" || scoped.UserName != source.UserName ||
         scoped.UseIntegratedSecurity != source.UseIntegratedSecurity || scoped.AzureAuthentication != authentication ||
+        scoped.Scope != source.Scope || scoped.GroupId != source.GroupId || scoped.Folder != source.Folder ||
         source.Database != "master")
         throw new InvalidOperationException($"Database profile lost connection settings for {authentication}.");
 }

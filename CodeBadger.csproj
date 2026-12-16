@@ -90,6 +90,7 @@
         <!-- SqlClient 6.1.3 pulls an older MSAL version whose macOS detection rejects Mac Catalyst. -->
         <PackageReference Include="Microsoft.Identity.Client" Version="4.83.3" />
         <PackageReference Include="MongoDB.Driver" Version="3.5.0" />
+        <PackageReference Include="ExcelDataReader" Version="3.7.0" />
     </ItemGroup>
 
     <ItemGroup Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'maccatalyst'">

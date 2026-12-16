@@ -16,6 +16,13 @@ public enum AzureSqlAuthentication
     MicrosoftEntraDefault = 2
 }
 
+public enum DatabaseConnectionScope
+{
+    Unassigned,
+    Repository,
+    Group
+}
+
 public sealed class DatabaseConnectionProfile
 {
     public Guid Id { get; set; } = Guid.NewGuid();
@@ -26,6 +33,10 @@ public sealed class DatabaseConnectionProfile
     public string UserName { get; set; } = string.Empty;
     public bool UseIntegratedSecurity { get; set; }
     public AzureSqlAuthentication AzureAuthentication { get; set; } = AzureSqlAuthentication.SqlPassword;
+    public DatabaseConnectionScope Scope { get; set; }
+    public Guid? RepositoryId { get; set; }
+    public Guid? GroupId { get; set; }
+    public string Folder { get; set; } = string.Empty;
 
     public DatabaseConnectionProfile ForDatabase(string database) => new()
     {
@@ -36,7 +47,11 @@ public sealed class DatabaseConnectionProfile
         Database = database,
         UserName = UserName,
         UseIntegratedSecurity = UseIntegratedSecurity,
-        AzureAuthentication = AzureAuthentication
+        AzureAuthentication = AzureAuthentication,
+        Scope = Scope,
+        RepositoryId = RepositoryId,
+        GroupId = GroupId,
+        Folder = Folder
     };
 }
 

@@ -108,6 +108,8 @@
 
     <PropertyGroup Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'maccatalyst' and '$(Configuration)' == 'Debug'">
         <CodesignEntitlements>Platforms\MacCatalyst\Entitlements.Debug.plist</CodesignEntitlements>
+        <!-- Avoid stale composite ReadyToRun artifacts crashing CoreCLR during Debug assembly loading. -->
+        <PublishReadyToRun>false</PublishReadyToRun>
     </PropertyGroup>
 
     <ItemGroup Condition="'$(CodeBadgerSigningCertificateThumbprint)' != ''">

@@ -572,6 +572,24 @@ window.codeBadgerEditor = {
         document.removeEventListener("keydown", host._codeBadgerSearchShortcuts, true);
         delete host._codeBadgerSearchShortcuts;
     },
+    attachSaveShortcuts: function (dotNetReference, host = window) {
+        if (!dotNetReference || host._codeBadgerSaveShortcuts) return;
+        const onKeyDown = event => {
+            if (host !== window && (!host.isConnected || !host.contains(event.target))) return;
+            if (!(event.metaKey || event.ctrlKey) || event.altKey || event.isComposing || event.key.toLowerCase() !== "s") return;
+            event.preventDefault();
+            event.stopPropagation();
+            dotNetReference.invokeMethodAsync("SaveFromShortcutAsync", event.shiftKey)
+                .catch(error => console.error("Could not save editor files from keyboard shortcut.", error));
+        };
+        document.addEventListener("keydown", onKeyDown, true);
+        host._codeBadgerSaveShortcuts = onKeyDown;
+    },
+    detachSaveShortcuts: function (host = window) {
+        if (!host._codeBadgerSaveShortcuts) return;
+        document.removeEventListener("keydown", host._codeBadgerSaveShortcuts, true);
+        delete host._codeBadgerSaveShortcuts;
+    },
     attachExplorerClipboardShortcuts: function (dotNetReference, host = window) {
         window.codeBadgerEditor.detachExplorerClipboardShortcuts(host);
         const onKeyDown = event => {

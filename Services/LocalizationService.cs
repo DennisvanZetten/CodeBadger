@@ -353,6 +353,8 @@ public sealed class LocalizationService
         ["Lines {0}"] = ["Lines {0}", "Regels: {0}", "Zeilen: {0}", "Lignes : {0}"],
         ["Lines"] = ["Lines", "Regels", "Zeilen", "Lignes"],
         ["File saved."] = ["File saved.", "Bestand opgeslagen.", "Datei gespeichert.", "Fichier enregistré."],
+        ["All files saved."] = ["All files saved.", "Alle bestanden opgeslagen.", "Alle Dateien gespeichert.", "Tous les fichiers sont enregistrés."],
+        ["All files saved."] = ["All files saved.", "Alle bestanden opgeslagen.", "Alle Dateien gespeichert.", "Tous les fichiers sont enregistrés."],
         ["Could not load repository files: {0}"] = ["Could not load repository files: {0}", "Repositorybestanden laden mislukt: {0}", "Repositorydateien konnten nicht geladen werden: {0}", "Impossible de charger les fichiers du dépôt : {0}"],
         ["Could not open file: {0}"] = ["Could not open file: {0}", "Bestand openen mislukt: {0}", "Datei konnte nicht geöffnet werden: {0}", "Impossible d’ouvrir le fichier : {0}"],
         ["Could not save file: {0}"] = ["Could not save file: {0}", "Bestand opslaan mislukt: {0}", "Datei konnte nicht gespeichert werden: {0}", "Impossible d’enregistrer le fichier : {0}"],

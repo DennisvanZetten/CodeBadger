@@ -1204,6 +1204,12 @@
             catch (JSException) { }
         }
 
+        if (_dotNetReference is not null)
+        {
+            try { await JS.InvokeVoidAsync("codeBadgerEditor.attachSaveShortcuts", _dotNetReference, _pageHost); }
+            catch (JSException) { }
+        }
+
         if (_selectedPath is not null && !_isEditorRendered && !(_splitPath == _selectedPath && _isSplitEditorRendered))
         {
             try
@@ -2658,6 +2664,40 @@
         finally { _saving = false; }
     }
 
+    [JSInvokable]
+    public Task SaveFromShortcutAsync(bool saveAll) => InvokeAsync(async () =>
+    {
+        if (saveAll) await SaveAllAsync();
+        else await SaveAsync();
+    });
+
+    private async Task SaveAllAsync()
+    {
+        if (_repository is null || _opening || _saving || !await CaptureOpenEditorsAsync()) return;
+
+        foreach (var tab in _tabs.Where(item => item.IsDirty).ToArray())
+        {
+            try
+            {
+                await EditorService.SaveFileAsync(_repository.Path, tab.Path, tab.OriginalContent, tab.Content);
+                tab.OriginalContent = tab.Content;
+                if (_selectedPath == tab.Path) _originalContent = tab.Content;
+                if (_splitPath == tab.Path && _isSplitEditorRendered)
+                    await JS.InvokeVoidAsync("codeBadgerEditor.markSaved", _splitEditorHost, tab.Content);
+                else if (_selectedPath == tab.Path && _isEditorRendered)
+                    await JS.InvokeVoidAsync("codeBadgerEditor.markSaved", _editorHost, tab.Content);
+            }
+            catch (Exception exception)
+            {
+                Snackbar.Add(L.T("Could not save file: {0}", exception.Message), Severity.Error);
+                return;
+            }
+        }
+
+        await CaptureOpenEditorsAsync();
+        Snackbar.Add(L.T("All files saved."), Severity.Success);
+    }
+
     private Task SearchQueryChanged(string query)
     {
         _searchQuery = query;
@@ -3519,6 +3559,8 @@
         try { await JS.InvokeVoidAsync("codeBadgerEditor.detachSearchClickAway"); }
         catch (JSException) { }
         try { await JS.InvokeVoidAsync("codeBadgerEditor.detachSearchShortcuts", _pageHost); }
+        catch (JSException) { }
+        try { await JS.InvokeVoidAsync("codeBadgerEditor.detachSaveShortcuts", _pageHost); }
         catch (JSException) { }
         try { await JS.InvokeVoidAsync("codeBadgerEditor.detachExplorerClipboardShortcuts", _pageHost); }
         catch (JSException) { }

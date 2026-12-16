@@ -295,7 +295,7 @@
                 <div class="repository-editor-editors @(_splitOrientation is null ? null : $"is-split-{_splitOrientation}")" hidden="@_testsTabActive"
                      data-active-path="@_selectedPath"
                      style="--repository-editor-split-ratio:@(_editorSplitRatio)%">
-                <div class="repository-editor-file-view" @key="_selectedPath">
+                <div class="repository-editor-file-view" @key="_selectedPath" @onfocusin="() => _splitHasFocus = false">
                 @PrimaryEditorTabs
                 @if (_selectedPath is null)
                 {
@@ -346,16 +346,19 @@
                          aria-orientation="@(_splitOrientation == "vertical" ? "vertical" : "horizontal")"
                          aria-label="@L.T("Resize editor groups")" aria-valuemin="20" aria-valuemax="80"
                          aria-valuenow="@_editorSplitRatio" tabindex="0" @ref="_editorPaneSplitter"></div>
-                    <div class="repository-editor-split-pane" @key="splitTab.Path">
+                    <div class="repository-editor-split-pane" @key="splitTab.Path" @onfocusin="() => _splitHasFocus = true">
                         <div class="repository-editor-tabs" role="tablist" aria-label="@L.T("Open files")">
-                            <div class="repository-editor-tab-item is-active" data-tab-path="@splitTab.Path"
-                                 @oncontextmenu="args => ShowTabContextMenu(args, splitTab.Path)" @oncontextmenu:preventDefault="true">
-                                <button type="button" class="repository-editor-tab-select" role="tab" aria-selected="true"
-                                        title="@splitTab.Path" @onclick="FocusSplitEditorAsync">@Path.GetFileName(splitTab.Path)</button>
-                                <span class="repository-editor-unsaved" data-tab-unsaved title="@L.T("Unsaved changes")" hidden="@(!splitTab.IsDirty)">●</span>
-                                <button type="button" class="repository-editor-tab-close" aria-label="@L.T("Close {0}", splitTab.Path)"
-                                        title="@L.T("Close {0}", splitTab.Path)" @onclick="() => CloseTabAsync(splitTab)">×</button>
-                            </div>
+                            @foreach (var groupTab in _tabs.Where(tab => _splitTabPaths.Contains(tab.Path)))
+                            {
+                                <div class="repository-editor-tab-item @(groupTab.Path == _splitPath ? "is-active" : null)" data-tab-path="@groupTab.Path"
+                                     @oncontextmenu="args => ShowTabContextMenu(args, groupTab.Path)" @oncontextmenu:preventDefault="true">
+                                    <button type="button" class="repository-editor-tab-select" role="tab" aria-selected="@(groupTab.Path == _splitPath)"
+                                            title="@groupTab.Path" @onclick="() => SelectSplitFileAsync(groupTab.Path)">@Path.GetFileName(groupTab.Path)</button>
+                                    <span class="repository-editor-unsaved" data-tab-unsaved title="@L.T("Unsaved changes")" hidden="@(!groupTab.IsDirty)">●</span>
+                                    <button type="button" class="repository-editor-tab-close" aria-label="@L.T("Close {0}", groupTab.Path)"
+                                            title="@L.T("Close {0}", groupTab.Path)" @onclick="() => CloseTabAsync(groupTab)">×</button>
+                                </div>
+                            }
                         </div>
                         <header class="repository-editor-split-header"
                                 @oncontextmenu="args => ShowTabContextMenu(args, splitTab.Path)" @oncontextmenu:preventDefault="true">
@@ -682,12 +685,12 @@
 
 @code {
     private RenderFragment PrimaryEditorTabs => @<div class="repository-editor-tabs" role="tablist" aria-label="@L.T("Open files")">
-        @foreach (var tab in _tabs.Where(tab => tab.Path != _splitPath))
+        @foreach (var tab in _tabs.Where(tab => !_splitTabPaths.Contains(tab.Path)))
         {
             <div class="repository-editor-tab-item @(tab.Path == _selectedPath && !_testsTabActive ? "is-active" : null)" data-tab-path="@tab.Path" @key="tab.Path"
                  @oncontextmenu="args => ShowTabContextMenu(args, tab.Path)" @oncontextmenu:preventDefault="true">
                 <button type="button" class="repository-editor-tab-select" role="tab" aria-selected="@(!_testsTabActive && tab.Path == _selectedPath)"
-                        title="@tab.Path" @onclick="() => SelectFileAsync(tab.Path)">@Path.GetFileName(tab.Path)</button>
+                        title="@tab.Path" @onclick="() => SelectPrimaryFileAsync(tab.Path)">@Path.GetFileName(tab.Path)</button>
                 <span class="repository-editor-unsaved" data-tab-unsaved title="@L.T("Unsaved changes")" hidden="@(!tab.IsDirty)">●</span>
                 <button type="button" class="repository-editor-tab-close" aria-label="@L.T("Close {0}", tab.Path)"
                         title="@L.T("Close {0}", tab.Path)" @onclick="() => CloseTabAsync(tab)">×</button>
@@ -727,6 +730,8 @@
     private string _originalContent = string.Empty;
     private string _language = "Plain text";
     private string? _splitPath;
+    private readonly HashSet<string> _splitTabPaths = new(StringComparer.Ordinal);
+    private bool _splitHasFocus;
     private string? _splitOrientation;
     private bool _isSplitEditorRendered;
     private ElementReference _splitEditorHost;
@@ -1009,6 +1014,8 @@
                 _restoredRepositoryId = RepositoryId;
                 _buildTerminalOpen = settings.RepositoryEditorTerminalOpenByDefault;
                 _tabs.Clear();
+                _splitTabPaths.Clear();
+                _splitHasFocus = false;
                 _selectedPath = null;
                 _isEditorRendered = false;
                 _splitPath = null;
@@ -1048,6 +1055,10 @@
             }
             _splitPath = session.SplitPath is not null && _tabs.Any(tab => tab.Path == session.SplitPath)
                 ? session.SplitPath : null;
+            _splitTabPaths.Clear();
+            foreach (var path in session.SplitTabPaths ?? [])
+                if (_tabs.Any(tab => tab.Path == path)) _splitTabPaths.Add(path);
+            if (_splitPath is not null) _splitTabPaths.Add(_splitPath);
             _splitOrientation = _splitPath is null ? null : session.SplitOrientation == "horizontal" ? "horizontal" : "vertical";
             _editorSplitRatio = Math.Clamp(session.SplitRatio, 20, 80);
             var active = _tabs.FirstOrDefault(tab => tab.Path == session.ActivePath) ?? _tabs.FirstOrDefault();
@@ -1068,6 +1079,7 @@
             RepositoryPath = _repository.Path,
             ActivePath = _selectedPath,
             SplitPath = _splitPath,
+            SplitTabPaths = _splitTabPaths.ToList(),
             SplitOrientation = _splitOrientation,
             SplitRatio = _editorSplitRatio,
             Tabs = _tabs.Select(tab => new RepositoryEditorSessionTab
@@ -1323,6 +1335,11 @@
     {
         if (_repository is null || _opening || _saving)
             return;
+        if (_splitOrientation is not null && (_splitTabPaths.Contains(path) || (_splitHasFocus && !_tabs.Any(tab => tab.Path == path))))
+        {
+            await SelectSplitFileAsync(path);
+            return;
+        }
         if (path == _selectedPath)
         {
             if (_splitPath == path && _isSplitEditorRendered)
@@ -1337,11 +1354,6 @@
         try
         {
             if (!await CaptureOpenEditorsAsync()) return;
-            if (_splitPath == path && _selectedPath is { } primaryPath)
-            {
-                _splitPath = primaryPath;
-                _isSplitEditorRendered = false;
-            }
             var tab = _tabs.FirstOrDefault(item => item.Path == path);
             if (tab is null)
             {
@@ -1360,6 +1372,40 @@
         {
             _opening = false;
         }
+    }
+
+    private Task SelectPrimaryFileAsync(string path)
+    {
+        _splitHasFocus = false;
+        return SelectFileAsync(path);
+    }
+
+    private async Task SelectSplitFileAsync(string path)
+    {
+        if (_repository is null || _opening || _saving) return;
+        _splitHasFocus = true;
+        _opening = true;
+        try
+        {
+            if (!await CaptureOpenEditorsAsync()) return;
+            var tab = _tabs.FirstOrDefault(item => item.Path == path);
+            if (tab is null)
+            {
+                var content = await EditorService.ReadFileAsync(_repository.Path, path);
+                tab = new EditorTab { Path = path, Content = content, OriginalContent = content };
+                _tabs.Add(tab);
+            }
+            _splitTabPaths.Add(path);
+            if (_splitPath != path)
+            {
+                _splitPath = path;
+                _isSplitEditorRendered = false;
+            }
+            _testsTabActive = false;
+            await SaveTabsAsync();
+        }
+        catch (Exception exception) { Snackbar.Add(L.T("Could not open file: {0}", exception.Message), Severity.Error); }
+        finally { _opening = false; }
     }
 
     private void ActivateTab(EditorTab tab)
@@ -1402,6 +1448,8 @@
             ActivateTab(replacement);
         }
         _splitPath = path;
+        _splitTabPaths.Add(path);
+        _splitHasFocus = true;
         _splitOrientation = orientation;
         _isSplitEditorRendered = false;
         _testsTabActive = false;
@@ -1428,6 +1476,8 @@
         if (_opening || _saving || !await CaptureOpenEditorsAsync()) return;
         _splitPath = null;
         _splitOrientation = null;
+        _splitTabPaths.Clear();
+        _splitHasFocus = false;
         _isSplitEditorRendered = false;
         if (_selectedPath is not null && _tabs.FirstOrDefault(tab => tab.Path == _selectedPath) is { } activeTab)
             ActivateTab(activeTab);
@@ -2128,20 +2178,31 @@
                 return;
             var index = _tabs.IndexOf(tab);
             _tabs.Remove(tab);
+            _splitTabPaths.Remove(tab.Path);
             if (_splitPath == tab.Path)
             {
-                _splitPath = null;
-                _splitOrientation = null;
+                _splitPath = _tabs.FirstOrDefault(item => _splitTabPaths.Contains(item.Path))?.Path;
+                if (_splitPath is null)
+                {
+                    _splitOrientation = null;
+                    _splitHasFocus = false;
+                }
                 _isSplitEditorRendered = false;
             }
             if (_selectedPath == tab.Path)
             {
-                var nextTab = _splitPath is not null ? _tabs.FirstOrDefault(item => item.Path == _splitPath) : null;
+                var nextPrimary = _tabs.FirstOrDefault(item => !_splitTabPaths.Contains(item.Path));
+                var nextTab = nextPrimary ?? (_splitPath is not null ? _tabs.FirstOrDefault(item => item.Path == _splitPath) : null);
                 if (nextTab is not null)
                 {
-                    _splitPath = null;
-                    _splitOrientation = null;
-                    _isSplitEditorRendered = false;
+                    if (nextPrimary is null)
+                    {
+                        _splitPath = null;
+                        _splitOrientation = null;
+                        _splitTabPaths.Clear();
+                        _splitHasFocus = false;
+                        _isSplitEditorRendered = false;
+                    }
                     ActivateTab(nextTab);
                 }
                 else if (_tabs.Count > 0)
@@ -2201,6 +2262,7 @@
             return;
 
         _tabs.Clear();
+        _splitTabPaths.Clear();
         _splitPath = null;
         _splitOrientation = null;
         _isSplitEditorRendered = false;
@@ -2232,12 +2294,15 @@
         var activeWillClose = _selectedPath is not null && tabsToClose.Any(tab => tab.Path == _selectedPath);
         var activeIndex = _selectedPath is null ? -1 : _tabs.FindIndex(tab => tab.Path == _selectedPath);
         foreach (var tab in tabsToClose)
+        {
             _tabs.Remove(tab);
+            _splitTabPaths.Remove(tab.Path);
+        }
         var closingSplitPath = _splitPath is not null && tabsToClose.Any(tab => tab.Path == _splitPath);
         if (closingSplitPath && !activeWillClose)
         {
-            _splitPath = null;
-            _splitOrientation = null;
+            _splitPath = _tabs.FirstOrDefault(tab => _splitTabPaths.Contains(tab.Path))?.Path;
+            if (_splitPath is null) _splitOrientation = null;
             _isSplitEditorRendered = false;
         }
 
@@ -2537,6 +2602,11 @@
     {
         foreach (var tab in _tabs.Where(tab => IsSameOrDescendantPath(tab.Path, oldPath)))
             tab.Path = newPath + tab.Path[oldPath.Length..];
+        foreach (var path in _splitTabPaths.Where(path => IsSameOrDescendantPath(path, oldPath)).ToArray())
+        {
+            _splitTabPaths.Remove(path);
+            _splitTabPaths.Add(newPath + path[oldPath.Length..]);
+        }
         if (_splitPath is not null && IsSameOrDescendantPath(_splitPath, oldPath))
             _splitPath = newPath + _splitPath[oldPath.Length..];
         if (_selectedPath is not null && IsSameOrDescendantPath(_selectedPath, oldPath))

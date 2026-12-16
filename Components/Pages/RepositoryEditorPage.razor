@@ -351,7 +351,15 @@
                         }
                         </div>
                         <footer class="repository-editor-statusbar">
-                            <span data-editor-status>@L.T("All changes saved")</span>
+                            <div class="repository-editor-statusbar-leading">
+                                <span data-editor-status>@L.T("All changes saved")</span>
+                                @if (!_buildTerminalOpen || _terminalCollapsed)
+                                {
+                                    <MudIconButton Icon="@Icons.Material.Filled.Terminal" Size="Size.Small"
+                                                   aria-label="@L.T("Terminal")" title="@L.T("Terminal")"
+                                                   OnClick="OpenBuildTerminal" />
+                                }
+                            </div>
                             <div class="repository-editor-statusbar-details">
                                 <MudText Typo="Typo.caption">@L.T("Font size")</MudText>
                                 <MudSlider T="int" Value="@_editorFontSize" ValueChanged="SetEditorFontSizeAsync"
@@ -409,24 +417,12 @@
         </div>
         @if (_buildTerminalOpen)
         {
-            <div class="repository-editor-terminal-dock @(_terminalCollapsed ? "is-terminal-collapsed" : null)">
+            <div class="repository-editor-terminal-dock" hidden="@_terminalCollapsed">
             <div class="repository-editor-terminal-splitter" role="separator" aria-orientation="horizontal"
                  aria-label="@L.T("Resize terminal")" aria-valuemin="144" aria-valuemax="720" aria-valuenow="@_terminalHeight"
                  tabindex="0" @ref="_terminalSplitter"></div>
-            <section class="repository-editor-bottom-panel" aria-label="@L.T("Build terminal")">
-                @if (_terminalCollapsed)
-                {
-                    <div class="repository-editor-terminal-collapsed-rail">
-                        <MudIcon Icon="@Icons.Material.Filled.Terminal" Size="Size.Small" title="@L.T("Terminal")" />
-                        <MudText Typo="Typo.caption">@L.T("Terminal")</MudText>
-                        <MudSpacer />
-                        <MudIconButton Icon="@Icons.Material.Filled.ExpandLess" aria-label="@L.T("Expand terminal")"
-                                       title="@L.T("Expand terminal")" OnClick="ExpandTerminal" />
-                        <MudIconButton Icon="@Icons.Material.Filled.Close" Size="Size.Small" aria-label="@L.T("Hide terminal")"
-                                       title="@L.T("Hide terminal")" OnClick="CloseBuildTerminal" />
-                    </div>
-                }
-        <header class="repository-editor-bottom-header" hidden="@_terminalCollapsed">
+            <section class="repository-editor-bottom-panel" aria-label="@L.T("Build terminal")" hidden="@_terminalCollapsed">
+        <header class="repository-editor-bottom-header">
                     <div class="repository-editor-bottom-tabs" role="tablist">
                         <button type="button" class="repository-editor-bottom-tab @(!_diagnosticsTabActive && !_referencesTabActive ? "is-active" : null)" role="tab"
                                 aria-selected="@(!_diagnosticsTabActive && !_referencesTabActive)" @onclick="ShowTerminalTab">
@@ -481,15 +477,13 @@
                                    aria-label="@L.T("Copy terminal selection")" OnClick="CopyTerminalSelectionAsync" />
                     }
                     <MudIconButton Icon="@Icons.Material.Filled.ExpandMore" Size="Size.Small" Title="@L.T("Collapse terminal")"
-                                   aria-label="@L.T("Collapse terminal")" OnClick="CollapseTerminal" />
-                    <MudIconButton Icon="@Icons.Material.Filled.Close" Size="Size.Small" Title="@L.T("Hide terminal")"
-                                   aria-label="@L.T("Hide terminal")" OnClick="CloseBuildTerminal" />
+                                    aria-label="@L.T("Collapse terminal")" OnClick="CollapseTerminal" />
                 </header>
-                <div class="repository-editor-terminal-host" hidden="@(_terminalCollapsed || _diagnosticsTabActive || _referencesTabActive)">
+                <div class="repository-editor-terminal-host" hidden="@(_diagnosticsTabActive || _referencesTabActive)">
                     <RepositoryTerminal @key="_buildTerminalId" @ref="_buildTerminal" SessionId="_buildTerminalId" RepositoryPath="@_repository.Path"
                                         Command="" IsVisible="@IsActive" PreserveSession="true" SessionReadyChanged="SetBuildTerminalReady" />
                 </div>
-                <section class="repository-editor-problems" hidden="@(_terminalCollapsed || !_diagnosticsTabActive)"
+                <section class="repository-editor-problems" hidden="@(!_diagnosticsTabActive)"
                          aria-label="@L.T("Problems")">
                     @if (_webDiagnosticStatus is not null && IsWebDiagnosticFile(_selectedPath))
                     {
@@ -531,7 +525,7 @@
                         }
                     }
                 </section>
-                <section class="repository-editor-problems repository-editor-references" hidden="@(_terminalCollapsed || !_referencesTabActive)"
+                <section class="repository-editor-problems repository-editor-references" hidden="@(!_referencesTabActive)"
                          aria-label="@L.T("References")">
                     @if (_navigationBusy)
                     {
@@ -2858,15 +2852,17 @@
         _testsTabActive = false;
     }
 
-    private void CloseBuildTerminal() => _buildTerminalOpen = false;
-
     private void CollapseExplorer() => _explorerCollapsed = true;
 
     private void ExpandExplorer() => _explorerCollapsed = false;
 
     private void CollapseTerminal() => _terminalCollapsed = true;
 
-    private void ExpandTerminal() => _terminalCollapsed = false;
+    private void OpenBuildTerminal()
+    {
+        _buildTerminalOpen = true;
+        _terminalCollapsed = false;
+    }
 
     [JSInvokable]
     public Task SetExplorerWidth(int width)

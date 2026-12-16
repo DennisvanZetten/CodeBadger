@@ -19,10 +19,16 @@
             <MudTextField T="string" @bind-Value="_instruction" Label="@L.T("What should the query do?")"
                           Placeholder="@L.T("Describe the query or the changes you want.")"
                           Lines="4" AutoGrow="true" Variant="Variant.Outlined" Disabled="@_generating" />
-            <MudText Typo="Typo.caption" Color="Color.Secondary">@L.T("Current query and available results will be included as context.")</MudText>
-            @if (!string.IsNullOrWhiteSpace(CurrentQuery))
+            <MudText Typo="Typo.caption" Color="Color.Secondary">@L.T("Schema, current query and result metadata are included as context. No result row values are sent.")</MudText>
+            @if (!string.IsNullOrWhiteSpace(SchemaContext) || !string.IsNullOrWhiteSpace(CurrentQuery) || !string.IsNullOrWhiteSpace(ResultsContext))
             {
                 <MudExpansionPanels Dense="true">
+                    @if (!string.IsNullOrWhiteSpace(SchemaContext))
+                    {
+                        <MudExpansionPanel Text="@L.T("Database schema")">
+                            <pre class="repository-sql-ai-context">@SchemaContext</pre>
+                        </MudExpansionPanel>
+                    }
                     <MudExpansionPanel Text="@L.T("Current query")">
                         <pre class="repository-sql-ai-context">@CurrentQuery</pre>
                     </MudExpansionPanel>
@@ -69,6 +75,7 @@
     [Parameter] public string ConnectionName { get; set; } = string.Empty;
     [Parameter] public string CurrentQuery { get; set; } = string.Empty;
     [Parameter] public string ResultsContext { get; set; } = string.Empty;
+    [Parameter] public string SchemaContext { get; set; } = string.Empty;
 
     private string _instruction = string.Empty;
     private string _generatedQuery = string.Empty;
@@ -98,6 +105,8 @@
                 .AppendLine($"Database engine: {_engineName}")
                 .AppendLine($"Connection: {ConnectionName}")
                 .AppendLine($"Database: {Database}")
+                .AppendLine("Database schema context (metadata only; no row values):")
+                .AppendLine(string.IsNullOrWhiteSpace(SchemaContext) ? "(unavailable)" : SchemaContext)
                 .AppendLine("Current query:")
                 .AppendLine(string.IsNullOrWhiteSpace(CurrentQuery) ? "(empty)" : CurrentQuery)
                 .AppendLine("Available results context:")

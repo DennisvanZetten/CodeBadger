@@ -1267,6 +1267,18 @@
     private async Task OpenAiQueryAssistantAsync()
     {
         if (_connectedProfile is null) return;
+        var schemaContext = string.Empty;
+        try
+        {
+            var profile = _connectedProfile.ForDatabase(_selectedDatabase);
+            var password = await DatabaseWorkspace.GetPasswordAsync(profile.Id, _lifetime.Token);
+            schemaContext = await DatabaseWorkspace.GetAiSchemaContextAsync(profile, password, _selectedDatabase, _lifetime.Token);
+        }
+        catch (Exception exception)
+        {
+            Logger.LogWarning(exception, "Could not load schema context for the AI query assistant.");
+            schemaContext = L.T("Schema context could not be loaded. The assistant will generate a query without it.");
+        }
         var dialog = await DialogService.ShowAsync<RepositorySqlQueryAssistantDialog>(L.T("AI query assistant"),
             new DialogParameters<RepositorySqlQueryAssistantDialog>
             {
@@ -1274,7 +1286,8 @@
                 { component => component.Database, _selectedDatabase },
                 { component => component.ConnectionName, _connectedProfile.Name },
                 { component => component.CurrentQuery, _activeTab?.Text ?? string.Empty },
-                { component => component.ResultsContext, CreateAiResultsContext() }
+                { component => component.ResultsContext, CreateAiResultsContext() },
+                { component => component.SchemaContext, schemaContext }
             },
             new DialogOptions { FullWidth = true, MaxWidth = MaxWidth.Large, CloseButton = true, CloseOnEscapeKey = true });
         var result = await dialog.Result;
@@ -1300,18 +1313,14 @@
             else
             {
                 builder.AppendLine("Result columns: ").AppendLine(string.Join(", ", result.Columns));
-                builder.AppendLine("Sample rows (maximum 10):");
-                foreach (var row in result.Rows.Take(10))
-                    builder.AppendLine(System.Text.Json.JsonSerializer.Serialize(row));
-                foreach (var document in result.MongoDocuments.Take(10))
-                    builder.AppendLine(document);
+                builder.AppendLine("Result row count: ").AppendLine(result.Rows.Count.ToString());
+                builder.AppendLine("Result document count: ").AppendLine(result.MongoDocuments.Count.ToString());
             }
         }
         if (_editableResult is { } editable)
         {
             builder.AppendLine("Editable result columns: ").AppendLine(string.Join(", ", editable.Columns));
-            foreach (var row in editable.Rows.Take(10))
-                builder.AppendLine(System.Text.Json.JsonSerializer.Serialize(row.Values));
+            builder.AppendLine("Editable result row count: ").AppendLine(editable.Rows.Count.ToString());
         }
         const int maximumCharacters = 12000;
         return builder.Length <= maximumCharacters ? builder.ToString() : builder.ToString(0, maximumCharacters) + "\n[Results truncated]";

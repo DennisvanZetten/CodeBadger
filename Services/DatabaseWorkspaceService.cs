@@ -275,6 +275,36 @@ public sealed class DatabaseWorkspaceService
         return tables;
     }
 
+    public async Task<string> GetAiSchemaContextAsync(DatabaseConnectionProfile profile, string password,
+        string database, CancellationToken cancellationToken = default)
+    {
+        const int maximumObjects = 30;
+        const int maximumCharacters = 16000;
+        var objects = await GetObjectsAsync(profile, password, database, cancellationToken);
+        var context = new System.Text.StringBuilder();
+        context.AppendLine($"Schema objects (up to {maximumObjects}):");
+
+        foreach (var objectName in objects.Take(maximumObjects))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var details = await GetObjectPropertiesAsync(profile, password, database, objectName, cancellationToken);
+            foreach (var detail in details)
+            {
+                if (context.Length + detail.Length + Environment.NewLine.Length > maximumCharacters)
+                {
+                    context.AppendLine("[Schema context truncated]");
+                    return context.ToString();
+                }
+                context.AppendLine(detail);
+            }
+            context.AppendLine();
+        }
+
+        if (objects.Count > maximumObjects)
+            context.AppendLine($"[Showing {maximumObjects} of {objects.Count} objects]");
+        return context.ToString();
+    }
+
     public async Task<IReadOnlyList<string>> GetColumnsAsync(DatabaseConnectionProfile profile, string password,
         string database, string objectName, CancellationToken cancellationToken = default)
     {

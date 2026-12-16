@@ -193,6 +193,8 @@
                             <div class="repository-sql-row-actions">
                                 <MudIconButton Size="Size.Small" Icon="@Icons.Material.Filled.FolderShared" aria-label="@L.T("Assign connection")"
                                                title="@L.T("Assign connection")" OnClick="() => AssignUnassignedProfileAsync(profile)" />
+                                <MudIconButton Size="Size.Small" Icon="@Icons.Material.Filled.VisibilityOff" aria-label="@L.T("Hide connection in this repository")"
+                                               title="@L.T("Hide connection in this repository")" OnClick="() => HideUnassignedProfileAsync(profile)" />
                             </div>
                         </div>
                     }
@@ -725,9 +727,11 @@
     {
         var profilesTask = DatabaseWorkspace.LoadProfilesAsync(RepositoryId, RepositoryGroupId, _lifetime.Token);
         _profiles.AddRange(await profilesTask);
-        _unassignedProfiles.AddRange((await DatabaseWorkspace.LoadProfilesAsync(_lifetime.Token))
-            .Where(profile => profile.Scope == DatabaseConnectionScope.Unassigned));
         var launcherSettings = await SettingsService.LoadAsync();
+        var repository = launcherSettings.Repositories.FirstOrDefault(item => item.Id == RepositoryId);
+        var dismissedProfileIds = repository?.DismissedUnassignedDatabaseConnectionIds ?? [];
+        _unassignedProfiles.AddRange((await DatabaseWorkspace.LoadProfilesAsync(_lifetime.Token))
+            .Where(profile => profile.Scope == DatabaseConnectionScope.Unassigned && !dismissedProfileIds.Contains(profile.Id)));
         _sqlSyntaxTheme = launcherSettings.RepositoryEditorSyntaxTheme;
         _sqlJsonTheme = launcherSettings.RepositorySqlJsonTheme;
         _applicationTheme = launcherSettings.Theme;
@@ -1658,6 +1662,18 @@
         _draftPassword = await DatabaseWorkspace.GetPasswordAsync(profile.Id, _lifetime.Token);
         _showWizard = true;
         _status = string.Empty;
+    }
+
+    private async Task HideUnassignedProfileAsync(DatabaseConnectionProfile profile)
+    {
+        var settings = await SettingsService.LoadAsync();
+        var repository = settings.Repositories.FirstOrDefault(item => item.Id == RepositoryId);
+        if (repository is null) return;
+        repository.DismissedUnassignedDatabaseConnectionIds ??= [];
+        if (!repository.DismissedUnassignedDatabaseConnectionIds.Contains(profile.Id))
+            repository.DismissedUnassignedDatabaseConnectionIds.Add(profile.Id);
+        await SettingsService.SaveAsync(settings);
+        _unassignedProfiles.RemoveAll(item => item.Id == profile.Id);
     }
 
     private async Task AddQuery()

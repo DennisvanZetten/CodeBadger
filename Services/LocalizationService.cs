@@ -159,6 +159,7 @@ public sealed class LocalizationService
         ["Unassigned — choose a scope"] = ["Unassigned — choose a scope", "Niet toegewezen — kies een bereik", "Nicht zugewiesen — Bereich auswählen", "Non attribuée — choisissez une portée"],
         ["Unassigned connections"] = ["Unassigned connections", "Niet-toegewezen verbindingen", "Nicht zugewiesene Verbindungen", "Connexions non attribuées"],
         ["Assign connection"] = ["Assign connection", "Verbinding toewijzen", "Verbindung zuweisen", "Attribuer la connexion"],
+        ["Hide connection in this repository"] = ["Hide connection in this repository", "Verbinding in deze repository verbergen", "Verbindung in diesem Repository ausblenden", "Masquer la connexion dans ce dépôt"],
         ["No connections assigned to this repository or group."] = ["No connections assigned to this repository or group.", "Er zijn geen verbindingen toegewezen aan deze repository of groep.", "Diesem Repository oder dieser Gruppe sind keine Verbindungen zugewiesen.", "Aucune connexion n’est attribuée à ce dépôt ou groupe."],
         ["Choose a valid repository or group scope before saving."] = ["Choose a valid repository or group scope before saving.", "Kies vóór het opslaan een geldig repository- of groepsbereik.", "Wähle vor dem Speichern einen gültigen Repository- oder Gruppenbereich.", "Choisissez une portée de dépôt ou de groupe valide avant d’enregistrer."],
         ["Delete connection"] = ["Delete connection", "Verbinding verwijderen", "Verbindung löschen", "Supprimer la connexion"],

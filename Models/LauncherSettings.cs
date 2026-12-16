@@ -98,6 +98,7 @@ public sealed class RepositoryEntry
 
     public Guid Id { get; set; } = Guid.NewGuid();
     public Guid? GroupId { get; set; }
+    public List<Guid> DismissedUnassignedDatabaseConnectionIds { get; set; } = [];
     public string Name { get; set; } = string.Empty;
     public string Path { get; set; } = string.Empty;
     public bool IsActive { get; set; } = true;

@@ -97,6 +97,7 @@ public sealed class LauncherSettingsService
                 repository.TaskStoryTemplate ??= RepositoryEntry.DefaultTaskStoryTemplate;
                 repository.AiCustomInstruction ??= string.Empty;
                 repository.HiddenStashCommitHashes ??= [];
+                repository.DismissedUnassignedDatabaseConnectionIds ??= [];
             }
 #if MACCATALYST && DEBUG
             // Temporary local-development fallback: ad-hoc Mac Catalyst builds do not

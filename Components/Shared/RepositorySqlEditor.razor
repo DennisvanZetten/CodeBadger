@@ -1033,7 +1033,10 @@
         }
         catch (Exception exception)
         {
-            SetStatus(exception.Message, true);
+            Logger.LogError(exception,
+                "Could not connect database profile {ProfileId} ({ProfileName}, {Engine}) to {Endpoint}, database {Database}. Full exception: {ExceptionDetails}",
+                profile.Id, profile.Name, profile.Engine, profile.Endpoint, profile.Database, exception.ToString());
+            SetStatus(L.T("Could not connect to {0}: {1}", profile.Name, exception.Message), true);
         }
         finally
         {
@@ -1790,6 +1793,8 @@
     {
         _status = message;
         _statusIsError = isError;
+        if (isError)
+            Snackbar.Add(message, Severity.Error);
     }
 
     private void ShowContextMenu(MouseEventArgs args, DatabaseConnectionProfile profile)

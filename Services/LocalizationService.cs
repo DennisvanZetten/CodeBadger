@@ -288,6 +288,7 @@ public sealed class LocalizationService
         ["No results found."] = ["No results found.", "Geen resultaten gevonden.", "Keine Ergebnisse gefunden.", "Aucun résultat trouvé."],
         ["Press Enter to search all files."] = ["Press Enter to search all files.", "Druk op Enter om alle bestanden te doorzoeken.", "Drücke Enter, um alle Dateien zu durchsuchen.", "Appuyez sur Entrée pour rechercher dans tous les fichiers."],
         ["Could not search repository files: {0}"] = ["Could not search repository files: {0}", "Repositorybestanden doorzoeken is mislukt: {0}", "Repositorydateien konnten nicht durchsucht werden: {0}", "Impossible de rechercher dans les fichiers du dépôt : {0}"],
+        ["Could not connect to {0}: {1}"] = ["Could not connect to {0}: {1}", "Kan geen verbinding maken met {0}: {1}", "Verbindung mit {0} nicht möglich: {1}", "Impossible de se connecter à {0} : {1}"],
         ["Replace"] = ["Replace", "Vervangen", "Ersetzen", "Remplacer"],
         ["Replace All"] = ["Replace All", "Alles vervangen", "Alle ersetzen", "Tout remplacer"],
         ["Toggle Replace"] = ["Toggle Replace", "Vervangveld tonen/verbergen", "Ersetzen ein-/ausblenden", "Afficher/masquer le remplacement"],

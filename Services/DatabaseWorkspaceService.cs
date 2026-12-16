@@ -225,22 +225,31 @@ public sealed class DatabaseWorkspaceService
     public async Task<IReadOnlyList<string>> GetDatabasesAsync(DatabaseConnectionProfile profile, string password,
         CancellationToken cancellationToken = default)
     {
-        if (profile.Engine == DatabaseEngine.MongoDb)
+        try
         {
-            var client = CreateMongoClient(profile, password);
-            using var cursor = await client.ListDatabaseNamesAsync(cancellationToken);
-            return await cursor.ToListAsync(cancellationToken);
-        }
+            if (profile.Engine == DatabaseEngine.MongoDb)
+            {
+                var client = CreateMongoClient(profile, password);
+                using var cursor = await client.ListDatabaseNamesAsync(cancellationToken);
+                return await cursor.ToListAsync(cancellationToken);
+            }
 
-        await using var connection = CreateSqlConnection(profile, password);
-        await connection.OpenAsync(cancellationToken);
-        await using var command = connection.CreateCommand();
-        command.CommandText = "SELECT name FROM sys.databases WHERE database_id > 4 ORDER BY name";
-        var databases = new List<string>();
-        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
-        while (await reader.ReadAsync(cancellationToken))
-            databases.Add(reader.GetString(0));
-        return databases;
+            await using var connection = CreateSqlConnection(profile, password);
+            await connection.OpenAsync(cancellationToken);
+            await using var command = connection.CreateCommand();
+            command.CommandText = "SELECT name FROM sys.databases WHERE database_id > 4 ORDER BY name";
+            var databases = new List<string>();
+            await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+            while (await reader.ReadAsync(cancellationToken))
+                databases.Add(reader.GetString(0));
+            return databases;
+        }
+        catch (Exception exception)
+        {
+            throw new InvalidOperationException(
+                $"Could not retrieve databases for profile '{profile.Name}' ({profile.Engine}) at '{profile.Endpoint}', database '{profile.Database}'. See the inner exception for provider details.",
+                exception);
+        }
     }
 
     public async Task<IReadOnlyList<string>> GetObjectsAsync(DatabaseConnectionProfile profile, string password,

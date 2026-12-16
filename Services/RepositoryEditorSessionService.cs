@@ -52,6 +52,9 @@ public sealed class RepositoryEditorSession
 {
     public string RepositoryPath { get; set; } = string.Empty;
     public string? ActivePath { get; set; }
+    public string? SplitPath { get; set; }
+    public string? SplitOrientation { get; set; }
+    public int SplitRatio { get; set; } = 50;
     public List<RepositoryEditorSessionTab> Tabs { get; set; } = [];
 }
 

@@ -40,7 +40,7 @@
                                         SearchAll="@_searchAll" SearchAllChanged="SearchScopeChanged" SearchResults="@_searchResults"
                                         ActiveSearchResultIndex="@_activeSearchResultIndex"
                                         ActiveSearchResultIndexChanged="SetActiveSearchResultIndex"
-                                        ResultSelected="OpenSearchResultAsync" EditorHost="@_editorHost" Closed="CloseSearch"
+                                        ResultSelected="OpenSearchResultAsync" EditorHost="@ActiveEditorHost" Closed="CloseSearch"
                                         SearchRequested="ExecuteSearchAsync" ResultsDismissed="DismissSearchResults"
                                         ShowResults="@_searchResultsVisible" ShowResultsChanged="SetSearchResultsVisible" />
                 </div>
@@ -185,10 +185,13 @@
             <section class="repository-editor-main" aria-label="@L.T("Code editor")">
                 @if (_tabs.Count > 0 || _unitTestsTabOpen)
                 {
+                    <div class="repository-editor-tab-groups">
                             <div class="repository-editor-tabs" role="tablist" aria-label="@L.T("Open files")">
                         @foreach (var tab in _tabs)
                         {
-                            <div class="repository-editor-tab-item @(tab.Path == _selectedPath && !_testsTabActive ? "is-active" : null)" data-tab-path="@tab.Path" @key="tab.Path"
+                            if (tab.Path != _splitPath)
+                            {
+                            <div class="repository-editor-tab-item @(tab.Path == _selectedPath && !_testsTabActive ? "is-active" : null) @(_splitPath == tab.Path ? "is-split" : null)" data-tab-path="@tab.Path" @key="tab.Path"
                                  @oncontextmenu="args => ShowTabContextMenu(args, tab.Path)" @oncontextmenu:preventDefault="true">
                                 <button type="button" class="repository-editor-tab-select" role="tab" aria-selected="@(!_testsTabActive && tab.Path == _selectedPath)"
                                         title="@tab.Path" @onclick="() => SelectFileAsync(tab.Path)">@Path.GetFileName(tab.Path)</button>
@@ -196,6 +199,7 @@
                                 <button type="button" class="repository-editor-tab-close" aria-label="@L.T("Close {0}", tab.Path)"
                                         title="@L.T("Close {0}", tab.Path)" @onclick="() => CloseTabAsync(tab)">×</button>
                             </div>
+                            }
                         }
                         @if (_unitTestsTabOpen)
                         {
@@ -208,6 +212,22 @@
                                         title="@L.T("Close unit tests")" @onclick="CloseUnitTestsView">×</button>
                             </div>
                         }
+                        @if (_splitPath is not null && _tabs.Any(tab => tab.Path == _splitPath))
+                        {
+                            <div class="repository-editor-split-tab-strip" aria-label="@L.T("Split editor group")">
+                                <div class="repository-editor-tab-item is-active" data-tab-path="@_splitPath"
+                                     @oncontextmenu="args => ShowTabContextMenu(args, _splitPath)" @oncontextmenu:preventDefault="true">
+                                    <button type="button" class="repository-editor-tab-select" role="tab" aria-selected="true"
+                                            title="@_splitPath" @onclick="SelectSplitTab">@Path.GetFileName(_splitPath)</button>
+                                    <span class="repository-editor-unsaved" data-tab-unsaved title="@L.T("Unsaved changes")"
+                                          hidden="@(!_tabs.First(tab => tab.Path == _splitPath).IsDirty)">●</span>
+                                    <button type="button" class="repository-editor-tab-close" aria-label="@L.T("Close {0}", _splitPath)"
+                                            title="@L.T("Close {0}", _splitPath)"
+                                            @onclick="() => CloseContextTabAsync(_splitPath)">×</button>
+                                </div>
+                            </div>
+                        }
+                    </div>
                     </div>
                 }
                 @if (_testsTabActive)
@@ -315,7 +335,10 @@
                         }
                     </section>
                 }
-                <div class="repository-editor-file-view" hidden="@_testsTabActive">
+                <div class="repository-editor-editors @(_splitOrientation is null ? null : $"is-split-{_splitOrientation}")" hidden="@_testsTabActive"
+                     data-active-path="@_selectedPath"
+                     style="--repository-editor-split-ratio:@(_editorSplitRatio)%">
+                <div class="repository-editor-file-view" @key="_selectedPath">
                 @if (_selectedPath is null)
                 {
                     <div class="repository-editor-empty"><MudIcon Icon="@Icons.Material.Filled.Code" Size="Size.Large" />
@@ -328,6 +351,12 @@
                         <span class="repository-editor-unsaved" data-editor-unsaved title="@L.T("Unsaved changes")" hidden>●</span>
                         <MudSpacer />
                         <span class="repository-editor-language">@_language</span>
+                        <MudIconButton Icon="@Icons.Material.Filled.Save" Size="Size.Small" aria-label="@L.T("Save")"
+                                       title="@L.T("Save")" Disabled="@(!_tabs.FirstOrDefault(tab => tab.Path == _selectedPath)?.IsDirty ?? true || _saving)"
+                                       Class="repository-editor-pane-save" OnClick="SaveAsync" />
+                        <MudIconButton Icon="@Icons.Material.Filled.ViewColumn" Size="Size.Small" aria-label="@L.T("Toggle editor group")"
+                                       title="@L.T("Toggle editor group")" Disabled="@(_tabs.Count < 2 && _splitPath is null)"
+                                       OnClick="ToggleEditorGroupAsync" />
                     </div>
                 <div class="repository-code-editor" @key="_selectedPath" @ref="_editorHost"
                      style="@($"--repository-editor-font-size: {_editorFontSize}px; --repository-editor-line-height: {Math.Round(_editorFontSize * 1.54)}px")"
@@ -350,8 +379,43 @@
                                 <pre @ref="_peekSourceHost"><code>@(_peekDefinition.Source ?? _peekDefinition.Preview)</code></pre>
                             </aside>
                         }
+                </div>
+                }
+                </div>
+                @if (_splitPath is not null && _tabs.FirstOrDefault(tab => tab.Path == _splitPath) is { } splitTab)
+                {
+                    <div @key="_splitOrientation" class="repository-editor-pane-splitter is-@_splitOrientation" role="separator"
+                         aria-orientation="@(_splitOrientation == "vertical" ? "vertical" : "horizontal")"
+                         aria-label="@L.T("Resize editor groups")" aria-valuemin="20" aria-valuemax="80"
+                         aria-valuenow="@_editorSplitRatio" tabindex="0" @ref="_editorPaneSplitter"></div>
+                    <div class="repository-editor-split-pane" @key="splitTab.Path">
+                        <header class="repository-editor-split-header"
+                                @oncontextmenu="args => ShowTabContextMenu(args, splitTab.Path)" @oncontextmenu:preventDefault="true">
+                            <span title="@splitTab.Path">@splitTab.Path</span>
+                            <span class="repository-editor-unsaved" data-editor-unsaved hidden="@(!splitTab.IsDirty)" title="@L.T("Unsaved changes")">●</span>
+                            <MudSpacer />
+                            <span class="repository-editor-language">@GetLanguage(splitTab.Path)</span>
+                            <MudIconButton Icon="@Icons.Material.Filled.Save" Size="Size.Small" aria-label="@L.T("Save")"
+                                           title="@L.T("Save")" Disabled="@(!splitTab.IsDirty || _saving)"
+                                           Class="repository-editor-split-save" OnClick="() => SaveSplitTabAsync(splitTab.Path)" />
+                            <MudIconButton Icon="@Icons.Material.Filled.ViewColumn" Size="Size.Small" aria-label="@L.T("Toggle editor group")"
+                                           title="@L.T("Toggle editor group")" OnClick="ToggleEditorGroupAsync" />
+                            <MudIconButton Icon="@Icons.Material.Filled.Close" Size="Size.Small" aria-label="@L.T("Close split")"
+                                           title="@L.T("Close split")" OnClick="CloseSplit" />
+                        </header>
+                        <div class="repository-code-editor repository-editor-split-code" @ref="_splitEditorHost"
+                             style="@($"--repository-editor-font-size: {_editorFontSize}px; --repository-editor-line-height: {Math.Round(_editorFontSize * 1.54)}px")"
+                              data-unsaved-label="@L.T("Unsaved changes")" data-saved-label="@L.T("All changes saved")">
+                            <div class="repository-editor-completions" role="listbox" aria-label="@L.T("Code completions")" hidden></div>
+                            <pre class="repository-code-gutter" aria-hidden="true"><code></code></pre>
+                            <pre class="repository-code-highlight" style="@EditorSyntaxStyle" aria-hidden="true"><code></code></pre>
+                            <textarea class="repository-code-input" spellcheck="false" autocomplete="off" autocapitalize="off" wrap="off"
+                                      aria-label="@L.T("Code editor")"></textarea>
                         </div>
-                        <footer class="repository-editor-statusbar">
+                    </div>
+                }
+                </div>
+                <footer class="repository-editor-statusbar">
                             <div class="repository-editor-statusbar-leading">
                                 <span data-editor-status>@L.T("All changes saved")</span>
                                 @if (!_buildTerminalOpen || _terminalCollapsed)
@@ -375,8 +439,6 @@
                                      aria-label="@L.T("Code navigation in progress")" aria-valuetext="@L.T("Code navigation in progress")"></div>
                             }
                         </footer>
-                }
-                </div>
             </section>
 
             <div class="repository-editor-explorer-splitter" role="separator" aria-orientation="vertical"
@@ -618,6 +680,11 @@
                            OnClick="() => CloseTabContextMenuActionAsync(CloseOtherTabsAsync)">@L.T("Close other tabs")</MudButton>
                 <MudButton Variant="Variant.Text" Disabled="@(_opening || _saving || IsLastTabToRight)"
                            OnClick="() => CloseTabContextMenuActionAsync(CloseTabsToRightAsync)">@L.T("Close tabs to the right")</MudButton>
+                <div class="repository-editor-context-menu-divider"></div>
+                <MudButton Variant="Variant.Text" Disabled="@(_opening || _saving || _splitPath is not null || !CanSplitContextTab)"
+                           OnClick="@(() => SplitTabContextMenuAsync("vertical"))">@L.T("Move to vertical group")</MudButton>
+                <MudButton Variant="Variant.Text" Disabled="@(_opening || _saving || _splitPath is not null || !CanSplitContextTab)"
+                           OnClick="@(() => SplitTabContextMenuAsync("horizontal"))">@L.T("Move to horizontal group")</MudButton>
             </div>
         }
         @if (_editorContextMenuOpen)
@@ -662,6 +729,12 @@
     private string _content = string.Empty;
     private string _originalContent = string.Empty;
     private string _language = "Plain text";
+    private string? _splitPath;
+    private string? _splitOrientation;
+    private bool _isSplitEditorRendered;
+    private ElementReference _splitEditorHost;
+    private ElementReference _editorPaneSplitter;
+    private int _editorSplitRatio = 50;
     private ElementReference _editorHost;
     private ElementReference _referenceTable;
     private ElementReference _referenceResizer;
@@ -941,6 +1014,9 @@
                 _tabs.Clear();
                 _selectedPath = null;
                 _isEditorRendered = false;
+                _splitPath = null;
+                _splitOrientation = null;
+                _isSplitEditorRendered = false;
                 await RestoreTabsAsync(_repository);
             }
         }
@@ -973,8 +1049,13 @@
                 }
                 catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidOperationException or ArgumentException) { }
             }
+            _splitPath = session.SplitPath is not null && _tabs.Any(tab => tab.Path == session.SplitPath)
+                ? session.SplitPath : null;
+            _splitOrientation = _splitPath is null ? null : session.SplitOrientation == "horizontal" ? "horizontal" : "vertical";
+            _editorSplitRatio = Math.Clamp(session.SplitRatio, 20, 80);
             var active = _tabs.FirstOrDefault(tab => tab.Path == session.ActivePath) ?? _tabs.FirstOrDefault();
             if (active is not null) ActivateTab(active);
+            if (_splitPath is null) _isSplitEditorRendered = false;
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or System.Text.Json.JsonException or ArgumentException or NotSupportedException)
         {
@@ -989,6 +1070,9 @@
         {
             RepositoryPath = _repository.Path,
             ActivePath = _selectedPath,
+            SplitPath = _splitPath,
+            SplitOrientation = _splitOrientation,
+            SplitRatio = _editorSplitRatio,
             Tabs = _tabs.Select(tab => new RepositoryEditorSessionTab
             {
                 Path = tab.Path, SelectionStart = tab.SelectionStart, SelectionEnd = tab.SelectionEnd,
@@ -1003,6 +1087,7 @@
     }
 
     private bool _isEditorRendered;
+    private bool _editorHostFocusRequested;
     private RepositoryEditorSearchResult? _pendingSearchResult;
     private int? _pendingNavigationLine;
     private string? _pendingExternalFilePath;
@@ -1110,7 +1195,7 @@
             catch (JSException) { }
         }
 
-        if (_selectedPath is not null && !_isEditorRendered)
+        if (_selectedPath is not null && !_isEditorRendered && !(_splitPath == _selectedPath && _isSplitEditorRendered))
         {
             try
             {
@@ -1129,9 +1214,61 @@
                     _ = LoadProjectDiagnosticsAsync();
                 var tab = _tabs.FirstOrDefault(item => item.Path == _selectedPath);
                 if (tab is not null)
-                    await JS.InvokeVoidAsync("codeBadgerEditor.restoreView", _editorHost, tab.SelectionStart, tab.SelectionEnd,
+                await JS.InvokeVoidAsync("codeBadgerEditor.restoreView", _editorHost, tab.SelectionStart, tab.SelectionEnd,
                         tab.SelectionDirection, tab.ScrollTop, tab.ScrollLeft);
             }
+            catch (JSException) { }
+        }
+
+        if (_editorHostFocusRequested && _isEditorRendered)
+        {
+            _editorHostFocusRequested = false;
+            try { await JS.InvokeVoidAsync("codeBadgerEditor.focusInput", _editorHost); }
+            catch (JSException) { }
+        }
+
+        if (_splitPath is not null && _splitOrientation is not null && !_isSplitEditorRendered && _selectedPath != _splitPath && _tabs.FirstOrDefault(tab => tab.Path == _splitPath) is { } splitTab)
+        {
+            try
+            {
+                await JS.InvokeVoidAsync("codeBadgerEditor.render", _splitEditorHost, splitTab.Content, splitTab.Path, splitTab.OriginalContent,
+                    EditorSettingsForFile(splitTab.Path));
+                await JS.InvokeVoidAsync("codeBadgerEditor.attachCompletionKeys", _splitEditorHost);
+                await JS.InvokeVoidAsync("codeBadgerEditor.attachDiagnostics", _splitEditorHost, _dotNetReference);
+                await JS.InvokeVoidAsync("codeBadgerEditor.attachSymbolShortcuts", _splitEditorHost, _dotNetReference);
+                _isSplitEditorRendered = true;
+                await JS.InvokeVoidAsync("codeBadgerEditor.restoreView", _splitEditorHost, splitTab.SelectionStart, splitTab.SelectionEnd,
+                    splitTab.SelectionDirection, splitTab.ScrollTop, splitTab.ScrollLeft);
+            }
+            catch (JSException) { }
+        }
+
+        if (_splitPath == _selectedPath && _isSplitEditorRendered && !_isEditorRendered)
+            _isEditorRendered = true;
+
+        if (_isSplitEditorRendered && _splitPath is not null && _selectedPath != _splitPath && !_isEditorRendered && _tabs.FirstOrDefault(tab => tab.Path == _selectedPath) is { } primaryTab)
+        {
+            await JS.InvokeVoidAsync("codeBadgerEditor.render", _editorHost, primaryTab.Content, primaryTab.Path, primaryTab.OriginalContent,
+                EditorSettingsForFile(primaryTab.Path));
+            await JS.InvokeVoidAsync("codeBadgerEditor.restoreView", _editorHost, primaryTab.SelectionStart, primaryTab.SelectionEnd,
+                primaryTab.SelectionDirection, primaryTab.ScrollTop, primaryTab.ScrollLeft);
+            _isEditorRendered = false;
+        }
+
+        if (_splitOrientation is not null && _dotNetReference is not null)
+        {
+            try
+            {
+                if (_splitPath is not null)
+                    await JS.InvokeVoidAsync("codeBadgerEditor.attachPaneSplitter", _editorPaneSplitter, _dotNetReference, _editorSplitRatio);
+                else
+                    await JS.InvokeVoidAsync("codeBadgerEditor.detachPaneSplitter", _editorPaneSplitter);
+            }
+            catch (JSException) { }
+        }
+        else if (_splitPath is null)
+        {
+            try { await JS.InvokeVoidAsync("codeBadgerEditor.detachPaneSplitter", _editorPaneSplitter); }
             catch (JSException) { }
         }
 
@@ -1143,7 +1280,7 @@
 
         if (_editorContextMenuOpen)
         {
-            try { await JS.InvokeVoidAsync("codeBadgerEditor.focusEditorContextMenu", _editorHost, _editorContextMenuEditHost); }
+            try { await JS.InvokeVoidAsync("codeBadgerEditor.focusEditorContextMenu", ActiveEditorHost, _editorContextMenuEditHost); }
             catch (JSException) { }
         }
 
@@ -1153,34 +1290,34 @@
             await _searchComponent.FocusAsync(_searchAll);
         }
 
-        if (_isEditorRendered && _pendingSearchResult is { } result)
+        if (ActiveEditorRendered && _pendingSearchResult is { } result)
         {
             _pendingSearchResult = null;
-            try { await JS.InvokeVoidAsync("codeBadgerEditor.goToSearchResult", _editorHost, result.Index, _searchQuery.Length, true); }
+            try { await JS.InvokeVoidAsync("codeBadgerEditor.goToSearchResult", ActiveEditorHost, result.Index, _searchQuery.Length, true); }
             catch (JSException) { }
         }
 
-        if (_isEditorRendered && _pendingNavigationLine is { } line)
+        if (ActiveEditorRendered && _pendingNavigationLine is { } line)
         {
             _pendingNavigationLine = null;
-            try { await JS.InvokeVoidAsync("codeBadgerEditor.goToLocation", _editorHost, Math.Max(0, line - 1), 0); }
+            try { await JS.InvokeVoidAsync("codeBadgerEditor.goToLocation", ActiveEditorHost, Math.Max(0, line - 1), 0); }
             catch (JSException) { }
         }
 
-        if (_isEditorRendered && _pendingDiagnosticNavigation is { } diagnostic)
+        if (ActiveEditorRendered && _pendingDiagnosticNavigation is { } diagnostic)
         {
             if (string.Equals(diagnostic.FilePath, _selectedPath, StringComparison.Ordinal))
             {
                 _pendingDiagnosticNavigation = null;
-                try { await JS.InvokeVoidAsync("codeBadgerEditor.goToDiagnostic", _editorHost, diagnostic.Start, diagnostic.End); }
+                try { await JS.InvokeVoidAsync("codeBadgerEditor.goToDiagnostic", ActiveEditorHost, diagnostic.Start, diagnostic.End); }
                 catch (JSException) { }
             }
         }
 
-        if (_isEditorRendered && _pendingSymbolNavigation is { } symbol && string.Equals(symbol.FilePath, _selectedPath, StringComparison.Ordinal))
+        if (ActiveEditorRendered && _pendingSymbolNavigation is { } symbol && string.Equals(symbol.FilePath, _selectedPath, StringComparison.Ordinal))
         {
             _pendingSymbolNavigation = null;
-            try { await JS.InvokeVoidAsync("codeBadgerEditor.goToLocation", _editorHost, symbol.Line, symbol.Character); }
+            try { await JS.InvokeVoidAsync("codeBadgerEditor.goToLocation", ActiveEditorHost, symbol.Line, symbol.Character); }
             catch (JSException) { }
         }
     }
@@ -1191,13 +1328,23 @@
             return;
         if (path == _selectedPath)
         {
+            if (_splitPath == path && _isSplitEditorRendered)
+            {
+                try { await JS.InvokeVoidAsync("codeBadgerEditor.focusInput", _splitEditorHost); }
+                catch (JSException) { }
+            }
             _testsTabActive = false;
             return;
         }
         _opening = true;
         try
         {
-            if (!await CaptureActiveTabAsync()) return;
+            if (!await CaptureOpenEditorsAsync()) return;
+            if (_splitPath == path && _selectedPath is { } primaryPath)
+            {
+                _splitPath = primaryPath;
+                _isSplitEditorRendered = false;
+            }
             var tab = _tabs.FirstOrDefault(item => item.Path == path);
             if (tab is null)
             {
@@ -1234,7 +1381,88 @@
         _content = tab.Content;
         _originalContent = tab.OriginalContent;
         _language = GetLanguage(tab.Path);
-        _isEditorRendered = false;
+        if (_splitPath == tab.Path)
+        {
+            _isEditorRendered = false;
+            _editorHostFocusRequested = true;
+        }
+        else
+        {
+            _isEditorRendered = false;
+        }
+    }
+
+    private async Task SplitTabContextMenuAsync(string orientation)
+    {
+        var path = _tabContextMenuPath;
+        CloseTabContextMenu();
+        if (_opening || _saving || path is null || !_tabs.Any(tab => tab.Path == path)) return;
+        if (!await CaptureOpenEditorsAsync()) return;
+        if (path == _selectedPath)
+        {
+            var replacement = _tabs.FirstOrDefault(tab => tab.Path != path);
+            if (replacement is null) return;
+            ActivateTab(replacement);
+        }
+        _splitPath = path;
+        _splitOrientation = orientation;
+        _isSplitEditorRendered = false;
+        _testsTabActive = false;
+        await SaveTabsAsync();
+    }
+
+    private async Task SelectSplitTab()
+    {
+        if (_splitPath is null || _opening || _saving) return;
+        if (!await CaptureOpenEditorsAsync()) return;
+        var primary = _selectedPath is null ? null : _tabs.FirstOrDefault(tab => tab.Path == _selectedPath);
+        if (primary is null) return;
+        var split = _tabs.FirstOrDefault(tab => tab.Path == _splitPath);
+        if (split is null) return;
+        _splitPath = primary.Path;
+        _isSplitEditorRendered = false;
+        ActivateTab(split);
+        _editorHostFocusRequested = true;
+        await SaveTabsAsync();
+    }
+
+    private async Task CloseSplit()
+    {
+        if (_opening || _saving || !await CaptureOpenEditorsAsync()) return;
+        _splitPath = null;
+        _splitOrientation = null;
+        _isSplitEditorRendered = false;
+        if (_selectedPath is not null && _tabs.FirstOrDefault(tab => tab.Path == _selectedPath) is { } activeTab)
+            ActivateTab(activeTab);
+        await SaveTabsAsync();
+    }
+
+    private async Task SaveSplitTabAsync(string path)
+    {
+        if (_repository is null || _opening || _saving || !await CaptureSplitTabAsync()) return;
+        var tab = _tabs.FirstOrDefault(item => item.Path == path);
+        if (tab is null || !tab.IsDirty) return;
+        if (_selectedPath == path)
+        {
+            await SaveAsync();
+            return;
+        }
+        var savingContent = tab.Content;
+        _saving = true;
+        try
+        {
+            await EditorService.SaveFileAsync(_repository.Path, tab.Path, tab.OriginalContent, savingContent);
+            tab.OriginalContent = savingContent;
+            if (_selectedPath == path) _originalContent = savingContent;
+            await JS.InvokeVoidAsync("codeBadgerEditor.markSaved", _splitEditorHost, savingContent);
+            await CaptureSplitTabAsync();
+            Snackbar.Add(L.T("File saved."), Severity.Success);
+        }
+        catch (Exception exception)
+        {
+            Snackbar.Add(L.T("Could not save file: {0}", exception.Message), Severity.Error);
+        }
+        finally { _saving = false; }
     }
 
     private static bool IsWebDiagnosticFile(string? path) => Path.GetExtension(path ?? string.Empty).ToLowerInvariant() is
@@ -1244,8 +1472,11 @@
     private async Task TrustWebProjectAsync()
     {
         _webProjectTrusted = true;
-        await JS.InvokeVoidAsync("codeBadgerEditor.refreshDiagnostics", _editorHost);
+        await JS.InvokeVoidAsync("codeBadgerEditor.refreshDiagnostics", ActiveEditorHost);
     }
+
+    private ElementReference ActiveEditorHost => _splitPath == _selectedPath && _isSplitEditorRendered ? _splitEditorHost : _editorHost;
+    private bool ActiveEditorRendered => _splitPath == _selectedPath ? _isSplitEditorRendered : _isEditorRendered;
 
     private async Task<bool> ConfirmWebProjectTrustAsync()
     {
@@ -1262,7 +1493,7 @@
     private async Task RetryLiveDiagnosticsAsync()
     {
         _webDiagnosticError = null;
-        await JS.InvokeVoidAsync("codeBadgerEditor.refreshDiagnostics", _editorHost);
+        await JS.InvokeVoidAsync("codeBadgerEditor.refreshDiagnostics", ActiveEditorHost);
     }
 
     private static string WebLanguage(string path) => Path.GetExtension(path).ToLowerInvariant() switch
@@ -1379,7 +1610,7 @@
                 FilePath = filePath, Severity = diagnostic.Severity, Message = diagnostic.Message,
                 Start = diagnostic.Start, End = diagnostic.End, Line = diagnostic.Line, Column = diagnostic.Column
             }).ToList();
-            if (!await JS.InvokeAsync<bool>("codeBadgerEditor.applyLanguageDiagnostics", _editorHost, filePath, source, revision, System.Text.Json.JsonSerializer.Serialize(items))) return;
+            if (!await JS.InvokeAsync<bool>("codeBadgerEditor.applyLanguageDiagnostics", ActiveEditorHost, filePath, source, revision, System.Text.Json.JsonSerializer.Serialize(items))) return;
             if (_disposed || coordinator != _webDiagnostics || !coordinator!.IsCurrent(generation) || _selectedPath != filePath || _webInputRevision != revision || _webDiagnosticText != source) return;
             _diagnosticsByFile[filePath] = items;
             _webDiagnosticStatus = razor ? "Razor diagnostics are live; HTML analysis and project-wide diagnostics may be incomplete." :
@@ -1389,7 +1620,7 @@
         }), (generation, exception) => _ = InvokeAsync(async () =>
         {
             if (_disposed || coordinator != _webDiagnostics || !coordinator!.IsCurrent(generation) || _selectedPath != filePath || _webInputRevision != revision) return;
-            var json = await JS.InvokeAsync<string?>("codeBadgerEditor.applyBasicDiagnostics", _editorHost, filePath, source, revision);
+            var json = await JS.InvokeAsync<string?>("codeBadgerEditor.applyBasicDiagnostics", ActiveEditorHost, filePath, source, revision);
             if (_disposed || coordinator != _webDiagnostics || !coordinator!.IsCurrent(generation) || _selectedPath != filePath || _webInputRevision != revision || json is null) return;
             var fallback = System.Text.Json.JsonSerializer.Deserialize<List<RepositoryEditorDiagnostic>>(json) ?? [];
             foreach (var item in fallback) item.FilePath = filePath;
@@ -1417,7 +1648,7 @@
     {
         try
         {
-            var json = await JS.InvokeAsync<string?>("codeBadgerEditor.applyBasicDiagnostics", _editorHost, filePath, source, revision);
+            var json = await JS.InvokeAsync<string?>("codeBadgerEditor.applyBasicDiagnostics", ActiveEditorHost, filePath, source, revision);
             if (_disposed || _webProjectTrusted || _selectedPath != filePath || _webInputRevision != revision || json is null) return;
             var fallback = System.Text.Json.JsonSerializer.Deserialize<List<RepositoryEditorDiagnostic>>(json) ?? [];
             foreach (var item in fallback) item.FilePath = filePath;
@@ -1512,7 +1743,7 @@
     private async Task EditEditorTextAsync(string action)
     {
         _editorContextMenuOpen = false;
-        try { await JS.InvokeVoidAsync("codeBadgerEditor.editContextMenu", _editorHost, action); }
+        try { await JS.InvokeVoidAsync("codeBadgerEditor.editContextMenu", ActiveEditorHost, action); }
         catch (JSException) { }
     }
 
@@ -1536,7 +1767,7 @@
         await InvokeAsync(StateHasChanged);
         try
         {
-            var anchor = await JS.InvokeAsync<double[]>("codeBadgerEditor.getSymbolAnchor", _editorHost);
+            var anchor = await JS.InvokeAsync<double[]>("codeBadgerEditor.getSymbolAnchor", ActiveEditorHost);
             if (anchor.Length >= 2) { _peekAnchorX = anchor[0]; _peekAnchorY = anchor[1]; }
         }
         catch (JSException) { }
@@ -1656,7 +1887,7 @@
 
     private async Task<(IReadOnlyList<EditorLanguageServerLocation> Locations, string Source)> GetSymbolLocationsAsync(string method)
     {
-        if (_repository is null || _selectedPath is null || !_isEditorRendered || !CanNavigateSymbols(_selectedPath))
+        if (_repository is null || _selectedPath is null || !ActiveEditorRendered || !CanNavigateSymbols(_selectedPath))
             throw new InvalidOperationException(L.T("Code navigation is not available for this file."));
         if (!await ConfirmWebProjectTrustAsync()) throw new OperationCanceledException("Repository trust was declined.");
 
@@ -1665,8 +1896,8 @@
         requestTimeout.CancelAfter(TimeSpan.FromSeconds(45));
         try
         {
-            var source = await JS.InvokeAsync<string>("codeBadgerEditor.getContent", requestTimeout.Token, _editorHost);
-            var position = await JS.InvokeAsync<int[]>("codeBadgerEditor.getSymbolPosition", requestTimeout.Token, _editorHost);
+            var source = await JS.InvokeAsync<string>("codeBadgerEditor.getContent", requestTimeout.Token, ActiveEditorHost);
+            var position = await JS.InvokeAsync<int[]>("codeBadgerEditor.getSymbolPosition", requestTimeout.Token, ActiveEditorHost);
             if (position.Length < 2) throw new InvalidOperationException(L.T("Place the cursor on a symbol first."));
             var filePath = Path.GetFullPath(Path.Combine(_repository.Path, _selectedPath));
             var root = Path.GetFullPath(_repository.Path).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
@@ -1840,7 +2071,7 @@
 
     private async Task<bool> CaptureActiveTabAsync()
     {
-        if (_selectedPath is null || !_isEditorRendered) return true;
+        if (_selectedPath is null || !ActiveEditorRendered) return true;
         var tab = _tabs.FirstOrDefault(item => item.Path == _selectedPath);
         if (tab is null) return true;
         try
@@ -1861,21 +2092,62 @@
         }
     }
 
+    private async Task<bool> CaptureSplitTabAsync()
+    {
+        if (_splitPath is null) return true;
+        if (_selectedPath == _splitPath) return await CaptureActiveTabAsync();
+        var tab = _tabs.FirstOrDefault(item => item.Path == _splitPath);
+        if (tab is null) return true;
+        if (!_isSplitEditorRendered) return true;
+        try
+        {
+            var snapshot = await JS.InvokeAsync<EditorSnapshot>("codeBadgerEditor.getSnapshot", _splitEditorHost);
+            tab.Content = snapshot.Content;
+            tab.SelectionStart = snapshot.SelectionStart;
+            tab.SelectionEnd = snapshot.SelectionEnd;
+            tab.SelectionDirection = snapshot.SelectionDirection;
+            tab.ScrollTop = snapshot.ScrollTop;
+            tab.ScrollLeft = snapshot.ScrollLeft;
+            return true;
+        }
+        catch (JSException)
+        {
+            Snackbar.Add(L.T("Could not switch files. Please try again."), Severity.Error);
+            return false;
+        }
+    }
+
+    private async Task<bool> CaptureOpenEditorsAsync() => await CaptureActiveTabAsync() && await CaptureSplitTabAsync();
+
     private async Task CloseTabAsync(EditorTab tab)
     {
         if (_opening || _saving) return;
         _opening = true;
         try
         {
-            if (!await CaptureActiveTabAsync()) return;
+            if (!await CaptureOpenEditorsAsync()) return;
             if (tab.IsDirty && await DialogService.ShowMessageBoxAsync(L.T("Discard unsaved changes?"),
                     L.T("Your changes to {0} have not been saved.", tab.Path), yesText: L.T("Discard"), cancelText: L.T("Cancel")) != true)
                 return;
             var index = _tabs.IndexOf(tab);
             _tabs.Remove(tab);
+            if (_splitPath == tab.Path)
+            {
+                _splitPath = null;
+                _splitOrientation = null;
+                _isSplitEditorRendered = false;
+            }
             if (_selectedPath == tab.Path)
             {
-                if (_tabs.Count > 0)
+                var nextTab = _splitPath is not null ? _tabs.FirstOrDefault(item => item.Path == _splitPath) : null;
+                if (nextTab is not null)
+                {
+                    _splitPath = null;
+                    _splitOrientation = null;
+                    _isSplitEditorRendered = false;
+                    ActivateTab(nextTab);
+                }
+                else if (_tabs.Count > 0)
                     ActivateTab(_tabs[Math.Min(index, _tabs.Count - 1)]);
                 else
                 {
@@ -1897,6 +2169,8 @@
             return index < 0 || index == _tabs.Count - 1;
         }
     }
+
+    private bool CanSplitContextTab => _tabContextMenuPath is not null && _tabs.Any(tab => tab.Path != _tabContextMenuPath);
 
     private void ShowTabContextMenu(MouseEventArgs args, string path)
     {
@@ -1920,9 +2194,9 @@
         return tab is null ? Task.CompletedTask : CloseTabAsync(tab);
     }
 
-    private async Task CloseAllTabsAsync(string? _)
+    private async Task CloseAllTabsAsync(string? ignoredPath)
     {
-        if (_opening || _saving || !await CaptureActiveTabAsync()) return;
+        if (_opening || _saving || !await CaptureOpenEditorsAsync()) return;
         var tabsToClose = _tabs.ToArray();
         if (tabsToClose.Any(tab => tab.IsDirty) && await DialogService.ShowMessageBoxAsync(
                 L.T("Discard unsaved changes?"), L.T("Closing these tabs will discard unsaved changes."),
@@ -1930,6 +2204,9 @@
             return;
 
         _tabs.Clear();
+        _splitPath = null;
+        _splitOrientation = null;
+        _isSplitEditorRendered = false;
         _selectedPath = null;
         _content = _originalContent = string.Empty;
         _isEditorRendered = false;
@@ -1947,7 +2224,7 @@
 
     private async Task CloseTabGroupAsync(Func<EditorTab, bool> shouldClose)
     {
-        if (_opening || _saving || !await CaptureActiveTabAsync()) return;
+        if (_opening || _saving || !await CaptureOpenEditorsAsync()) return;
         var tabsToClose = _tabs.Where(shouldClose).ToArray();
         if (tabsToClose.Length == 0) return;
         if (tabsToClose.Any(tab => tab.IsDirty) && await DialogService.ShowMessageBoxAsync(
@@ -1959,10 +2236,21 @@
         var activeIndex = _selectedPath is null ? -1 : _tabs.FindIndex(tab => tab.Path == _selectedPath);
         foreach (var tab in tabsToClose)
             _tabs.Remove(tab);
+        var closingSplitPath = _splitPath is not null && tabsToClose.Any(tab => tab.Path == _splitPath);
+        if (closingSplitPath && !activeWillClose)
+        {
+            _splitPath = null;
+            _splitOrientation = null;
+            _isSplitEditorRendered = false;
+        }
 
         if (activeWillClose)
         {
-            var nextTab = _tabs.Count == 0 ? null : _tabs[Math.Min(activeIndex, _tabs.Count - 1)];
+            var nextTab = closingSplitPath
+                ? _tabs.Count == 0 ? null : _tabs[Math.Min(activeIndex, _tabs.Count - 1)]
+                : _splitPath is not null
+                ? _tabs.FirstOrDefault(tab => tab.Path == _splitPath)
+                : _tabs.Count == 0 ? null : _tabs[Math.Min(activeIndex, _tabs.Count - 1)];
             if (nextTab is null)
             {
                 _selectedPath = null;
@@ -1972,6 +2260,12 @@
             }
             else
             {
+                if (_splitPath == nextTab.Path || closingSplitPath)
+                {
+                    _splitPath = null;
+                    _splitOrientation = null;
+                    _isSplitEditorRendered = false;
+                }
                 ActivateTab(nextTab);
             }
         }
@@ -2052,7 +2346,7 @@
             }, new DialogOptions { CloseButton = true, CloseOnEscapeKey = true, MaxWidth = MaxWidth.Small, FullWidth = true });
         var result = await dialog.Result;
         if (result is not { Canceled: false, Data: string newName } || string.Equals(oldName, newName, StringComparison.Ordinal)) return;
-        if (_selectedPath is not null && IsSameOrDescendantPath(_selectedPath, request.RelativePath) && !await CaptureActiveTabAsync())
+        if (_tabs.Any(tab => IsSameOrDescendantPath(tab.Path, request.RelativePath)) && !await CaptureOpenEditorsAsync())
             return;
         try
         {
@@ -2071,7 +2365,7 @@
         CloseExplorerContextMenu();
         if (_repository is null || request is null || string.IsNullOrEmpty(request.RelativePath)) return;
         var openTabs = _tabs.Where(tab => IsSameOrDescendantPath(tab.Path, request.RelativePath)).ToArray();
-        if (_selectedPath is not null && openTabs.Any(tab => tab.Path == _selectedPath) && !await CaptureActiveTabAsync()) return;
+        if (openTabs.Length > 0 && !await CaptureOpenEditorsAsync()) return;
         var unsaved = openTabs.Any(tab => tab.IsDirty);
         var message = unsaved
             ? L.T("This permanently deletes {0} and its contents. There are unsaved changes in open files.", Path.GetFileName(request.RelativePath))
@@ -2083,16 +2377,31 @@
         {
             EditorService.Delete(_repository.Path, request.RelativePath);
             foreach (var tab in openTabs) _tabs.Remove(tab);
+            if (_splitPath is not null && openTabs.Any(tab => tab.Path == _splitPath))
+            {
+                _splitPath = null;
+                _splitOrientation = null;
+                _isSplitEditorRendered = false;
+            }
             if (_selectedPath is not null && openTabs.Any(tab => tab.Path == _selectedPath))
             {
-                var next = _tabs.FirstOrDefault();
+                var next = _splitPath is not null ? _tabs.FirstOrDefault(tab => tab.Path == _splitPath) : _tabs.FirstOrDefault();
                 if (next is null)
                 {
                     _selectedPath = null;
                     _content = _originalContent = string.Empty;
                     _isEditorRendered = false;
                 }
-                else ActivateTab(next);
+                else
+                {
+                    if (_splitPath == next.Path)
+                    {
+                        _splitPath = null;
+                        _splitOrientation = null;
+                        _isSplitEditorRendered = false;
+                    }
+                    ActivateTab(next);
+                }
             }
             await SaveTabsAsync();
             await RefreshTree();
@@ -2231,6 +2540,8 @@
     {
         foreach (var tab in _tabs.Where(tab => IsSameOrDescendantPath(tab.Path, oldPath)))
             tab.Path = newPath + tab.Path[oldPath.Length..];
+        if (_splitPath is not null && IsSameOrDescendantPath(_splitPath, oldPath))
+            _splitPath = newPath + _splitPath[oldPath.Length..];
         if (_selectedPath is not null && IsSameOrDescendantPath(_selectedPath, oldPath))
             _selectedPath = newPath + _selectedPath[oldPath.Length..];
         var selected = _tabs.FirstOrDefault(tab => tab.Path == _selectedPath);
@@ -2262,10 +2573,11 @@
     {
         if (_repository is null || _selectedPath is null || _opening || _saving)
             return;
-        if (!await CaptureActiveTabAsync()) return;
-        var tab = _tabs.FirstOrDefault(item => item.Path == _selectedPath);
-        if (tab is null || !tab.IsDirty)
-            return;
+        var activeIsSplit = _splitPath == _selectedPath && _isSplitEditorRendered;
+        if (activeIsSplit ? !await CaptureSplitTabAsync() : !await CaptureActiveTabAsync()) return;
+            var tab = _tabs.FirstOrDefault(item => item.Path == _selectedPath);
+            if (tab is null || !tab.IsDirty)
+                return;
         var savingContent = tab.Content;
         _saving = true;
         try
@@ -2273,8 +2585,9 @@
             await EditorService.SaveFileAsync(_repository.Path, tab.Path, tab.OriginalContent, savingContent);
             tab.OriginalContent = savingContent;
             _originalContent = savingContent;
-            await JS.InvokeVoidAsync("codeBadgerEditor.markSaved", _editorHost, savingContent);
-            await CaptureActiveTabAsync();
+            await JS.InvokeVoidAsync("codeBadgerEditor.markSaved", activeIsSplit ? _splitEditorHost : _editorHost, savingContent);
+            if (activeIsSplit) await CaptureSplitTabAsync();
+            else await CaptureActiveTabAsync();
             Snackbar.Add(L.T("File saved."), Severity.Success);
         }
         catch (Exception exception)
@@ -2332,8 +2645,8 @@
         }
         else
         {
-            if (_selectedPath is null || !_isEditorRendered) return;
-            var content = await JS.InvokeAsync<string>("codeBadgerEditor.getContent", _editorHost);
+            if (_selectedPath is null || !ActiveEditorRendered) return;
+            var content = await JS.InvokeAsync<string>("codeBadgerEditor.getContent", ActiveEditorHost);
             _searchResults = RepositoryEditorService.SearchText(_selectedPath, content, _searchQuery).ToList();
         }
     }
@@ -2392,9 +2705,9 @@
         if (result.RelativePath != _selectedPath)
             await SelectFileAsync(result.RelativePath);
         if (_selectedPath != result.RelativePath) return;
-        if (_selectedPath == result.RelativePath && _isEditorRendered)
+        if (_selectedPath == result.RelativePath && ActiveEditorRendered)
         {
-            try { await JS.InvokeVoidAsync("codeBadgerEditor.goToSearchResult", _editorHost, result.Index, _searchQuery.Length); }
+            try { await JS.InvokeVoidAsync("codeBadgerEditor.goToSearchResult", ActiveEditorHost, result.Index, _searchQuery.Length); }
             catch (JSException) { }
             _pendingSearchResult = null;
         }
@@ -2521,7 +2834,7 @@
 
     private async Task GoBackAsync()
     {
-        if (_opening || _saving || !await CaptureActiveTabAsync()) return;
+        if (_opening || _saving || !await CaptureOpenEditorsAsync()) return;
         var dirty = _tabs.Where(tab => tab.IsDirty).ToList();
         if (dirty.Count > 0 && await DialogService.ShowMessageBoxAsync(L.T("Discard unsaved changes?"),
                 L.T("There are unsaved changes in {0} open file(s).", dirty.Count),
@@ -2536,9 +2849,8 @@
 
     private async Task<bool> HasUnsavedChangesAsync()
     {
-        if (!_isEditorRendered)
-            return false;
-        try { return await JS.InvokeAsync<bool>("codeBadgerEditor.isDirty", _editorHost); }
+        if (!_isEditorRendered && !_isSplitEditorRendered) return false;
+        try { return await JS.InvokeAsync<bool>("codeBadgerEditor.isDirty", ActiveEditorHost); }
         catch (JSException) { return false; }
     }
     private static bool IsRunnable(RepositoryBuildCommand command)
@@ -2967,6 +3279,29 @@
 
     private void CollapseTerminal() => _terminalCollapsed = true;
 
+    private async Task ToggleEditorGroupAsync()
+    {
+        if (_splitPath is null)
+        {
+            if (_tabs.Count < 2) return;
+            var path = _tabs.LastOrDefault(tab => tab.Path != _selectedPath)?.Path;
+            if (path is null) return;
+            _tabContextMenuPath = path;
+            await SplitTabContextMenuAsync("vertical");
+            return;
+        }
+        if (_splitOrientation == "horizontal") _splitOrientation = "vertical";
+        else _splitOrientation = "horizontal";
+        await SaveTabsAsync();
+    }
+
+    [JSInvokable]
+    public Task SetEditorSplitRatio(int ratio)
+    {
+        _editorSplitRatio = Math.Clamp(ratio, 20, 80);
+        return InvokeAsync(StateHasChanged);
+    }
+
     private void OpenBuildTerminal()
     {
         _buildTerminalOpen = true;
@@ -3079,11 +3414,11 @@
 
     private async Task RefreshEditorOptionsAsync()
     {
-        if (_selectedPath is null || !_isEditorRendered)
+        if (_selectedPath is null || (!_isEditorRendered && !_isSplitEditorRendered))
             return;
         try
         {
-            await JS.InvokeVoidAsync("codeBadgerEditor.setOptions", _editorHost, EditorSettingsForFile(_selectedPath));
+            await JS.InvokeVoidAsync("codeBadgerEditor.setOptions", ActiveEditorHost, EditorSettingsForFile(_selectedPath));
         }
         catch (JSException) { }
     }

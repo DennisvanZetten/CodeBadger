@@ -261,6 +261,7 @@ window.codeBadgerEditor = {
         host._searchMatchLength = length || 0;
         renderEditorHighlight(host, host.querySelector(".repository-code-input")?.value ?? "");
     },
+    focusInput: function (host) { host?.querySelector(".repository-code-input")?.focus(); },
     goToSearchResult: function (host, index, length, center = true, focusEditor = true) {
         const input = host?.querySelector(".repository-code-input");
         if (!input) return;
@@ -448,6 +449,66 @@ window.codeBadgerEditor = {
                 folder.click();
         });
     },
+    attachPaneSplitter: function (splitter, dotNetReference, initialRatio) {
+        if (!splitter || !dotNetReference) return;
+        const layout = splitter.closest(".repository-editor-editors");
+        if (!layout) return;
+        const axis = splitter.classList.contains("is-vertical") ? "x" : "y";
+        splitter._editorPaneSplitterCleanup?.();
+        const move = event => {
+            if (!splitter.isConnected || splitter.getClientRects().length === 0) { finish(); return; }
+            const bounds = layout.getBoundingClientRect();
+            const size = axis === "x" ? bounds.width : bounds.height;
+            if (!size) return;
+            const offset = axis === "x" ? event.clientX - bounds.left : event.clientY - bounds.top;
+            const ratio = Math.max(20, Math.min(80, Math.round(offset / size * 100)));
+            layout.style.setProperty("--repository-editor-split-ratio", `${ratio}%`);
+            splitter.setAttribute("aria-valuenow", String(ratio));
+            splitter._editorPaneRatio = ratio;
+        };
+        const finish = () => {
+            document.removeEventListener("pointermove", move);
+            document.removeEventListener("pointerup", finish);
+            document.removeEventListener("pointercancel", finish);
+            document.body.classList.remove(axis === "x" ? "repository-editor-resizing-x" : "repository-editor-resizing-y");
+            if (splitter._editorPaneRatio !== undefined) {
+                dotNetReference.invokeMethodAsync("SetEditorSplitRatio", splitter._editorPaneRatio).catch(() => {});
+                delete splitter._editorPaneRatio;
+            }
+        };
+        const start = event => {
+            if (event.button !== 0) return;
+            event.preventDefault();
+            splitter.setPointerCapture?.(event.pointerId);
+            document.addEventListener("pointermove", move);
+            document.addEventListener("pointerup", finish, { once: true });
+            document.addEventListener("pointercancel", finish, { once: true });
+            document.body.classList.add(axis === "x" ? "repository-editor-resizing-x" : "repository-editor-resizing-y");
+        };
+        const keydown = event => {
+            if (!["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(event.key)) return;
+            event.preventDefault();
+            const current = Number.parseFloat(layout.style.getPropertyValue("--repository-editor-split-ratio")) || initialRatio || 50;
+            const delta = ["ArrowRight", "ArrowDown"].includes(event.key) ? 5 : -5;
+            const ratio = Math.max(20, Math.min(80, current + delta));
+            layout.style.setProperty("--repository-editor-split-ratio", `${ratio}%`);
+            splitter.setAttribute("aria-valuenow", String(ratio));
+            dotNetReference.invokeMethodAsync("SetEditorSplitRatio", ratio).catch(() => {});
+        };
+        splitter.addEventListener("pointerdown", start);
+        splitter.addEventListener("keydown", keydown);
+        splitter.dataset.splitterAttached = "true";
+        splitter._editorPaneSplitterAxis = axis;
+        splitter._editorPaneSplitterCleanup = () => {
+            finish();
+            splitter.removeEventListener("pointerdown", start);
+            splitter.removeEventListener("keydown", keydown);
+            delete splitter.dataset.splitterAttached;
+            delete splitter._editorPaneSplitterAxis;
+            delete splitter._editorPaneSplitterCleanup;
+        };
+    },
+    detachPaneSplitter: function (splitter) { splitter?._editorPaneSplitterCleanup?.(); },
     attachSettingsClickAway: function (anchor, content, dotNetReference) {
         if (!anchor || !dotNetReference || anchor.dataset.clickAwayAttached) return;
         anchor.dataset.clickAwayAttached = "true";
@@ -610,14 +671,34 @@ function isVoidHtmlElement(tagName) {
 
 function updateEditorStatus(host, source) {
     const dirty = source !== (host.dataset.originalContent ?? "");
-    const indicator = host.closest(".repository-editor-main")?.querySelector("[data-editor-unsaved]");
-    const status = host.closest(".repository-editor-main")?.querySelector("[data-editor-status]");
+    const pane = host.closest(".repository-editor-split-pane, .repository-editor-file-view");
+    const indicator = pane?.querySelector("[data-editor-unsaved]");
+    const status = host.closest(".repository-editor-main")?.querySelector(".repository-editor-statusbar [data-editor-status]");
     const lineCount = host.closest(".repository-editor-main")?.querySelector("[data-editor-line-count]");
-    const saveButton = document.querySelector(".repository-editor-save-button");
+    const saveButton = host.closest(".repository-editor-split-pane")
+        ? pane.querySelector(".repository-editor-split-save")
+        : pane?.querySelector(".repository-editor-pane-save") || document.querySelector(".repository-editor-save-button");
     const activeTab = [...(host.closest(".repository-editor-main")?.querySelectorAll("[data-tab-path]") || [])]
         .find(tab => tab.dataset.tabPath === host.dataset.filePath);
     const tabIndicator = activeTab?.querySelector("[data-tab-unsaved]");
+    const splitTab = [...(host.closest(".repository-editor-main")?.querySelectorAll(".repository-editor-split-tab-strip [data-tab-path]") || [])]
+        .find(tab => tab.dataset.tabPath === host.dataset.filePath);
+    const splitTabIndicator = splitTab?.querySelector("[data-tab-unsaved]");
     if (tabIndicator) tabIndicator.hidden = !dirty;
+    if (splitTabIndicator) splitTabIndicator.hidden = !dirty;
+    const layout = host.closest(".repository-editor-editors");
+    const activePath = layout?.dataset.activePath;
+    if (layout?.querySelector(".repository-editor-split-pane") && activePath === host.dataset.filePath) {
+        const siblingEditor = layout.querySelector(".repository-editor-file-view .repository-code-editor");
+        const siblingInput = siblingEditor?.querySelector(".repository-code-input");
+        if (siblingInput) {
+            const siblingDirty = siblingInput.value !== (siblingEditor.dataset.originalContent ?? "");
+            const siblingTab = [...(host.closest(".repository-editor-main")?.querySelectorAll("[data-tab-path]") || [])]
+                .find(tab => tab.dataset.tabPath === siblingEditor.dataset.filePath);
+            const siblingIndicator = siblingTab?.querySelector("[data-tab-unsaved]");
+            if (siblingIndicator) siblingIndicator.hidden = !siblingDirty;
+        }
+    }
     if (indicator) indicator.hidden = !dirty;
     if (status) status.textContent = dirty ? (host.dataset.unsavedLabel || "Unsaved changes") : (host.dataset.savedLabel || "All changes saved");
     if (lineCount) lineCount.textContent = String(Math.max(1, source.split("\n").length));

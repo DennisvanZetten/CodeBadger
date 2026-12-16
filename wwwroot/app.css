@@ -2714,6 +2714,9 @@ html[data-platform="macos"] .repository-activity-spinner-opencode::before {
 .repository-editor-content { display: flex; flex: 1 1 0; flex-direction: column; min-width: 0; min-height: 0; gap: 0.45rem; overflow: hidden; }
 .repository-editor-main { display: flex; flex: 1 1 0; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; border: 1px solid var(--mud-palette-divider); border-radius: 0.4rem; background: var(--mud-palette-surface); }
 .repository-editor-tabs { display: flex; flex: 0 0 auto; min-width: 0; overflow-x: auto; overflow-y: hidden; border-bottom: 1px solid var(--mud-palette-divider); background: var(--mud-palette-background); }
+.repository-editor-tab-groups { display: flex; flex: 0 0 auto; min-width: 0; overflow: hidden; border-bottom: 1px solid var(--mud-palette-divider); background: var(--mud-palette-background); }
+.repository-editor-tab-groups .repository-editor-tabs { flex: 1 1 0; border-bottom: 0; }
+.repository-editor-tab-groups .repository-editor-tabs:empty { display: none; }
 .repository-editor-tab-item { display: flex; flex: 0 0 auto; align-items: center; gap: 0.3rem; min-width: 0; max-width: 16rem; padding: 0 0.35rem 0 0.7rem; border-right: 1px solid var(--mud-palette-divider); border-bottom: 2px solid transparent; color: var(--mud-palette-text-secondary); }
 .repository-editor-tab-item.is-active { border-bottom-color: var(--mud-palette-primary); background: var(--mud-palette-surface); color: var(--mud-palette-text-primary); }
 .repository-editor-tab-select { overflow: hidden; padding: 0.55rem 0; border: 0; background: transparent; color: inherit; text-overflow: ellipsis; white-space: nowrap; font: 0.78rem var(--mud-typography-default-family); cursor: pointer; }
@@ -2799,6 +2802,25 @@ body.repository-editor-resizing-y, body.repository-editor-resizing-y * { cursor:
 .repository-editor-tab { font-family: var(--mud-typography-default-family); font-size: 0.82rem; }
 .repository-editor-file-view { display: flex; flex: 1 1 0; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; }
 .repository-editor-file-view[hidden] { display: none; }
+.repository-editor-editors { display: flex; flex: 1 1 0; min-width: 0; min-height: 0; overflow: hidden; }
+.repository-editor-editors[hidden] { display: none !important; }
+.repository-editor-editors.is-split-vertical { flex-direction: row; }
+.repository-editor-editors.is-split-horizontal { flex-direction: column; }
+.repository-editor-editors .repository-editor-file-view, .repository-editor-split-pane { flex: 1 1 0; min-width: 0; min-height: 0; overflow: hidden; }
+.repository-editor-editors.is-split-vertical .repository-editor-file-view { flex-basis: var(--repository-editor-split-ratio, 50%); }
+.repository-editor-editors.is-split-vertical .repository-editor-split-pane { flex-basis: calc(100% - var(--repository-editor-split-ratio, 50%)); }
+.repository-editor-editors.is-split-horizontal .repository-editor-file-view { flex-basis: var(--repository-editor-split-ratio, 50%); }
+.repository-editor-editors.is-split-horizontal .repository-editor-split-pane { flex-basis: calc(100% - var(--repository-editor-split-ratio, 50%)); }
+.repository-editor-pane-splitter { position: relative; z-index: 2; flex: 0 0 5px; touch-action: none; }
+.repository-editor-pane-splitter.is-vertical { cursor: col-resize; }
+.repository-editor-pane-splitter.is-horizontal { cursor: row-resize; }
+.repository-editor-pane-splitter:hover { background: color-mix(in srgb, var(--mud-palette-primary) 35%, transparent); }
+.repository-editor-split-pane { display: flex; flex-direction: column; border-left: 1px solid var(--mud-palette-divider); }
+.repository-editor-editors.is-split-horizontal .repository-editor-split-pane { border-top: 1px solid var(--mud-palette-divider); border-left: 0; }
+.repository-editor-split-header { display: flex; flex: 0 0 auto; align-items: center; gap: 0.35rem; min-height: 2rem; overflow: hidden; padding: 0 0.4rem 0 0.65rem; border-bottom: 1px solid var(--mud-palette-divider); background: var(--mud-palette-background); font-size: 0.75rem; }
+.repository-editor-split-header > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.repository-editor-split-code { flex: 1 1 0; }
+.repository-editor-editors.is-split-horizontal .repository-editor-split-header { border-top: 1px solid var(--mud-palette-divider); }
 .repository-editor-unsaved { color: var(--mud-palette-warning); font-size: 0.8rem; }
 .repository-editor-language { color: var(--mud-palette-text-secondary); font-size: 0.75rem; }
 .repository-code-editor { position: relative; flex: 1 1 0; min-height: 0; overflow: hidden; background: var(--mud-palette-background); font: var(--repository-editor-font-size, 13px)/1.54 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; tab-size: 4; }

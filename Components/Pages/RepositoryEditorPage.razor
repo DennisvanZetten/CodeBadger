@@ -183,52 +183,9 @@
         <div class="repository-editor-content" style="@($"--repository-editor-terminal-height: {_terminalHeight}px")">
         <div class="repository-editor-workspace @(_explorerCollapsed ? "is-explorer-collapsed" : null)" style="@($"--repository-editor-explorer-width: {_explorerWidth}px")">
             <section class="repository-editor-main" aria-label="@L.T("Code editor")">
-                @if (_tabs.Count > 0 || _unitTestsTabOpen)
+                @if (_testsTabActive)
                 {
-                    <div class="repository-editor-tab-groups">
-                            <div class="repository-editor-tabs" role="tablist" aria-label="@L.T("Open files")">
-                        @foreach (var tab in _tabs)
-                        {
-                            if (tab.Path != _splitPath)
-                            {
-                            <div class="repository-editor-tab-item @(tab.Path == _selectedPath && !_testsTabActive ? "is-active" : null) @(_splitPath == tab.Path ? "is-split" : null)" data-tab-path="@tab.Path" @key="tab.Path"
-                                 @oncontextmenu="args => ShowTabContextMenu(args, tab.Path)" @oncontextmenu:preventDefault="true">
-                                <button type="button" class="repository-editor-tab-select" role="tab" aria-selected="@(!_testsTabActive && tab.Path == _selectedPath)"
-                                        title="@tab.Path" @onclick="() => SelectFileAsync(tab.Path)">@Path.GetFileName(tab.Path)</button>
-                                <span class="repository-editor-unsaved" data-tab-unsaved title="@L.T("Unsaved changes")" hidden="@(!tab.IsDirty)">●</span>
-                                <button type="button" class="repository-editor-tab-close" aria-label="@L.T("Close {0}", tab.Path)"
-                                        title="@L.T("Close {0}", tab.Path)" @onclick="() => CloseTabAsync(tab)">×</button>
-                            </div>
-                            }
-                        }
-                        @if (_unitTestsTabOpen)
-                        {
-                            <div class="repository-editor-tab-item @(_testsTabActive ? "is-active" : null)">
-                                <button type="button" class="repository-editor-tab-select repository-editor-tests-tab" role="tab"
-                                        aria-selected="@_testsTabActive" @onclick="ShowUnitTestsView">
-                                    <MudIcon Icon="@Icons.Material.Filled.Science" Size="Size.Small" /> @L.T("Unit tests")
-                                </button>
-                                <button type="button" class="repository-editor-tab-close" aria-label="@L.T("Close unit tests")"
-                                        title="@L.T("Close unit tests")" @onclick="CloseUnitTestsView">×</button>
-                            </div>
-                        }
-                        @if (_splitPath is not null && _tabs.Any(tab => tab.Path == _splitPath))
-                        {
-                            <div class="repository-editor-split-tab-strip" aria-label="@L.T("Split editor group")">
-                                <div class="repository-editor-tab-item is-active" data-tab-path="@_splitPath"
-                                     @oncontextmenu="args => ShowTabContextMenu(args, _splitPath)" @oncontextmenu:preventDefault="true">
-                                    <button type="button" class="repository-editor-tab-select" role="tab" aria-selected="true"
-                                            title="@_splitPath" @onclick="SelectSplitTab">@Path.GetFileName(_splitPath)</button>
-                                    <span class="repository-editor-unsaved" data-tab-unsaved title="@L.T("Unsaved changes")"
-                                          hidden="@(!_tabs.First(tab => tab.Path == _splitPath).IsDirty)">●</span>
-                                    <button type="button" class="repository-editor-tab-close" aria-label="@L.T("Close {0}", _splitPath)"
-                                            title="@L.T("Close {0}", _splitPath)"
-                                            @onclick="() => CloseContextTabAsync(_splitPath)">×</button>
-                                </div>
-                            </div>
-                        }
-                    </div>
-                    </div>
+                    @PrimaryEditorTabs
                 }
                 @if (_testsTabActive)
                 {
@@ -339,6 +296,7 @@
                      data-active-path="@_selectedPath"
                      style="--repository-editor-split-ratio:@(_editorSplitRatio)%">
                 <div class="repository-editor-file-view" @key="_selectedPath">
+                @PrimaryEditorTabs
                 @if (_selectedPath is null)
                 {
                     <div class="repository-editor-empty"><MudIcon Icon="@Icons.Material.Filled.Code" Size="Size.Large" />
@@ -389,6 +347,16 @@
                          aria-label="@L.T("Resize editor groups")" aria-valuemin="20" aria-valuemax="80"
                          aria-valuenow="@_editorSplitRatio" tabindex="0" @ref="_editorPaneSplitter"></div>
                     <div class="repository-editor-split-pane" @key="splitTab.Path">
+                        <div class="repository-editor-tabs" role="tablist" aria-label="@L.T("Open files")">
+                            <div class="repository-editor-tab-item is-active" data-tab-path="@splitTab.Path"
+                                 @oncontextmenu="args => ShowTabContextMenu(args, splitTab.Path)" @oncontextmenu:preventDefault="true">
+                                <button type="button" class="repository-editor-tab-select" role="tab" aria-selected="true"
+                                        title="@splitTab.Path" @onclick="FocusSplitEditorAsync">@Path.GetFileName(splitTab.Path)</button>
+                                <span class="repository-editor-unsaved" data-tab-unsaved title="@L.T("Unsaved changes")" hidden="@(!splitTab.IsDirty)">●</span>
+                                <button type="button" class="repository-editor-tab-close" aria-label="@L.T("Close {0}", splitTab.Path)"
+                                        title="@L.T("Close {0}", splitTab.Path)" @onclick="() => CloseTabAsync(splitTab)">×</button>
+                            </div>
+                        </div>
                         <header class="repository-editor-split-header"
                                 @oncontextmenu="args => ShowTabContextMenu(args, splitTab.Path)" @oncontextmenu:preventDefault="true">
                             <span title="@splitTab.Path">@splitTab.Path</span>
@@ -400,8 +368,6 @@
                                            Class="repository-editor-split-save" OnClick="() => SaveSplitTabAsync(splitTab.Path)" />
                             <MudIconButton Icon="@Icons.Material.Filled.ViewColumn" Size="Size.Small" aria-label="@L.T("Toggle editor group")"
                                            title="@L.T("Toggle editor group")" OnClick="ToggleEditorGroupAsync" />
-                            <MudIconButton Icon="@Icons.Material.Filled.Close" Size="Size.Small" aria-label="@L.T("Close split")"
-                                           title="@L.T("Close split")" OnClick="CloseSplit" />
                         </header>
                         <div class="repository-code-editor repository-editor-split-code" @ref="_splitEditorHost"
                              style="@($"--repository-editor-font-size: {_editorFontSize}px; --repository-editor-line-height: {Math.Round(_editorFontSize * 1.54)}px")"
@@ -715,6 +681,37 @@
 </div>
 
 @code {
+    private RenderFragment PrimaryEditorTabs => @<div class="repository-editor-tabs" role="tablist" aria-label="@L.T("Open files")">
+        @foreach (var tab in _tabs.Where(tab => tab.Path != _splitPath))
+        {
+            <div class="repository-editor-tab-item @(tab.Path == _selectedPath && !_testsTabActive ? "is-active" : null)" data-tab-path="@tab.Path" @key="tab.Path"
+                 @oncontextmenu="args => ShowTabContextMenu(args, tab.Path)" @oncontextmenu:preventDefault="true">
+                <button type="button" class="repository-editor-tab-select" role="tab" aria-selected="@(!_testsTabActive && tab.Path == _selectedPath)"
+                        title="@tab.Path" @onclick="() => SelectFileAsync(tab.Path)">@Path.GetFileName(tab.Path)</button>
+                <span class="repository-editor-unsaved" data-tab-unsaved title="@L.T("Unsaved changes")" hidden="@(!tab.IsDirty)">●</span>
+                <button type="button" class="repository-editor-tab-close" aria-label="@L.T("Close {0}", tab.Path)"
+                        title="@L.T("Close {0}", tab.Path)" @onclick="() => CloseTabAsync(tab)">×</button>
+            </div>
+        }
+        @if (_unitTestsTabOpen)
+        {
+            <div class="repository-editor-tab-item @(_testsTabActive ? "is-active" : null)">
+                <button type="button" class="repository-editor-tab-select repository-editor-tests-tab" role="tab"
+                        aria-selected="@_testsTabActive" @onclick="ShowUnitTestsView">
+                    <MudIcon Icon="@Icons.Material.Filled.Science" Size="Size.Small" /> @L.T("Unit tests")
+                </button>
+                <button type="button" class="repository-editor-tab-close" aria-label="@L.T("Close unit tests")"
+                        title="@L.T("Close unit tests")" @onclick="CloseUnitTestsView">×</button>
+            </div>
+        }
+    </div>;
+
+    private async Task FocusSplitEditorAsync()
+    {
+        try { await JS.InvokeVoidAsync("codeBadgerEditor.focusInput", _splitEditorHost); }
+        catch (JSException) { }
+    }
+
     [Parameter] public Guid RepositoryId { get; set; }
     [Parameter] public EventCallback OnClose { get; set; }
     [Parameter] public bool IsActive { get; set; } = true;

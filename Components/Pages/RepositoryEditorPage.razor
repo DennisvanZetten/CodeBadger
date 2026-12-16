@@ -41,7 +41,7 @@
                                         ActiveSearchResultIndex="@_activeSearchResultIndex"
                                         ActiveSearchResultIndexChanged="SetActiveSearchResultIndex"
                                         ResultSelected="OpenSearchResultAsync" EditorHost="@ActiveEditorHost" Closed="CloseSearch"
-                                        SearchRequested="ExecuteSearchAsync" ResultsDismissed="DismissSearchResults"
+                                        SearchRequested="ExecuteSearchAsync" ReplaceAllRequested="ReplaceAllFilesAsync" ResultsDismissed="DismissSearchResults"
                                         ShowResults="@_searchResultsVisible" ShowResultsChanged="SetSearchResultsVisible" />
                 </div>
             }
@@ -2733,7 +2733,16 @@
             if (_repository is null) return;
             try
             {
-            _searchResults = (await EditorService.SearchAsync(_repository.Path, _searchQuery)).ToList();
+                var results = (await EditorService.SearchAsync(_repository.Path, _searchQuery)).ToList();
+                var openPaths = _tabs.Select(tab => tab.Path).ToHashSet(EditorPathComparer);
+                results.RemoveAll(result => openPaths.Contains(result.RelativePath));
+                foreach (var tab in _tabs)
+                {
+                    var remaining = 200 - results.Count;
+                    if (remaining <= 0) break;
+                    results.AddRange(RepositoryEditorService.SearchText(tab.Path, tab.Content, _searchQuery, remaining));
+                }
+                _searchResults = results;
                 _searchResultsVisible = true;
                 _activeSearchResultIndex = -1;
                 _activeSearchResult = null;
@@ -2750,6 +2759,65 @@
             var content = await JS.InvokeAsync<string>("codeBadgerEditor.getContent", ActiveEditorHost);
             _searchResults = RepositoryEditorService.SearchText(_selectedPath, content, _searchQuery).ToList();
         }
+    }
+
+    private async Task ReplaceAllFilesAsync(string replacement)
+    {
+        if (_repository is null || string.IsNullOrEmpty(_searchQuery) || !await CaptureOpenEditorsAsync()) return;
+        if (await DialogService.ShowMessageBoxAsync(L.T("Replace all files?"),
+                L.T("Replace every occurrence of {0} in this repository? This cannot be undone.", _searchQuery),
+                yesText: L.T("Replace All"), cancelText: L.T("Cancel")) != true)
+            return;
+
+        var openPaths = _tabs.Select(tab => tab.Path).ToHashSet(EditorPathComparer);
+        var total = 0;
+        try
+        {
+            total = await EditorService.ReplaceInFilesAsync(_repository.Path, _searchQuery, replacement, openPaths);
+
+            foreach (var tab in _tabs)
+            {
+                var (updated, count) = ReplaceTextIgnoreCase(tab.Content, _searchQuery, replacement);
+                if (count == 0) continue;
+                tab.Content = updated;
+                total += count;
+                if (_selectedPath == tab.Path) _content = updated;
+            }
+
+            if (_selectedPath is not null && _isEditorRendered && _tabs.FirstOrDefault(tab => tab.Path == _selectedPath) is { } activeTab)
+                await JS.InvokeVoidAsync("codeBadgerEditor.setContent", _editorHost, activeTab.Content);
+            if (_splitPath is not null && _isSplitEditorRendered && _tabs.FirstOrDefault(tab => tab.Path == _splitPath) is { } splitTab)
+                await JS.InvokeVoidAsync("codeBadgerEditor.setContent", _splitEditorHost, splitTab.Content);
+
+            await ExecuteSearchAsync();
+            Snackbar.Add(L.T("Replaced {0} occurrences.", total), total > 0 ? Severity.Success : Severity.Info);
+            await InvokeAsync(StateHasChanged);
+        }
+        catch (Exception exception)
+        {
+            Snackbar.Add(L.T("Could not replace repository files: {0}", exception.Message), Severity.Error);
+        }
+    }
+
+    private static StringComparer EditorPathComparer => OperatingSystem.IsWindows()
+        ? StringComparer.OrdinalIgnoreCase
+        : StringComparer.Ordinal;
+
+    private static (string Content, int Count) ReplaceTextIgnoreCase(string content, string query, string replacement)
+    {
+        var builder = new System.Text.StringBuilder(content.Length);
+        var start = 0;
+        var count = 0;
+        while (content.IndexOf(query, start, StringComparison.OrdinalIgnoreCase) is var index && index >= 0)
+        {
+            builder.Append(content, start, index - start);
+            builder.Append(replacement);
+            start = index + query.Length;
+            count++;
+        }
+        if (count == 0) return (content, 0);
+        builder.Append(content, start, content.Length - start);
+        return (builder.ToString(), count);
     }
 
     private void CloseSearch()

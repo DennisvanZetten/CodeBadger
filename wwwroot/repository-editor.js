@@ -75,6 +75,23 @@ window.codeBadgerEditor = {
     getContent: function (host) {
         return host?.querySelector(".repository-code-input")?.value ?? "";
     },
+    setContent: function (host, content) {
+        const input = host?.querySelector(".repository-code-input");
+        if (!input) return;
+        const start = input.selectionStart;
+        const end = input.selectionEnd;
+        input.value = content ?? "";
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+        input.setSelectionRange(Math.min(start, input.value.length), Math.min(end, input.value.length));
+        window.codeBadgerEditor.syncScroll(host);
+    },
+    replaceTextRange: function (host, start, length, replacement) {
+        const input = host?.querySelector(".repository-code-input");
+        if (!input) return;
+        input.focus();
+        input.setRangeText(replacement ?? "", start, start + length, "end");
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+    },
     getSnapshot: function (host) {
         const input = host?.querySelector(".repository-code-input");
         if (!input) throw new Error("Editor input is unavailable");

@@ -254,6 +254,41 @@ public sealed class RepositoryEditorService
         return results;
     }
 
+    public async Task<int> ReplaceInFilesAsync(string repositoryPath, string query, string replacement,
+        IReadOnlySet<string>? excludedPaths = null, CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrEmpty(query))
+            return 0;
+
+        var replaced = 0;
+        var root = GetRoot(repositoryPath);
+        foreach (var file in FlattenFiles(GetTree(root)))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (excludedPaths?.Contains(file.RelativePath) == true)
+                continue;
+
+            string content;
+            try { content = await ReadFileAsync(root, file.RelativePath, cancellationToken); }
+            catch (InvalidOperationException) { continue; }
+            catch (IOException) { continue; }
+            catch (UnauthorizedAccessException) { continue; }
+
+            var updated = content.Replace(query, replacement, StringComparison.OrdinalIgnoreCase);
+            if (string.Equals(content, updated, StringComparison.Ordinal)) continue;
+
+            await SaveFileAsync(root, file.RelativePath, content, updated, cancellationToken);
+            var index = 0;
+            while ((index = content.IndexOf(query, index, StringComparison.OrdinalIgnoreCase)) >= 0)
+            {
+                replaced++;
+                index += query.Length;
+            }
+        }
+
+        return replaced;
+    }
+
     private static IEnumerable<RepositoryEditorEntry> FlattenFiles(IEnumerable<RepositoryEditorEntry> entries)
     {
         foreach (var entry in entries)
@@ -413,6 +448,7 @@ public sealed record RepositoryEditorEntry(string Name, string RelativePath, boo
     IReadOnlyList<RepositoryEditorEntry> Children);
 
 public sealed record RepositoryEditorSearchResult(string RelativePath, int Line, int Index, string Snippet, int Column = 0);
+
 
 public sealed record RepositoryEditorDiagnosticSource(string FilePath, string Content);
 

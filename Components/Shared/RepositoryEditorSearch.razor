@@ -1,15 +1,17 @@
 @inject LocalizationService L
 @inject IJSRuntime JS
 
-<div class="repository-editor-search-panel @(_searchAll ? "is-search-all" : "is-find-current") @(Overlay ? "is-overlay" : null)" role="search">
+<div class="repository-editor-search-panel @(_searchAll ? "is-search-all" : "is-find-current") @(_replaceExpanded ? "has-replace" : null) @(Overlay ? "is-overlay" : null)" role="search">
     <div class="repository-editor-search-input-row">
-        <MudIcon Icon="@Icons.Material.Filled.Search" Size="Size.Small" aria-hidden="true" />
+        <button type="button" class="repository-editor-search-collapse" aria-label="@L.T(_replaceExpanded ? "Collapse Replace" : "Expand Replace")"
+                title="@L.T(_replaceExpanded ? "Collapse Replace" : "Expand Replace")" aria-expanded="@_replaceExpanded" @onclick="ToggleReplaceAsync">
+            <MudIcon Icon="@(_replaceExpanded ? Icons.Material.Filled.ExpandMore : Icons.Material.Filled.ChevronRight)" Size="Size.Small" />
+        </button>
         <input @ref="_input" class="repository-editor-search-input" type="text" @bind="_query" @bind:event="oninput" @bind:after="QueryChangedAsync"
                placeholder="@Placeholder" aria-label="@Placeholder"
                @onkeydown="SearchKeyDownAsync" />
         <button type="button" class="repository-editor-search-mode" aria-label="@L.T("Search scope")"
-                title="@SearchModeTitle"
-                aria-pressed="@_searchAll" @onclick="ToggleScope">
+                title="@SearchModeTitle" aria-pressed="@_searchAll" @onclick="ToggleScope">
             <span>@L.T(_searchAll ? "All · ⌘⇧F" : "File · ⌘F")</span>
             <MudIcon Icon="@Icons.Material.Filled.ArrowDropDown" Size="Size.Small" aria-hidden="true" />
         </button>
@@ -30,13 +32,24 @@
         }
         @if (_searchAll && _searchResults is not null && !ShowResults)
         {
-            <button type="button" class="repository-editor-search-results-toggle" @onclick="() => ShowResultsChanged.InvokeAsync(true)">
-                @L.T("{0} matches", _searchResults.Count)
-            </button>
+            <button type="button" class="repository-editor-search-results-toggle" @onclick="() => ShowResultsChanged.InvokeAsync(true)">@L.T("{0} matches", _searchResults.Count)</button>
         }
         <button type="button" class="repository-editor-search-dismiss" aria-label="@(string.IsNullOrEmpty(_query) ? L.T("Close search") : L.T("Clear search"))"
-                title="@(string.IsNullOrEmpty(_query) ? L.T("Close search") : L.T("Clear search"))" @onclick="ClearOrClose">×</button>
+                title="@(string.IsNullOrEmpty(_query) ? L.T("Close search") : L.T("Clear search"))" @onclick="ClearOrCloseAsync">×</button>
     </div>
+
+    @if (_replaceExpanded)
+    {
+        <div class="repository-editor-replace-row">
+            <input class="repository-editor-search-input" type="text" @bind="_replacement" @bind:event="oninput"
+                   placeholder="@L.T("Replace")" aria-label="@L.T("Replace")" @onkeydown="ReplaceKeyDownAsync" />
+            @if (!_searchAll)
+            {
+                <button type="button" class="repository-editor-replace-action" disabled="@(_findMatches.Count == 0)" @onclick="ReplaceCurrentAsync">@L.T("Replace")</button>
+            }
+            <button type="button" class="repository-editor-replace-action" disabled="@(string.IsNullOrEmpty(_query))" @onclick="ReplaceAllAsync">@L.T("Replace All")</button>
+        </div>
+    }
 
     @if (ShowResults && _searchAll && !string.IsNullOrWhiteSpace(_query))
     {
@@ -45,29 +58,22 @@
             {
                 <div class="repository-editor-search-no-results">@L.T("Press Enter to search all files.")</div>
             }
-            else if (!string.IsNullOrWhiteSpace(_query))
+            else if (_searchResults.Count == 0)
             {
-                <div class="repository-editor-search-results-heading">
-                    <span>@L.T("Results for {0}", _query)</span>
-                    <span>@L.T("{0} matches", _searchResults.Count)</span>
+                <div class="repository-editor-search-no-results">@L.T("No results found.")</div>
+            }
+            else
+            {
+                <div class="repository-editor-search-results-list">
+                    @foreach (var (result, index) in _searchResults.Select((result, index) => (result, index)))
+                    {
+                        <button type="button" class="repository-editor-search-result @(ActiveSearchResultIndex == index ? "is-active" : null)" @key="result" @onclick="() => SelectSearchResultAsync(result, index)">
+                            <span class="repository-editor-search-result-location" title="@result.RelativePath">@result.RelativePath</span>
+                            <span class="repository-editor-search-result-line">@result.Line</span>
+                            <code class="repository-editor-search-result-snippet"><span class="repository-editor-search-context">@SearchContextBefore(result)</span><mark class="repository-editor-search-hit">@SearchHit(result)</mark><span class="repository-editor-search-context">@SearchContextAfter(result)</span></code>
+                        </button>
+                    }
                 </div>
-                @if (_searchResults.Count == 0)
-                {
-                    <div class="repository-editor-search-no-results">@L.T("No results found.")</div>
-                }
-                else
-                {
-                    <div class="repository-editor-search-results-list">
-                        @foreach (var (result, index) in _searchResults.Select((result, index) => (result, index)))
-                        {
-                            <button type="button" class="repository-editor-search-result @(ActiveSearchResultIndex == index ? "is-active" : null)" @key="result" @onclick="() => SelectSearchResultAsync(result, index)">
-                                <span class="repository-editor-search-result-location" title="@result.RelativePath">@result.RelativePath</span>
-                                <span class="repository-editor-search-result-line">@result.Line</span>
-                                <code class="repository-editor-search-result-snippet"><span class="repository-editor-search-context">@SearchContextBefore(result)</span><mark class="repository-editor-search-hit">@SearchHit(result)</mark><span class="repository-editor-search-context">@SearchContextAfter(result)</span></code>
-                            </button>
-                        }
-                    </div>
-                }
             }
         </div>
     }
@@ -86,6 +92,7 @@
     [Parameter] public ElementReference EditorHost { get; set; }
     [Parameter] public EventCallback Closed { get; set; }
     [Parameter] public EventCallback SearchRequested { get; set; }
+    [Parameter] public EventCallback<string> ReplaceAllRequested { get; set; }
     [Parameter] public EventCallback ResultsDismissed { get; set; }
     [Parameter] public bool ShowResults { get; set; } = true;
     [Parameter] public EventCallback<bool> ShowResultsChanged { get; set; }
@@ -98,6 +105,8 @@
     private bool _searchAll;
     private bool _scopeMenuOpen;
     private bool _restoreResultScroll;
+    private bool _replaceExpanded;
+    private string _replacement = string.Empty;
     private string Placeholder => L.T(_searchAll ? "Search in repository" : "Search in current file");
     private string SearchModeTitle => L.T(_searchAll ? "Search in current file (⌘F)" : "Search in repository (⌘⇧F)");
 
@@ -142,11 +151,19 @@
             await RefreshMatchesAsync();
     }
 
+    private Task ToggleReplaceAsync()
+    {
+        _replaceExpanded = !_replaceExpanded;
+        return InvokeAsync(StateHasChanged);
+    }
+
     private Task ToggleScope()
     {
         _scopeMenuOpen = !_scopeMenuOpen;
         return Task.CompletedTask;
     }
+
+    private async Task CloseAsync() => await Closed.InvokeAsync();
 
     private async Task SetScopeAsync(bool searchAll)
     {
@@ -155,7 +172,9 @@
         await SearchAllChanged.InvokeAsync(_searchAll);
         _currentMatch = -1;
         _searchResults = null;
-        if (!_searchAll)
+        if (_searchAll)
+            await SearchRequested.InvokeAsync();
+        else
             await RefreshMatchesAsync();
         await InvokeAsync(StateHasChanged);
     }
@@ -164,7 +183,7 @@
     {
         if (args.Key == "Escape")
         {
-            await ClearOrClose();
+            await Closed.InvokeAsync();
             return;
         }
         if (args.Key == "Enter")
@@ -178,6 +197,89 @@
                 await MoveMatchAsync(args.ShiftKey ? -1 : 1);
             await InvokeAsync(StateHasChanged);
         }
+    }
+
+    private async Task ReplaceKeyDownAsync(KeyboardEventArgs args)
+    {
+        if (args.Key == "Enter")
+        {
+            if (_searchAll) await ReplaceAllAsync();
+            else await ReplaceCurrentAsync();
+        }
+    }
+
+    private async Task ReplaceCurrentAsync()
+    {
+        if (_searchAll || _findMatches.Count == 0) return;
+        var index = _currentMatch >= 0 ? _currentMatch : 0;
+        await JS.InvokeVoidAsync("codeBadgerEditor.replaceTextRange", EditorHost, _findMatches[index], _query.Length, _replacement);
+        await RefreshMatchesAsync();
+    }
+
+    private async Task ReplaceAllAsync()
+    {
+        if (string.IsNullOrEmpty(_query)) return;
+        if (_searchAll)
+        {
+            await ReplaceAllRequested.InvokeAsync(_replacement);
+            return;
+        }
+
+        var content = await JS.InvokeAsync<string>("codeBadgerEditor.getContent", EditorHost);
+        var (updated, count) = ReplaceIgnoreCase(content, _query, _replacement);
+        if (count == 0) return;
+        await JS.InvokeVoidAsync("codeBadgerEditor.setContent", EditorHost, updated);
+        await RefreshMatchesAsync();
+    }
+
+    private static List<int> FindMatches(string source, string query)
+    {
+        var matches = new List<int>();
+        var index = 0;
+        while ((index = source.IndexOf(query, index, StringComparison.OrdinalIgnoreCase)) >= 0)
+        {
+            matches.Add(index);
+            index += Math.Max(1, query.Length);
+        }
+        return matches;
+    }
+
+    private async Task ClearOrCloseAsync()
+    {
+        if (!string.IsNullOrEmpty(_query))
+        {
+            _query = string.Empty;
+            _searchResults = null;
+            _findMatches = [];
+            _currentMatch = -2;
+            await QueryChanged.InvokeAsync(string.Empty);
+            if (!_searchAll)
+            {
+                try { await JS.InvokeVoidAsync("codeBadgerEditor.setSearchHighlights", EditorHost, Array.Empty<int>(), -1, 0); }
+                catch (JSException) { }
+            }
+            try { await _input.FocusAsync(); }
+            catch (JSException) { }
+            return;
+        }
+        await Closed.InvokeAsync();
+    }
+
+    private static (string Content, int Count) ReplaceIgnoreCase(string content, string query, string replacement)
+    {
+        var builder = new System.Text.StringBuilder(content.Length);
+        var start = 0;
+        var count = 0;
+        while (content.IndexOf(query, start, StringComparison.OrdinalIgnoreCase) is var index && index >= 0)
+        {
+            builder.Append(content, start, index - start);
+            builder.Append(replacement);
+            start = index + query.Length;
+            count++;
+        }
+        if (count == 0) return (content, 0);
+        builder.Append(content, start, content.Length - start);
+        return (builder.ToString(), count);
     }
 
     private async Task SelectSearchResultAsync(RepositoryEditorSearchResult result, int index)
@@ -238,44 +340,6 @@
         await JS.InvokeVoidAsync("codeBadgerEditor.goToSearchResult", EditorHost, _findMatches[_currentMatch], _query.Length, false, false);
         await JS.InvokeVoidAsync("codeBadgerEditor.setSearchHighlights", EditorHost, _findMatches, _currentMatch, _query.Length);
         await InvokeAsync(StateHasChanged);
-    }
-
-    private static List<int> FindMatches(string source, string query)
-    {
-        var matches = new List<int>();
-        var index = 0;
-        while ((index = source.IndexOf(query, index, StringComparison.OrdinalIgnoreCase)) >= 0)
-        {
-            matches.Add(index);
-            index += Math.Max(1, query.Length);
-        }
-        return matches;
-    }
-
-    private async Task Clear()
-    {
-        _query = string.Empty;
-        _searchResults = null;
-        _findMatches = [];
-        _currentMatch = -2;
-        await QueryChanged.InvokeAsync(string.Empty);
-        if (!_searchAll)
-        {
-            try { await JS.InvokeVoidAsync("codeBadgerEditor.setSearchHighlights", EditorHost, Array.Empty<int>(), -1, 0); }
-            catch (JSException) { }
-        }
-        try { await _input.FocusAsync(); }
-        catch (JSException) { }
-    }
-
-    private async Task ClearOrClose()
-    {
-        if (!string.IsNullOrEmpty(_query))
-        {
-            await Clear();
-            return;
-        }
-        await Closed.InvokeAsync();
     }
 
     [JSInvokable]

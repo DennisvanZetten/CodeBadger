@@ -643,9 +643,9 @@
                  @oncontextmenu:preventDefault="true">
                 <MudButton Variant="Variant.Text" Disabled="@(_opening || _saving)"
                            OnClick="() => CloseTabContextMenuActionAsync(CloseContextTabAsync)">@L.T("Close tab")</MudButton>
-                <MudButton Variant="Variant.Text" Disabled="@(_opening || _saving || _tabs.Count == 0)"
+                <MudButton Variant="Variant.Text" Disabled="@(_opening || _saving || ContextSectionTabs.Count == 0)"
                            OnClick="() => CloseTabContextMenuActionAsync(CloseAllTabsAsync)">@L.T("Close all tabs")</MudButton>
-                <MudButton Variant="Variant.Text" Disabled="@(_opening || _saving || _tabs.Count <= 1)"
+                <MudButton Variant="Variant.Text" Disabled="@(_opening || _saving || ContextSectionTabs.Count <= 1)"
                            OnClick="() => CloseTabContextMenuActionAsync(CloseOtherTabsAsync)">@L.T("Close other tabs")</MudButton>
                 <MudButton Variant="Variant.Text" Disabled="@(_opening || _saving || IsLastTabToRight)"
                            OnClick="() => CloseTabContextMenuActionAsync(CloseTabsToRightAsync)">@L.T("Close tabs to the right")</MudButton>
@@ -2223,10 +2223,20 @@
     {
         get
         {
-            var index = _tabs.FindIndex(tab => tab.Path == _tabContextMenuPath);
-            return index < 0 || index == _tabs.Count - 1;
+            var tabs = ContextSectionTabs;
+            var index = tabs.FindIndex(tab => tab.Path == _tabContextMenuPath);
+            return index < 0 || index == tabs.Count - 1;
         }
     }
+
+    private List<EditorTab> SectionTabs(string? path)
+    {
+        if (path is null) return [];
+        var splitSection = _splitTabPaths.Contains(path);
+        return _tabs.Where(tab => _splitTabPaths.Contains(tab.Path) == splitSection).ToList();
+    }
+
+    private List<EditorTab> ContextSectionTabs => SectionTabs(_tabContextMenuPath);
 
     private bool CanSplitContextTab => _tabContextMenuPath is not null && _tabs.Any(tab => tab.Path != _tabContextMenuPath);
 
@@ -2252,33 +2262,24 @@
         return tab is null ? Task.CompletedTask : CloseTabAsync(tab);
     }
 
-    private async Task CloseAllTabsAsync(string? ignoredPath)
+    private Task CloseAllTabsAsync(string? path)
     {
-        if (_opening || _saving || !await CaptureOpenEditorsAsync()) return;
-        var tabsToClose = _tabs.ToArray();
-        if (tabsToClose.Any(tab => tab.IsDirty) && await DialogService.ShowMessageBoxAsync(
-                L.T("Discard unsaved changes?"), L.T("Closing these tabs will discard unsaved changes."),
-                yesText: L.T("Discard"), cancelText: L.T("Cancel")) != true)
-            return;
-
-        _tabs.Clear();
-        _splitTabPaths.Clear();
-        _splitPath = null;
-        _splitOrientation = null;
-        _isSplitEditorRendered = false;
-        _selectedPath = null;
-        _content = _originalContent = string.Empty;
-        _isEditorRendered = false;
-        _testsTabActive = false;
-        await SaveTabsAsync();
+        var tabs = SectionTabs(path);
+        return CloseTabGroupAsync(tabs.Contains);
     }
 
-    private Task CloseOtherTabsAsync(string? keepPath) => CloseTabGroupAsync(tab => tab.Path != keepPath);
+    private Task CloseOtherTabsAsync(string? keepPath)
+    {
+        var tabs = SectionTabs(keepPath);
+        return CloseTabGroupAsync(tab => tabs.Contains(tab) && tab.Path != keepPath);
+    }
 
     private Task CloseTabsToRightAsync(string? path)
     {
-        var index = _tabs.FindIndex(tab => tab.Path == path);
-        return index < 0 ? Task.CompletedTask : CloseTabGroupAsync(tab => _tabs.IndexOf(tab) > index);
+        var tabs = SectionTabs(path);
+        var index = tabs.FindIndex(tab => tab.Path == path);
+        var toClose = tabs.Skip(index + 1).ToHashSet();
+        return index < 0 ? Task.CompletedTask : CloseTabGroupAsync(toClose.Contains);
     }
 
     private async Task CloseTabGroupAsync(Func<EditorTab, bool> shouldClose)
@@ -2292,27 +2293,26 @@
             return;
 
         var activeWillClose = _selectedPath is not null && tabsToClose.Any(tab => tab.Path == _selectedPath);
-        var activeIndex = _selectedPath is null ? -1 : _tabs.FindIndex(tab => tab.Path == _selectedPath);
         foreach (var tab in tabsToClose)
         {
             _tabs.Remove(tab);
             _splitTabPaths.Remove(tab.Path);
         }
         var closingSplitPath = _splitPath is not null && tabsToClose.Any(tab => tab.Path == _splitPath);
-        if (closingSplitPath && !activeWillClose)
+        if (closingSplitPath)
         {
             _splitPath = _tabs.FirstOrDefault(tab => _splitTabPaths.Contains(tab.Path))?.Path;
-            if (_splitPath is null) _splitOrientation = null;
+            if (_splitPath is null)
+            {
+                _splitOrientation = null;
+                _splitHasFocus = false;
+            }
             _isSplitEditorRendered = false;
         }
 
         if (activeWillClose)
         {
-            var nextTab = closingSplitPath
-                ? _tabs.Count == 0 ? null : _tabs[Math.Min(activeIndex, _tabs.Count - 1)]
-                : _splitPath is not null
-                ? _tabs.FirstOrDefault(tab => tab.Path == _splitPath)
-                : _tabs.Count == 0 ? null : _tabs[Math.Min(activeIndex, _tabs.Count - 1)];
+            var nextTab = _tabs.FirstOrDefault(tab => !_splitTabPaths.Contains(tab.Path));
             if (nextTab is null)
             {
                 _selectedPath = null;
@@ -2322,12 +2322,6 @@
             }
             else
             {
-                if (_splitPath == nextTab.Path || closingSplitPath)
-                {
-                    _splitPath = null;
-                    _splitOrientation = null;
-                    _isSplitEditorRendered = false;
-                }
                 ActivateTab(nextTab);
             }
         }

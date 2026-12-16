@@ -1283,6 +1283,7 @@
             new DialogParameters<RepositorySqlQueryAssistantDialog>
             {
                 { component => component.Engine, _connectedProfile.Engine },
+                { component => component.Profile, _connectedProfile.ForDatabase(_selectedDatabase) },
                 { component => component.Database, _selectedDatabase },
                 { component => component.ConnectionName, _connectedProfile.Name },
                 { component => component.CurrentQuery, _activeTab?.Text ?? string.Empty },

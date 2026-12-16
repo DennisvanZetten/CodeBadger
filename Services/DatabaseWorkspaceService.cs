@@ -305,6 +305,83 @@ public sealed class DatabaseWorkspaceService
         return context.ToString();
     }
 
+    public async Task<string> ReadAiDataAsync(DatabaseConnectionProfile profile, string password, string database,
+        IReadOnlyDictionary<string, IReadOnlyList<string>> selections, CancellationToken cancellationToken = default)
+    {
+        var availableObjects = await GetObjectsAsync(profile, password, database, cancellationToken);
+        var output = new System.Text.StringBuilder();
+        foreach (var (objectName, requestedColumns) in selections)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!availableObjects.Contains(objectName, StringComparer.Ordinal))
+                throw new InvalidOperationException($"The requested object '{objectName}' is not available in the connected database.");
+
+            var availableColumns = await GetColumnsAsync(profile, password, database, objectName, cancellationToken);
+            if (requestedColumns.Any(column => !availableColumns.Contains(column, StringComparer.Ordinal)))
+                throw new InvalidOperationException($"The request includes an unavailable column in '{objectName}'.");
+
+            output.AppendLine($"Object: {objectName}");
+            output.AppendLine($"Requested columns: {string.Join(", ", requestedColumns)}");
+            output.AppendLine("Rows:");
+            if (profile.Engine == DatabaseEngine.MongoDb)
+            {
+                var projection = new BsonDocument { ["_id"] = 0 };
+                foreach (var column in requestedColumns)
+                    projection[column] = 1;
+                var documents = await CreateMongoClient(profile, password).GetDatabase(database)
+                    .GetCollection<BsonDocument>(objectName)
+                    .Find(FilterDefinition<BsonDocument>.Empty)
+                    .Project<BsonDocument>(projection)
+                    .ToListAsync(cancellationToken);
+                foreach (var document in documents)
+                {
+                    var bounded = new BsonDocument();
+                    foreach (var column in requestedColumns)
+                    {
+                        if (!document.TryGetValue(column, out var value)) continue;
+                        bounded[column] = value;
+                    }
+                    output.AppendLine(bounded.ToJson());
+                }
+                if (documents.Count == 0) output.AppendLine("(no rows)");
+            }
+            else
+            {
+                var parts = objectName.Split('.', 2);
+                var quote = (string identifier) => $"[{identifier.Replace("]", "]]", StringComparison.Ordinal)}]";
+                var columns = requestedColumns.Select(quote).ToArray();
+                await using var connection = CreateSqlConnection(profile.ForDatabase(database), password);
+                await connection.OpenAsync(cancellationToken);
+                await using var command = connection.CreateCommand();
+                command.CommandText = $"SELECT {string.Join(", ", columns)} FROM {quote(parts[0])}.{quote(parts[1])}";
+                await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+                var count = 0;
+                while (await reader.ReadAsync(cancellationToken))
+                {
+                    var row = new Dictionary<string, object?>(StringComparer.Ordinal);
+                    for (var i = 0; i < reader.FieldCount; i++)
+                    {
+                        if (await reader.IsDBNullAsync(i, cancellationToken))
+                            row[reader.GetName(i)] = null;
+                        else
+                        {
+                            var value = reader.GetValue(i);
+                            row[reader.GetName(i)] = value is byte[] bytes
+                                ? Convert.ToBase64String(bytes)
+                                : Convert.ToString(value, CultureInfo.InvariantCulture);
+                        }
+                    }
+                    output.AppendLine(JsonSerializer.Serialize(row));
+                    count++;
+                }
+                if (count == 0) output.AppendLine("(no rows)");
+            }
+
+            output.AppendLine();
+        }
+        return output.ToString();
+    }
+
     public async Task<IReadOnlyList<string>> GetColumnsAsync(DatabaseConnectionProfile profile, string password,
         string database, string objectName, CancellationToken cancellationToken = default)
     {

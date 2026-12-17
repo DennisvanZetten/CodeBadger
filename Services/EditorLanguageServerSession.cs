@@ -90,12 +90,16 @@ public sealed class EditorLanguageServerSession : IAsyncDisposable
                             publishDiagnostics = new { versionSupport = true },
                             diagnostic = new { dynamicRegistration = true },
                             definition = new { dynamicRegistration = true },
+                            typeDefinition = new { dynamicRegistration = true },
+                            implementation = new { dynamicRegistration = true },
                             references = new { dynamicRegistration = true }
                         }
                         : new
                         {
                             publishDiagnostics = new { versionSupport = true },
                             definition = new { dynamicRegistration = true },
+                            typeDefinition = new { dynamicRegistration = true },
+                            implementation = new { dynamicRegistration = true },
                             references = new { dynamicRegistration = true }
                         }
                 }
@@ -203,7 +207,7 @@ public sealed class EditorLanguageServerSession : IAsyncDisposable
     public async Task<IReadOnlyList<EditorLanguageServerLocation>> FindLocationsAsync(string method, string text,
         int line, int character, bool includeDeclaration, CancellationToken cancellationToken = default)
     {
-        if (method is not ("textDocument/definition" or "textDocument/references"))
+        if (method is not ("textDocument/definition" or "textDocument/typeDefinition" or "textDocument/implementation" or "textDocument/references"))
             throw new ArgumentOutOfRangeException(nameof(method));
         await UpdateAsync(text, cancellationToken).ConfigureAwait(false);
         var parameters = method == "textDocument/references"

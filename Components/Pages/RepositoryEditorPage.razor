@@ -492,8 +492,8 @@
                         </button>
                         <button type="button" class="repository-editor-bottom-tab @(_referencesTabActive ? "is-active" : null)" role="tab"
                                 aria-selected="@_referencesTabActive" @onclick="ShowReferencesTab">
-                            <MudIcon Icon="@Icons.Material.Filled.FindInPage" Size="Size.Small" /> @L.T("References")
-                            <span class="repository-editor-reference-count" hidden="@(_references.Count == 0)">@_references.Count</span>
+                            <MudIcon Icon="@Icons.Material.Filled.FindInPage" Size="Size.Small" /> @L.T(ActiveReferenceKind)
+                            <span class="repository-editor-reference-count" hidden="@(ActiveReferenceCount == 0)">@ActiveReferenceCount</span>
                         </button>
                     </div>
                     <div class="repository-editor-bottom-actions">
@@ -583,15 +583,15 @@
                          aria-label="@L.T("References")">
                     @if (_navigationBusy)
                     {
-                        <div class="repository-editor-problems-empty">@L.T("Searching references…")</div>
+                        <div class="repository-editor-problems-empty">@L.T("Searching {0}…", L.T(ActiveReferenceKind))</div>
                     }
                     else if (_navigationError is not null)
                     {
                         <div class="repository-editor-problems-empty">@_navigationError</div>
                     }
-                    else if (_references.Count == 0)
+                    else if (ActiveReferenceCount == 0)
                     {
-                        <div class="repository-editor-problems-empty">@L.T("No references found.")</div>
+                        <div class="repository-editor-problems-empty">@L.T("No {0} found.", L.T(ActiveReferenceKind))</div>
                     }
                     else if (FilteredReferences.Count == 0)
                     {
@@ -601,9 +601,9 @@
                     {
                         @if (_referenceSourcePath is not null)
                         {
-                            <div class="repository-editor-problems-empty">@L.T("References for {0}", _referenceSourcePath)</div>
+                            <div class="repository-editor-problems-empty">@L.T("{0} for {1}", L.T(ActiveReferenceKind), _referenceSourcePath)</div>
                         }
-                        <div class="repository-editor-reference-table" role="table" aria-label="@L.T("References")"
+                        <div class="repository-editor-reference-table" role="table" aria-label="@L.T(ActiveReferenceKind)"
                              style="--reference-file-width:@(_referenceFileWidth)px" @ref="_referenceTable">
                             <div class="repository-editor-reference-heading" role="row">
                                 <span role="columnheader">@L.T("File")</span>
@@ -688,6 +688,10 @@
                 {
                     <MudButton Variant="Variant.Text" StartIcon="@Icons.Material.Filled.FindInPage" Disabled="@_navigationBusy"
                                OnClick="GoToDefinitionFromContextMenuAsync">@L.T("Go to Definition (F12)")</MudButton>
+                    <MudButton Variant="Variant.Text" StartIcon="@Icons.Material.Filled.DataObject" Disabled="@_navigationBusy"
+                               OnClick="GoToTypeDefinitionFromContextMenuAsync">@L.T("Go to Type Definition")</MudButton>
+                    <MudButton Variant="Variant.Text" StartIcon="@Icons.Material.Filled.AccountTree" Disabled="@_navigationBusy"
+                               OnClick="FindImplementationsFromContextMenuAsync">@L.T("Find All Implementations")</MudButton>
                     <MudButton Variant="Variant.Text" StartIcon="@Icons.Material.Filled.LocationSearching" Disabled="@_navigationBusy"
                                OnClick="PeekDefinitionFromContextMenuAsync">@L.T("Peek Definition (Alt+F12)")</MudButton>
                     <MudButton Variant="Variant.Text" StartIcon="@Icons.Material.Filled.FindReplace" Disabled="@_navigationBusy"
@@ -804,9 +808,11 @@
     private bool _terminalCollapsed;
     private bool _diagnosticsTabActive;
     private bool _referencesTabActive;
+    private string _activeReferenceKind = "References";
     private bool _navigationBusy;
     private string? _navigationError;
     private string? _referenceSourcePath;
+    private string ActiveReferenceKind => _activeReferenceKind;
     private string _problemsFilter = string.Empty;
     private string _referencesFilter = string.Empty;
     private string _problemsSeverityFilter = "all";
@@ -817,9 +823,11 @@
             diagnostic.Line.ToString(), diagnostic.Column.ToString()))
         .ToList();
     private List<EditorNavigationReference> FilteredReferences => _references
+        .Where(reference => reference.Kind == ActiveReferenceKind)
         .Where(reference => MatchesFilter(_referencesFilter, reference.FilePath, reference.Preview,
             (reference.Line + 1).ToString(), (reference.Character + 1).ToString()))
         .ToList();
+    private int ActiveReferenceCount => _references.Count(reference => reference.Kind == ActiveReferenceKind);
     private EditorNavigationReference? _peekDefinition;
     private double _peekAnchorX;
     private double _peekAnchorY;
@@ -1808,6 +1816,7 @@
     {
         _diagnosticsTabActive = false;
         _referencesTabActive = true;
+        _activeReferenceKind = _references.FirstOrDefault()?.Kind ?? "References";
         return InvokeAsync(StateHasChanged);
     }
 
@@ -1816,6 +1825,7 @@
     private void ClearReferences()
     {
         _references.Clear();
+        _activeReferenceKind = "References";
         _referencesFilter = string.Empty;
         _referenceSourcePath = null;
         _navigationError = null;
@@ -1836,6 +1846,8 @@
     private void CloseEditorContextMenu() => _editorContextMenuOpen = false;
 
     private async Task GoToDefinitionFromContextMenuAsync() { _editorContextMenuOpen = false; await GoToDefinitionAsync(); }
+    private async Task GoToTypeDefinitionFromContextMenuAsync() { _editorContextMenuOpen = false; await NavigateToSymbolAsync("textDocument/typeDefinition", peek: false); }
+    private async Task FindImplementationsFromContextMenuAsync() { _editorContextMenuOpen = false; await FindSymbolLocationsAsync("textDocument/implementation", "Implementations"); }
     private async Task PeekDefinitionFromContextMenuAsync() { _editorContextMenuOpen = false; await PeekDefinitionAsync(); }
     private async Task FindReferencesFromContextMenuAsync() { _editorContextMenuOpen = false; await FindReferencesAsync(); }
 
@@ -1886,8 +1898,12 @@
     }
 
     private async Task FindReferencesAsync()
+        => await FindSymbolLocationsAsync("textDocument/references", "References");
+
+    private async Task FindSymbolLocationsAsync(string method, string resultKind)
     {
         if (_navigationBusy) return;
+        _activeReferenceKind = resultKind;
         _navigationBusy = true;
         _buildTerminalOpen = true;
         _terminalCollapsed = false;
@@ -1898,7 +1914,7 @@
         await InvokeAsync(StateHasChanged);
         try
         {
-            var (locations, source) = await GetSymbolLocationsAsync("textDocument/references");
+            var (locations, source) = await GetSymbolLocationsAsync(method);
             _referenceSourcePath = _selectedPath;
             foreach (var location in locations)
             {
@@ -1912,13 +1928,13 @@
                 var lineIndex = Math.Clamp(location.Line, 0, Math.Max(0, lines.Length - 1));
                 var preview = lines.Length == 0 ? string.Empty : lines[lineIndex].Trim();
                 _references.Add(new EditorNavigationReference(relativePath, location.FilePath, location.Line,
-                    location.Character, preview, location.MetadataSource));
+                    location.Character, preview, location.MetadataSource, resultKind));
             }
         }
         catch (OperationCanceledException) { }
         catch (Exception exception)
         {
-            _navigationError = L.T("Could not search for references: {0}", exception.Message);
+            _navigationError = L.T("Could not search for {0}: {1}", L.T(resultKind), exception.Message);
         }
         finally
         {
@@ -1951,7 +1967,8 @@
             var location = locations.FirstOrDefault(item => item.MetadataSource is not null || GetRepositoryRelativePath(item.FilePath) is not null);
             if (location is null)
             {
-                Snackbar.Add(L.T("No definition found."), Severity.Info);
+                Snackbar.Add(L.T(method == "textDocument/typeDefinition" ? "No type definition found." :
+                    method == "textDocument/implementation" ? "No implementations found." : "No definition found."), Severity.Info);
                 return;
             }
             var relativePath = location.MetadataSource is not null
@@ -2117,7 +2134,8 @@
 
     private void ClosePeekDefinition() => _peekDefinition = null;
 
-    private sealed record EditorNavigationReference(string FilePath, string FullPath, int Line, int Character, string Preview, string? Source = null);
+    private sealed record EditorNavigationReference(string FilePath, string FullPath, int Line, int Character, string Preview,
+        string? Source = null, string Kind = "References");
 
     private async Task LoadProjectDiagnosticsAsync()
     {

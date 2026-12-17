@@ -2665,12 +2665,14 @@
 
     private async Task RestoreTerminalSessionAsync(Guid id)
     {
-        var closedSession = _terminalState.RecentlyClosedSessions.FirstOrDefault(session => session.Id == id);
-        if (closedSession is null)
+        var closedSummary = _terminalState.RecentlyClosedSessions.FirstOrDefault(session => session.Id == id);
+        if (closedSummary is null)
             return;
+        var closedSession = await TerminalStateService.LoadSessionAsync(TerminalOwnerId, id);
+        if (closedSession is null) return;
 
         CloseTerminalSessionContextMenu();
-        _terminalState.RecentlyClosedSessions.Remove(closedSession);
+        _terminalState.RecentlyClosedSessions.Remove(closedSummary);
         _terminalState.Sessions.Add(closedSession);
         var session = new CodeBadgerTerminalSession(closedSession)
         {
@@ -2784,12 +2786,14 @@
         }
         if (!Guid.TryParse(sessionId, out var id) || _terminalSessions.FirstOrDefault(candidate => candidate.Id == id) is not { } session)
             return;
+        // Reject duplicate submit callbacks before they can restore already
+        // submitted text or replace the input parts of the running request.
+        if (session.IsBusy || session.IsSubmitting || session.IsRotatingAgentRole)
+            return;
         if (inputText is not null)
             session.Input = inputText;
         session.InputParts = inputParts ?? [];
-        if (
-            session.IsBusy || session.IsSubmitting || session.IsRotatingAgentRole ||
-            string.IsNullOrWhiteSpace(session.Input) && session.InputImages.Count == 0)
+        if (string.IsNullOrWhiteSpace(session.Input) && session.InputImages.Count == 0)
             return;
 
         session.MeasureRequestId = Guid.NewGuid().ToString("N");
@@ -2975,10 +2979,18 @@
         session.State.Messages.Add(new CodeBadgerTerminalMessage { Role = "user", Text = session.Input.Trim(), Images = images.ToList(), InputParts = session.InputParts });
         session.Input = string.Empty;
         session.InputImages.Clear();
-        session.IsSubmitting = false;
-        await PersistTerminalStateAsync();
-        await InvokeAsync(StateHasChanged);
-        _ = RunPromptAsync(session, prompt, images, forceBuildRequest, forcedRole);
+        try
+        {
+            await PersistTerminalStateAsync();
+            await InvokeAsync(StateHasChanged);
+            // RunPromptAsync sets IsBusy before its first await. Keep the
+            // submission guard held until ownership has passed to that run.
+            _ = RunPromptAsync(session, prompt, images, forceBuildRequest, forcedRole);
+        }
+        finally
+        {
+            session.IsSubmitting = false;
+        }
         if (_composerModule is not null)
             await _composerModule.InvokeVoidAsync("clear", _terminalStack, sessionId);
     }
@@ -3314,6 +3326,7 @@
             {
                 var savedState = await TerminalStateService.LoadAsync(TerminalOwnerId);
                 closedSession = savedState.Sessions.Concat(savedState.RecentlyClosedSessions).FirstOrDefault(candidate => candidate.Id == id);
+                closedSession ??= await TerminalStateService.LoadSessionAsync(TerminalOwnerId, id);
                 if (closedSession is null)
                     return;
                 _terminalState = savedState;
@@ -3322,6 +3335,8 @@
                     _terminalSessions.Add(new CodeBadgerTerminalSession(stored) { Mode = stored.Mode == "Build" ? TerminalMode.Build : TerminalMode.Plan });
             }
 
+            closedSession = await TerminalStateService.LoadSessionAsync(TerminalOwnerId, id);
+            if (closedSession is null) return;
             _terminalState.RecentlyClosedSessions.RemoveAll(candidate => candidate.Id == id);
             _terminalState.Sessions.RemoveAll(candidate => candidate.Id == id);
             _terminalState.Sessions.Add(closedSession);

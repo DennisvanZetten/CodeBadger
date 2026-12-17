@@ -702,8 +702,7 @@
                 ? ownerGroupId : repository.Id;
         _requestedTerminalOwnerId = ownerId;
         var terminalState = await TerminalStateService.LoadAsync(ownerId);
-        var saved = terminalState.Sessions.Concat(terminalState.RecentlyClosedSessions)
-            .FirstOrDefault(candidate => candidate.Id == result.TerminalSessionId);
+        var saved = await TerminalStateService.LoadSessionAsync(ownerId, result.TerminalSessionId);
         if (saved is null)
             return;
         terminalState.RecentlyClosedSessions.RemoveAll(candidate => candidate.Id == saved.Id);

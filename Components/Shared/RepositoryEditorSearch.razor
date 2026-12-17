@@ -212,8 +212,9 @@
     {
         if (_searchAll || _findMatches.Count == 0) return;
         var index = _currentMatch >= 0 ? _currentMatch : 0;
+        var nextMatchPosition = _findMatches[index] + _replacement.Length;
         await JS.InvokeVoidAsync("codeBadgerEditor.replaceTextRange", EditorHost, _findMatches[index], _query.Length, _replacement);
-        await RefreshMatchesAsync();
+        await RefreshMatchesAsync(nextMatchPosition);
     }
 
     private async Task ReplaceAllAsync()
@@ -310,7 +311,7 @@
         return result.Snippet.Substring(end, length) + (end + length < result.Snippet.Length ? "…" : string.Empty);
     }
 
-    private async Task RefreshMatchesAsync()
+    private async Task RefreshMatchesAsync(int? nextMatchPosition = null)
     {
         if (_searchAll || string.IsNullOrEmpty(_query))
         {
@@ -324,6 +325,11 @@
             var content = await JS.InvokeAsync<string>("codeBadgerEditor.getContent", EditorHost);
             _findMatches = FindMatches(content, _query);
             if (_findMatches.Count == 0) _currentMatch = -2;
+            else if (nextMatchPosition is int nextPosition)
+            {
+                _currentMatch = _findMatches.FindIndex(match => match >= nextPosition);
+                if (_currentMatch < 0) _currentMatch = 0;
+            }
             else _currentMatch = 0;
             if (_currentMatch >= 0)
                 await JS.InvokeVoidAsync("codeBadgerEditor.goToSearchResult", EditorHost, _findMatches[_currentMatch], _query.Length, false, false);

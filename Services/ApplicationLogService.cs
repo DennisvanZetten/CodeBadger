@@ -65,6 +65,9 @@ public sealed class ApplicationLogService : ILoggerProvider
     private static readonly AsyncLocal<LogScope?> CurrentScope = new();
     private LauncherSettings? _cachedSettings;
     private string? _loadedPath;
+    private readonly object _loadLock = new();
+
+    public Task LoadRecentAsync() => Task.Run(() => EnsureLoaded());
 
     public ApplicationLogService(Func<LauncherSettingsService> settingsServiceFactory) =>
         _settingsServiceFactory = settingsServiceFactory;
@@ -94,7 +97,8 @@ public sealed class ApplicationLogService : ILoggerProvider
         if (minimum == LogLevel.None || level < minimum)
             return;
 
-        EnsureLoaded(settings.LogRetentionDays);
+        if (!string.Equals(_loadedPath, GetLogPath(), StringComparison.OrdinalIgnoreCase))
+            await Task.Run(() => EnsureLoaded(settings.LogRetentionDays));
         message = RedactSecrets(message, settings);
         var entry = new ApplicationLogEntry(DateTimeOffset.Now, category, level, message,
             exception is null ? null : RedactSecrets(exception.ToString(), settings), repository);
@@ -246,26 +250,38 @@ public sealed class ApplicationLogService : ILoggerProvider
 
     private void EnsureLoaded(int retentionDays = 30)
     {
+        lock (_loadLock)
+        {
         var path = GetLogPath();
         if (string.Equals(_loadedPath, path, StringComparison.OrdinalIgnoreCase))
             return;
 
-        _loadedPath = path;
         PruneExpired(retentionDays);
         try
         {
             var files = Directory.Exists(GetLogDirectory())
-                ? Directory.EnumerateFiles(GetLogDirectory(), "codebadger-*.jsonl").OrderBy(file => file, StringComparer.Ordinal).ToArray()
+                ? Directory.EnumerateFiles(GetLogDirectory(), "codebadger-*.jsonl").OrderByDescending(file => file, StringComparer.Ordinal).ToArray()
                 : [];
+            var recentEntries = new List<ApplicationLogEntry>();
+            var remainingBytes = 4 * 1024 * 1024;
             foreach (var file in files)
             {
-                foreach (var line in File.ReadLines(file).TakeLast(MaximumVisibleEntries))
+                if (recentEntries.Count >= MaximumVisibleEntries || remainingBytes <= 0) break;
+                using var stream = File.Open(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+                var bytesToRead = (int)Math.Min(stream.Length, remainingBytes);
+                remainingBytes -= bytesToRead;
+                stream.Seek(-bytesToRead, SeekOrigin.End);
+                using var reader = new StreamReader(stream);
+                if (stream.Position > 0) reader.ReadLine(); // Ignore a partial first line.
+                var lines = reader.ReadToEnd().Split('\n');
+                foreach (var line in lines.Reverse())
                 {
+                    if (recentEntries.Count >= MaximumVisibleEntries) break;
                     try
                     {
                         var entry = JsonSerializer.Deserialize<ApplicationLogEntry>(line, JsonOptions);
                         if (entry is not null)
-                            _entries.Enqueue(entry with
+                            recentEntries.Add(entry with
                             {
                                 Message = RedactSecrets(entry.Message, _cachedSettings ?? new LauncherSettings()),
                                 Exception = entry.Exception is null ? null : RedactSecrets(entry.Exception, _cachedSettings ?? new LauncherSettings())
@@ -274,9 +290,14 @@ public sealed class ApplicationLogService : ILoggerProvider
                     catch (JsonException) { }
                 }
             }
+            foreach (var entry in recentEntries.OrderBy(entry => entry.Timestamp))
+                _entries.Enqueue(entry);
+            while (_entries.Count > MaximumVisibleEntries) _entries.TryDequeue(out _);
         }
         catch (IOException) { }
         catch (UnauthorizedAccessException) { }
+        _loadedPath = path;
+        }
     }
 
     private static string GetLogDirectory() => Path.Combine(FileSystem.AppDataDirectory, "logs");

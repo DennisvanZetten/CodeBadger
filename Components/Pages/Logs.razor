@@ -38,6 +38,9 @@
             @foreach (var category in ApplicationLogCategories.All)
             {
                 <MudTabPanel Text="@L.T(category)">
+                    @if (_loaded && category == ApplicationLogCategories.All[_activeTab])
+                    {
+                    var visibleEntries = VisibleEntries(category);
                     <MudStack Spacing="2" Class="pt-3 logs-panel-content">
                         <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2" Class="log-filter-row">
                             <MudTextField T="string" @bind-Value="_search" Immediate="true" Placeholder="@L.T("Search logs")"
@@ -52,13 +55,13 @@
                             </MudSelect>
                         </MudStack>
                         <div class="log-entries" @ref="_entriesElement">
-                            @if (VisibleEntries(category).Count == 0)
+                            @if (visibleEntries.Count == 0)
                             {
                                 <MudText Typo="Typo.body2" Color="Color.Secondary" Class="pa-4">@L.T("No log entries match the current filters.")</MudText>
                             }
                             else
                             {
-                                @foreach (var entry in VisibleEntries(category))
+                                @foreach (var entry in visibleEntries)
                                 {
                                     <div class="log-entry">
                                         <span class="log-time">@entry.Timestamp.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss.fff")</span>
@@ -96,6 +99,11 @@
                         </div>
                         <MudText Typo="Typo.caption" Color="Color.Secondary">@L.T("Showing up to {0} recent entries. Older entries are retained according to the logging settings.", MaxVisibleEntries)</MudText>
                     </MudStack>
+                    }
+                    else if (!_loaded)
+                    {
+                        <MudProgressCircular Indeterminate="true" Size="Size.Small" />
+                    }
                 </MudTabPanel>
             }
         </MudTabs>
@@ -141,7 +149,10 @@
 </style>
 
 @code {
-    private const int MaxVisibleEntries = 1000;
+    private const int MaxVisibleEntries = 200;
+    private bool _loaded;
+    private bool _disposed;
+    private int _refreshScheduled;
     private string ContainerClass => OperatingSystem.IsMacCatalyst() ? "py-4 logs-page-macos" : "py-4";
     private static readonly string[] VisibleLevels = ["Trace", "Debug", "Information", "Warning", "Error", "Critical"];
     private ElementReference _entriesElement;
@@ -158,10 +169,12 @@
 
     private void ReturnToCodeBadger() => DetachedWindows.CloseUtilityWindow("/logs");
 
-    protected override void OnInitialized()
+    protected override async Task OnInitializedAsync()
     {
         LogService.EntryWritten += HandleEntryWritten;
         L.LanguageChanged += HandleLanguageChanged;
+        await LogService.LoadRecentAsync();
+        _loaded = true;
     }
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
@@ -210,14 +223,24 @@
 
     private void HandleEntryWritten(ApplicationLogEntry entry)
     {
-        _ = InvokeAsync(() =>
+        if (_disposed || Interlocked.Exchange(ref _refreshScheduled, 1) != 0) return;
+        _ = RefreshLiveAsync();
+    }
+
+    private async Task RefreshLiveAsync()
+    {
+        try
         {
-            if (string.Equals(entry.Category, ApplicationLogCategories.All[_activeTab], StringComparison.Ordinal))
+            await Task.Delay(500);
+            await InvokeAsync(() =>
             {
+                Interlocked.Exchange(ref _refreshScheduled, 0);
+                if (_disposed) return;
                 _scrollPending = _followLatest;
                 StateHasChanged();
-            }
-        });
+            });
+        }
+        finally { Interlocked.Exchange(ref _refreshScheduled, 0); }
     }
 
     private void SetFollowLatest(bool followLatest)
@@ -285,6 +308,7 @@
 
     public void Dispose()
     {
+        _disposed = true;
         LogService.EntryWritten -= HandleEntryWritten;
         L.LanguageChanged -= HandleLanguageChanged;
     }

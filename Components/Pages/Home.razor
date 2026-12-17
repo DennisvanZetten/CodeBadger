@@ -1277,7 +1277,14 @@
                     }
                     if (newlyCompletedSessions.Length > 0 && _settings.CompletionSoundEnabled)
                     {
-                        try { await JS.InvokeVoidAsync("codeBadgerSounds.play", CompletionSounds.Normalize(_settings.CompletionSound)); }
+                        try
+                        {
+                            foreach (var completedSession in newlyCompletedSessions)
+                                Logger.LogInformation("TerminalTiming agentSession={AgentSessionId} phase=completion-sound.begin", completedSession.Id);
+                            await JS.InvokeVoidAsync("codeBadgerSounds.play", CompletionSounds.Normalize(_settings.CompletionSound));
+                            foreach (var completedSession in newlyCompletedSessions)
+                                Logger.LogInformation("TerminalTiming agentSession={AgentSessionId} phase=completion-sound.end", completedSession.Id);
+                        }
                         catch (JSException) { }
                     }
                     if (asked && _settings.QuestionSoundEnabled)

@@ -1907,6 +1907,11 @@
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
+        foreach (var measuredSession in _terminalSessions.Where(session => session.MeasureCompletionRender))
+        {
+            measuredSession.MeasureCompletionRender = false;
+            TraceTerminalRequest(measuredSession, "completion.after-render");
+        }
         SynchronizeAgentStatusRotationTimer();
 
         if (_activeTool == "Code" && _pendingCodeEditorPath is { } pendingPath && _codeEditorReference is not null)
@@ -2787,6 +2792,9 @@
             string.IsNullOrWhiteSpace(session.Input) && session.InputImages.Count == 0)
             return;
 
+        session.MeasureRequestId = Guid.NewGuid().ToString("N");
+        session.MeasureStartedAt = Stopwatch.GetTimestamp();
+        TraceTerminalRequest(session, "submit.received");
         var prompt = session.Input.Trim();
         var images = session.InputImages.ToArray();
         var forceBuildRequest = false;
@@ -3661,6 +3669,7 @@
     private async Task RunPromptAsync(CodeBadgerTerminalSession session, string prompt, IReadOnlyList<string> images,
         bool forceBuildRequest = false, string? forcedRole = null)
     {
+        TraceTerminalRequest(session, "run.begin");
         // Set a role before asynchronous setup so cancellation during that phase is
         // still recorded and visible in the session tab.
         session.IsBusy = true;
@@ -3683,7 +3692,9 @@
                     throw new InvalidOperationException(L.T("OpenCode did not return any available models for this repository."));
             }
             cancellationToken.ThrowIfCancellationRequested();
+            TraceTerminalRequest(session, "settings.begin");
             _settings = await SettingsService.LoadAsync();
+            TraceTerminalRequest(session, "settings.end");
             var agentPreferences = GetAgentPreferences(Repository.AgentTool);
             var preferences = agentPreferences.RolePreferences;
             if (forcedRole is not null)
@@ -3762,6 +3773,8 @@
         finally
         {
             session.IsBusy = false;
+            TraceTerminalRequest(session, "busy.false");
+            session.MeasureCompletionRender = true;
             session.ActiveCliProcess = null;
             if (!string.IsNullOrWhiteSpace(session.ActiveAgentSessionId))
                 _pendingTerminalInteractions.Remove(session.ActiveAgentSessionId);
@@ -3783,6 +3796,7 @@
             }
             await PersistTerminalStateAsync();
             await InvokeAsync(StateHasChanged);
+            TraceTerminalRequest(session, "completion.render-requested");
         }
     }
 
@@ -3901,12 +3915,14 @@
         {
             var previousMessageIds = await OpenCodeActivity.GetSessionMessageIdsAsync(agentSessionId, AgentWorkingDirectory, cancellationToken)
                 ?? throw new InvalidOperationException(L.T("Could not read the existing OpenCode session messages before sending the request."));
+            TraceTerminalRequest(session, "send.begin", agentSessionId);
             var groupPrompt = string.IsNullOrWhiteSpace(AgentWorkspaceInstructions)
                 ? prompt : AgentWorkspaceInstructions + "\n\n" + prompt;
             var promptMessageId = await OpenCodeActivity.SendPromptAsync(agentSessionId, AgentWorkingDirectory, groupPrompt,
                 cancellationToken, preferenceAgent, images);
             if (string.IsNullOrWhiteSpace(promptMessageId))
                 throw new InvalidOperationException(L.T("OpenCode accepted the request but did not return a message ID, so its reply cannot be matched safely."));
+            TraceTerminalRequest(session, "send.end", agentSessionId, promptMessageId);
             var interimMessages = new Dictionary<string, CodeBadgerTerminalMessage>(StringComparer.Ordinal);
             async Task RefreshPromptMessagesAsync()
             {
@@ -3921,6 +3937,7 @@
                         {
                             if (interimMessages.Remove(message.Id, out var interimMessage))
                             {
+                                TraceTerminalRequest(session, "message.interim-removed-final", agentSessionId, message.Id);
                                 session.State.Messages.Remove(interimMessage);
                                 changed = true;
                             }
@@ -3928,6 +3945,7 @@
                         }
                         if (!interimMessages.TryGetValue(message.Id, out var displayedMessage))
                         {
+                            TraceTerminalRequest(session, "message.interim-added", agentSessionId, message.Id);
                             displayedMessage = new CodeBadgerTerminalMessage
                             {
                                 Role = "assistant", AgentRole = role, ModelReference = model ?? string.Empty,
@@ -3939,6 +3957,7 @@
                         }
                         else if (displayedMessage.Text != message.Text)
                         {
+                            TraceTerminalRequest(session, "message.interim-updated", agentSessionId, message.Id);
                             displayedMessage.Text = message.Text;
                             changed = true;
                         }
@@ -3946,6 +3965,7 @@
                     var finalText = string.Join("\n\n", messages.Where(message => message.IsFinal).Select(message => message.Text));
                     if (finalText.Length > 0 && pendingMessage.Text != finalText)
                     {
+                        TraceTerminalRequest(session, "message.final-updated", agentSessionId, promptMessageId);
                         pendingMessage.Text = finalText;
                         changed = true;
                     }
@@ -3955,18 +3975,26 @@
             }
             await WaitForAgentCompletionAsync(session, role, AgentRepository.AgentTool, agentSessionId, cancellationToken,
                 RefreshPromptMessagesAsync);
+            TraceTerminalRequest(session, "agent.wait-ended", agentSessionId, promptMessageId);
             var completedResponse = await WaitForPromptAnswerAsync(agentSessionId, promptMessageId, previousMessageIds, cancellationToken);
+            TraceTerminalRequest(session, "answer.lookup-ended", agentSessionId, promptMessageId);
+            TraceTerminalRequest(session, "costs.begin", agentSessionId);
             await RecordPromptCostsAsync(session, agentSessionId, promptMessageId, previousMessageIds, cancellationToken);
+            TraceTerminalRequest(session, "costs.end", agentSessionId);
             response = completedResponse
                 ?? throw new InvalidOperationException(L.T("The AI session finished without a completed text response for this request."));
             await RefreshPromptMessagesAsync();
+            TraceTerminalRequest(session, "context.begin", agentSessionId);
             await RefreshAgentContextAsync(session, role, sessionKey, agentSessionId, cancellationToken);
+            TraceTerminalRequest(session, "context.end", agentSessionId);
             if (isNewAgentSession)
             {
                 try
                 {
+                    TraceTerminalRequest(session, "title.begin", agentSessionId);
                     var generatedTitle = await OpenCodeActivity.GenerateSessionTitleAsync(agentSessionId,
                         AgentWorkingDirectory, cancellationToken);
+                    TraceTerminalRequest(session, "title.end", agentSessionId);
                     if (!string.IsNullOrWhiteSpace(generatedTitle) && !IsGenericTerminalSessionTitle(generatedTitle))
                     {
                         // The first role session names the CodeBadger terminal; all
@@ -4007,6 +4035,7 @@
         }
         pendingMessage.Text = response;
         session.RoleProgress[role] = AgentRoleProgress.Completed;
+        TraceTerminalRequest(session, "role.completed", agentSessionId);
         await PersistTerminalStateAsync();
         await InvokeAsync(StateHasChanged);
         return response;
@@ -4482,6 +4511,10 @@
 
     private async Task PersistTerminalStateAsync(bool synchronizeOpenCodeSelection = true)
     {
+        var persistenceStartedAt = Stopwatch.GetTimestamp();
+        var measurement = _terminalSessions.FirstOrDefault(session => !string.IsNullOrEmpty(session.MeasureRequestId) &&
+            (session.IsBusy || session.IsSubmitting || session.MeasureCompletionRender));
+        if (measurement is not null) TraceTerminalRequest(measurement, "persist.begin");
         // Agent sessions are created/rotated internally, without a parameter update.
         // Keep the visible TUI attached to the selected tab's current role before rendering.
         if (synchronizeOpenCodeSelection)
@@ -4489,6 +4522,24 @@
         if (_terminalState.RepositoryId == Guid.Empty) return;
         try { await TerminalStateService.SaveAsync(_terminalState); }
         catch (Exception exception) { Logger.LogWarning(exception, "Could not persist CodeBadger terminal state for workspace {WorkspaceId}.", TerminalOwnerId); }
+        finally
+        {
+            if (measurement is not null)
+            {
+                TraceTerminalRequest(measurement, "persist.end");
+                Logger.LogInformation("TerminalTiming request={RequestId} persistDurationMs={DurationMs}",
+                    measurement.MeasureRequestId, Stopwatch.GetElapsedTime(persistenceStartedAt).TotalMilliseconds);
+            }
+        }
+    }
+
+    private void TraceTerminalRequest(CodeBadgerTerminalSession session, string phase,
+        string? agentSessionId = null, string? messageId = null)
+    {
+        if (string.IsNullOrEmpty(session.MeasureRequestId)) return;
+        Logger.LogInformation("TerminalTiming request={RequestId} terminal={TerminalId} phase={Phase} elapsedMs={ElapsedMs} agentSession={AgentSessionId} message={MessageId}",
+            session.MeasureRequestId, session.Id, phase, Stopwatch.GetElapsedTime(session.MeasureStartedAt).TotalMilliseconds,
+            agentSessionId ?? session.ActiveAgentSessionId, messageId);
     }
 
     [JSInvokable]
@@ -4563,6 +4614,9 @@
 
     private sealed class CodeBadgerTerminalSession
     {
+        public string? MeasureRequestId { get; set; }
+        public long MeasureStartedAt { get; set; }
+        public bool MeasureCompletionRender { get; set; }
         public CodeBadgerTerminalSession(CodeBadgerTerminalSessionState state) => State = state;
         public CodeBadgerTerminalSessionState State { get; }
         public Guid Id => State.Id;

@@ -401,7 +401,16 @@ public sealed class OpenCodeActivityService
                 continue;
             var created = TryGetPropertyIgnoreCase(info, "time", out var time) && time.ValueKind == JsonValueKind.Object
                 ? GetInt64(time, "created") : 0;
-            result.Add((created, new PromptTextMessage(id, text, GetStringIgnoreCase(info, "finish") is "stop" or "length")));
+            var finish = GetStringIgnoreCase(info, "finish");
+            var isFinal = finish is "stop" or "length";
+            var hasCompletionTimestamp = TryGetPropertyIgnoreCase(info, "time", out var completionTime) &&
+                completionTime.ValueKind == JsonValueKind.Object &&
+                TryGetPropertyIgnoreCase(completionTime, "completed", out var completedTime) &&
+                completedTime.ValueKind == JsonValueKind.Number;
+            _logger.LogDebug("TerminalTiming agentSession={AgentSessionId} prompt={PromptId} message={MessageId} phase=message.classified final={IsFinal} completedTimestamp={HasCompletionTimestamp} finishStop={FinishStop} finishLength={FinishLength} finishOther={FinishOther}",
+                sessionId, promptMessageId, id, isFinal, hasCompletionTimestamp,
+                finish == "stop", finish == "length", finish.Length > 0 && !isFinal);
+            result.Add((created, new PromptTextMessage(id, text, isFinal)));
         }
         return result.OrderBy(item => item.Created).ThenBy(item => item.Message.Id, StringComparer.Ordinal)
             .Select(item => item.Message).ToArray();

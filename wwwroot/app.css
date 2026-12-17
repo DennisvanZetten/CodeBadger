@@ -2847,6 +2847,8 @@ body.repository-editor-resizing-y, body.repository-editor-resizing-y * { cursor:
 .repository-editor-editors.is-split-horizontal .repository-editor-split-header { border-top: 1px solid var(--mud-palette-divider); }
 .repository-editor-unsaved { color: var(--mud-palette-warning); font-size: 0.8rem; }
 .repository-editor-language { color: var(--mud-palette-text-secondary); font-size: 0.75rem; }
+.repository-editor-markdown-preview { flex: 1 1 0; min-width: 0; min-height: 0; overflow: auto; padding: 1rem; background: var(--mud-palette-background); }
+.repository-editor-markdown-preview .markdown-content { box-sizing: border-box; width: 100%; max-width: none; min-height: 100%; margin: 0; padding: clamp(1.25rem, 3vw, 2.5rem); }
 .repository-code-editor { position: relative; flex: 1 1 0; min-height: 0; overflow: hidden; background: var(--mud-palette-background); font: var(--repository-editor-font-size, 13px)/1.54 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; tab-size: 4; }
 .repository-editor-completions { position: absolute; z-index: 4; top: 0.6rem; left: 4.1rem; display: flex; flex-direction: column; min-width: 15rem; max-width: min(28rem, calc(100% - 4.5rem)); max-height: 16rem; overflow: auto; padding: 0.25rem; border: 1px solid var(--mud-palette-divider); border-radius: 0.35rem; background: var(--mud-palette-surface); box-shadow: 0 8px 24px #0006; color: var(--mud-palette-text-primary); font: 0.8rem/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
 .repository-editor-completions[hidden] { display: none; }

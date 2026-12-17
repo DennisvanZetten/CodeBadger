@@ -309,6 +309,12 @@
                         <span class="repository-editor-unsaved" data-editor-unsaved title="@L.T("Unsaved changes")" hidden>●</span>
                         <MudSpacer />
                         <span class="repository-editor-language">@_language</span>
+                        @if (IsMarkdownFile(_selectedPath))
+                        {
+                            <MudButton Variant="Variant.Outlined" Size="Size.Small" OnClick="() => ToggleMarkdownModeAsync(_selectedPath, false)">
+                                @L.T(IsMarkdownEditing(_selectedPath) ? "View" : "Edit")
+                            </MudButton>
+                        }
                         <MudIconButton Icon="@Icons.Material.Filled.Save" Size="Size.Small" aria-label="@L.T("Save")"
                                        title="@L.T("Save")" Disabled="@(!_tabs.FirstOrDefault(tab => tab.Path == _selectedPath)?.IsDirty ?? true || _saving)"
                                        Class="repository-editor-pane-save" OnClick="SaveAsync" />
@@ -317,6 +323,7 @@
                                        OnClick="ToggleEditorGroupAsync" />
                     </div>
                 <div class="repository-code-editor" @key="_selectedPath" @ref="_editorHost"
+                     hidden="@(IsMarkdownFile(_selectedPath) && !IsMarkdownEditing(_selectedPath))"
                      style="@($"--repository-editor-font-size: {_editorFontSize}px; --repository-editor-line-height: {Math.Round(_editorFontSize * 1.54)}px")"
                      data-unsaved-label="@L.T("Unsaved changes")" data-saved-label="@L.T("All changes saved")">
                             <div class="repository-editor-completions" role="listbox" aria-label="@L.T("Code completions")" hidden></div>
@@ -337,7 +344,11 @@
                                 <pre @ref="_peekSourceHost"><code>@(_peekDefinition.Source ?? _peekDefinition.Preview)</code></pre>
                             </aside>
                         }
-                </div>
+                         </div>
+                         @if (IsMarkdownFile(_selectedPath) && !IsMarkdownEditing(_selectedPath))
+                         {
+                             <div class="repository-editor-markdown-preview"><MarkdownContent Content="@_content" /></div>
+                         }
                 }
                 </div>
                 @if (_splitPath is not null && _tabs.FirstOrDefault(tab => tab.Path == _splitPath) is { } splitTab)
@@ -366,6 +377,12 @@
                             <span class="repository-editor-unsaved" data-editor-unsaved hidden="@(!splitTab.IsDirty)" title="@L.T("Unsaved changes")">●</span>
                             <MudSpacer />
                             <span class="repository-editor-language">@GetLanguage(splitTab.Path)</span>
+                            @if (IsMarkdownFile(splitTab.Path))
+                            {
+                                <MudButton Variant="Variant.Outlined" Size="Size.Small" OnClick="() => ToggleMarkdownModeAsync(splitTab.Path, true)">
+                                    @L.T(splitTab.IsMarkdownEditing ? "View" : "Edit")
+                                </MudButton>
+                            }
                             <MudIconButton Icon="@Icons.Material.Filled.Save" Size="Size.Small" aria-label="@L.T("Save")"
                                            title="@L.T("Save")" Disabled="@(!splitTab.IsDirty || _saving)"
                                            Class="repository-editor-split-save" OnClick="() => SaveSplitTabAsync(splitTab.Path)" />
@@ -373,6 +390,7 @@
                                            title="@L.T("Toggle editor group")" OnClick="ToggleEditorGroupAsync" />
                         </header>
                         <div class="repository-code-editor repository-editor-split-code" @ref="_splitEditorHost"
+                             hidden="@(IsMarkdownFile(splitTab.Path) && !splitTab.IsMarkdownEditing)"
                              style="@($"--repository-editor-font-size: {_editorFontSize}px; --repository-editor-line-height: {Math.Round(_editorFontSize * 1.54)}px")"
                               data-unsaved-label="@L.T("Unsaved changes")" data-saved-label="@L.T("All changes saved")">
                             <div class="repository-editor-completions" role="listbox" aria-label="@L.T("Code completions")" hidden></div>
@@ -381,6 +399,10 @@
                             <textarea class="repository-code-input" spellcheck="false" autocomplete="off" autocapitalize="off" wrap="off"
                                       aria-label="@L.T("Code editor")"></textarea>
                         </div>
+                        @if (IsMarkdownFile(splitTab.Path) && !splitTab.IsMarkdownEditing)
+                        {
+                            <div class="repository-editor-markdown-preview"><MarkdownContent Content="@splitTab.Content" /></div>
+                        }
                     </div>
                 }
                 </div>
@@ -940,6 +962,7 @@
         public string SelectionDirection { get; set; } = "none";
         public double ScrollTop { get; set; }
         public double ScrollLeft { get; set; }
+        public bool IsMarkdownEditing { get; set; }
         public bool IsDirty => !string.Equals(Content, OriginalContent, StringComparison.Ordinal);
     }
 
@@ -1426,6 +1449,7 @@
         _webDiagnosticError = null;
         _webDiagnosticStatus = IsWebDiagnosticFile(tab.Path) ? "Preparing live diagnostics…" : null;
         _testsTabActive = false;
+        if (IsMarkdownFile(tab.Path)) tab.IsMarkdownEditing = false;
         _selectedPath = tab.Path;
         _content = tab.Content;
         _originalContent = tab.OriginalContent;
@@ -1439,6 +1463,32 @@
         {
             _isEditorRendered = false;
         }
+    }
+
+    private bool IsMarkdownEditing(string? path) =>
+        _tabs.FirstOrDefault(tab => tab.Path == path)?.IsMarkdownEditing == true;
+
+    private static bool IsMarkdownFile(string? path) =>
+        string.Equals(Path.GetExtension(path), ".md", StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(Path.GetExtension(path), ".markdown", StringComparison.OrdinalIgnoreCase);
+
+    private async Task ToggleMarkdownModeAsync(string? path, bool split)
+    {
+        if (string.IsNullOrWhiteSpace(path) || !IsMarkdownFile(path)) return;
+        var tab = _tabs.FirstOrDefault(item => item.Path == path);
+        if (tab is null) return;
+        var isSplitEditor = split || (_splitPath == path && _isSplitEditorRendered);
+        if (isSplitEditor)
+        {
+            if (!await CaptureSplitTabAsync()) return;
+        }
+        else if (path == _selectedPath && ActiveEditorRendered)
+        {
+            if (!await CaptureActiveTabAsync()) return;
+        }
+        tab.IsMarkdownEditing = !tab.IsMarkdownEditing;
+        if (path == _selectedPath) _content = tab.Content;
+        StateHasChanged();
     }
 
     private async Task SplitTabContextMenuAsync(string orientation)
@@ -3608,7 +3658,7 @@
     private static string GetLanguage(string path) => Path.GetExtension(path).ToLowerInvariant() switch
     {
         ".cs" => "C#", ".razor" => "Razor", ".html" or ".htm" => "HTML", ".js" or ".jsx" or ".mjs" or ".cjs" => "JavaScript / React",
-        ".ts" or ".tsx" or ".mts" or ".cts" => "TypeScript / React", _ => "Plain text"
+        ".ts" or ".tsx" or ".mts" or ".cts" => "TypeScript / React", ".md" or ".markdown" => "Markdown", _ => "Plain text"
     };
 
     public async ValueTask DisposeAsync()

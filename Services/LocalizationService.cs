@@ -679,6 +679,8 @@ public sealed class LocalizationService
         ["Git"] = ["Git", "Git", "Git", "Git"],
         ["Notifications"] = ["Notifications", "Notificaties", "Benachrichtigungen", "Notifications"],
         ["AI"] = ["AI", "AI", "KI", "IA"],
+        ["Code"] = ["Code", "Code", "Code", "Code"],
+        ["Database"] = ["Database", "Database", "Datenbank", "Base de données"],
         ["Live"] = ["Live", "Live", "Live", "En direct"],
         ["Follow latest"] = ["Follow latest", "Volg nieuwste", "Neueste verfolgen", "Suivre les dernières"],
         ["Sort oldest first"] = ["Sort oldest first", "Oudste eerst sorteren", "Älteste zuerst sortieren", "Trier du plus ancien au plus récent"],

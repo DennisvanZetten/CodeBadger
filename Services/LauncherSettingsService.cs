@@ -347,6 +347,8 @@ public sealed class LauncherSettingsService
         settings.GitLogLevel = LauncherSettings.NormalizeLogLevel(settings.GitLogLevel, "Warning");
         settings.NotificationsLogLevel = LauncherSettings.NormalizeLogLevel(settings.NotificationsLogLevel, "Warning");
         settings.AiLogLevel = LauncherSettings.NormalizeLogLevel(settings.AiLogLevel, "Warning");
+        settings.CodeLogLevel = LauncherSettings.NormalizeLogLevel(settings.CodeLogLevel, "Warning");
+        settings.DatabaseLogLevel = LauncherSettings.NormalizeLogLevel(settings.DatabaseLogLevel, "Warning");
     }
 
     private static string NormalizeFirePortalColor(string? color) =>
@@ -361,7 +363,7 @@ public sealed class LauncherSettingsService
 
         // Earlier builds shipped with Information as the default. Normalize the
         // legacy defaults once; subsequent user changes are retained on saves.
-        foreach (var key in new[] { "GeneralLogLevel", "GitLogLevel", "NotificationsLogLevel", "AiLogLevel" })
+        foreach (var key in new[] { "GeneralLogLevel", "GitLogLevel", "NotificationsLogLevel", "AiLogLevel", "CodeLogLevel", "DatabaseLogLevel" })
         {
             if (settings[key] is not JsonValue storedLevel ||
                 !storedLevel.TryGetValue<string>(out var level) ||

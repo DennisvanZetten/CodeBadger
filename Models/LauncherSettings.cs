@@ -30,6 +30,8 @@ public sealed class LauncherSettings
     public string GitLogLevel { get; set; } = "Warning";
     public string NotificationsLogLevel { get; set; } = "Warning";
     public string AiLogLevel { get; set; } = "Warning";
+    public string CodeLogLevel { get; set; } = "Warning";
+    public string DatabaseLogLevel { get; set; } = "Warning";
     public int LoggingSettingsVersion { get; set; } = 1;
     public string GitOverviewStartSize { get; set; } = "Large";
     public string DismissedUpdateVersion { get; set; } = string.Empty;
@@ -67,6 +69,8 @@ public sealed class LauncherSettings
         "Git" => GitLogLevel,
         "Notifications" => NotificationsLogLevel,
         "AI" => AiLogLevel,
+        "Code" => CodeLogLevel,
+        "Database" => DatabaseLogLevel,
         _ => GeneralLogLevel
     });
 

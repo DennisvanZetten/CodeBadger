@@ -11,6 +11,16 @@ if (!editorSource.Contains("@key=\"PrimaryEditorKey(_selectedPath)\"", StringCom
     !editorSource.Contains("SplitEditorKey(string path) => (\"split\", path)", StringComparison.Ordinal))
     throw new Exception("The real editor must assign distinct pane-specific keys.");
 
+var primaryRender = editorSource[editorSource.IndexOf("if (_selectedPath is not null && !_isEditorRendered", StringComparison.Ordinal)..];
+var splitRender = editorSource[editorSource.IndexOf("if (_splitPath is not null && _splitOrientation is not null && !_isSplitEditorRendered", StringComparison.Ordinal)..];
+foreach (var (render, flag) in new[] { (primaryRender, "_isEditorRendered = true;"), (splitRender, "_isSplitEditorRendered = true;") })
+{
+    var initialized = render.IndexOf(flag, StringComparison.Ordinal);
+    var diagnostics = render.IndexOf("codeBadgerEditor.attachDiagnostics", StringComparison.Ordinal);
+    if (initialized < 0 || diagnostics < 0 || initialized > diagnostics)
+        throw new Exception("The editor must be marked initialized before diagnostics can trigger a reentrant render.");
+}
+
 var services = new ServiceCollection().AddLogging().BuildServiceProvider();
 await using var renderer = new HtmlRenderer(services, services.GetRequiredService<ILoggerFactory>());
 await renderer.Dispatcher.InvokeAsync(async () =>

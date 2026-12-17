@@ -1266,11 +1266,11 @@
                 var rendered = await JS.InvokeAsync<bool>("codeBadgerEditor.render", renderedHost, renderedContent, renderedPath, _originalContent,
                     EditorSettingsForFile(renderedPath));
                 if (!rendered || _selectedPath != renderedPath || !_editorHost.Equals(renderedHost)) return;
+                _isEditorRendered = true;
                 await JS.InvokeVoidAsync("codeBadgerEditor.attachCompletionKeys", renderedHost);
                 await JS.InvokeVoidAsync("codeBadgerEditor.attachDiagnostics", renderedHost, _dotNetReference);
                 await JS.InvokeVoidAsync("codeBadgerEditor.attachSymbolShortcuts", renderedHost, _dotNetReference);
                 if (_selectedPath != renderedPath || !_editorHost.Equals(renderedHost)) return;
-                _isEditorRendered = true;
                 if (!IsWebDiagnosticFile(renderedPath))
                 {
                     var initialDiagnostics = await JS.InvokeAsync<string>("codeBadgerEditor.getBasicDiagnostics", renderedContent, renderedPath);
@@ -1301,11 +1301,11 @@
                 var rendered = await JS.InvokeAsync<bool>("codeBadgerEditor.render", renderedHost, splitTab.Content, splitTab.Path, splitTab.OriginalContent,
                     EditorSettingsForFile(splitTab.Path));
                 if (!rendered || _splitPath != splitTab.Path || !_splitEditorHost.Equals(renderedHost)) return;
+                _isSplitEditorRendered = true;
                 await JS.InvokeVoidAsync("codeBadgerEditor.attachCompletionKeys", renderedHost);
                 await JS.InvokeVoidAsync("codeBadgerEditor.attachDiagnostics", renderedHost, _dotNetReference);
                 await JS.InvokeVoidAsync("codeBadgerEditor.attachSymbolShortcuts", renderedHost, _dotNetReference);
                 if (_splitPath != splitTab.Path || !_splitEditorHost.Equals(renderedHost)) return;
-                _isSplitEditorRendered = true;
                 await JS.InvokeVoidAsync("codeBadgerEditor.restoreView", renderedHost, splitTab.SelectionStart, splitTab.SelectionEnd,
                     splitTab.SelectionDirection, splitTab.ScrollTop, splitTab.ScrollLeft);
             }

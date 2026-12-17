@@ -11,14 +11,25 @@ public static class ApplicationLogCategories
     public const string Git = "Git";
     public const string Notifications = "Notifications";
     public const string Ai = "AI";
+    public const string Code = "Code";
+    public const string Database = "Database";
 
-    public static readonly string[] All = [General, Git, Notifications, Ai];
+    public static readonly string[] All = [General, Git, Notifications, Ai, Code, Database];
 
     public static string FromLoggerCategory(string? category) => category switch
     {
         "CodeBadger.Git" or "Git" => Git,
         "CodeBadger.Notifications" or "Notifications" => Notifications,
         "CodeBadger.AI" or "AI" => Ai,
+        "CodeBadger.Code" or "Code" => Code,
+        "CodeBadger.Database" or "Database" => Database,
+        _ when category?.EndsWith("RepositorySqlEditor", StringComparison.Ordinal) == true => Database,
+        _ when category?.EndsWith("RepositorySqlQueryAssistantDialog", StringComparison.Ordinal) == true => Database,
+        _ when category?.EndsWith("DatabaseWorkspaceService", StringComparison.Ordinal) == true => Database,
+        _ when category?.EndsWith("RepositoryEditorPage", StringComparison.Ordinal) == true => Code,
+        _ when category?.EndsWith("EditorLanguageServerConnection", StringComparison.Ordinal) == true => Code,
+        _ when category?.EndsWith("EditorLanguageServerSession", StringComparison.Ordinal) == true => Code,
+        _ when category?.EndsWith("CodeBadgerCliAgentRunner", StringComparison.Ordinal) == true => Code,
         _ when category?.EndsWith("GitBranchService", StringComparison.Ordinal) == true => Git,
         _ when category?.EndsWith("GitHostService", StringComparison.Ordinal) == true => Git,
         _ when category?.EndsWith("SlackNotificationService", StringComparison.Ordinal) == true => Notifications,

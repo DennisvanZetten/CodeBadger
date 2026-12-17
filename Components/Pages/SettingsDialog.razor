@@ -879,6 +879,8 @@
         _logLevelValues[ApplicationLogCategories.Git] = Settings.GitLogLevel;
         _logLevelValues[ApplicationLogCategories.Notifications] = Settings.NotificationsLogLevel;
         _logLevelValues[ApplicationLogCategories.Ai] = Settings.AiLogLevel;
+        _logLevelValues[ApplicationLogCategories.Code] = Settings.CodeLogLevel;
+        _logLevelValues[ApplicationLogCategories.Database] = Settings.DatabaseLogLevel;
     }
 
     protected override void OnInitialized()
@@ -1561,6 +1563,8 @@
             Settings.GitLogLevel = _logLevelValues.GetValueOrDefault(ApplicationLogCategories.Git, "Warning");
             Settings.NotificationsLogLevel = _logLevelValues.GetValueOrDefault(ApplicationLogCategories.Notifications, "Warning");
             Settings.AiLogLevel = _logLevelValues.GetValueOrDefault(ApplicationLogCategories.Ai, "Warning");
+            Settings.CodeLogLevel = _logLevelValues.GetValueOrDefault(ApplicationLogCategories.Code, "Warning");
+            Settings.DatabaseLogLevel = _logLevelValues.GetValueOrDefault(ApplicationLogCategories.Database, "Warning");
             await SettingsService.SaveAsync(Settings);
             ApplicationLogs.PruneExpired(Settings.LogRetentionDays);
             Snackbar.Configuration.VisibleStateDuration = Settings.ToastDurationSeconds * 1000;

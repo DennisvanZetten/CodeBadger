@@ -1895,9 +1895,26 @@
         }
     }
 
-    private async Task LoadTerminalStateAsync()
+    private Task? _terminalStateLoad;
+    private Guid _terminalStateLoadOwnerId;
+
+    private Task LoadTerminalStateAsync()
     {
-        _terminalState = await TerminalStateService.LoadAsync(TerminalOwnerId);
+        var ownerId = TerminalOwnerId;
+        if (_terminalStateLoad is not null && _terminalStateLoadOwnerId == ownerId &&
+            !_terminalStateLoad.IsFaulted && !_terminalStateLoad.IsCanceled)
+            return _terminalStateLoad;
+
+        _terminalStateLoadOwnerId = ownerId;
+        return _terminalStateLoad = LoadTerminalStateCoreAsync(ownerId);
+    }
+
+    private async Task LoadTerminalStateCoreAsync(Guid ownerId)
+    {
+        var state = await TerminalStateService.LoadAsync(ownerId);
+        // A group/owner change can occur while the previous load is pending.
+        if (_isDisposed || TerminalOwnerId != ownerId) return;
+        _terminalState = state;
         _terminalSessions.Clear();
         foreach (var storedSession in _terminalState.Sessions)
         {

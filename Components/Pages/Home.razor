@@ -1034,6 +1034,7 @@
 
     private async Task MonitorActiveRepositoryStatusAsync(CancellationToken cancellationToken)
     {
+        var monitorStartedAt = System.Diagnostics.Stopwatch.GetTimestamp();
         using var timer = new PeriodicTimer(TimeSpan.FromSeconds(20));
         try
         {
@@ -1058,7 +1059,12 @@
                         continue;
                     }
 
-            var status = await GitBranchService.GetRepositoryStatusAsync(repository.Path, includeAheadBehind: false);
+                    var refreshStartedAt = System.Diagnostics.Stopwatch.GetTimestamp();
+                    Logger.LogInformation("BackgroundTiming phase=git-status.begin repository={RepositoryId} sinceMonitorStartMs={ElapsedMs}",
+                        repository.Id, System.Diagnostics.Stopwatch.GetElapsedTime(monitorStartedAt).TotalMilliseconds);
+                    var status = await GitBranchService.GetRepositoryStatusAsync(repository.Path, includeAheadBehind: false);
+                    Logger.LogInformation("BackgroundTiming phase=git-status.end repository={RepositoryId} durationMs={DurationMs}",
+                        repository.Id, System.Diagnostics.Stopwatch.GetElapsedTime(refreshStartedAt).TotalMilliseconds);
                     if (!status.IsValid)
                     {
                         Logger.LogWarning("Periodic Git status refresh failed for active repository {RepositoryPath}: {Error}",
@@ -1077,8 +1083,7 @@
                             return;
                         }
 
-                        _branches[repository] = status.Branch;
-                        _gitSnapshots[repository] = snapshot with
+                        var updatedSnapshot = snapshot with
                         {
                             Branch = status.Branch.Branch ?? snapshot.Branch,
                             ChangedFiles = status.ChangedFiles,
@@ -1087,7 +1092,18 @@
                             Ahead = status.Ahead,
                             Behind = status.Behind
                         };
+                        if (updatedSnapshot == snapshot &&
+                            _branches.TryGetValue(repository, out var previousBranch) && previousBranch == status.Branch)
+                        {
+                            Logger.LogInformation("BackgroundTiming phase=git-status.unchanged repository={RepositoryId} durationMs={DurationMs}",
+                                repository.Id, System.Diagnostics.Stopwatch.GetElapsedTime(refreshStartedAt).TotalMilliseconds);
+                            return;
+                        }
+                        _branches[repository] = status.Branch;
+                        _gitSnapshots[repository] = updatedSnapshot;
                         StateHasChanged();
+                        Logger.LogInformation("BackgroundTiming phase=git-status.render-requested repository={RepositoryId} durationMs={DurationMs}",
+                            repository.Id, System.Diagnostics.Stopwatch.GetElapsedTime(refreshStartedAt).TotalMilliseconds);
                     });
                 }
                 catch (Exception exception) when (!cancellationToken.IsCancellationRequested)

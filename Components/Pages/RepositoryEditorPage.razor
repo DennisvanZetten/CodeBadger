@@ -504,10 +504,25 @@
                             <span class="repository-editor-reference-count" hidden="@(ActiveNavigationCount == 0)">@ActiveNavigationCount</span>
                         </button>
                     </div>
-                    <div class="repository-editor-bottom-actions">
+                    <div class="repository-editor-bottom-actions @( _searchTabActive ? "is-search-tab" : null)">
                     @if (_searchTabActive)
                     {
-                        <span class="repository-editor-search-results-heading">@L.T("Results for {0}", _searchQuery)</span>
+                        <span class="repository-editor-search-results-heading">
+                            @if (_searchBusy)
+                            {
+                                @L.T("Searching repository… {0} matches", _searchResults?.Count ?? 0)
+                            }
+                            else
+                            {
+                                @L.T("{0} matches", _searchResults?.Count ?? 0)
+                            }
+                        </span>
+                        @if (_searchBusy)
+                        {
+                            <button type="button" class="repository-editor-search-stop" @onclick="StopSearchAsync">
+                                <MudIcon Icon="@Icons.Material.Filled.Stop" Size="Size.Small" /> @L.T("Stop search")
+                            </button>
+                        }
                     }
                     else if (_diagnosticsTabActive)
                     {
@@ -562,13 +577,9 @@
                 </div>
                 }
                 <section class="repository-editor-search-panel-results" hidden="@(!_searchTabActive)" aria-label="@L.T("Search results")">
-                    @if (_searchBusy)
+                    @if (_searchResults is null)
                     {
-                        <div class="repository-editor-search-no-results">@L.T("Searching repository…")</div>
-                    }
-                    else if (_searchResults is null)
-                    {
-                        <div class="repository-editor-search-no-results">@L.T("Press Enter to search all files.")</div>
+                        <div class="repository-editor-search-no-results">@(_searchBusy ? L.T("Searching repository…") : L.T("Press Enter to search all files."))</div>
                     }
                     else if (_searchResults.Count == 0)
                     {
@@ -846,6 +857,8 @@
     private bool _searchPanelOpen;
     private bool _searchTabActive;
     private bool _searchBusy;
+    private CancellationTokenSource? _searchCancellation;
+    private int _searchRequestId;
     private bool _searchPreferenceInitialized;
     private bool _searchShortcutAttached;
     private bool _explorerClipboardShortcutsAttached;
@@ -2947,6 +2960,11 @@
 
     private async Task ExecuteSearchAsync()
     {
+        _searchCancellation?.Cancel();
+        _searchCancellation?.Dispose();
+        var cancellation = new CancellationTokenSource();
+        _searchCancellation = cancellation;
+        var requestId = ++_searchRequestId;
         _searchPanelOpen = true;
         _searchTabActive = true;
         _diagnosticsTabActive = false;
@@ -2963,6 +2981,8 @@
             _activeSearchResultIndex = -1;
             _activeSearchResult = null;
             _searchBusy = false;
+            _searchCancellation = null;
+            cancellation.Dispose();
             await InvokeAsync(StateHasChanged);
             return;
         }
@@ -2971,28 +2991,42 @@
             if (_repository is null)
             {
                 _searchBusy = false;
+                _searchCancellation = null;
+                cancellation.Dispose();
                 await InvokeAsync(StateHasChanged);
                 return;
             }
             try
             {
-                var results = (await EditorService.SearchAsync(_repository.Path, _searchQuery)).ToList();
                 var openPaths = _tabs.Select(tab => tab.Path).ToHashSet(EditorPathComparer);
-                results.RemoveAll(result => openPaths.Contains(result.RelativePath));
+                var results = new List<RepositoryEditorSearchResult>();
+                await EditorService.SearchAsync(_repository.Path, _searchQuery, cancellation.Token, openPaths,
+                    async fileResults =>
+                    {
+                        if (requestId != _searchRequestId || cancellation.IsCancellationRequested) return;
+                        results.AddRange(fileResults);
+                        _searchResults = results.ToList();
+                        await InvokeAsync(StateHasChanged);
+                    });
                 foreach (var tab in _tabs)
                 {
+                    cancellation.Token.ThrowIfCancellationRequested();
                     var remaining = 200 - results.Count;
                     if (remaining <= 0) break;
-                    results.AddRange(RepositoryEditorService.SearchText(tab.Path, tab.Content, _searchQuery, remaining));
+                    var tabResults = RepositoryEditorService.SearchText(tab.Path, tab.Content, _searchQuery, remaining);
+                    if (tabResults.Count == 0) continue;
+                    results.AddRange(tabResults);
+                    _searchResults = results.ToList();
+                    await InvokeAsync(StateHasChanged);
                 }
-                _searchResults = results;
                 _activeSearchResultIndex = -1;
                 _activeSearchResult = null;
             }
+            catch (OperationCanceledException) { }
             catch (Exception exception)
             {
-                _searchResults = [];
-                Snackbar.Add(L.T("Could not search repository files: {0}", exception.Message), Severity.Error);
+                if (requestId == _searchRequestId)
+                    Snackbar.Add(L.T("Could not search repository files: {0}", exception.Message), Severity.Error);
             }
         }
         else
@@ -3003,7 +3037,22 @@
                 _searchResults = RepositoryEditorService.SearchText(_selectedPath, content, _searchQuery).ToList();
             }
         }
+        if (requestId == _searchRequestId)
+        {
+            _searchBusy = false;
+            _searchCancellation = null;
+            await InvokeAsync(StateHasChanged);
+        }
+        cancellation.Dispose();
+    }
+
+    private async Task StopSearchAsync()
+    {
+        _searchCancellation?.Cancel();
+        _searchCancellation?.Dispose();
+        _searchCancellation = null;
         _searchBusy = false;
+        _searchRequestId++;
         await InvokeAsync(StateHasChanged);
     }
 
@@ -3875,6 +3924,8 @@
     {
         if (_disposed) return;
         _disposed = true;
+        _searchCancellation?.Cancel();
+        _searchCancellation?.Dispose();
         _editorDiagnosticLifetime.Cancel();
         _editorFontSizeSaveCancellation?.Cancel();
         _editorFontSizeSaveCancellation?.Dispose();

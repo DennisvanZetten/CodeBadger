@@ -2709,6 +2709,10 @@ html[data-platform="macos"] .repository-activity-spinner-opencode::before {
 .repository-editor-search-panel-results[hidden] { display: none !important; }
 .repository-editor-search-panel-results .repository-editor-search-results-list { flex: 1 1 0; max-height: none; overflow: auto; }
 .repository-editor-search-panel-results .repository-editor-search-results-heading { flex: 0 0 auto; }
+.repository-editor-bottom-actions.is-search-tab { justify-content: flex-start; }
+.repository-editor-bottom-actions.is-search-tab .repository-editor-search-results-heading { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.repository-editor-search-stop { display: inline-flex; flex: 0 0 auto; align-items: center; justify-content: center; gap: 0.3rem; min-height: 1.85rem; margin-left: auto; padding: 0.2rem 0.65rem; border: 1px solid var(--mud-palette-error); border-radius: 0.3rem; background: color-mix(in srgb, var(--mud-palette-error) 12%, var(--mud-palette-surface)); color: var(--mud-palette-error); font: 600 0.75rem var(--mud-typography-default-family); cursor: pointer; pointer-events: auto; }
+.repository-editor-search-stop:hover { background: var(--mud-palette-action-default-hover); }
 .repository-editor-dock-progress { position: relative; flex: 0 0 2px; overflow: hidden; background: color-mix(in srgb, var(--mud-palette-primary) 18%, transparent); }
 .repository-editor-dock-progress::after { position: absolute; inset: 0 auto 0 -35%; width: 35%; background: var(--mud-palette-primary); content: ""; animation: repository-editor-progress-slide 1.1s ease-in-out infinite; }
 .repository-editor-search-result { display: grid; grid-template-columns: minmax(0, 1fr) 3rem; grid-template-rows: auto auto; align-items: center; column-gap: 0.55rem; row-gap: 0.12rem; width: 100%; min-height: 2.8rem; padding: 0.3rem 0.65rem; border: 0; background: transparent; color: var(--mud-palette-text-primary); text-align: left; cursor: pointer; }

@@ -197,20 +197,28 @@ public sealed class RepositoryEditorService
     }
 
     public async Task<IReadOnlyList<RepositoryEditorSearchResult>> SearchAsync(string repositoryPath, string query,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default, IReadOnlySet<string>? excludedPaths = null,
+        Func<IReadOnlyList<RepositoryEditorSearchResult>, Task>? resultsFound = null)
     {
         var results = new List<RepositoryEditorSearchResult>();
         var root = GetRoot(repositoryPath);
-        var tree = GetTree(root);
-        foreach (var file in FlattenFiles(tree))
+        foreach (var file in EnumerateSearchFiles(root, cancellationToken))
         {
             cancellationToken.ThrowIfCancellationRequested();
+            if (excludedPaths?.Contains(file.RelativePath) == true)
+                continue;
             try
             {
                 if (new FileInfo(Path.Combine(root, file.RelativePath.Replace('/', Path.DirectorySeparatorChar))).Length > MaxFileSize)
                     continue;
                 var content = await ReadFileAsync(root, file.RelativePath, cancellationToken);
-                results.AddRange(SearchText(file.RelativePath, content, query, 200 - results.Count));
+                var fileResults = SearchText(file.RelativePath, content, query, 200 - results.Count);
+                if (fileResults.Count > 0)
+                {
+                    results.AddRange(fileResults);
+                    if (resultsFound is not null)
+                        await resultsFound(fileResults);
+                }
                 if (results.Count >= 200)
                     break;
             }
@@ -220,6 +228,27 @@ public sealed class RepositoryEditorService
         }
 
         return results;
+    }
+
+    private static IEnumerable<RepositoryEditorEntryBuilder> EnumerateSearchFiles(string root, CancellationToken cancellationToken)
+    {
+        var pending = new Queue<string>();
+        pending.Enqueue(root);
+        var entryCount = 0;
+        while (pending.Count > 0 && entryCount < MaxTreeEntries)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var directory = pending.Dequeue();
+            foreach (var entry in ReadDirectoryEntries(root, directory))
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (entryCount++ >= MaxTreeEntries) yield break;
+                if (entry.IsDirectory)
+                    pending.Enqueue(Path.Combine(directory, entry.Name));
+                else
+                    yield return entry;
+            }
+        }
     }
 
     public static IReadOnlyList<RepositoryEditorSearchResult> SearchText(string relativePath, string content, string query,

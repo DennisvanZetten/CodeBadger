@@ -17,11 +17,34 @@
     [Parameter] public string Content { get; set; } = string.Empty;
     [Parameter] public bool Compact { get; set; }
     [Parameter] public string? RepositoryPath { get; set; }
+    private string? _cachedContent;
+    private string? _cachedRepositoryPath;
+    private string? _cachedLanguage;
+    private bool _cachedCompact;
+    private string? _cachedHtml;
+
     private string RenderedHtml
     {
         get
         {
-            var markdown = Content ?? string.Empty;
+            var content = Content ?? string.Empty;
+            if (_cachedHtml is not null && _cachedContent == content &&
+                _cachedRepositoryPath == RepositoryPath && _cachedCompact == Compact &&
+                _cachedLanguage == L.CurrentLanguage)
+                return _cachedHtml;
+
+            var html = RenderHtml(content);
+            _cachedContent = content;
+            _cachedRepositoryPath = RepositoryPath;
+            _cachedCompact = Compact;
+            _cachedLanguage = L.CurrentLanguage;
+            _cachedHtml = html;
+            return html;
+        }
+    }
+
+    private string RenderHtml(string markdown)
+    {
             var codeReferences = new Dictionary<string, (string Path, int Line)>();
             if (Compact && !string.IsNullOrWhiteSpace(RepositoryPath))
             {
@@ -65,7 +88,6 @@
                 var summary = $"<summary title=\"{WebUtility.HtmlEncode(L.T("Show code"))}\"><span class=\"markdown-code-eye\" aria-hidden=\"true\">◉</span><span>{WebUtility.HtmlEncode(label)}</span><span class=\"markdown-code-lines\">{WebUtility.HtmlEncode(linesLabel)}</span><button type=\"button\" class=\"markdown-code-copy\" title=\"{WebUtility.HtmlEncode(L.T("Copy code"))}\" aria-label=\"{WebUtility.HtmlEncode(L.T("Copy code"))}\"><span aria-hidden=\"true\">⧉</span></button></summary>";
                 return $"<details class=\"markdown-code-fold\">{summary}<pre><code{match.Groups["attributes"].Value}>{code}</code></pre></details>";
             }, RegexOptions.Singleline | RegexOptions.CultureInvariant);
-        }
     }
 
 }

@@ -1453,17 +1453,13 @@ public sealed class OpenCodeActivityService
             var json = await output;
             var containsProviderConfiguration = path.StartsWith("/api/model", StringComparison.Ordinal) ||
                                                 path.StartsWith("/api/config", StringComparison.Ordinal);
-            if (method is not null && !containsProviderConfiguration)
+            if (!containsProviderConfiguration)
             {
-                const int maximumResponseLogLength = 12000;
-                var responseExcerpt = json.Length <= maximumResponseLogLength ? json : json[..maximumResponseLogLength] + "… [truncated]";
-                _logger.LogInformation("Managed OpenCode API {ApiPath} response body: {ResponseBody}", path, responseExcerpt);
-            }
-            if (method != HttpMethod.Post && !containsProviderConfiguration)
-            {
-                const int maximumResponseLogLength = 12000;
-                var responseExcerpt = json.Length <= maximumResponseLogLength ? json : json[..maximumResponseLogLength] + "… [truncated]";
-                _logger.LogInformation("Managed OpenCode API {ApiPath} response body: {ResponseBody}", path, responseExcerpt);
+                // Polling repeatedly returns the complete message history. Do
+                // not send that payload through logging/redaction, debugger
+                // output and live viewers on every poll (or twice for PUT).
+                _logger.LogDebug("Managed OpenCode API {ApiPath} response received ({ResponseCharacters} characters). Response content omitted.",
+                    path, json.Length);
             }
             _logger.LogInformation("Managed OpenCode API {ApiPath} completed successfully in {ElapsedMilliseconds} ms.",
                 path, Stopwatch.GetElapsedTime(startedAt).TotalMilliseconds);

@@ -1729,6 +1729,8 @@
         await InvokeAsync(StateHasChanged);
     }
 
+    private Task<LauncherSettings>? _initialWorkspaceSettings;
+
     protected override async Task OnParametersSetAsync()
     {
         var previousGroupId = _lastGroupId;
@@ -1770,8 +1772,15 @@
         // Set the terminal command before the first await. Blazor can render and run
         // OnAfterRenderAsync while the remaining asynchronous initialization is pending.
         _agentCommand = AgentTools.GetCommand(AgentRepository.AgentTool);
-        _settings = await SettingsService.LoadAsync();
-        _workspaceSettingsLoaded = true;
+        if (!_workspaceSettingsLoaded)
+        {
+            // Parent status updates may re-enter this lifecycle while the first
+            // load is pending. Share that load rather than queueing another
+            // settings/SecureStorage read for every repository tab and update.
+            _initialWorkspaceSettings ??= SettingsService.LoadAsync();
+            _settings = await _initialWorkspaceSettings;
+            _workspaceSettingsLoaded = true;
+        }
         SynchronizeGroupGitMode();
 
         if (groupChanged && previousGroupId is not null && currentGroupId is not null)

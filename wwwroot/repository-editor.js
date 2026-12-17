@@ -949,11 +949,14 @@ function findBasicDiagnostics(source, filePath) {
             }
         }
         const bareIdentifier = /^\s*([A-Za-z_]\w*)\s*;?\s*$/gm;
+        const enumBodies = [...source.matchAll(/\benum\s+[A-Za-z_]\w*(?:\s*:\s*[\w.]+)?\s*\{([\s\S]*?)\}/g)]
+            .map(match => [match.index + match[0].indexOf("{") + 1, match.index + match[0].length - 1]);
         for (const match of source.matchAll(bareIdentifier)) {
+            const position = match.index + match[0].indexOf(match[1]);
+            if (enumBodies.some(([start, end]) => position >= start && position < end)) continue;
             const name = match[1];
             if (reserved.has(name)) continue;
-            const start = match.index + match[0].indexOf(name);
-            add(start, start + name.length, `Invalid standalone identifier '${name}'.`);
+            add(position, position + name.length, `Invalid standalone identifier '${name}'.`);
         }
     }
     return diagnostics.sort((left, right) => left.Start - right.Start);

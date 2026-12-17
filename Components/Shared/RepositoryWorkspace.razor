@@ -1931,6 +1931,40 @@
 
     private string? _notificationSetupError;
 
+    private IJSObjectReference? _responsivenessModule;
+    private bool _responsivenessStarted;
+    private readonly CancellationTokenSource _responsivenessLifetime = new();
+
+    [JSInvokable]
+    public void ReportInputLatency(string phase, double durationMs, double sinceAttachMs)
+    {
+        if (phase is not ("browser.event-loop" or "browser.input-dispatch" or "browser.input-frame")) return;
+        Logger.LogInformation("InputTiming phase={Phase} durationMs={DurationMs} sinceAttachMs={ElapsedMs} repository={RepositoryId}",
+            phase, durationMs, sinceAttachMs, Repository.Id);
+    }
+
+    private async Task MonitorUiLatencyAsync(CancellationToken token)
+    {
+        var started = Stopwatch.GetTimestamp();
+        try
+        {
+            while (Stopwatch.GetElapsedTime(started).TotalSeconds < 120)
+            {
+                await Task.Delay(500, token);
+                var queuedAt = Stopwatch.GetTimestamp();
+                await InvokeAsync(() =>
+                {
+                    var duration = Stopwatch.GetElapsedTime(queuedAt).TotalMilliseconds;
+                    if (!_isDisposed && IsWorkspaceActive && duration >= 200)
+                        Logger.LogInformation("InputTiming phase=dotnet.ui-dispatch durationMs={DurationMs} sinceAttachMs={ElapsedMs} repository={RepositoryId}",
+                            duration, Stopwatch.GetElapsedTime(started).TotalMilliseconds, Repository.Id);
+                });
+            }
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+        catch (ObjectDisposedException) { }
+    }
+
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
         foreach (var measuredSession in _terminalSessions.Where(session => session.MeasureCompletionRender))
@@ -2039,6 +2073,19 @@
             {
                 Logger.LogWarning(exception, "CodeBadger composer behavior could not be initialized.");
             }
+        }
+
+        if (!_responsivenessStarted && _composerAttached && IsWorkspaceActive)
+        {
+            _responsivenessStarted = true;
+            try
+            {
+                _selfReference ??= DotNetObjectReference.Create(this);
+                _responsivenessModule = await JS.InvokeAsync<IJSObjectReference>("import", "./terminal-responsiveness.js");
+                await _responsivenessModule.InvokeVoidAsync("attach", _terminalStack, _selfReference);
+                _ = Task.Run(() => MonitorUiLatencyAsync(_responsivenessLifetime.Token));
+            }
+            catch (JSException exception) { Logger.LogDebug(exception, "Could not attach temporary input timing probes."); }
         }
 
         if (_composerModule is not null)
@@ -4604,6 +4651,16 @@
 
     public async ValueTask DisposeAsync()
     {
+        _responsivenessLifetime.Cancel();
+        if (_responsivenessModule is not null)
+        {
+            try
+            {
+                await _responsivenessModule.InvokeVoidAsync("detach", _terminalStack);
+                await _responsivenessModule.DisposeAsync();
+            }
+            catch (JSException) { }
+        }
         SettingsService.SettingsSaved -= HandleSettingsSaved;
         TerminalStateService.SessionSelectionRequested -= HandleSessionSelectionRequested;
         SqlResultsShareBridge.ResultsShared -= HandleSqlResultsSharedAsync;

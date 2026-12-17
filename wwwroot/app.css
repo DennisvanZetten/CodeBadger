@@ -2707,7 +2707,8 @@ html[data-platform="macos"] .repository-activity-spinner-opencode::before {
 .repository-editor-search-results-list { max-height: calc(min(15rem, 35vh) - 2.2rem); overflow: auto; }
 .repository-editor-search-panel-results { display: flex; flex: 1 1 0; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; }
 .repository-editor-search-panel-results[hidden] { display: none !important; }
-.repository-editor-search-panel-results .repository-editor-search-results-list { flex: 1 1 0; max-height: none; overflow: auto; }
+.repository-editor-search-panel-results .repository-editor-search-results-list { flex: 1 1 0; min-height: 0; max-height: none; overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; scrollbar-gutter: stable; }
+.repository-editor-search-panel-results .repository-editor-search-result { flex: 0 0 auto; }
 .repository-editor-search-panel-results .repository-editor-search-results-heading { flex: 0 0 auto; }
 .repository-editor-bottom-actions.is-search-tab { justify-content: flex-start; }
 .repository-editor-bottom-actions.is-search-tab .repository-editor-search-results-heading { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

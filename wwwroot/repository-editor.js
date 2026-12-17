@@ -272,6 +272,66 @@ window.codeBadgerEditor = {
         else if (activeBox.bottom > listBox.bottom)
             list.scrollTop += activeBox.bottom - listBox.bottom;
     },
+    updateSearchResultsList: function (host, results, query, dotNetReference) {
+        if (!host || !Array.isArray(results)) return;
+        let list = host.querySelector(":scope > .repository-editor-search-results-list");
+        if (!list) {
+            host.replaceChildren();
+            list = document.createElement("div");
+            list.className = "repository-editor-search-results-list";
+            host.append(list);
+        }
+        if (!list.__searchResultClickHandler && dotNetReference) {
+            list.__searchResultClickHandler = event => {
+                const result = event.target.closest(".repository-editor-search-result");
+                if (!result || !list.contains(result)) return;
+                event.preventDefault();
+                dotNetReference.invokeMethodAsync("OpenSearchResultFromIndexAsync", Number(result.dataset.searchResultIndex));
+            };
+            list.addEventListener("click", list.__searchResultClickHandler);
+        }
+
+        const fragment = document.createDocumentFragment();
+        for (const [index, result] of results.entries()) {
+            const button = document.createElement("button");
+            button.type = "button";
+            button.className = "repository-editor-search-result";
+            button.dataset.searchResultIndex = String(index);
+            button.dataset.searchResultPath = result.relativePath;
+            button.dataset.searchResultPosition = String(result.index);
+
+            const location = document.createElement("span");
+            location.className = "repository-editor-search-result-location";
+            location.title = result.relativePath;
+            location.textContent = result.relativePath;
+
+            const line = document.createElement("span");
+            line.className = "repository-editor-search-result-line";
+            line.textContent = String(result.line);
+
+            const snippet = document.createElement("code");
+            snippet.className = "repository-editor-search-result-snippet";
+            const column = Math.max(0, Math.min(result.column || 0, result.snippet.length));
+            const beforeStart = Math.max(0, column - 24);
+            const before = document.createElement("span");
+            before.className = "repository-editor-search-context";
+            before.textContent = (beforeStart > 0 ? "…" : "") + result.snippet.slice(beforeStart, column);
+            const hit = document.createElement("mark");
+            hit.className = "repository-editor-search-hit";
+            hit.textContent = result.snippet.slice(column, column + query.length);
+            const afterStart = Math.min(result.snippet.length, column + query.length);
+            const afterEnd = Math.min(result.snippet.length, afterStart + 40);
+            const after = document.createElement("span");
+            after.className = "repository-editor-search-context";
+            after.textContent = result.snippet.slice(afterStart, afterEnd) + (afterEnd < result.snippet.length ? "…" : "");
+            snippet.append(before, hit, after);
+            button.append(location, line, snippet);
+            fragment.append(button);
+        }
+        const scrollTop = list.scrollTop;
+        list.replaceChildren(fragment);
+        list.scrollTop = scrollTop;
+    },
     setSearchHighlights: function (host, matches, activeIndex, length) {
         if (!host) return;
         host._searchMatches = matches || [];

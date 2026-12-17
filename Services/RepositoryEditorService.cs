@@ -1,9 +1,15 @@
+using System.Collections.Concurrent;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+
 namespace CodeBadger.Services;
 
 public sealed class RepositoryEditorService
 {
     private const int MaxFileSize = 2 * 1024 * 1024;
     private const int MaxTreeEntries = 20_000;
+    private const int MaxSearchResults = 200;
     private const int MaxDiagnosticFiles = 100;
     private const int MaxDiagnosticCharacters = 1024 * 1024;
     private static readonly HashSet<string> DiagnosticExtensions = new(StringComparer.OrdinalIgnoreCase)
@@ -14,6 +20,9 @@ public sealed class RepositoryEditorService
     {
         ".git", "node_modules", "bin", "obj", ".vs", ".idea"
     };
+        private static readonly JsonSerializerOptions SearchIndexJsonOptions = new() { PropertyNameCaseInsensitive = true };
+    private readonly ConcurrentDictionary<string, RepositoryTextIndex> _searchIndexes = new(
+        OperatingSystem.IsWindows() || OperatingSystem.IsMacOS() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
 
     public IReadOnlyList<RepositoryEditorEntry> GetTree(string repositoryPath)
     {
@@ -200,34 +209,450 @@ public sealed class RepositoryEditorService
         CancellationToken cancellationToken = default, IReadOnlySet<string>? excludedPaths = null,
         Func<IReadOnlyList<RepositoryEditorSearchResult>, Task>? resultsFound = null)
     {
-        var results = new List<RepositoryEditorSearchResult>();
         var root = GetRoot(repositoryPath);
-        foreach (var file in EnumerateSearchFiles(root, cancellationToken))
+        var index = _searchIndexes.GetOrAdd(root, CreateSearchIndex);
+        return await Task.Run(() => index.SearchAsync(root, query, cancellationToken, excludedPaths, resultsFound), cancellationToken);
+    }
+
+    private static RepositoryTextIndex CreateSearchIndex(string root)
+    {
+        var digest = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(root)));
+        var directory = Path.Combine(FileSystem.AppDataDirectory, "SearchIndex");
+        return new RepositoryTextIndex(Path.Combine(directory, digest + ".trigram-v1.json.gz"));
+    }
+
+    private sealed class RepositoryTextIndex(string cachePath)
+    {
+        private readonly SemaphoreSlim _gate = new(1, 1);
+        private readonly ConcurrentDictionary<string, byte> _indexedPaths = new(
+            OperatingSystem.IsWindows() || OperatingSystem.IsMacOS() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+        private readonly SemaphoreSlim _saveGate = new(1, 1);
+        private readonly ConcurrentDictionary<string, byte> _changedPaths = new(
+            OperatingSystem.IsWindows() || OperatingSystem.IsMacOS() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+        private readonly Dictionary<string, SearchDocument> _documents = new(
+            OperatingSystem.IsWindows() || OperatingSystem.IsMacOS() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+        private readonly Dictionary<long, HashSet<string>> _postings = new();
+        private FileSystemWatcher? _watcher;
+        private bool _loaded;
+        private volatile bool _needsFullScan = true;
+        private bool _dirty;
+        private int _watcherGeneration;
+
+        public async Task<IReadOnlyList<RepositoryEditorSearchResult>> SearchAsync(string root, string query,
+            CancellationToken cancellationToken, IReadOnlySet<string>? excludedPaths,
+            Func<IReadOnlyList<RepositoryEditorSearchResult>, Task>? resultsFound)
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            if (excludedPaths?.Contains(file.RelativePath) == true)
-                continue;
+            var results = new List<RepositoryEditorSearchResult>();
+            if (string.IsNullOrWhiteSpace(query)) return results;
+            await _gate.WaitAsync(cancellationToken);
             try
             {
-                if (new FileInfo(Path.Combine(root, file.RelativePath.Replace('/', Path.DirectorySeparatorChar))).Length > MaxFileSize)
-                    continue;
-                var content = await ReadFileAsync(root, file.RelativePath, cancellationToken);
-                var fileResults = SearchText(file.RelativePath, content, query, 200 - results.Count);
-                if (fileResults.Count > 0)
+                await LoadAsync(cancellationToken);
+                var resultsByFile = new Dictionary<string, IReadOnlyList<RepositoryEditorSearchResult>>(_documents.Comparer);
+                var cachedResultsByFile = new HashSet<string>(_documents.Comparer);
+                void PublishResults()
                 {
-                    results.AddRange(fileResults);
-                    if (resultsFound is not null)
-                        await resultsFound(fileResults);
+                    results.Clear();
+                    foreach (var pair in resultsByFile)
+                    {
+                        var remaining = MaxSearchResults - results.Count;
+                        if (remaining <= 0) break;
+                        results.AddRange(pair.Value.Take(remaining));
+                    }
                 }
-                if (results.Count >= 200)
-                    break;
+
+                foreach (var document in FindCandidates(query))
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    if (excludedPaths?.Contains(document.RelativePath) == true) continue;
+                    var cachedMatches = await SearchIndexedDocumentAsync(root, document, query, cancellationToken);
+                    document.Content = null;
+                    if (cachedMatches.Count == 0)
+                    {
+                        cachedResultsByFile.Remove(document.RelativePath);
+                        continue;
+                    }
+                    if (!resultsByFile.ContainsKey(document.RelativePath))
+                        resultsByFile[document.RelativePath] = cachedMatches;
+                    cachedResultsByFile.Add(document.RelativePath);
+                    PublishResults();
+                    if (resultsFound is not null) await resultsFound(results.ToArray());
+                    if (results.Count >= MaxSearchResults) break;
+                }
+
+                EnsureWatcher(root);
+                if (_needsFullScan)
+                {
+                    var scanGeneration = Volatile.Read(ref _watcherGeneration);
+                    var scannedPaths = new HashSet<string>(_documents.Comparer);
+                    var seen = new HashSet<string>(_documents.Comparer);
+                    var pendingCachedDocuments = _documents.Values
+                        .Where(document => cachedResultsByFile.Contains(document.RelativePath))
+                        .ToDictionary(document => document.RelativePath, document => document, _documents.Comparer);
+                    var lastStaleCheckUtcTicks = DateTime.UtcNow.Ticks;
+                    foreach (var entry in EnumerateSearchFiles(root, cancellationToken))
+                    {
+                        cancellationToken.ThrowIfCancellationRequested();
+                        seen.Add(entry.RelativePath);
+                        _indexedPaths[entry.RelativePath] = 0;
+                        scannedPaths.Add(entry.RelativePath);
+                        pendingCachedDocuments.Remove(entry.RelativePath);
+                        if (DateTime.UtcNow.Ticks - lastStaleCheckUtcTicks >= TimeSpan.FromSeconds(2).Ticks)
+                        {
+                            foreach (var stalePath in _indexedPaths.Keys.Where(path => !seen.Contains(path)).ToArray())
+                            {
+                                _indexedPaths.TryRemove(stalePath, out _);
+                                var hadResults = resultsByFile.Remove(stalePath);
+                                RemoveDocument(stalePath);
+                                if (!hadResults) continue;
+                                PublishResults();
+                                if (resultsFound is not null) await resultsFound(results.ToArray());
+                            }
+                            lastStaleCheckUtcTicks = DateTime.UtcNow.Ticks;
+                        }
+                        var changed = await RefreshDocumentAsync(root, entry.RelativePath, cancellationToken);
+                        if (!changed)
+                        {
+                            if (pendingCachedDocuments.TryGetValue(entry.RelativePath, out var cachedDocument))
+                            {
+                                var matches = await SearchIndexedDocumentAsync(root, cachedDocument, query, cancellationToken);
+                                cachedDocument.Content = null;
+                                if (matches.Count > 0) resultsByFile[entry.RelativePath] = matches;
+                                else resultsByFile.Remove(entry.RelativePath);
+                            }
+                            if (pendingCachedDocuments.Count == 0 && results.Count >= MaxSearchResults)
+                                break;
+                            continue;
+                        }
+                        cachedResultsByFile.Remove(entry.RelativePath);
+                        resultsByFile.Remove(entry.RelativePath);
+                        if (excludedPaths?.Contains(entry.RelativePath) == true || !_documents.TryGetValue(entry.RelativePath, out var indexedDocument))
+                            continue;
+                        var content = indexedDocument.Content ?? string.Empty;
+                        var fileMatches = SearchText(entry.RelativePath, content, query, MaxSearchResults);
+                        if (fileMatches.Count == 0) continue;
+                        resultsByFile[entry.RelativePath] = fileMatches;
+                        PublishResults();
+                        if (resultsFound is not null) await resultsFound(results.ToArray());
+                        if (pendingCachedDocuments.Count == 0 && results.Count >= MaxSearchResults)
+                            break;
+                    }
+
+                    foreach (var stalePath in _indexedPaths.Keys.Where(path => !seen.Contains(path)).ToArray())
+                    {
+                        _indexedPaths.TryRemove(stalePath, out _);
+                        cachedResultsByFile.Remove(stalePath);
+                        var hadResults = resultsByFile.Remove(stalePath);
+                        RemoveDocument(stalePath);
+                        if (!hadResults) continue;
+                        PublishResults();
+                        if (resultsFound is not null) await resultsFound(results.ToArray());
+                    }
+                    _needsFullScan = scanGeneration != Volatile.Read(ref _watcherGeneration);
+                    foreach (var changedPath in _changedPaths.Keys.ToArray())
+                    {
+                        if (scannedPaths.Contains(changedPath) || !_changedPaths.TryRemove(changedPath, out _)) continue;
+                        var changed = await RefreshDocumentAsync(root, changedPath, cancellationToken, forceRefresh: true);
+                        if (!changed) continue;
+                        var resultsChanged = await RefreshResultAsync(root, changedPath, query, excludedPaths, resultsByFile, cancellationToken);
+                        if (!resultsChanged) continue;
+                        PublishResults();
+                        if (resultsFound is not null) await resultsFound(results.ToArray());
+                    }
+                    PublishResults();
+                    if (resultsFound is not null) await resultsFound(results.ToArray());
+                }
+                else
+                {
+                    foreach (var path in _changedPaths.Keys.ToArray())
+                    {
+                        cancellationToken.ThrowIfCancellationRequested();
+                        if (!_changedPaths.TryRemove(path, out _)) continue;
+                        var changed = await RefreshDocumentAsync(root, path, cancellationToken, forceRefresh: true);
+                        var resultsChanged = false;
+                        if (changed)
+                            resultsChanged = await RefreshResultAsync(root, path, query, excludedPaths, resultsByFile, cancellationToken);
+                        else if (_documents.TryGetValue(path, out var cachedDocument) && resultsByFile.ContainsKey(path))
+                        {
+                            var matches = await SearchIndexedDocumentAsync(root, cachedDocument, query, cancellationToken);
+                            cachedDocument.Content = null;
+                            if (matches.Count > 0) resultsByFile[path] = matches;
+                            else resultsByFile.Remove(path);
+                            resultsChanged = true;
+                        }
+                        else
+                            resultsChanged = resultsByFile.Remove(path);
+                        if (!changed && !resultsChanged) continue;
+                        PublishResults();
+                        if (resultsFound is not null) await resultsFound(results.ToArray());
+                    }
+                }
+
+                if (_dirty) await SaveAsync(cancellationToken);
+                return results;
             }
-            catch (InvalidOperationException) { }
+            finally
+            {
+                if (_dirty) await SaveAsync(CancellationToken.None);
+                _gate.Release();
+            }
+        }
+
+        private async Task LoadAsync(CancellationToken cancellationToken)
+        {
+            if (_loaded) return;
+            _loaded = true;
+            try
+            {
+                if (!File.Exists(cachePath)) return;
+                await using var fileStream = File.OpenRead(cachePath);
+                await using var stream = new System.IO.Compression.GZipStream(fileStream,
+                    System.IO.Compression.CompressionMode.Decompress);
+                var cached = await JsonSerializer.DeserializeAsync<List<SearchDocument>>(stream, SearchIndexJsonOptions, cancellationToken);
+                if (cached is null) return;
+                foreach (var document in cached)
+                {
+                    if (string.IsNullOrEmpty(document.RelativePath)) continue;
+                    document.Trigrams ??= [];
+                    document.Content = null;
+                    _documents[document.RelativePath] = document;
+                    _indexedPaths[document.RelativePath] = 0;
+                    AddDocument(document);
+                }
+            }
+            catch (JsonException) { _documents.Clear(); _postings.Clear(); _indexedPaths.Clear(); }
             catch (IOException) { }
             catch (UnauthorizedAccessException) { }
         }
 
-        return results;
+        private void EnsureWatcher(string root)
+        {
+            if (_watcher is not null || !Directory.Exists(root)) return;
+            try
+            {
+                _watcher = new FileSystemWatcher(root)
+                {
+                    IncludeSubdirectories = true,
+                    InternalBufferSize = 64 * 1024,
+                    NotifyFilter = NotifyFilters.FileName | NotifyFilters.DirectoryName | NotifyFilters.LastWrite | NotifyFilters.Size,
+                    EnableRaisingEvents = true
+                };
+                _watcher.Changed += (_, args) => QueueChangedPath(root, args.FullPath);
+                _watcher.Created += (_, args) => QueueChangedPath(root, args.FullPath);
+                _watcher.Deleted += (_, args) => QueueDeletedPath(root, args.FullPath);
+                _watcher.Renamed += (_, args) =>
+                {
+                    if (Directory.Exists(args.FullPath) || Directory.Exists(args.OldFullPath))
+                    {
+                        InvalidateIndex();
+                        return;
+                    }
+                    QueueChangedPath(root, args.OldFullPath);
+                    QueueChangedPath(root, args.FullPath);
+                };
+                _watcher.Error += (_, _) => InvalidateIndex();
+            }
+            catch (IOException) { InvalidateIndex(); }
+            catch (UnauthorizedAccessException) { InvalidateIndex(); }
+        }
+
+        private void InvalidateIndex()
+        {
+            Interlocked.Increment(ref _watcherGeneration);
+            _needsFullScan = true;
+        }
+
+        private void QueueChangedPath(string root, string fullPath)
+        {
+            var relativePath = Path.GetRelativePath(root, fullPath);
+            if (relativePath == "." || relativePath.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal))
+                return;
+            if (relativePath.Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
+                .Any(segment => IgnoredDirectories.Contains(segment))) return;
+            try
+            {
+                if (Directory.Exists(fullPath))
+                {
+                    InvalidateIndex();
+                    return;
+                }
+            }
+            catch (IOException) { InvalidateIndex(); return; }
+            _changedPaths[relativePath.Replace(Path.DirectorySeparatorChar, '/')] = 0;
+            Interlocked.Increment(ref _watcherGeneration);
+        }
+
+        private void QueueDeletedPath(string root, string fullPath)
+        {
+            var relativePath = Path.GetRelativePath(root, fullPath);
+            if (relativePath.Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
+                .Any(segment => IgnoredDirectories.Contains(segment))) return;
+            if (_indexedPaths.Keys.Any(path => path.StartsWith(relativePath.Replace(Path.DirectorySeparatorChar, '/') + "/", StringComparison.OrdinalIgnoreCase)))
+            {
+                InvalidateIndex();
+                return;
+            }
+            _changedPaths[relativePath.Replace(Path.DirectorySeparatorChar, '/')] = 0;
+            _indexedPaths.TryRemove(relativePath.Replace(Path.DirectorySeparatorChar, '/'), out _);
+            Interlocked.Increment(ref _watcherGeneration);
+        }
+
+        private async Task<bool> RefreshDocumentAsync(string root, string path, CancellationToken cancellationToken, bool forceRefresh = false)
+        {
+            var absolutePath = Path.Combine(root, path.Replace('/', Path.DirectorySeparatorChar));
+            try
+            {
+                var info = new FileInfo(absolutePath);
+                if (!info.Exists || info.Length > MaxFileSize)
+                {
+                    var wasIndexed = _documents.ContainsKey(path);
+                    RemoveDocument(path);
+                    if (wasIndexed) _indexedPaths.TryRemove(path, out _);
+                    return wasIndexed;
+                }
+                if (!forceRefresh && _documents.TryGetValue(path, out var existing) &&
+                    existing.Length == info.Length && existing.LastWriteUtcTicks == info.LastWriteTimeUtc.Ticks)
+                {
+                    existing.Content = null;
+                    return false;
+                }
+                var content = await File.ReadAllTextAsync(absolutePath, cancellationToken);
+                RemoveDocument(path);
+                var document = new SearchDocument
+                {
+                    RelativePath = path,
+                    Length = info.Length,
+                    LastWriteUtcTicks = info.LastWriteTimeUtc.Ticks,
+                    Content = content,
+                    Trigrams = GetTrigrams(content).Distinct().ToArray()
+                };
+                _documents[path] = document;
+                AddDocument(document);
+                _indexedPaths[path] = 0;
+                _dirty = true;
+                return true;
+            }
+            catch (FileNotFoundException) { var wasIndexed = _documents.ContainsKey(path); RemoveDocument(path); _indexedPaths.TryRemove(path, out _); return wasIndexed; }
+            catch (DirectoryNotFoundException) { var wasIndexed = _documents.ContainsKey(path); RemoveDocument(path); _indexedPaths.TryRemove(path, out _); return wasIndexed; }
+            catch (InvalidOperationException) { var wasIndexed = _documents.ContainsKey(path); RemoveDocument(path); _indexedPaths.TryRemove(path, out _); return wasIndexed; }
+            catch (IOException) { return false; }
+            catch (UnauthorizedAccessException) { return false; }
+        }
+
+        private async Task<bool> RefreshResultAsync(string root, string path, string query, IReadOnlySet<string>? excludedPaths,
+            Dictionary<string, IReadOnlyList<RepositoryEditorSearchResult>> resultsByFile, CancellationToken cancellationToken)
+        {
+            var hadResults = resultsByFile.Remove(path);
+            if (excludedPaths?.Contains(path) == true || !_documents.TryGetValue(path, out var document)) return hadResults;
+            var content = await ReadDocumentContentAsync(root, document, cancellationToken);
+            var matches = SearchText(path, content, query, MaxSearchResults);
+            if (matches.Count > 0) resultsByFile[path] = matches;
+            document.Content = null;
+            return hadResults || matches.Count > 0;
+        }
+
+        private static async Task<string> ReadDocumentContentAsync(string root, SearchDocument document, CancellationToken cancellationToken)
+        {
+            if (document.Content is not null) return document.Content;
+            var absolutePath = Path.Combine(root, document.RelativePath.Replace('/', Path.DirectorySeparatorChar));
+            return await File.ReadAllTextAsync(absolutePath, cancellationToken);
+        }
+
+        private static async Task<IReadOnlyList<RepositoryEditorSearchResult>> SearchIndexedDocumentAsync(string root,
+            SearchDocument document, string query, CancellationToken cancellationToken)
+        {
+            try
+            {
+                var content = await ReadDocumentContentAsync(root, document, cancellationToken);
+                return SearchText(document.RelativePath, content, query, MaxSearchResults);
+            }
+            catch (FileNotFoundException) { return []; }
+            catch (DirectoryNotFoundException) { return []; }
+            catch (IOException) { return []; }
+            catch (UnauthorizedAccessException) { return []; }
+        }
+
+        private async Task SaveAsync(CancellationToken cancellationToken)
+        {
+            await _saveGate.WaitAsync(cancellationToken);
+            try
+            {
+                var directory = Path.GetDirectoryName(cachePath)!;
+                Directory.CreateDirectory(directory);
+                var temporaryPath = cachePath + ".tmp";
+                await using (var fileStream = File.Create(temporaryPath))
+                await using (var stream = new System.IO.Compression.GZipStream(fileStream,
+                                 System.IO.Compression.CompressionLevel.Optimal))
+                    await JsonSerializer.SerializeAsync(stream, _documents.Values, SearchIndexJsonOptions, cancellationToken);
+                File.Move(temporaryPath, cachePath, overwrite: true);
+                _dirty = false;
+            }
+            catch (OperationCanceledException) { throw; }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+            finally { _saveGate.Release(); }
+        }
+
+        private void AddDocument(SearchDocument document)
+        {
+            foreach (var gram in document.Trigrams)
+            {
+                if (!_postings.TryGetValue(gram, out var paths))
+                    _postings[gram] = paths = new HashSet<string>(_documents.Comparer);
+                paths.Add(document.RelativePath);
+            }
+        }
+
+        private void RemoveDocument(string path)
+        {
+            if (!_documents.Remove(path, out var oldDocument)) return;
+            _dirty = true;
+            foreach (var gram in oldDocument.Trigrams)
+            {
+                if (!_postings.TryGetValue(gram, out var paths)) continue;
+                paths.Remove(path);
+                if (paths.Count == 0) _postings.Remove(gram);
+            }
+        }
+
+        private IEnumerable<SearchDocument> FindCandidates(string query)
+        {
+            var grams = GetTrigrams(query).Distinct().ToArray();
+            if (grams.Length == 0) return _documents.Values;
+            HashSet<string>? candidates = null;
+            foreach (var gram in grams)
+            {
+                if (!_postings.TryGetValue(gram, out var paths)) return [];
+                if (candidates is null || paths.Count < candidates.Count)
+                    candidates = new HashSet<string>(paths, _documents.Comparer);
+                else
+                    candidates.IntersectWith(paths);
+                if (candidates.Count == 0) return [];
+            }
+            return candidates.Select(path => _documents[path]).OrderBy(document => document.RelativePath, StringComparer.OrdinalIgnoreCase).ToArray();
+        }
+
+        private static IEnumerable<long> GetTrigrams(string text)
+        {
+            if (text.Length < 3) yield break;
+            for (var i = 0; i <= text.Length - 3; i++)
+            {
+                var first = char.ToUpperInvariant(text[i]);
+                var second = char.ToUpperInvariant(text[i + 1]);
+                var third = char.ToUpperInvariant(text[i + 2]);
+                yield return ((long)first << 32) | ((long)second << 16) | third;
+            }
+        }
+
+        private sealed class SearchDocument
+        {
+            public string RelativePath { get; set; } = string.Empty;
+            public long Length { get; set; }
+            public long LastWriteUtcTicks { get; set; }
+            [System.Text.Json.Serialization.JsonIgnore]
+            public string? Content { get; set; }
+            public long[] Trigrams { get; set; } = [];
+        }
     }
 
     private static IEnumerable<RepositoryEditorEntryBuilder> EnumerateSearchFiles(string root, CancellationToken cancellationToken)

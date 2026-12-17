@@ -480,7 +480,7 @@
                             <button type="button" class="repository-editor-bottom-tab @(_searchTabActive ? "is-active" : null)" role="tab"
                                     aria-selected="@_searchTabActive" @onclick="ShowSearchTab">
                                 <MudIcon Icon="@Icons.Material.Filled.Search" Size="Size.Small" /> @L.T("Search")
-                                <span class="repository-editor-reference-count" hidden="@(_searchResults is null)">@(_searchResults?.Count ?? 0)</span>
+                            <span class="repository-editor-reference-count" hidden="@(_searchResults is null)">@(_searchResults?.Count ?? 0)</span>
                             </button>
                         }
                         @if (_buildTerminalOpen)
@@ -508,9 +508,13 @@
                     @if (_searchTabActive)
                     {
                         <span class="repository-editor-search-results-heading">
-                            @if (_searchBusy)
+                            @if (_searchBusy && _searchIndexingBusy)
                             {
                                 @L.T("Searching repository… {0} matches", _searchResults?.Count ?? 0)
+                            }
+                            else if (_searchBusy)
+                            {
+                                @L.T("Searching repository…")
                             }
                             else
                             {
@@ -576,10 +580,37 @@
                                         Command="" IsVisible="@IsActive" PreserveSession="true" SessionReadyChanged="SetBuildTerminalReady" />
                 </div>
                 }
-                <section class="repository-editor-search-panel-results" hidden="@(!_searchTabActive)" aria-label="@L.T("Search results")">
-                    @if (_searchResults is null)
+                <section @ref="_searchResultsListHost" class="repository-editor-search-panel-results" hidden="@(!_searchTabActive)" aria-label="@L.T("Search results")">
+                    @if (_searchAll)
                     {
-                        <div class="repository-editor-search-no-results">@(_searchBusy ? L.T("Searching repository…") : L.T("Press Enter to search all files."))</div>
+                        @if (_searchBusy || _searchResults is { Count: > 0 })
+                        {
+                            <div class="repository-editor-search-results-list">
+                                @if (!_searchBusy)
+                                {
+                                    @foreach (var (result, index) in _searchResults!.Select((result, index) => (result, index)))
+                                    {
+                                        <button type="button" class="repository-editor-search-result @(_activeSearchResultIndex == index ? "is-active" : null)" @key="result" @onclick="() => OpenSearchResultFromListAsync(result, index)">
+                                            <span class="repository-editor-search-result-location" title="@result.RelativePath">@result.RelativePath</span>
+                                            <span class="repository-editor-search-result-line">@result.Line</span>
+                                            <code class="repository-editor-search-result-snippet"><span class="repository-editor-search-context">@SearchContextBefore(result)</span><mark class="repository-editor-search-hit">@SearchHit(result)</mark><span class="repository-editor-search-context">@SearchContextAfter(result)</span></code>
+                                        </button>
+                                    }
+                                }
+                            </div>
+                        }
+                        else if (_searchResults is null)
+                        {
+                            <div class="repository-editor-search-no-results">@L.T("Press Enter to search all files.")</div>
+                        }
+                        else
+                        {
+                            <div class="repository-editor-search-no-results">@L.T("No results found.")</div>
+                        }
+                    }
+                    else if (_searchResults is null)
+                    {
+                        <div class="repository-editor-search-no-results">@L.T("No results found.")</div>
                     }
                     else if (_searchResults.Count == 0)
                     {
@@ -844,6 +875,7 @@
     private ElementReference _settingsAnchor;
     private ElementReference _settingsContent;
     private ElementReference _searchHost;
+    private ElementReference _searchResultsListHost;
     private ElementReference _explorerSplitter;
     private ElementReference _terminalSplitter;
     private RepositoryEditorSearch? _searchComponent;
@@ -857,8 +889,10 @@
     private bool _searchPanelOpen;
     private bool _searchTabActive;
     private bool _searchBusy;
+    private bool _searchIndexingBusy;
     private CancellationTokenSource? _searchCancellation;
     private int _searchRequestId;
+    private int _searchResultsVersion;
     private bool _searchPreferenceInitialized;
     private bool _searchShortcutAttached;
     private bool _explorerClipboardShortcutsAttached;
@@ -867,6 +901,7 @@
     private string _searchQuery = string.Empty;
     private bool _searchAll;
     private List<RepositoryEditorSearchResult>? _searchResults;
+    private IReadOnlyList<RepositoryEditorSearchResult>? _searchResultsForRender;
     private int _activeSearchResultIndex = -1;
     private RepositoryEditorSearchResult? _activeSearchResult;
     private int _searchInstanceKey;
@@ -2942,8 +2977,13 @@
 
     private Task SearchQueryChanged(string query)
     {
+        _searchCancellation?.Cancel();
+        _searchCancellation = null;
+        _searchBusy = false;
+        _searchRequestId++;
         _searchQuery = query;
         _searchResults = null;
+        _searchResultsForRender = null;
         _activeSearchResultIndex = -1;
         _activeSearchResult = null;
         return Task.CompletedTask;
@@ -2951,8 +2991,13 @@
 
     private Task SearchScopeChanged(bool searchAll)
     {
+        _searchCancellation?.Cancel();
+        _searchCancellation = null;
+        _searchBusy = false;
+        _searchRequestId++;
         _searchAll = searchAll;
         _searchResults = null;
+        _searchResultsForRender = null;
         _activeSearchResultIndex = -1;
         _activeSearchResult = null;
         return Task.CompletedTask;
@@ -2961,7 +3006,6 @@
     private async Task ExecuteSearchAsync()
     {
         _searchCancellation?.Cancel();
-        _searchCancellation?.Dispose();
         var cancellation = new CancellationTokenSource();
         _searchCancellation = cancellation;
         var requestId = ++_searchRequestId;
@@ -2971,13 +3015,16 @@
         _navigationTabActive = false;
         _terminalCollapsed = false;
         _searchBusy = true;
+        _searchIndexingBusy = false;
         _searchResults = null;
+        _searchResultsForRender = null;
         _activeSearchResultIndex = -1;
         _activeSearchResult = null;
         await InvokeAsync(StateHasChanged);
         if (string.IsNullOrWhiteSpace(_searchQuery))
         {
             _searchResults = [];
+            _searchResultsForRender = [];
             _activeSearchResultIndex = -1;
             _activeSearchResult = null;
             _searchBusy = false;
@@ -3000,24 +3047,54 @@
             {
                 var openPaths = _tabs.Select(tab => tab.Path).ToHashSet(EditorPathComparer);
                 var results = new List<RepositoryEditorSearchResult>();
+                var lastSearchUiUpdateUtcTicks = 0L;
+                var searchUiSync = new object();
+                var searchListUpdatePending = 0;
+                Task QueueSearchResultsListUpdateAsync()
+                {
+                    if (Interlocked.Exchange(ref searchListUpdatePending, 1) != 0) return Task.CompletedTask;
+                    return InvokeAsync(async () =>
+                    {
+                        try { await UpdateSearchResultsListAsync(); }
+                        finally { Interlocked.Exchange(ref searchListUpdatePending, 0); }
+                    });
+                }
                 await EditorService.SearchAsync(_repository.Path, _searchQuery, cancellation.Token, openPaths,
-                    async fileResults =>
+                    fileResults => InvokeAsync(async () =>
                     {
                         if (requestId != _searchRequestId || cancellation.IsCancellationRequested) return;
-                        results.AddRange(fileResults);
-                        _searchResults = results.ToList();
-                        await InvokeAsync(StateHasChanged);
-                    });
+                        lock (searchUiSync)
+                        {
+                            results.Clear();
+                            results.AddRange(fileResults);
+                            _searchResultsForRender = results.ToList();
+                            _searchResultsVersion++;
+                        }
+                        if (!_searchIndexingBusy)
+                        {
+                            _searchIndexingBusy = true;
+                            await InvokeAsync(StateHasChanged);
+                        }
+                        var nowUtcTicks = DateTime.UtcNow.Ticks;
+                        if (lastSearchUiUpdateUtcTicks != 0 && nowUtcTicks - lastSearchUiUpdateUtcTicks < TimeSpan.FromMilliseconds(350).Ticks)
+                        {
+                            await QueueSearchResultsListUpdateAsync();
+                            return;
+                        }
+                        lastSearchUiUpdateUtcTicks = nowUtcTicks;
+                        await QueueSearchResultsListUpdateAsync();
+                    }));
                 foreach (var tab in _tabs)
                 {
-                    cancellation.Token.ThrowIfCancellationRequested();
+                    if (requestId == _searchRequestId) cancellation.Token.ThrowIfCancellationRequested();
+                    if (requestId != _searchRequestId) break;
                     var remaining = 200 - results.Count;
                     if (remaining <= 0) break;
                     var tabResults = RepositoryEditorService.SearchText(tab.Path, tab.Content, _searchQuery, remaining);
                     if (tabResults.Count == 0) continue;
                     results.AddRange(tabResults);
-                    _searchResults = results.ToList();
-                    await InvokeAsync(StateHasChanged);
+                    _searchResultsForRender = results.ToList();
+                    await InvokeAsync(UpdateSearchResultsListAsync);
                 }
                 _activeSearchResultIndex = -1;
                 _activeSearchResult = null;
@@ -3039,21 +3116,41 @@
         }
         if (requestId == _searchRequestId)
         {
+            if (_searchAll) _searchResults = _searchResultsForRender?.ToList() ?? [];
             _searchBusy = false;
+            _searchIndexingBusy = false;
             _searchCancellation = null;
             await InvokeAsync(StateHasChanged);
         }
-        cancellation.Dispose();
     }
 
     private async Task StopSearchAsync()
     {
         _searchCancellation?.Cancel();
-        _searchCancellation?.Dispose();
+        if (_searchAll) _searchResults = _searchResultsForRender?.ToList() ?? [];
         _searchCancellation = null;
         _searchBusy = false;
+        _searchIndexingBusy = false;
         _searchRequestId++;
         await InvokeAsync(StateHasChanged);
+    }
+
+    private async Task UpdateSearchResultsListAsync()
+    {
+        IReadOnlyList<RepositoryEditorSearchResult> currentResults;
+        if (_searchBusy && _searchAll && _searchResults is null)
+        {
+            currentResults = _searchResultsForRender ?? [];
+        }
+        else
+        {
+            currentResults = _searchResults ?? [];
+        }
+        try
+        {
+            await JS.InvokeVoidAsync("codeBadgerEditor.updateSearchResultsList", _searchResultsListHost, currentResults, _searchQuery, _dotNetReference);
+        }
+        catch (JSException) { }
     }
 
     private async Task ReplaceAllFilesAsync(string replacement)
@@ -3149,6 +3246,14 @@
     {
         await SetActiveSearchResultIndex(index);
         await OpenSearchResultAsync(result);
+    }
+
+    [JSInvokable]
+    public Task OpenSearchResultFromIndexAsync(int index)
+    {
+        if (_searchResultsForRender is null || index < 0 || index >= _searchResultsForRender.Count)
+            return Task.CompletedTask;
+        return OpenSearchResultFromListAsync(_searchResultsForRender[index], index);
     }
 
     private string SearchContextBefore(RepositoryEditorSearchResult result)
@@ -3925,7 +4030,6 @@
         if (_disposed) return;
         _disposed = true;
         _searchCancellation?.Cancel();
-        _searchCancellation?.Dispose();
         _editorDiagnosticLifetime.Cancel();
         _editorFontSizeSaveCancellation?.Cancel();
         _editorFontSizeSaveCancellation?.Dispose();

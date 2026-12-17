@@ -1,0 +1,20 @@
+@using Microsoft.AspNetCore.Components
+@implements IDisposable
+
+<div>
+    <div @key="PrimaryKey(State.Selected)">primary:@State.Selected</div>
+    @if (State.Split is { } split)
+    {
+        <div @key="SeparatorKey">separator</div>
+        <div @key="SplitKey(split)">split:@split</div>
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public SplitState State { get; set; } = default!;
+    private static object PrimaryKey(string path) => ("primary", path);
+    private static object SplitKey(string path) => ("split", path);
+    private const string SeparatorKey = "vertical";
+    protected override void OnInitialized() => State.Changed += StateHasChanged;
+    public void Dispose() => State.Changed -= StateHasChanged;
+}

@@ -39,11 +39,11 @@ function analyzeEditorDiagnostics(source, filePath) {
 
 window.codeBadgerEditor = {
     render: function (host, source, filePath, originalSource, options) {
-        if (!host) return;
+        if (!host?.isConnected) return false;
         const code = host.querySelector(".repository-code-highlight code");
         const gutter = host.querySelector(".repository-code-gutter code");
         const input = host.querySelector(".repository-code-input");
-        if (!code || !gutter || !input) return;
+        if (!code || !gutter || !input) return false;
 
         input.value = source;
         // Browsers normalize textarea line endings to LF. Keep the visible layer
@@ -61,6 +61,7 @@ window.codeBadgerEditor = {
         gutter.parentElement.scrollTop = input.scrollTop;
         code.parentElement.scrollTop = input.scrollTop;
         code.parentElement.scrollLeft = input.scrollLeft;
+        return true;
     },
     syncScroll: function (host) {
         const input = host?.querySelector(".repository-code-input");

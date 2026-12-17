@@ -295,7 +295,7 @@
                 <div class="repository-editor-editors @(_splitOrientation is null ? null : $"is-split-{_splitOrientation}")" hidden="@_testsTabActive"
                      data-active-path="@_selectedPath"
                      style="--repository-editor-split-ratio:@(_editorSplitRatio)%">
-                <div class="repository-editor-file-view" @key="_selectedPath" @onfocusin="() => _splitHasFocus = false">
+                <div class="repository-editor-file-view" @key="PrimaryEditorKey(_selectedPath)" @onfocusin="() => _splitHasFocus = false">
                 @PrimaryEditorTabs
                 @if (_selectedPath is null)
                 {
@@ -357,7 +357,7 @@
                          aria-orientation="@(_splitOrientation == "vertical" ? "vertical" : "horizontal")"
                          aria-label="@L.T("Resize editor groups")" aria-valuemin="20" aria-valuemax="80"
                          aria-valuenow="@_editorSplitRatio" tabindex="0" @ref="_editorPaneSplitter"></div>
-                    <div class="repository-editor-split-pane" @key="splitTab.Path" @onfocusin="() => _splitHasFocus = true">
+                    <div class="repository-editor-split-pane" @key="SplitEditorKey(splitTab.Path)" @onfocusin="() => _splitHasFocus = true">
                         <div class="repository-editor-tabs" role="tablist" aria-label="@L.T("Open files")">
                             @foreach (var groupTab in _tabs.Where(tab => _splitTabPaths.Contains(tab.Path)))
                             {
@@ -721,6 +721,9 @@
 </div>
 
 @code {
+    private static object PrimaryEditorKey(string? path) => ("primary", path);
+    private static object SplitEditorKey(string path) => ("split", path);
+
     private RenderFragment PrimaryEditorTabs => @<div class="repository-editor-tabs" role="tablist" aria-label="@L.T("Open files")">
         @foreach (var tab in _tabs.Where(tab => !_splitTabPaths.Contains(tab.Path)))
         {
@@ -820,12 +823,6 @@
     private bool _diagnosticsTabActive;
     private bool _navigationTabActive;
     private string _activeReferenceKind = "References";
-    private string _activeNavigationTitle => _activeReferenceKind switch
-    {
-        "Callers" => "Call Hierarchy",
-        "Callees" => "Call Hierarchy",
-        _ => _activeReferenceKind
-    };
     private bool _navigationBusy;
     private string? _navigationError;
     private string? _referenceSourcePath;
@@ -1261,24 +1258,29 @@
 
         if (_selectedPath is not null && !_isEditorRendered && !(_splitPath == _selectedPath && _isSplitEditorRendered))
         {
+            var renderedPath = _selectedPath;
+            var renderedHost = _editorHost;
+            var renderedContent = _content;
             try
             {
-                await JS.InvokeVoidAsync("codeBadgerEditor.render", _editorHost, _content, _selectedPath, _originalContent,
-                    EditorSettingsForFile(_selectedPath));
-                await JS.InvokeVoidAsync("codeBadgerEditor.attachCompletionKeys", _editorHost);
-                await JS.InvokeVoidAsync("codeBadgerEditor.attachDiagnostics", _editorHost, _dotNetReference);
-                await JS.InvokeVoidAsync("codeBadgerEditor.attachSymbolShortcuts", _editorHost, _dotNetReference);
+                var rendered = await JS.InvokeAsync<bool>("codeBadgerEditor.render", renderedHost, renderedContent, renderedPath, _originalContent,
+                    EditorSettingsForFile(renderedPath));
+                if (!rendered || _selectedPath != renderedPath || !_editorHost.Equals(renderedHost)) return;
+                await JS.InvokeVoidAsync("codeBadgerEditor.attachCompletionKeys", renderedHost);
+                await JS.InvokeVoidAsync("codeBadgerEditor.attachDiagnostics", renderedHost, _dotNetReference);
+                await JS.InvokeVoidAsync("codeBadgerEditor.attachSymbolShortcuts", renderedHost, _dotNetReference);
+                if (_selectedPath != renderedPath || !_editorHost.Equals(renderedHost)) return;
                 _isEditorRendered = true;
-                if (!IsWebDiagnosticFile(_selectedPath))
+                if (!IsWebDiagnosticFile(renderedPath))
                 {
-                    var initialDiagnostics = await JS.InvokeAsync<string>("codeBadgerEditor.getBasicDiagnostics", _content, _selectedPath);
-                    ApplyDiagnostics(_selectedPath, initialDiagnostics);
+                    var initialDiagnostics = await JS.InvokeAsync<string>("codeBadgerEditor.getBasicDiagnostics", renderedContent, renderedPath);
+                    ApplyDiagnostics(renderedPath, initialDiagnostics);
                 }
                 if (!_projectDiagnosticsLoaded && !_projectDiagnosticsLoading)
                     _ = LoadProjectDiagnosticsAsync();
-                var tab = _tabs.FirstOrDefault(item => item.Path == _selectedPath);
+                var tab = _tabs.FirstOrDefault(item => item.Path == renderedPath);
                 if (tab is not null)
-                await JS.InvokeVoidAsync("codeBadgerEditor.restoreView", _editorHost, tab.SelectionStart, tab.SelectionEnd,
+                await JS.InvokeVoidAsync("codeBadgerEditor.restoreView", renderedHost, tab.SelectionStart, tab.SelectionEnd,
                         tab.SelectionDirection, tab.ScrollTop, tab.ScrollLeft);
             }
             catch (JSException) { }
@@ -1293,30 +1295,21 @@
 
         if (_splitPath is not null && _splitOrientation is not null && !_isSplitEditorRendered && _selectedPath != _splitPath && _tabs.FirstOrDefault(tab => tab.Path == _splitPath) is { } splitTab)
         {
+            var renderedHost = _splitEditorHost;
             try
             {
-                await JS.InvokeVoidAsync("codeBadgerEditor.render", _splitEditorHost, splitTab.Content, splitTab.Path, splitTab.OriginalContent,
+                var rendered = await JS.InvokeAsync<bool>("codeBadgerEditor.render", renderedHost, splitTab.Content, splitTab.Path, splitTab.OriginalContent,
                     EditorSettingsForFile(splitTab.Path));
-                await JS.InvokeVoidAsync("codeBadgerEditor.attachCompletionKeys", _splitEditorHost);
-                await JS.InvokeVoidAsync("codeBadgerEditor.attachDiagnostics", _splitEditorHost, _dotNetReference);
-                await JS.InvokeVoidAsync("codeBadgerEditor.attachSymbolShortcuts", _splitEditorHost, _dotNetReference);
+                if (!rendered || _splitPath != splitTab.Path || !_splitEditorHost.Equals(renderedHost)) return;
+                await JS.InvokeVoidAsync("codeBadgerEditor.attachCompletionKeys", renderedHost);
+                await JS.InvokeVoidAsync("codeBadgerEditor.attachDiagnostics", renderedHost, _dotNetReference);
+                await JS.InvokeVoidAsync("codeBadgerEditor.attachSymbolShortcuts", renderedHost, _dotNetReference);
+                if (_splitPath != splitTab.Path || !_splitEditorHost.Equals(renderedHost)) return;
                 _isSplitEditorRendered = true;
-                await JS.InvokeVoidAsync("codeBadgerEditor.restoreView", _splitEditorHost, splitTab.SelectionStart, splitTab.SelectionEnd,
+                await JS.InvokeVoidAsync("codeBadgerEditor.restoreView", renderedHost, splitTab.SelectionStart, splitTab.SelectionEnd,
                     splitTab.SelectionDirection, splitTab.ScrollTop, splitTab.ScrollLeft);
             }
             catch (JSException) { }
-        }
-
-        if (_splitPath == _selectedPath && _isSplitEditorRendered && !_isEditorRendered)
-            _isEditorRendered = true;
-
-        if (_isSplitEditorRendered && _splitPath is not null && _selectedPath != _splitPath && !_isEditorRendered && _tabs.FirstOrDefault(tab => tab.Path == _selectedPath) is { } primaryTab)
-        {
-            await JS.InvokeVoidAsync("codeBadgerEditor.render", _editorHost, primaryTab.Content, primaryTab.Path, primaryTab.OriginalContent,
-                EditorSettingsForFile(primaryTab.Path));
-            await JS.InvokeVoidAsync("codeBadgerEditor.restoreView", _editorHost, primaryTab.SelectionStart, primaryTab.SelectionEnd,
-                primaryTab.SelectionDirection, primaryTab.ScrollTop, primaryTab.ScrollLeft);
-            _isEditorRendered = false;
         }
 
         if (_splitOrientation is not null && _dotNetReference is not null)
@@ -2288,7 +2281,7 @@
         if (tab is null) return true;
         try
         {
-            var snapshot = await JS.InvokeAsync<EditorSnapshot>("codeBadgerEditor.getSnapshot", _editorHost);
+            var snapshot = await JS.InvokeAsync<EditorSnapshot>("codeBadgerEditor.getSnapshot", ActiveEditorHost);
             tab.Content = snapshot.Content;
             tab.SelectionStart = snapshot.SelectionStart;
             tab.SelectionEnd = snapshot.SelectionEnd;
@@ -2357,18 +2350,21 @@
             if (_selectedPath == tab.Path)
             {
                 var nextPrimary = _tabs.FirstOrDefault(item => !_splitTabPaths.Contains(item.Path));
-                var nextTab = nextPrimary ?? (_splitPath is not null ? _tabs.FirstOrDefault(item => item.Path == _splitPath) : null);
-                if (nextTab is not null)
+                if (nextPrimary is not null)
                 {
-                    if (nextPrimary is null)
-                    {
-                        _splitPath = null;
-                        _splitOrientation = null;
-                        _splitTabPaths.Clear();
-                        _splitHasFocus = false;
-                        _isSplitEditorRendered = false;
-                    }
-                    ActivateTab(nextTab);
+                    ActivateTab(nextPrimary);
+                }
+                else if (_splitPath is not null && _tabs.FirstOrDefault(item => item.Path == _splitPath) is { } promotedTab)
+                {
+                    // The primary group is empty; promote the remaining split group
+                    // instead of leaving it stranded in half of an empty split layout.
+                    _splitPath = null;
+                    _splitOrientation = null;
+                    _splitTabPaths.Clear();
+                    _splitHasFocus = false;
+                    _isSplitEditorRendered = false;
+                    _isEditorRendered = false;
+                    ActivateTab(promotedTab);
                 }
                 else if (_tabs.Count > 0)
                     ActivateTab(_tabs[Math.Min(index, _tabs.Count - 1)]);
@@ -2480,10 +2476,24 @@
             var nextTab = _tabs.FirstOrDefault(tab => !_splitTabPaths.Contains(tab.Path));
             if (nextTab is null)
             {
-                _selectedPath = null;
-                _content = _originalContent = string.Empty;
-                _isEditorRendered = false;
-                _testsTabActive = false;
+                var promotedTab = _splitPath is null ? null : _tabs.FirstOrDefault(tab => tab.Path == _splitPath);
+                if (promotedTab is not null)
+                {
+                    _splitPath = null;
+                    _splitOrientation = null;
+                    _splitTabPaths.Clear();
+                    _splitHasFocus = false;
+                    _isSplitEditorRendered = false;
+                    _isEditorRendered = false;
+                    ActivateTab(promotedTab);
+                }
+                else
+                {
+                    _selectedPath = null;
+                    _content = _originalContent = string.Empty;
+                    _isEditorRendered = false;
+                    _testsTabActive = false;
+                }
             }
             else
             {

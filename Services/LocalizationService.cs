@@ -25,6 +25,7 @@ public sealed class LocalizationService
         ["Code navigation in progress"] = ["Code navigation in progress", "Codenavigatie bezig", "Codenavigation läuft", "Navigation dans le code en cours"],
         ["Filter problems"] = ["Filter problems", "Problemen filteren", "Probleme filtern", "Filtrer les problèmes"],
         ["Filter references"] = ["Filter references", "Verwijzingen filteren", "Verweise filtern", "Filtrer les références"],
+        ["Filter {0}"] = ["Filter {0}", "{0} filteren", "{0} filtern", "Filtrer {0}"],
         ["Filter by severity"] = ["Filter by severity", "Filter op ernst", "Nach Schweregrad filtern", "Filtrer par gravité"],
         ["All"] = ["All", "Alles", "Alle", "Tout"],
         ["Errors"] = ["Errors", "Fouten", "Fehler", "Erreurs"],

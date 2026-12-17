@@ -515,10 +515,10 @@
                     }
                     else if (_referencesTabActive)
                     {
-                        <div class="repository-editor-tab-tools" role="search" aria-label="@L.T("Filter references")">
+                        <div class="repository-editor-tab-tools" role="search" aria-label="@L.T("Filter {0}", L.T(ActiveReferenceKind))">
                             <MudIcon Icon="@Icons.Material.Filled.Search" Size="Size.Small" aria-hidden="true" />
                             <input class="repository-editor-tab-filter" type="search" @bind="_referencesFilter" @bind:event="oninput"
-                                   placeholder="@L.T("Filter references")" aria-label="@L.T("Filter references")" />
+                                   placeholder="@L.T("Filter {0}", L.T(ActiveReferenceKind))" aria-label="@L.T("Filter {0}", L.T(ActiveReferenceKind))" />
                         </div>
                         <MudIconButton Icon="@Icons.Material.Filled.DeleteOutline" Size="Size.Small" Title="@L.T("Clear references")"
                                        aria-label="@L.T("Clear references")" Disabled="@(_references.Count == 0 && _navigationError is null)"

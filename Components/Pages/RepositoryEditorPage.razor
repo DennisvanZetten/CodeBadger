@@ -1411,9 +1411,11 @@
             }
             ActivateTab(tab);
             await SaveTabsAsync();
+            Logger.LogInformation("Opened code file {FilePath} in repository {RepositoryName}.", path, _repository.Name);
         }
         catch (Exception exception)
         {
+            Logger.LogWarning(exception, "Could not open code file {FilePath} in repository {RepositoryName}.", path, _repository.Name);
             Snackbar.Add(L.T("Could not open file: {0}", exception.Message), Severity.Error);
         }
         finally
@@ -1452,7 +1454,11 @@
             _testsTabActive = false;
             await SaveTabsAsync();
         }
-        catch (Exception exception) { Snackbar.Add(L.T("Could not open file: {0}", exception.Message), Severity.Error); }
+        catch (Exception exception)
+        {
+            Logger.LogWarning(exception, "Could not open split code file {FilePath} in repository {RepositoryName}.", path, _repository.Name);
+            Snackbar.Add(L.T("Could not open file: {0}", exception.Message), Severity.Error);
+        }
         finally { _opening = false; }
     }
 
@@ -1578,10 +1584,12 @@
             if (_selectedPath == path) _originalContent = savingContent;
             await JS.InvokeVoidAsync("codeBadgerEditor.markSaved", _splitEditorHost, savingContent);
             await CaptureSplitTabAsync();
+            Logger.LogInformation("Saved code file {FilePath} in repository {RepositoryName}.", tab.Path, _repository.Name);
             Snackbar.Add(L.T("File saved."), Severity.Success);
         }
         catch (Exception exception)
         {
+            Logger.LogError(exception, "Could not save code file {FilePath} in repository {RepositoryName}.", tab.Path, _repository.Name);
             Snackbar.Add(L.T("Could not save file: {0}", exception.Message), Severity.Error);
         }
         finally { _saving = false; }
@@ -2824,10 +2832,12 @@
             await JS.InvokeVoidAsync("codeBadgerEditor.markSaved", activeIsSplit ? _splitEditorHost : _editorHost, savingContent);
             if (activeIsSplit) await CaptureSplitTabAsync();
             else await CaptureActiveTabAsync();
+            Logger.LogInformation("Saved code file {FilePath} in repository {RepositoryName}.", tab.Path, _repository.Name);
             Snackbar.Add(L.T("File saved."), Severity.Success);
         }
         catch (Exception exception)
         {
+            Logger.LogError(exception, "Could not save code file {FilePath} in repository {RepositoryName}.", tab.Path, _repository.Name);
             Snackbar.Add(L.T("Could not save file: {0}", exception.Message), Severity.Error);
         }
         finally { _saving = false; }

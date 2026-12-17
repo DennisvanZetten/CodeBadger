@@ -1090,13 +1090,15 @@
             _connectedProfiles[profile.Id] = connection;
             if (activate)
                 await ActivateConnectionAsync(profile.Id, false);
+            Logger.LogInformation("Connected database profile {ProfileName} ({Engine}) at {Endpoint}, database {Database}.",
+                profile.Name, profile.Engine, profile.Endpoint, connection.SelectedDatabase);
             SetStatus(L.T("Connected."), false);
         }
         catch (Exception exception)
         {
             Logger.LogError(exception,
-                "Could not connect database profile {ProfileId} ({ProfileName}, {Engine}) to {Endpoint}, database {Database}. Full exception: {ExceptionDetails}",
-                profile.Id, profile.Name, profile.Engine, profile.Endpoint, profile.Database, exception.ToString());
+                "Could not connect database profile {ProfileId} ({ProfileName}, {Engine}) to {Endpoint}, database {Database}.",
+                profile.Id, profile.Name, profile.Engine, profile.Endpoint, profile.Database);
             SetStatus(L.T("Could not connect to {0}: {1}", profile.Name, exception.Message), true);
         }
         finally
@@ -1227,6 +1229,7 @@
         if (_connectedProfile is null || _activeTab is null || string.IsNullOrWhiteSpace(_activeTab.Text) || _busy) return;
         var executedQuery = _activeTab.Text;
         var selectedProfile = _connectedProfile.ForDatabase(_selectedDatabase);
+        var queryStartedAt = System.Diagnostics.Stopwatch.GetTimestamp();
         _activeQueryTabId = _activeTab.Id;
         var cancellation = await BeginQueryProgressAsync();
         await DetachResultsScrollbarAsync();
@@ -1240,14 +1243,28 @@
             var password = await DatabaseWorkspace.GetPasswordAsync(selectedProfile.Id, cancellation.Token);
             _result = await DatabaseWorkspace.ExecuteAsync(selectedProfile, password, executedQuery, cancellation.Token);
             _resultsScrollbarNeedsAttach = _result.Columns.Count > 0;
+            if (_result.IsError)
+                Logger.LogWarning("Database query failed on profile {ProfileName}, database {Database} after {DurationMs} ms.",
+                    selectedProfile.Name, selectedProfile.Database,
+                    System.Diagnostics.Stopwatch.GetElapsedTime(queryStartedAt).TotalMilliseconds);
+            else
+                Logger.LogInformation("Database query completed on profile {ProfileName}, database {Database} in {DurationMs} ms with {RowCount} rows.",
+                    selectedProfile.Name, selectedProfile.Database,
+                    System.Diagnostics.Stopwatch.GetElapsedTime(queryStartedAt).TotalMilliseconds, _result.Rows.Count);
         }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
         {
             _result = new DatabaseQueryResult { Message = L.T("Query canceled."), IsError = true };
+            Logger.LogInformation("Database query canceled on profile {ProfileName}, database {Database} after {DurationMs} ms.",
+                selectedProfile.Name, selectedProfile.Database,
+                System.Diagnostics.Stopwatch.GetElapsedTime(queryStartedAt).TotalMilliseconds);
         }
         catch (Exception exception)
         {
             _result = new DatabaseQueryResult { Message = exception.Message, IsError = true };
+            Logger.LogError(exception, "Database query failed on profile {ProfileName}, database {Database} after {DurationMs} ms.",
+                selectedProfile.Name, selectedProfile.Database,
+                System.Diagnostics.Stopwatch.GetElapsedTime(queryStartedAt).TotalMilliseconds);
         }
         finally
         {
@@ -1597,6 +1614,9 @@
             _status = L.T("Disconnected.");
             _statusIsError = false;
         }
+        Logger.LogInformation("Disconnected database profile {ProfileName} ({Engine}) at {Endpoint}.",
+            _connectedProfiles[profileId].Profile.Name, _connectedProfiles[profileId].Profile.Engine,
+            _connectedProfiles[profileId].Profile.Endpoint);
         _connectedProfiles.Remove(profileId);
         if (_connectionExpandedProfileId == profileId) _connectionExpandedProfileId = null;
         ScheduleQuerySessionSave();

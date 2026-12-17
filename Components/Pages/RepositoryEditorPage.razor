@@ -37,12 +37,9 @@
             {
                 <div class="repository-editor-search-host" @ref="_searchHost">
                 <RepositoryEditorSearch @key="_searchInstanceKey" @ref="_searchComponent" Overlay="@(_settings?.ShowRepositoryEditorSearchBar != true)" Query="@_searchQuery" QueryChanged="SearchQueryChanged"
-                                        SearchAll="@_searchAll" SearchAllChanged="SearchScopeChanged" SearchResults="@_searchResults"
-                                        ActiveSearchResultIndex="@_activeSearchResultIndex"
-                                        ActiveSearchResultIndexChanged="SetActiveSearchResultIndex"
-                                        ResultSelected="OpenSearchResultAsync" EditorHost="@ActiveEditorHost" Closed="CloseSearch"
-                                        SearchRequested="ExecuteSearchAsync" ReplaceAllRequested="ReplaceAllFilesAsync" ResultsDismissed="DismissSearchResults"
-                                        ShowResults="@_searchResultsVisible" ShowResultsChanged="SetSearchResultsVisible" />
+                                        SearchAll="@_searchAll" SearchAllChanged="SearchScopeChanged"
+                                        EditorHost="@ActiveEditorHost" Closed="CloseSearch"
+                                        SearchRequested="ExecuteSearchAsync" ReplaceAllRequested="ReplaceAllFilesAsync" />
                 </div>
             }
             @if (!_searchOpen && _settings?.ShowRepositoryEditorSearchBar == true)
@@ -469,19 +466,30 @@
                 }
             </aside>
         </div>
-        @if (_buildTerminalOpen)
+        @if (_buildTerminalOpen || _searchPanelOpen)
         {
-            <div class="repository-editor-terminal-dock" hidden="@_terminalCollapsed">
+            <div class="repository-editor-terminal-dock @(_searchBusy ? "is-searching" : null)" hidden="@_terminalCollapsed">
             <div class="repository-editor-terminal-splitter" role="separator" aria-orientation="horizontal"
                  aria-label="@L.T("Resize terminal")" aria-valuemin="144" aria-valuemax="720" aria-valuenow="@_terminalHeight"
                  tabindex="0" @ref="_terminalSplitter"></div>
-            <section class="repository-editor-bottom-panel" aria-label="@L.T("Build terminal")" hidden="@_terminalCollapsed">
+            <section class="repository-editor-bottom-panel" aria-label="@L.T("Editor bottom panel")" hidden="@_terminalCollapsed">
         <header class="repository-editor-bottom-header">
                     <div class="repository-editor-bottom-tabs" role="tablist">
-                        <button type="button" class="repository-editor-bottom-tab @(!_diagnosticsTabActive && !_navigationTabActive ? "is-active" : null)" role="tab"
-                                aria-selected="@(!_diagnosticsTabActive && !_navigationTabActive)" @onclick="ShowTerminalTab">
-                            <MudIcon Icon="@Icons.Material.Filled.Terminal" Size="Size.Small" /> @L.T("Terminal")
-                        </button>
+                        @if (_searchPanelOpen)
+                        {
+                            <button type="button" class="repository-editor-bottom-tab @(_searchTabActive ? "is-active" : null)" role="tab"
+                                    aria-selected="@_searchTabActive" @onclick="ShowSearchTab">
+                                <MudIcon Icon="@Icons.Material.Filled.Search" Size="Size.Small" /> @L.T("Search")
+                                <span class="repository-editor-reference-count" hidden="@(_searchResults is null)">@(_searchResults?.Count ?? 0)</span>
+                            </button>
+                        }
+                        @if (_buildTerminalOpen)
+                        {
+                            <button type="button" class="repository-editor-bottom-tab @(!_searchTabActive && !_diagnosticsTabActive && !_navigationTabActive ? "is-active" : null)" role="tab"
+                                    aria-selected="@(!_searchTabActive && !_diagnosticsTabActive && !_navigationTabActive)" @onclick="ShowTerminalTab">
+                                <MudIcon Icon="@Icons.Material.Filled.Terminal" Size="Size.Small" /> @L.T("Terminal")
+                            </button>
+                        }
                         <button type="button" class="repository-editor-bottom-tab @(_diagnosticsTabActive ? "is-active" : null)" role="tab"
                                 aria-selected="@_diagnosticsTabActive" @onclick="ShowDiagnosticsTab" @onclick:stopPropagation="true">
                             <MudIcon Icon="@Icons.Material.Filled.ErrorOutline" Size="Size.Small" /> @L.T("Problems")
@@ -497,7 +505,11 @@
                         </button>
                     </div>
                     <div class="repository-editor-bottom-actions">
-                    @if (_diagnosticsTabActive)
+                    @if (_searchTabActive)
+                    {
+                        <span class="repository-editor-search-results-heading">@L.T("Results for {0}", _searchQuery)</span>
+                    }
+                    else if (_diagnosticsTabActive)
                     {
                         <div class="repository-editor-tab-tools" role="search" aria-label="@L.T("Filter problems")">
                             <MudIcon Icon="@Icons.Material.Filled.Search" Size="Size.Small" aria-hidden="true" />
@@ -534,18 +546,48 @@
                                        OnClick="ClearReferences" />
                     }
                     </div>
-                    @if (!_diagnosticsTabActive && !_navigationTabActive)
+                    @if (_buildTerminalOpen && !_searchTabActive && !_diagnosticsTabActive && !_navigationTabActive)
                     {
                     <MudIconButton Icon="@Icons.Material.Filled.ContentCopy" Size="Size.Small" Title="@L.T("Copy terminal selection")"
                                    aria-label="@L.T("Copy terminal selection")" OnClick="CopyTerminalSelectionAsync" />
                     }
-                    <MudIconButton Icon="@Icons.Material.Filled.ExpandMore" Size="Size.Small" Title="@L.T("Collapse terminal")"
-                                    aria-label="@L.T("Collapse terminal")" OnClick="CollapseTerminal" />
+                    <MudIconButton Icon="@Icons.Material.Filled.ExpandMore" Size="Size.Small" Title="@L.T("Collapse bottom panel")"
+                                    aria-label="@L.T("Collapse bottom panel")" OnClick="CollapseTerminal" />
                 </header>
-                <div class="repository-editor-terminal-host" hidden="@(_diagnosticsTabActive || _navigationTabActive)">
+                @if (_buildTerminalOpen)
+                {
+                <div class="repository-editor-terminal-host" hidden="@(_searchTabActive || _diagnosticsTabActive || _navigationTabActive)">
                     <RepositoryTerminal @key="_buildTerminalId" @ref="_buildTerminal" SessionId="_buildTerminalId" RepositoryPath="@_repository.Path"
                                         Command="" IsVisible="@IsActive" PreserveSession="true" SessionReadyChanged="SetBuildTerminalReady" />
                 </div>
+                }
+                <section class="repository-editor-search-panel-results" hidden="@(!_searchTabActive)" aria-label="@L.T("Search results")">
+                    @if (_searchBusy)
+                    {
+                        <div class="repository-editor-search-no-results">@L.T("Searching repository…")</div>
+                    }
+                    else if (_searchResults is null)
+                    {
+                        <div class="repository-editor-search-no-results">@L.T("Press Enter to search all files.")</div>
+                    }
+                    else if (_searchResults.Count == 0)
+                    {
+                        <div class="repository-editor-search-no-results">@L.T("No results found.")</div>
+                    }
+                    else
+                    {
+                        <div class="repository-editor-search-results-list">
+                            @foreach (var (result, index) in _searchResults.Select((result, index) => (result, index)))
+                            {
+                                <button type="button" class="repository-editor-search-result @(_activeSearchResultIndex == index ? "is-active" : null)" @key="result" @onclick="() => OpenSearchResultFromListAsync(result, index)">
+                                    <span class="repository-editor-search-result-location" title="@result.RelativePath">@result.RelativePath</span>
+                                    <span class="repository-editor-search-result-line">@result.Line</span>
+                                    <code class="repository-editor-search-result-snippet"><span class="repository-editor-search-context">@SearchContextBefore(result)</span><mark class="repository-editor-search-hit">@SearchHit(result)</mark><span class="repository-editor-search-context">@SearchContextAfter(result)</span></code>
+                                </button>
+                            }
+                        </div>
+                    }
+                </section>
                 <section class="repository-editor-problems" hidden="@(!_diagnosticsTabActive)"
                          aria-label="@L.T("Problems")">
                     @if (_webDiagnosticStatus is not null && IsWebDiagnosticFile(_selectedPath))
@@ -635,6 +677,11 @@
                     }
                 </section>
             </section>
+            @if (_searchBusy)
+            {
+                <div class="repository-editor-dock-progress" role="progressbar" aria-label="@L.T("Searching repository…")"
+                     aria-valuetext="@L.T("Searching repository…")"></div>
+            }
             </div>
         }
         </div>
@@ -796,7 +843,9 @@
     private bool _settingsOpen;
     private bool _settingsClickAwayAttached;
     private bool _searchOpen = true;
-    private bool _searchResultsVisible = true;
+    private bool _searchPanelOpen;
+    private bool _searchTabActive;
+    private bool _searchBusy;
     private bool _searchPreferenceInitialized;
     private bool _searchShortcutAttached;
     private bool _explorerClipboardShortcutsAttached;
@@ -1819,6 +1868,7 @@
 
     private Task ShowTerminalTab()
     {
+        _searchTabActive = false;
         _diagnosticsTabActive = false;
         _navigationTabActive = false;
         return InvokeAsync(StateHasChanged);
@@ -1826,6 +1876,7 @@
 
     private Task ShowDiagnosticsTab()
     {
+        _searchTabActive = false;
         _diagnosticsTabActive = true;
         _navigationTabActive = false;
         return InvokeAsync(StateHasChanged);
@@ -1833,6 +1884,7 @@
 
     private Task ShowReferencesTab()
     {
+        _searchTabActive = false;
         _diagnosticsTabActive = false;
         _navigationTabActive = true;
         _activeReferenceKind = _references.FirstOrDefault()?.Kind ?? "References";
@@ -1930,7 +1982,6 @@
         if (_navigationBusy) return;
         _activeReferenceKind = "Callers";
         _navigationBusy = true;
-        _buildTerminalOpen = true;
         _terminalCollapsed = false;
         _navigationTabActive = true;
         _diagnosticsTabActive = false;
@@ -1997,7 +2048,6 @@
         if (_navigationBusy) return;
         _activeReferenceKind = resultKind;
         _navigationBusy = true;
-        _buildTerminalOpen = true;
         _terminalCollapsed = false;
         _navigationTabActive = true;
         _diagnosticsTabActive = false;
@@ -2881,7 +2931,6 @@
     {
         _searchQuery = query;
         _searchResults = null;
-        _searchResultsVisible = true;
         _activeSearchResultIndex = -1;
         _activeSearchResult = null;
         return Task.CompletedTask;
@@ -2891,7 +2940,6 @@
     {
         _searchAll = searchAll;
         _searchResults = null;
-        _searchResultsVisible = true;
         _activeSearchResultIndex = -1;
         _activeSearchResult = null;
         return Task.CompletedTask;
@@ -2899,17 +2947,33 @@
 
     private async Task ExecuteSearchAsync()
     {
+        _searchPanelOpen = true;
+        _searchTabActive = true;
+        _diagnosticsTabActive = false;
+        _navigationTabActive = false;
+        _terminalCollapsed = false;
+        _searchBusy = true;
+        _searchResults = null;
+        _activeSearchResultIndex = -1;
+        _activeSearchResult = null;
+        await InvokeAsync(StateHasChanged);
         if (string.IsNullOrWhiteSpace(_searchQuery))
         {
-                _searchResults = [];
-                _searchResultsVisible = true;
-                _activeSearchResultIndex = -1;
-                _activeSearchResult = null;
-                return;
+            _searchResults = [];
+            _activeSearchResultIndex = -1;
+            _activeSearchResult = null;
+            _searchBusy = false;
+            await InvokeAsync(StateHasChanged);
+            return;
         }
         if (_searchAll)
         {
-            if (_repository is null) return;
+            if (_repository is null)
+            {
+                _searchBusy = false;
+                await InvokeAsync(StateHasChanged);
+                return;
+            }
             try
             {
                 var results = (await EditorService.SearchAsync(_repository.Path, _searchQuery)).ToList();
@@ -2922,7 +2986,6 @@
                     results.AddRange(RepositoryEditorService.SearchText(tab.Path, tab.Content, _searchQuery, remaining));
                 }
                 _searchResults = results;
-                _searchResultsVisible = true;
                 _activeSearchResultIndex = -1;
                 _activeSearchResult = null;
             }
@@ -2934,10 +2997,14 @@
         }
         else
         {
-            if (_selectedPath is null || !ActiveEditorRendered) return;
-            var content = await JS.InvokeAsync<string>("codeBadgerEditor.getContent", ActiveEditorHost);
-            _searchResults = RepositoryEditorService.SearchText(_selectedPath, content, _searchQuery).ToList();
+            if (_selectedPath is not null && ActiveEditorRendered)
+            {
+                var content = await JS.InvokeAsync<string>("codeBadgerEditor.getContent", ActiveEditorHost);
+                _searchResults = RepositoryEditorService.SearchText(_selectedPath, content, _searchQuery).ToList();
+            }
         }
+        _searchBusy = false;
+        await InvokeAsync(StateHasChanged);
     }
 
     private async Task ReplaceAllFilesAsync(string replacement)
@@ -3004,12 +3071,6 @@
         _searchOpen = false;
     }
 
-    private Task DismissSearchResults()
-    {
-        _searchResultsVisible = false;
-        return Task.CompletedTask;
-    }
-
     private void RestoreActiveSearchResult()
     {
         if (_searchResults is null || _activeSearchResult is null) return;
@@ -3024,17 +3085,42 @@
         return Task.CompletedTask;
     }
 
-    private Task SetSearchResultsVisible(bool visible)
+    private async Task ShowSearchTab()
     {
-        _searchResultsVisible = visible;
-        return Task.CompletedTask;
-    }
-
-    private async Task ReopenSearchResults()
-    {
-        _searchResultsVisible = true;
+        _searchPanelOpen = true;
+        _searchTabActive = true;
+        _diagnosticsTabActive = false;
+        _navigationTabActive = false;
+        _terminalCollapsed = false;
         RestoreActiveSearchResult();
         await InvokeAsync(StateHasChanged);
+    }
+
+    private async Task OpenSearchResultFromListAsync(RepositoryEditorSearchResult result, int index)
+    {
+        await SetActiveSearchResultIndex(index);
+        await OpenSearchResultAsync(result);
+    }
+
+    private string SearchContextBefore(RepositoryEditorSearchResult result)
+    {
+        var column = Math.Clamp(result.Column, 0, result.Snippet.Length);
+        var start = Math.Max(0, column - 24);
+        return (start > 0 ? "…" : string.Empty) + result.Snippet[start..column];
+    }
+
+    private string SearchHit(RepositoryEditorSearchResult result)
+    {
+        var start = Math.Clamp(result.Column, 0, result.Snippet.Length);
+        return result.Snippet.Substring(start, Math.Min(_searchQuery.Length, result.Snippet.Length - start));
+    }
+
+    private string SearchContextAfter(RepositoryEditorSearchResult result)
+    {
+        var start = Math.Clamp(result.Column, 0, result.Snippet.Length);
+        var end = Math.Min(result.Snippet.Length, start + _searchQuery.Length);
+        var length = Math.Min(40, result.Snippet.Length - end);
+        return result.Snippet.Substring(end, length) + (end + length < result.Snippet.Length ? "…" : string.Empty);
     }
 
     private async Task OpenSearchAsync(bool searchAll)
@@ -3049,7 +3135,8 @@
     private async Task OpenSearchResultAsync(RepositoryEditorSearchResult result)
     {
         _activeSearchResult = result;
-        _searchResultsVisible = false;
+        _searchPanelOpen = true;
+        _searchTabActive = true;
         if (result.RelativePath != _selectedPath)
             await SelectFileAsync(result.RelativePath);
         if (_selectedPath != result.RelativePath) return;
@@ -3726,12 +3813,6 @@
     [JSInvokable]
     public Task CloseSearchOnClickAwayAsync()
     {
-        if (_searchAll && _searchResults is not null)
-        {
-            if (!_searchResultsVisible) return Task.CompletedTask;
-            _searchResultsVisible = false;
-            return InvokeAsync(StateHasChanged);
-        }
         if (_settings?.ShowRepositoryEditorSearchBar != true && _searchOpen)
         {
             CloseSearch();

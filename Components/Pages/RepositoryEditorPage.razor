@@ -478,8 +478,8 @@
             <section class="repository-editor-bottom-panel" aria-label="@L.T("Build terminal")" hidden="@_terminalCollapsed">
         <header class="repository-editor-bottom-header">
                     <div class="repository-editor-bottom-tabs" role="tablist">
-                        <button type="button" class="repository-editor-bottom-tab @(!_diagnosticsTabActive && !_referencesTabActive ? "is-active" : null)" role="tab"
-                                aria-selected="@(!_diagnosticsTabActive && !_referencesTabActive)" @onclick="ShowTerminalTab">
+                        <button type="button" class="repository-editor-bottom-tab @(!_diagnosticsTabActive && !_navigationTabActive ? "is-active" : null)" role="tab"
+                                aria-selected="@(!_diagnosticsTabActive && !_navigationTabActive)" @onclick="ShowTerminalTab">
                             <MudIcon Icon="@Icons.Material.Filled.Terminal" Size="Size.Small" /> @L.T("Terminal")
                         </button>
                         <button type="button" class="repository-editor-bottom-tab @(_diagnosticsTabActive ? "is-active" : null)" role="tab"
@@ -490,10 +490,10 @@
                                 @_diagnostics.Count(problem => problem.Severity == "error")
                             </span>
                         </button>
-                        <button type="button" class="repository-editor-bottom-tab @(_referencesTabActive ? "is-active" : null)" role="tab"
-                                aria-selected="@_referencesTabActive" @onclick="ShowReferencesTab">
-                            <MudIcon Icon="@Icons.Material.Filled.FindInPage" Size="Size.Small" /> @L.T(ActiveReferenceKind)
-                            <span class="repository-editor-reference-count" hidden="@(ActiveReferenceCount == 0)">@ActiveReferenceCount</span>
+                        <button type="button" class="repository-editor-bottom-tab @(_navigationTabActive ? "is-active" : null)" role="tab"
+                                aria-selected="@_navigationTabActive" @onclick="ShowReferencesTab">
+                            <MudIcon Icon="@Icons.Material.Filled.FindInPage" Size="Size.Small" /> @L.T(ActiveNavigationTitle)
+                            <span class="repository-editor-reference-count" hidden="@(ActiveNavigationCount == 0)">@ActiveNavigationCount</span>
                         </button>
                     </div>
                     <div class="repository-editor-bottom-actions">
@@ -513,19 +513,28 @@
                             </div>
                         </div>
                     }
-                    else if (_referencesTabActive)
+                    else if (_navigationTabActive)
                     {
-                        <div class="repository-editor-tab-tools" role="search" aria-label="@L.T("Filter {0}", L.T(ActiveReferenceKind))">
+                        @if (_activeReferenceKind is "Callers" or "Callees")
+                        {
+                            <div class="repository-editor-severity-filters" role="group" aria-label="@L.T("Call hierarchy direction")">
+                                <button type="button" class="@(_activeReferenceKind == "Callers" ? "is-active" : null)"
+                                        aria-pressed="@(_activeReferenceKind == "Callers")" @onclick='() => SetCallHierarchyDirection("Callers")'>@L.T("Incoming Calls")</button>
+                                <button type="button" class="@(_activeReferenceKind == "Callees" ? "is-active" : null)"
+                                        aria-pressed="@(_activeReferenceKind == "Callees")" @onclick='() => SetCallHierarchyDirection("Callees")'>@L.T("Outgoing Calls")</button>
+                            </div>
+                        }
+                        <div class="repository-editor-tab-tools" role="search" aria-label="@L.T("Filter {0}", L.T(ActiveNavigationTitle))">
                             <MudIcon Icon="@Icons.Material.Filled.Search" Size="Size.Small" aria-hidden="true" />
                             <input class="repository-editor-tab-filter" type="search" @bind="_referencesFilter" @bind:event="oninput"
-                                   placeholder="@L.T("Filter {0}", L.T(ActiveReferenceKind))" aria-label="@L.T("Filter {0}", L.T(ActiveReferenceKind))" />
+                                   placeholder="@L.T("Filter {0}", L.T(ActiveNavigationTitle))" aria-label="@L.T("Filter {0}", L.T(ActiveNavigationTitle))" />
                         </div>
                         <MudIconButton Icon="@Icons.Material.Filled.DeleteOutline" Size="Size.Small" Title="@L.T("Clear references")"
                                        aria-label="@L.T("Clear references")" Disabled="@(_references.Count == 0 && _navigationError is null)"
                                        OnClick="ClearReferences" />
                     }
                     </div>
-                    @if (!_diagnosticsTabActive && !_referencesTabActive)
+                    @if (!_diagnosticsTabActive && !_navigationTabActive)
                     {
                     <MudIconButton Icon="@Icons.Material.Filled.ContentCopy" Size="Size.Small" Title="@L.T("Copy terminal selection")"
                                    aria-label="@L.T("Copy terminal selection")" OnClick="CopyTerminalSelectionAsync" />
@@ -533,7 +542,7 @@
                     <MudIconButton Icon="@Icons.Material.Filled.ExpandMore" Size="Size.Small" Title="@L.T("Collapse terminal")"
                                     aria-label="@L.T("Collapse terminal")" OnClick="CollapseTerminal" />
                 </header>
-                <div class="repository-editor-terminal-host" hidden="@(_diagnosticsTabActive || _referencesTabActive)">
+                <div class="repository-editor-terminal-host" hidden="@(_diagnosticsTabActive || _navigationTabActive)">
                     <RepositoryTerminal @key="_buildTerminalId" @ref="_buildTerminal" SessionId="_buildTerminalId" RepositoryPath="@_repository.Path"
                                         Command="" IsVisible="@IsActive" PreserveSession="true" SessionReadyChanged="SetBuildTerminalReady" />
                 </div>
@@ -579,21 +588,21 @@
                         }
                     }
                 </section>
-                <section class="repository-editor-problems repository-editor-references" hidden="@(!_referencesTabActive)"
-                         aria-label="@L.T("References")">
+                <section class="repository-editor-problems repository-editor-references" hidden="@(!_navigationTabActive)"
+                         aria-label="@L.T(ActiveNavigationTitle)">
                     @if (_navigationBusy)
                     {
-                        <div class="repository-editor-problems-empty">@L.T("Searching {0}…", L.T(ActiveReferenceKind))</div>
+                        <div class="repository-editor-problems-empty">@L.T("Searching {0}…", L.T(ActiveNavigationTitle))</div>
                     }
                     else if (_navigationError is not null)
                     {
                         <div class="repository-editor-problems-empty">@_navigationError</div>
                     }
-                    else if (ActiveReferenceCount == 0)
+                    else if (ActiveNavigationCount == 0)
                     {
-                        <div class="repository-editor-problems-empty">@L.T("No {0} found.", L.T(ActiveReferenceKind))</div>
+                        <div class="repository-editor-problems-empty">@L.T("No {0} found.", L.T(ActiveNavigationTitle))</div>
                     }
-                    else if (FilteredReferences.Count == 0)
+                    else if (FilteredNavigationResults.Count == 0)
                     {
                         <div class="repository-editor-problems-empty">@L.T("No references match the filter.")</div>
                     }
@@ -601,9 +610,9 @@
                     {
                         @if (_referenceSourcePath is not null)
                         {
-                            <div class="repository-editor-problems-empty">@L.T("{0} for {1}", L.T(ActiveReferenceKind), _referenceSourcePath)</div>
+                            <div class="repository-editor-problems-empty">@L.T("{0} for {1}", L.T(ActiveNavigationTitle), _referenceSourcePath)</div>
                         }
-                        <div class="repository-editor-reference-table" role="table" aria-label="@L.T(ActiveReferenceKind)"
+                        <div class="repository-editor-reference-table" role="table" aria-label="@L.T(ActiveNavigationTitle)"
                              style="--reference-file-width:@(_referenceFileWidth)px" @ref="_referenceTable">
                             <div class="repository-editor-reference-heading" role="row">
                                 <span role="columnheader">@L.T("File")</span>
@@ -613,7 +622,7 @@
                                 <span role="columnheader">@L.T("Content")</span>
                                 <span role="columnheader">@L.T("Line")</span>
                             </div>
-                            @foreach (var reference in FilteredReferences)
+                            @foreach (var reference in FilteredNavigationResults)
                             {
                                 <button type="button" class="repository-editor-reference-row" role="row" @onclick="() => NavigateToReferenceAsync(reference)">
                                     <span class="repository-editor-reference-file" role="cell" title="@reference.FilePath">@reference.FilePath</span>
@@ -696,6 +705,8 @@
                                OnClick="PeekDefinitionFromContextMenuAsync">@L.T("Peek Definition (Alt+F12)")</MudButton>
                     <MudButton Variant="Variant.Text" StartIcon="@Icons.Material.Filled.FindReplace" Disabled="@_navigationBusy"
                                OnClick="FindReferencesFromContextMenuAsync">@L.T("Find All References (Shift+F12)")</MudButton>
+                    <MudButton Variant="Variant.Text" StartIcon="@Icons.Material.Filled.AccountTree" Disabled="@_navigationBusy"
+                               OnClick="CallHierarchyFromContextMenuAsync">@L.T("Show Call Hierarchy")</MudButton>
                     <div class="repository-editor-context-menu-divider"></div>
                 }
                 <div class="repository-editor-symbol-menu-edit" @ref="_editorContextMenuEditHost">
@@ -807,12 +818,19 @@
     private bool _explorerCollapsed;
     private bool _terminalCollapsed;
     private bool _diagnosticsTabActive;
-    private bool _referencesTabActive;
+    private bool _navigationTabActive;
     private string _activeReferenceKind = "References";
+    private string _activeNavigationTitle => _activeReferenceKind switch
+    {
+        "Callers" => "Call Hierarchy",
+        "Callees" => "Call Hierarchy",
+        _ => _activeReferenceKind
+    };
     private bool _navigationBusy;
     private string? _navigationError;
     private string? _referenceSourcePath;
-    private string ActiveReferenceKind => _activeReferenceKind;
+    private string ActiveNavigationKind => _activeReferenceKind;
+    private string ActiveNavigationTitle => _activeReferenceKind is "Callers" or "Callees" ? "Call Hierarchy" : _activeReferenceKind;
     private string _problemsFilter = string.Empty;
     private string _referencesFilter = string.Empty;
     private string _problemsSeverityFilter = "all";
@@ -822,12 +840,12 @@
         .Where(diagnostic => MatchesFilter(_problemsFilter, diagnostic.FilePath, diagnostic.Message, diagnostic.Severity,
             diagnostic.Line.ToString(), diagnostic.Column.ToString()))
         .ToList();
-    private List<EditorNavigationReference> FilteredReferences => _references
-        .Where(reference => reference.Kind == ActiveReferenceKind)
+    private List<EditorNavigationReference> FilteredNavigationResults => _references
+        .Where(reference => reference.Kind == ActiveNavigationKind)
         .Where(reference => MatchesFilter(_referencesFilter, reference.FilePath, reference.Preview,
             (reference.Line + 1).ToString(), (reference.Character + 1).ToString()))
         .ToList();
-    private int ActiveReferenceCount => _references.Count(reference => reference.Kind == ActiveReferenceKind);
+    private int ActiveNavigationCount => _references.Count(reference => reference.Kind == ActiveNavigationKind);
     private EditorNavigationReference? _peekDefinition;
     private double _peekAnchorX;
     private double _peekAnchorY;
@@ -1318,7 +1336,7 @@
             catch (JSException) { }
         }
 
-        if (_buildTerminalOpen && !_terminalCollapsed && _referencesTabActive && !_navigationBusy && _navigationError is null && _references.Count > 0 && _dotNetReference is not null)
+        if (_buildTerminalOpen && !_terminalCollapsed && _navigationTabActive && !_navigationBusy && _navigationError is null && _references.Count > 0 && _dotNetReference is not null)
         {
             try { await JS.InvokeVoidAsync("codeBadgerEditor.attachReferenceColumnResize", _referenceResizer, _referenceTable, _dotNetReference); }
             catch (JSException) { }
@@ -1801,23 +1819,28 @@
     private Task ShowTerminalTab()
     {
         _diagnosticsTabActive = false;
-        _referencesTabActive = false;
+        _navigationTabActive = false;
         return InvokeAsync(StateHasChanged);
     }
 
     private Task ShowDiagnosticsTab()
     {
         _diagnosticsTabActive = true;
-        _referencesTabActive = false;
+        _navigationTabActive = false;
         return InvokeAsync(StateHasChanged);
     }
 
     private Task ShowReferencesTab()
     {
         _diagnosticsTabActive = false;
-        _referencesTabActive = true;
+        _navigationTabActive = true;
         _activeReferenceKind = _references.FirstOrDefault()?.Kind ?? "References";
         return InvokeAsync(StateHasChanged);
+    }
+
+    private void SetCallHierarchyDirection(string direction)
+    {
+        if (direction is "Callers" or "Callees") _activeReferenceKind = direction;
     }
 
     private void SetProblemsSeverityFilter(string severity) => _problemsSeverityFilter = severity;
@@ -1848,6 +1871,7 @@
     private async Task GoToDefinitionFromContextMenuAsync() { _editorContextMenuOpen = false; await GoToDefinitionAsync(); }
     private async Task GoToTypeDefinitionFromContextMenuAsync() { _editorContextMenuOpen = false; await NavigateToSymbolAsync("textDocument/typeDefinition", peek: false); }
     private async Task FindImplementationsFromContextMenuAsync() { _editorContextMenuOpen = false; await FindSymbolLocationsAsync("textDocument/implementation", "Implementations"); }
+    private async Task CallHierarchyFromContextMenuAsync() { _editorContextMenuOpen = false; await ShowCallHierarchyAsync(); }
     private async Task PeekDefinitionFromContextMenuAsync() { _editorContextMenuOpen = false; await PeekDefinitionAsync(); }
     private async Task FindReferencesFromContextMenuAsync() { _editorContextMenuOpen = false; await FindReferencesAsync(); }
 
@@ -1900,6 +1924,73 @@
     private async Task FindReferencesAsync()
         => await FindSymbolLocationsAsync("textDocument/references", "References");
 
+    private async Task ShowCallHierarchyAsync()
+    {
+        if (_navigationBusy) return;
+        _activeReferenceKind = "Callers";
+        _navigationBusy = true;
+        _buildTerminalOpen = true;
+        _terminalCollapsed = false;
+        _navigationTabActive = true;
+        _diagnosticsTabActive = false;
+        _navigationError = null;
+        _references.Clear();
+        await InvokeAsync(StateHasChanged);
+        try
+        {
+            if (_repository is null || _selectedPath is null || !ActiveEditorRendered || !CanNavigateSymbols(_selectedPath))
+                throw new InvalidOperationException(L.T("Code navigation is not available for this file."));
+            if (!await ConfirmWebProjectTrustAsync()) throw new OperationCanceledException("Repository trust was declined.");
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(_editorDiagnosticLifetime.Token);
+            timeout.CancelAfter(TimeSpan.FromSeconds(45));
+            var source = await JS.InvokeAsync<string>("codeBadgerEditor.getContent", timeout.Token, ActiveEditorHost);
+            var position = await JS.InvokeAsync<int[]>("codeBadgerEditor.getSymbolPosition", timeout.Token, ActiveEditorHost);
+            if (position.Length < 2) throw new InvalidOperationException(L.T("Place the cursor on a symbol first."));
+            var fullPath = Path.GetFullPath(Path.Combine(_repository.Path, _selectedPath));
+            var root = Path.GetFullPath(_repository.Path).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+            if (!fullPath.StartsWith(root, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
+                throw new InvalidOperationException(L.T("The selected file is outside the repository."));
+            await using var session = await CreateNavigationSessionAsync(fullPath, _selectedPath, timeout.Token);
+            if (_selectedPath.EndsWith(".razor", StringComparison.OrdinalIgnoreCase))
+                await session.WaitForProjectAsync(timeout.Token);
+            var items = await session.PrepareCallHierarchyAsync(source, position[0], position[1], timeout.Token);
+            var item = items.FirstOrDefault();
+            if (item is null)
+            {
+                _navigationError = L.T("No call hierarchy found for this symbol.");
+                return;
+            }
+            _referenceSourcePath = item.Name;
+            foreach (var (kind, incoming) in new[] { ("Callers", true), ("Callees", false) })
+            {
+                _activeReferenceKind = kind;
+                var results = await session.GetCallHierarchyItemsAsync(item, incoming, timeout.Token);
+                foreach (var result in results)
+                {
+                    var relativePath = GetRepositoryRelativePath(result.FilePath);
+                    if (relativePath is null) continue;
+                    var lines = result.FilePath == Path.GetFullPath(Path.Combine(_repository!.Path, _selectedPath!))
+                        ? source.Split('\n') : await File.ReadAllLinesAsync(result.FilePath);
+                    var line = Math.Clamp(result.Line, 0, Math.Max(0, lines.Length - 1));
+                    _references.Add(new EditorNavigationReference(relativePath, result.FilePath, result.Line,
+                        result.Character, $"{result.Name}: {lines.ElementAtOrDefault(line)?.Trim()}", Kind: kind));
+                }
+            }
+            _activeReferenceKind = "Callers";
+            _referenceSourcePath = item.Name;
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception exception)
+        {
+            _navigationError = L.T("Could not load call hierarchy: {0}", exception.Message);
+        }
+        finally
+        {
+            _navigationBusy = false;
+            await InvokeAsync(StateHasChanged);
+        }
+    }
+
     private async Task FindSymbolLocationsAsync(string method, string resultKind)
     {
         if (_navigationBusy) return;
@@ -1907,7 +1998,7 @@
         _navigationBusy = true;
         _buildTerminalOpen = true;
         _terminalCollapsed = false;
-        _referencesTabActive = true;
+        _navigationTabActive = true;
         _diagnosticsTabActive = false;
         _navigationError = null;
         _references.Clear();

@@ -92,6 +92,7 @@ public sealed class EditorLanguageServerSession : IAsyncDisposable
                             definition = new { dynamicRegistration = true },
                             typeDefinition = new { dynamicRegistration = true },
                             implementation = new { dynamicRegistration = true },
+                            callHierarchy = new { dynamicRegistration = true },
                             references = new { dynamicRegistration = true }
                         }
                         : new
@@ -100,6 +101,7 @@ public sealed class EditorLanguageServerSession : IAsyncDisposable
                             definition = new { dynamicRegistration = true },
                             typeDefinition = new { dynamicRegistration = true },
                             implementation = new { dynamicRegistration = true },
+                            callHierarchy = new { dynamicRegistration = true },
                             references = new { dynamicRegistration = true }
                         }
                 }
@@ -217,6 +219,59 @@ public sealed class EditorLanguageServerSession : IAsyncDisposable
         return ParseLocations(response);
     }
 
+    public async Task<IReadOnlyList<EditorLanguageServerCallHierarchyItem>> PrepareCallHierarchyAsync(string text,
+        int line, int character, CancellationToken cancellationToken = default)
+    {
+        await UpdateAsync(text, cancellationToken).ConfigureAwait(false);
+        var response = await _connection.RequestAsync("textDocument/prepareCallHierarchy",
+            new { textDocument = new { uri = _uri }, position = new { line, character } }, cancellationToken).ConfigureAwait(false);
+        if (response.ValueKind != JsonValueKind.Array) return [];
+        var items = new List<EditorLanguageServerCallHierarchyItem>();
+        foreach (var item in response.EnumerateArray())
+        {
+            if (item.ValueKind != JsonValueKind.Object ||
+                !item.TryGetProperty("name", out var name) || name.ValueKind != JsonValueKind.String ||
+                !item.TryGetProperty("uri", out var uri) || uri.ValueKind != JsonValueKind.String ||
+                !item.TryGetProperty("range", out var range) || !TryReadRangeStart(range, out var lineNumber, out var characterNumber))
+                continue;
+            var parsedUri = new Uri(uri.GetString()!, UriKind.Absolute);
+            items.Add(new EditorLanguageServerCallHierarchyItem(name.GetString()!, uri.GetString()!,
+                parsedUri.IsFile ? parsedUri.LocalPath : string.Empty, lineNumber, characterNumber, item.Clone()));
+        }
+        return items;
+    }
+
+    public async Task<IReadOnlyList<EditorLanguageServerCallHierarchyItem>> GetCallHierarchyItemsAsync(
+        EditorLanguageServerCallHierarchyItem item, bool incoming, CancellationToken cancellationToken = default)
+    {
+        var method = incoming ? "callHierarchy/incomingCalls" : "callHierarchy/outgoingCalls";
+        var response = await _connection.RequestAsync(method, new { item = item.ProtocolItem }, cancellationToken).ConfigureAwait(false);
+        if (response.ValueKind != JsonValueKind.Array) return [];
+        var results = new List<EditorLanguageServerCallHierarchyItem>();
+        foreach (var call in response.EnumerateArray())
+        {
+            if (call.ValueKind != JsonValueKind.Object ||
+                !call.TryGetProperty(incoming ? "from" : "to", out var target) || target.ValueKind != JsonValueKind.Object ||
+                !target.TryGetProperty("name", out var name) || name.ValueKind != JsonValueKind.String ||
+                !target.TryGetProperty("uri", out var uri) || uri.ValueKind != JsonValueKind.String ||
+                !target.TryGetProperty("range", out var range) || !TryReadRangeStart(range, out var lineNumber, out var characterNumber))
+                continue;
+            var parsedUri = new Uri(uri.GetString()!, UriKind.Absolute);
+            results.Add(new EditorLanguageServerCallHierarchyItem(name.GetString()!, uri.GetString()!,
+                parsedUri.IsFile ? parsedUri.LocalPath : string.Empty, lineNumber, characterNumber, target.Clone()));
+        }
+        return results;
+    }
+
+    private static bool TryReadRangeStart(JsonElement range, out int line, out int character)
+    {
+        line = character = 0;
+        return range.ValueKind == JsonValueKind.Object && range.TryGetProperty("start", out var start) &&
+               start.ValueKind == JsonValueKind.Object && start.TryGetProperty("line", out var lineElement) &&
+               lineElement.TryGetInt32(out line) && start.TryGetProperty("character", out var characterElement) &&
+               characterElement.TryGetInt32(out character) && line >= 0 && character >= 0;
+    }
+
     public async Task<EditorLanguageServerMetadata> GetMetadataAsync(string uri, CancellationToken cancellationToken = default)
     {
         var response = await _connection.RequestAsync("csharp/metadata", new { textDocument = new { uri } }, cancellationToken)
@@ -313,4 +368,6 @@ public sealed class EditorLanguageServerSession : IAsyncDisposable
 
 public sealed record EditorLanguageServerLocation(string Uri, string FilePath, int Line, int Character,
     string? MetadataSource = null, string? MetadataTitle = null);
+public sealed record EditorLanguageServerCallHierarchyItem(string Name, string Uri, string FilePath, int Line,
+    int Character, JsonElement ProtocolItem);
 public sealed record EditorLanguageServerMetadata(string? ProjectName, string? AssemblyName, string? SymbolName, string Source);

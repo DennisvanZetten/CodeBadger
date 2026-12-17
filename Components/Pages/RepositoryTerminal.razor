@@ -165,10 +165,14 @@
     {
         while (true)
         {
+            // Agent TUIs emit many small redraw chunks, especially during
+            // startup. Coalesce them before dispatching onto the UI thread;
+            // draining immediately otherwise competes with composer input.
+            await Task.Delay(33).ConfigureAwait(false);
             string text;
             lock (_outputQueueLock)
             {
-                if (_pendingOutput.IsEmpty)
+                if (_disposed || _pendingOutput.IsEmpty)
                 {
                     _outputPumpRunning = false;
                     return;

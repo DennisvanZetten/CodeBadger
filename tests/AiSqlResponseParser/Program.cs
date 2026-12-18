@@ -33,6 +33,34 @@ if (mongoCode.Query != "db.items.find({});") throw new Exception("MongoDB comman
 foreach (var explanation in new[] { "Begin met controleren.", "With these fields we can compare records.", "Select the database first.", "Update your selection first." })
     if (AiSqlResponseParser.Parse(explanation).Query != "") throw new Exception("Ordinary explanation was mistaken for a query.");
 
+var correctionScript = "-- DELETE en UPDATE\nSET XACT_ABORT ON;\nBEGIN TRY\nBEGIN TRANSACTION;\nDELETE FROM dbo.OrderActors WHERE ServicePointCode = N'SP00000001' AND Name = N'O''Brien {voorbeeld}' AND LNumberStibat IS NULL;\nUPDATE dbo.OrderActors SET LNumberStibat = N'L050017' WHERE ServicePointCode = N'SP00057918' AND LNumberStibat IS NULL;\nCOMMIT TRANSACTION;\nEND TRY\nBEGIN CATCH\nIF XACT_STATE() <> 0 ROLLBACK TRANSACTION;\nTHROW;\nEND CATCH;";
+var correctionEnvelope = System.Text.Json.JsonSerializer.Serialize(new {
+    message = "83 overbodige OrderActors en 3 afwijkende waarden. Controleer vóór uitvoering.",
+    query = correctionScript, questions = Array.Empty<string>(), schemaRequests = Array.Empty<string>(),
+    dataRequests = Array.Empty<object>(), comparison = (object?)null });
+foreach (var mixed in new[] {
+    "De vorige reactie behandelde alleen de INSERTs.\n\n" + correctionEnvelope,
+    "De vorige reactie behandelde alleen de INSERTs.\n\n```json\n" + correctionEnvelope + "\n```",
+    "Uitleg met een { losse accolade }.\n" + correctionEnvelope })
+{
+    var correction = AiSqlResponseParser.Parse(mixed);
+    if (correction.Query != correctionScript || correction.Message!.Contains("\"query\"") ||
+        !correction.Message.StartsWith("83 overbodige") || correction.DataRequests!.Count != 0)
+        throw new Exception("Prose followed by a JSON response did not produce a separate exact correction script.");
+}
+var embeddedAction = AiSqlResponseParser.Parse("Ik vraag metadata op.\n{\"message\":\"\",\"schemaRequests\":[\"source-id\"]}");
+if (embeddedAction.SchemaRequests!.Single() != "source-id" || embeddedAction.Message != "Ik vraag metadata op.")
+    throw new Exception("Embedded response actions or fallback explanation were lost.");
+var unrelatedJson = "Dit is een gegevensvoorbeeld:\n{\"name\":\"Example\",\"value\":123}";
+if (AiSqlResponseParser.Parse(unrelatedJson).Message != unrelatedJson)
+    throw new Exception("Unrelated JSON was mistaken for a response envelope.");
+try
+{
+    AiSqlResponseParser.Parse("Uitleg\n{\"message\":\"Correcties\",\"query\":\"DELETE FROM dbo.Test;\"");
+    throw new Exception("Truncated embedded JSON should fail rather than appear as query text.");
+}
+catch (InvalidOperationException) { }
+
 try
 {
     AiSqlResponseParser.Parse("{\"message\":\"hi\",\"dataRequests\":[{\"objectName\":\"dbo.Test\",\"columns\":[\"Id\"]}");

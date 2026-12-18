@@ -20,7 +20,41 @@ internal static class AiSqlResponseParser
         if (wrapper.Success && wrapper.Groups["body"].Value.TrimStart().StartsWith('{'))
             text = wrapper.Groups["body"].Value.Trim();
         if (!text.StartsWith('{'))
+        {
+            // A provider can emit prose followed by its actual response envelope.
+            // Accept only one complete trailing envelope, never a nested object or
+            // an arbitrary JSON example. Parse it normally so actions still undergo validation.
+            var envelopes = Regex.Matches(text,
+                @"(?m)^[ \t]*\{\s*""(?:message|query|questions|schemaRequests|dataRequests|comparison)""\s*:", RegexOptions.IgnoreCase);
+            if (envelopes.Count == 1)
+            {
+                var candidate = text[envelopes[0].Index..].Trim();
+                var prefix = text[..envelopes[0].Index].Trim();
+                var fenced = Regex.IsMatch(prefix, @"(?:\A|\n)```(?:json)?[ \t]*\z", RegexOptions.IgnoreCase);
+                if (fenced)
+                {
+                    prefix = Regex.Replace(prefix, @"(?:\A|\n)```(?:json)?[ \t]*\z", "", RegexOptions.IgnoreCase).Trim();
+                    if (candidate.EndsWith("\n```", StringComparison.Ordinal)) candidate = candidate[..^4].TrimEnd();
+                }
+                try
+                {
+                    using var document = JsonDocument.Parse(EscapeStringControlCharacters(candidate));
+                    var properties = document.RootElement.EnumerateObject().ToList();
+                    // Require a response payload, not just prose labelled 'message'.
+                    if (properties.Any(property => new[] { "query", "questions", "schemaRequests", "dataRequests", "comparison" }
+                        .Contains(property.Name, StringComparer.OrdinalIgnoreCase)))
+                    {
+                        var embedded = Parse(candidate);
+                        return string.IsNullOrWhiteSpace(embedded.Message) ? embedded with { Message = prefix } : embedded;
+                    }
+                }
+                catch (JsonException exception)
+                {
+                    throw new InvalidOperationException("The AI returned an invalid response. Please retry or rephrase your request.", exception);
+                }
+            }
             return SeparateQueries(new AiSqlDataPlan(text, string.Empty, [], [], []));
+        }
 
         AiSqlDataPlan? plan;
         try

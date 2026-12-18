@@ -5204,8 +5204,7 @@ body.repository-sql-resizing-y * { cursor: row-resize !important; }
 .repository-sql-ai-composer { margin: 0; }
 .repository-sql-content-scale { display: inline-flex; flex: 0 0 auto; align-items: center; gap: 0.3rem; padding: 0 0.35rem; color: var(--mud-palette-text-secondary); }
 .repository-sql-content-slider { width: 6rem; margin: 0 0.2rem; }
-.repository-sql-query-toolbar .repository-sql-content-scale { max-width: 15rem; }
-.repository-sql-query-toolbar .repository-sql-content-slider { width: clamp(3.5rem, 8vw, 6rem); }
+.repository-sql-settings-font-slider { width: 100%; }
 .repository-sql-content-scale-value { min-width: 2.5rem; color: var(--mud-palette-text-secondary); font-size: 0.7rem; text-align: center; }
 .repository-sql-ai-chat-slider { width: 5rem; }
 .repository-sql-ai-source-picker {

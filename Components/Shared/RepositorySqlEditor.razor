@@ -25,6 +25,10 @@
                                 AnchorOrigin="Origin.BottomRight" TransformOrigin="Origin.TopRight">
                         <MudPaper Elevation="8" Outlined="true" Class="repository-editor-settings-paper">
                             <MudText Typo="Typo.overline" Class="repository-editor-settings-heading">@L.T("Text Editor")</MudText>
+                            <MudText Typo="Typo.caption">@L.T("Query text size"): @_queryFontScalePercent%</MudText>
+                            <MudSlider T="int" Value="@_queryFontScalePercent" ValueChanged="SetQueryFontScaleAsync"
+                                       Min="70" Max="150" Step="5" Color="Color.Primary"
+                                       aria-label="@L.T("Query text size")" Class="repository-sql-content-slider repository-sql-settings-font-slider" />
                             <MudSelect T="string" Value="_sqlSyntaxTheme" ValueChanged="SetSqlSyntaxThemeAsync"
                                        Label="@L.T("Syntax colors")" ToStringFunc="SqlSyntaxThemeName"
                                        PopoverClass="repository-editor-settings-select-popover"
@@ -265,13 +269,6 @@
             <div class="repository-sql-layout-splitter" role="separator" aria-orientation="vertical" aria-label="@L.T("Resize connections panel")" tabindex="0"></div>
             <main class="repository-sql-query-area" style="@(SqlEditorSyntaxStyle + SqlJsonStyle)" @ref="_queryAreaHost">
                  <div class="repository-sql-query-toolbar">
-                    <div class="repository-sql-content-scale" aria-label="@L.T("Query text size")">
-                        <MudText Typo="Typo.caption">@L.T("Text")</MudText>
-                        <MudSlider T="int" Value="@_queryFontScalePercent" ValueChanged="SetQueryFontScaleAsync"
-                                   Min="70" Max="150" Step="5" Color="Color.Primary"
-                                   aria-label="@L.T("Query text size")" Class="repository-sql-content-slider" />
-                        <span class="repository-sql-content-scale-value">@_queryFontScalePercent%</span>
-                    </div>
                     <div class="repository-sql-query-tabs-scroll">
                         <div class="repository-sql-query-tabs" role="tablist" aria-label="@L.T("Query tabs")">
                             @foreach (var tab in _tabs)
@@ -301,14 +298,6 @@
                                     <MudSelectItem T="string" Value="@database">@database</MudSelectItem>
                                 }
                             </MudSelect>
-                            @if (_connectedProfile is not null)
-                            {
-                                <RepositorySqlAiSourcesMenu @key="(_activeTabId, _connectedProfile.Id, _selectedDatabase)"
-                                    Session="@AiSessions.Get(RepositoryId, _activeTabId, _connectedProfile.Id, _selectedDatabase)"
-                                    Profile="@_connectedProfile" Database="@_selectedDatabase"
-                                    AvailableSources="@AvailableAiSources" Disabled="@_busy"
-                                    OnChanged="@(() => AiSessions.NotifyConversationChanged(RepositoryId))" />
-                            }
                             <MudButton Class="repository-sql-run-stop" Size="Size.Small"
                                        Variant="Variant.Filled" Color="@(_queryInProgress ? Color.Error : Color.Primary)"
                                        StartIcon="@(_queryInProgress ? Icons.Material.Filled.Stop : Icons.Material.Filled.PlayArrow)"

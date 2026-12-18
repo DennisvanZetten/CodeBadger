@@ -583,36 +583,16 @@
                 <section @ref="_searchResultsListHost" class="repository-editor-search-panel-results" hidden="@(!_searchTabActive)" aria-label="@L.T("Search results")">
                     @if (_searchAll)
                     {
-                        @if (_searchBusy || _searchResults is { Count: > 0 })
+                        <div class="repository-editor-search-results-list" style="--search-file-width:@(_searchFileWidth)px"></div>
+                        @if (_searchBusy && SearchResultCount == 0)
                         {
-                            <div class="repository-editor-search-results-list" style="--search-file-width:@(_searchFileWidth)px">
-                                <div class="repository-editor-search-result-heading" role="row" style="--search-file-width:@(_searchFileWidth)px">
-                                    <span role="columnheader">@L.T("File")</span>
-                                    <div class="repository-editor-search-result-resizer" role="separator" aria-orientation="vertical"
-                                         aria-label="@L.T("Resize filename column")" aria-valuemin="120" aria-valuemax="900"
-                                         aria-valuenow="@_searchFileWidth" tabindex="0"></div>
-                                    <span role="columnheader">@L.T("Content")</span>
-                                    <span role="columnheader">@L.T("Line")</span>
-                                </div>
-                                @if (!_searchBusy)
-                                {
-                                    @foreach (var (result, index) in _searchResults!.Select((result, index) => (result, index)))
-                                    {
-                                        <button type="button" class="repository-editor-search-result @(_activeSearchResultIndex == index ? "is-active" : null)" @key="result" @onclick="() => OpenSearchResultFromListAsync(result, index)">
-                                            <span class="repository-editor-search-result-location" title="@result.RelativePath">@result.RelativePath</span>
-                                            <span aria-hidden="true"></span>
-                                            <code class="repository-editor-search-result-snippet"><span class="repository-editor-search-context">@SearchContextBefore(result)</span><mark class="repository-editor-search-hit">@SearchHit(result)</mark><span class="repository-editor-search-context">@SearchContextAfter(result)</span></code>
-                                            <span class="repository-editor-search-result-line">@result.Line</span>
-                                        </button>
-                                    }
-                                }
-                            </div>
+                            <div class="repository-editor-search-no-results">@L.T("Searching repository…")</div>
                         }
-                        else if (_searchResults is null)
+                        else if (!_searchBusy && _searchResults is null)
                         {
                             <div class="repository-editor-search-no-results">@L.T("Press Enter to search all files.")</div>
                         }
-                        else
+                        else if (!_searchBusy && SearchResultCount == 0)
                         {
                             <div class="repository-editor-search-no-results">@L.T("No results found.")</div>
                         }
@@ -628,7 +608,7 @@
                     else
                     {
                         <div class="repository-editor-search-results-list" style="--search-file-width:@(_searchFileWidth)px">
-                            <div class="repository-editor-search-result-heading" role="row" style="--search-file-width:@(_searchFileWidth)px">
+                            <div class="repository-editor-search-result-heading" role="row">
                                 <span role="columnheader">@L.T("File")</span>
                                 <div class="repository-editor-search-result-resizer" role="separator" aria-orientation="vertical"
                                      aria-label="@L.T("Resize filename column")" aria-valuemin="120" aria-valuemax="900"
@@ -1454,7 +1434,8 @@
 
         if (_searchTabActive && _searchPanelOpen && _dotNetReference is not null)
         {
-            try { await JS.InvokeVoidAsync("codeBadgerEditor.attachSearchResultColumnResize", _searchResultsListHost, _dotNetReference, _searchFileWidth); }
+            try { await JS.InvokeVoidAsync("codeBadgerEditor.attachSearchResultColumnResize", _searchResultsListHost, _dotNetReference, _searchFileWidth,
+                L.T("File"), L.T("Content"), L.T("Line"), L.T("Resize filename column")); }
             catch (JSException) { }
         }
 
@@ -3001,7 +2982,7 @@
         Snackbar.Add(L.T("All files saved."), Severity.Success);
     }
 
-    private Task SearchQueryChanged(string query)
+    private async Task SearchQueryChanged(string query)
     {
         _searchCancellation?.Cancel();
         _searchCancellation = null;
@@ -3012,10 +2993,10 @@
         _searchResultsForRender = null;
         _activeSearchResultIndex = -1;
         _activeSearchResult = null;
-        return Task.CompletedTask;
+        if (_searchAll) await ClearSearchResultsListAsync();
     }
 
-    private Task SearchScopeChanged(bool searchAll)
+    private async Task SearchScopeChanged(bool searchAll)
     {
         _searchCancellation?.Cancel();
         _searchCancellation = null;
@@ -3026,7 +3007,7 @@
         _searchResultsForRender = null;
         _activeSearchResultIndex = -1;
         _activeSearchResult = null;
-        return Task.CompletedTask;
+        if (searchAll) await ClearSearchResultsListAsync();
     }
 
     private async Task ExecuteSearchAsync()
@@ -3047,6 +3028,7 @@
         _activeSearchResultIndex = -1;
         _activeSearchResult = null;
         await InvokeAsync(StateHasChanged);
+        if (_searchAll) await ClearSearchResultsListAsync();
         if (string.IsNullOrWhiteSpace(_searchQuery))
         {
             _searchResults = [];
@@ -3177,6 +3159,12 @@
             await JS.InvokeVoidAsync("codeBadgerEditor.updateSearchResultsList", _searchResultsListHost, currentResults, _searchQuery,
                 _dotNetReference, _searchFileWidth, L.T("File"), L.T("Content"), L.T("Line"), L.T("Resize filename column"));
         }
+        catch (JSException) { }
+    }
+
+    private async Task ClearSearchResultsListAsync()
+    {
+        try { await JS.InvokeVoidAsync("codeBadgerEditor.clearSearchResultsList", _searchResultsListHost); }
         catch (JSException) { }
     }
 

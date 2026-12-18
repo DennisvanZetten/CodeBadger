@@ -272,6 +272,9 @@ window.codeBadgerEditor = {
         else if (activeBox.bottom > listBox.bottom)
             list.scrollTop += activeBox.bottom - listBox.bottom;
     },
+    clearSearchResultsList: function (host) {
+        host?.querySelector(":scope > .repository-editor-search-results-list")?.replaceChildren();
+    },
     attachSearchResultColumnResize: function (host, dotNetReference, initialWidth) {
         if (!host || !dotNetReference || host._searchResultResizeAttached) return;
         host._searchResultResizeAttached = true;
@@ -306,7 +309,7 @@ window.codeBadgerEditor = {
             if (commit) dotNetReference.invokeMethodAsync("SetSearchResultFileWidth", width).catch(() => {});
         };
         host.addEventListener("pointerdown", event => {
-            if (!event.target.closest(".repository-editor-search-result-resizer") || event.button !== 0) return;
+            if (!(event.target instanceof Element) || !event.target.closest(".repository-editor-search-result-resizer") || event.button !== 0) return;
             event.preventDefault();
             pointerId = event.pointerId;
             width = parseFloat(getComputedStyle(host).getPropertyValue("--search-file-width")) || 300;
@@ -316,7 +319,7 @@ window.codeBadgerEditor = {
             document.addEventListener("pointercancel", finish, true);
         });
         host.addEventListener("keydown", event => {
-            if (!event.target.closest(".repository-editor-search-result-resizer")) return;
+            if (!(event.target instanceof Element) || !event.target.closest(".repository-editor-search-result-resizer")) return;
             const current = parseFloat(getComputedStyle(host).getPropertyValue("--search-file-width")) || 300;
             if (event.key === "ArrowLeft") setWidth(current - 20);
             else if (event.key === "ArrowRight") setWidth(current + 20);

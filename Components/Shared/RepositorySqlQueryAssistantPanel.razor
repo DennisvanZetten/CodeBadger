@@ -177,16 +177,6 @@
                 }
             </div>
         </div>
-        <div class="repository-sql-ai-composer-tools">
-            <MudText Typo="Typo.caption">@L.T("Text size")</MudText>
-            <MudSlider T="int" Value="@AiChatFontScalePercent" ValueChanged="OnAiChatFontScaleChanged"
-                       Min="70" Max="150" Step="5" Color="Color.Primary" Class="repository-sql-content-slider repository-sql-ai-chat-slider"
-                       aria-label="@L.T("AI chat text size")" />
-            <span class="repository-sql-content-scale-value">@AiChatFontScalePercent%</span>
-            <MudSpacer />
-            <MudButton Size="Size.Small" Variant="Variant.Text" StartIcon="@Icons.Material.Filled.DeleteSweep"
-                       Disabled="@_generating" OnClick="ClearConversation">@L.T("Clear conversation")</MudButton>
-        </div>
         <div class="repository-sql-ai-composer-actions">
             <MudButton Size="Size.Small" Variant="Variant.Text" StartIcon="@Icons.Material.Filled.AttachFile"
                        OnClick="AttachFileAsync" Disabled="@_generating">@L.T("Attach data file")</MudButton>
@@ -196,8 +186,17 @@
                 <MudIconButton Size="Size.Small" Icon="@Icons.Material.Filled.Close" aria-label="@L.T("Remove attached file")"
                                OnClick="RemoveAttachedFile" Disabled="@_generating" />
             }
+            <MudText Typo="Typo.caption" Color="Color.Secondary" Class="repository-sql-ai-composer-hint"><span id="@_composerHintId">@L.T("Enter to send · Shift+Enter for a new line")</span></MudText>
             <MudSpacer />
-            <MudText Typo="Typo.caption" Color="Color.Secondary"><span id="@_composerHintId">@L.T("Enter to send · Shift+Enter for a new line")</span></MudText>
+            <div class="repository-codebadger-chat-scale repository-sql-ai-chat-scale" aria-label="@L.T("Chat size")">
+                <MudSlider T="int" Value="@AiChatFontScalePercent" ValueChanged="OnAiChatFontScaleChanged"
+                           Min="70" Max="150" Step="5" Color="Color.Primary" Class="repository-sql-ai-chat-slider"
+                           aria-label="@L.T("AI chat text size")" />
+                <span class="repository-codebadger-chat-scale-value">@AiChatFontScalePercent%</span>
+            </div>
+            <MudIconButton Size="Size.Small" Icon="@Icons.Material.Filled.DeleteSweep"
+                           title="@L.T("Clear conversation")" aria-label="@L.T("Clear conversation")"
+                           Disabled="@_generating" OnClick="ClearConversation" Class="repository-sql-ai-clear-button" />
         </div>
         @if (_showCommandHelp)
         {

@@ -20,11 +20,34 @@
             <div class="repository-sql-ai-conversation" role="log" aria-live="polite">
                 @foreach (var message in _conversation)
                 {
-                    <div class="repository-sql-ai-message @(message.IsUser ? "user" : "assistant")">
-                        <MudText Typo="Typo.caption" Color="Color.Secondary">@(message.IsUser ? L.T("You") : L.T("AI assistant"))</MudText>
+                    <article class="repository-codebadger-message repository-sql-ai-message @(message.IsUser ? "repository-codebadger-user-message" : "repository-codebadger-assistant-message")">
+                        <div class="repository-codebadger-message-author">
+                            @if (message.IsUser)
+                            {
+                                @L.T("You")
+                            }
+                            else
+                            {
+                                <MudIcon Icon="@Icons.Material.Filled.AutoAwesome" Size="Size.Small" Color="Color.Primary" />
+                                @L.T("Database AI")
+                                @if (!string.IsNullOrWhiteSpace(AssistantModelLabel))
+                                {
+                                    <span>· @AssistantModelLabel</span>
+                                }
+                            }
+                        </div>
                         @if (!string.IsNullOrWhiteSpace(message.Text))
                         {
-                            <div class="repository-sql-ai-message-content">@message.Text</div>
+                            <div class="repository-codebadger-message-content repository-sql-ai-message-content">
+                                @if (message.IsUser)
+                                {
+                                    <div class="repository-codebadger-user-text">@message.Text</div>
+                                }
+                                else
+                                {
+                                    <MarkdownContent Content="@message.Text" Compact="true" />
+                                }
+                            </div>
                         }
                         @if (!string.IsNullOrWhiteSpace(message.Query))
                         {
@@ -42,7 +65,7 @@
                                 <pre class="repository-sql-ai-query-code" data-engine="@(Engine == DatabaseEngine.MongoDb ? "mongodb" : "sql")"><code>@message.Query</code></pre>
                             </div>
                         }
-                    </div>
+                    </article>
                 }
             </div>
             @if (Session.ComparisonCancellation is not null)
@@ -227,6 +250,9 @@
     private string _modelsProvider = string.Empty;
     private bool _loadingModels;
     private bool _showCommandHelp;
+    private string _displayAiProvider = string.Empty;
+    private string _displayAiModel = string.Empty;
+    private string AssistantModelLabel => string.Join(" · ", new[] { _displayAiProvider, _displayAiModel }.Where(value => !string.IsNullOrWhiteSpace(value)));
     private IJSObjectReference? _sqlEditorModule;
     private RepositorySqlAiSession? _subscribedSession;
     private bool _disposed;
@@ -423,6 +449,8 @@
         if (Session.ModelProvider == settings.AiProvider && !string.IsNullOrWhiteSpace(Session.ModelOverride))
             settings.AiSqlQueryModel = Session.ModelOverride;
         else { Session.ModelOverride = string.Empty; Session.ModelProvider = string.Empty; }
+        _displayAiProvider = settings.AiProvider;
+        _displayAiModel = string.IsNullOrWhiteSpace(settings.AiSqlQueryModel) ? settings.AiModel : settings.AiSqlQueryModel;
         return settings;
     }
 

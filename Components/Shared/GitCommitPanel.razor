@@ -31,7 +31,7 @@
     </MudPaper>
     <div class="git-commit-splitter" role="separator" aria-orientation="vertical" aria-label="@L.T("Resize diff and staging panels")" tabindex="0"></div>
     <div class="git-commit-side-panel">
-        <MudPaper Class="pa-3 git-dialog-panel git-file-panel" Outlined="true" Elevation="0">
+        <MudPaper Class="pa-3 git-dialog-panel git-file-panel git-unstaged-panel" Outlined="true" Elevation="0">
             <MudStack Spacing="1" Class="git-file-list-section">
                 <MudStack Row="true" AlignItems="AlignItems.Center" Justify="Justify.SpaceBetween" Class="git-file-list-heading">
                     <MudText Typo="Typo.subtitle1">@L.T("Unstaged ({0})", UnstagedFiles.Count)</MudText>
@@ -72,9 +72,31 @@
                 </div>
             </MudStack>
         </MudPaper>
-        <MudPaper Class="pa-3 git-dialog-panel git-file-panel" Outlined="true" Elevation="0">
+        <div class="git-commit-section-splitter" data-commit-section-splitter="0" role="separator" aria-orientation="horizontal" aria-label="@L.T("Resize unstaged and staged sections")" tabindex="0"></div>
+        <MudPaper Class="pa-3 git-dialog-panel git-file-panel git-staged-panel" Outlined="true" Elevation="0">
             <MudStack Spacing="1" Class="git-file-list-section">
-                <MudText Typo="Typo.subtitle1">@L.T("Staged ({0})", StagedFiles.Count)</MudText>
+                <MudStack Row="true" AlignItems="AlignItems.Center" Justify="Justify.SpaceBetween" Class="git-file-list-heading">
+                    <MudText Typo="Typo.subtitle1">@L.T("Staged ({0})", StagedFiles.Count)</MudText>
+                    <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="1" Class="git-file-actions">
+                        <MudTooltip Text="@L.T("Unstage all")">
+                            <MudIconButton Class="git-file-action-button" Size="Size.Small" Variant="Variant.Outlined"
+                                           Icon="@Icons.Material.Filled.PlaylistRemove" aria-label="@L.T("Unstage all")"
+                                           Disabled="@(_isOperating || StagedFiles.Count == 0)" OnClick="UnstageAllAsync" />
+                        </MudTooltip>
+                        <MudTooltip Text="@L.T("Unstage selected ({0})", SelectedStagedFiles.Count)">
+                            <MudIconButton Class="git-file-action-button" Size="Size.Small" Variant="Variant.Outlined"
+                                           Icon="@Icons.Material.Filled.Remove" aria-label="@L.T("Unstage selected ({0})", SelectedStagedFiles.Count)"
+                                           Disabled="@(_isOperating || SelectedStagedFiles.Count == 0)" OnClick="UnstageSelectedAsync" />
+                        </MudTooltip>
+                    </MudStack>
+                </MudStack>
+                @if (StagedFiles.Count > 0)
+                {
+                    <MudStack Row="true" AlignItems="AlignItems.Center" Justify="Justify.SpaceBetween" Class="git-unstaged-actions">
+                        <MudCheckBox Class="git-file-checkbox git-select-all-checkbox" T="bool" Value="@AreAllStagedFilesSelected"
+                                     ValueChanged="SetAllStagedFilesSelected" Label="@L.T("Select all")" Disabled="@_isOperating" Size="Size.Small" />
+                    </MudStack>
+                }
                 @if (StagedFiles.Count == 0)
                 {
                     <MudText Typo="Typo.caption" Color="Color.Secondary">@L.T("No staged changes.")</MudText>
@@ -87,6 +109,7 @@
                 </div>
             </MudStack>
         </MudPaper>
+        <div class="git-commit-section-splitter" data-commit-section-splitter="1" role="separator" aria-orientation="horizontal" aria-label="@L.T("Resize staged and commit message sections")" tabindex="0"></div>
         <MudPaper Class="pa-3 git-dialog-panel git-message-panel" Outlined="true" Elevation="0">
             <MudStack Spacing="2">
                 <MudStack Row="true" AlignItems="AlignItems.Center" Justify="Justify.SpaceBetween">
@@ -135,6 +158,7 @@
     private bool _hasAiConnection;
     private int _aiConnectionCheckGeneration;
     private readonly HashSet<string> _selectedUnstagedFilePaths = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _selectedStagedFilePaths = new(StringComparer.Ordinal);
     private string? _loadedRepositoryPath;
     private IReadOnlyList<GitFileChange>? _lastInitialFiles;
     private bool _wasRefreshing;
@@ -145,6 +169,8 @@
     private IReadOnlyList<GitFileChange> SelectedUnstagedFiles => UnstagedFiles.Where(file => _selectedUnstagedFilePaths.Contains(file.Path)).ToList();
     private IReadOnlyList<GitFileChange> SelectedStageableUnstagedFiles => SelectedUnstagedFiles.Where(file => !file.IsConflicted).ToList();
     private bool AreAllUnstagedFilesSelected => UnstagedFiles.Count > 0 && UnstagedFiles.All(file => _selectedUnstagedFilePaths.Contains(file.Path));
+    private IReadOnlyList<GitFileChange> SelectedStagedFiles => StagedFiles.Where(file => _selectedStagedFilePaths.Contains(file.Path)).ToList();
+    private bool AreAllStagedFilesSelected => StagedFiles.Count > 0 && StagedFiles.All(file => _selectedStagedFilePaths.Contains(file.Path));
 
     protected override async Task OnParametersSetAsync()
     {
@@ -155,6 +181,7 @@
                 _lastInitialFiles = InitialFiles;
                 _files = InitialFiles;
                 _selectedUnstagedFilePaths.IntersectWith(UnstagedFiles.Select(file => file.Path));
+                _selectedStagedFilePaths.IntersectWith(StagedFiles.Select(file => file.Path));
                 if (_selectedFile is not null)
                 {
                     _selectedFile = _files.FirstOrDefault(file => file.Path == _selectedFile.Path);
@@ -173,6 +200,7 @@
         _selectedFile = null;
         _selectedDiff = string.Empty;
         _selectedUnstagedFilePaths.Clear();
+        _selectedStagedFilePaths.Clear();
         _commitTitle = string.Empty;
         _commitDescription = string.Empty;
         _isCheckingAiConnection = true;
@@ -190,6 +218,7 @@
     {
         _files = await GitBranchService.GetFileChangesAsync(RepositoryPath);
         _selectedUnstagedFilePaths.IntersectWith(UnstagedFiles.Select(file => file.Path));
+        _selectedStagedFilePaths.IntersectWith(StagedFiles.Select(file => file.Path));
         if (_selectedFile is not null)
         {
             _selectedFile = _files.FirstOrDefault(file => file.Path == _selectedFile.Path);
@@ -281,6 +310,29 @@
         finally { _isOperating = false; }
     }
 
+    private Task UnstageAllAsync() => UnstageFilesAsync(StagedFiles.ToList());
+
+    private Task UnstageSelectedAsync() => UnstageFilesAsync(SelectedStagedFiles.ToList());
+
+    private async Task UnstageFilesAsync(IReadOnlyList<GitFileChange> files)
+    {
+        if (files.Count == 0) return;
+        _isOperating = true;
+        try
+        {
+            var failed = 0;
+            foreach (var file in files)
+            {
+                var result = await GitBranchService.UnstageFileAsync(RepositoryPath, file.Path);
+                if (!result.Success) failed++;
+                else _selectedStagedFilePaths.Remove(file.Path);
+            }
+            await RefreshAsync();
+            if (failed > 0) GitActivity.Add(RepositoryPath, L.T("Unstage failed for {0} file(s).", failed), Severity.Error);
+        }
+        finally { _isOperating = false; }
+    }
+
     private void SetAllUnstagedFilesSelected(bool selected)
     {
         if (selected) _selectedUnstagedFilePaths.UnionWith(UnstagedFiles.Select(file => file.Path));
@@ -291,6 +343,18 @@
     {
         if (selected) _selectedUnstagedFilePaths.Add(file.Path);
         else _selectedUnstagedFilePaths.Remove(file.Path);
+    }
+
+    private void SetAllStagedFilesSelected(bool selected)
+    {
+        if (selected) _selectedStagedFilePaths.UnionWith(StagedFiles.Select(file => file.Path));
+        else _selectedStagedFilePaths.Clear();
+    }
+
+    private void ToggleStagedFileSelection(GitFileChange file, bool selected)
+    {
+        if (selected) _selectedStagedFilePaths.Add(file.Path);
+        else _selectedStagedFilePaths.Remove(file.Path);
     }
 
     private async Task DiscardSelectedUnstagedFilesAsync()
@@ -411,7 +475,13 @@
     }
 
     private RenderFragment FileRow(GitFileChange file, bool staged) => @<div @key="@(staged + file.Path)" class="git-file-row @(_selectedFile?.Path == file.Path ? "selected" : "")">
-        @if (!staged)
+        @if (staged)
+        {
+            <MudCheckBox Class="git-file-checkbox" T="bool" Value="@_selectedStagedFilePaths.Contains(file.Path)"
+                         ValueChanged="@(selected => ToggleStagedFileSelection(file, selected))"
+                         AriaLabel="@L.T("Select staged file to unstage")" Disabled="@_isOperating" Size="Size.Small" />
+        }
+        else
         {
             <MudCheckBox Class="git-file-checkbox" T="bool" Value="@_selectedUnstagedFilePaths.Contains(file.Path)"
                          ValueChanged="@(selected => ToggleUnstagedFileSelection(file, selected))"

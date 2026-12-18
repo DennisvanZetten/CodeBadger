@@ -63,7 +63,7 @@ export function attachHistorySplitter(root = document) {
         activeSplitters.delete(splitter);
     }
 
-    for (const splitter of root.querySelectorAll(".git-history-workspace .git-history-splitter, .git-history-workspace .git-commit-file-detail-splitter, .git-commit-workspace .git-commit-splitter")) {
+    for (const splitter of root.querySelectorAll(".git-history-workspace .git-history-splitter, .git-history-workspace .git-commit-file-detail-splitter, .git-commit-workspace .git-commit-splitter, .git-commit-side-panel .git-commit-section-splitter")) {
         const branchGroupSplitter = splitter.classList.contains("git-branch-group-splitter");
         if (branchGroupSplitter) {
             const groups = splitter.closest(".git-branch-groups");
@@ -219,6 +219,88 @@ export function attachHistorySplitter(root = document) {
                 event.preventDefault();
                 const listBounds = fileList.getBoundingClientRect();
                 setBoundary(listBounds.bottom + (increase ? 20 : -20));
+            };
+
+            splitter.addEventListener("pointerdown", startDragging);
+            splitter.addEventListener("keydown", onKeyDown);
+            activeSplitters.add(splitter);
+            attachedSplitters.set(splitter, () => {
+                stopDragging();
+                splitter.removeEventListener("pointerdown", startDragging);
+                splitter.removeEventListener("keydown", onKeyDown);
+            });
+            continue;
+        }
+
+        if (splitter.classList.contains("git-commit-section-splitter")) {
+            const sidePanel = splitter.closest(".git-commit-side-panel");
+            if (!sidePanel || attachedSplitters.has(splitter))
+                continue;
+
+            const panels = [
+                sidePanel.querySelector(":scope > .git-unstaged-panel"),
+                sidePanel.querySelector(":scope > .git-staged-panel"),
+                sidePanel.querySelector(":scope > .git-message-panel")
+            ];
+            const boundary = Number(splitter.dataset.commitSectionSplitter);
+            const first = panels[boundary];
+            const second = panels[boundary + 1];
+            if (!first || !second)
+                continue;
+
+            const properties = ["--git-unstaged-height", "--git-staged-height", "--git-message-height"];
+            const minHeights = [96, 96, 128];
+            let dragging = false;
+            const freezePanelHeights = () => {
+                for (const [index, panel] of panels.entries())
+                    sidePanel.style.setProperty(properties[index], `${panel.getBoundingClientRect().height}px`);
+            };
+            const resizeAt = clientY => {
+                const firstHeight = first.getBoundingClientRect().height;
+                const secondHeight = second.getBoundingClientRect().height;
+                const splitterHeight = splitter.getBoundingClientRect().height;
+                const rowGap = parseFloat(getComputedStyle(sidePanel).rowGap) || 0;
+                const pairHeight = firstHeight + secondHeight;
+                const desiredFirstHeight = clientY - first.getBoundingClientRect().top - rowGap - splitterHeight / 2;
+                const nextFirstHeight = Math.max(minHeights[boundary], Math.min(pairHeight - minHeights[boundary + 1], desiredFirstHeight));
+                sidePanel.style.setProperty(properties[boundary], `${nextFirstHeight}px`);
+                sidePanel.style.setProperty(properties[boundary + 1], `${pairHeight - nextFirstHeight}px`);
+            };
+            const onPointerMove = event => {
+                if (!dragging) return;
+                event.preventDefault();
+                resizeAt(event.clientY);
+            };
+            const stopDragging = () => {
+                if (!dragging) return;
+                dragging = false;
+                document.body.classList.remove("git-commit-section-resizing");
+                document.removeEventListener("pointermove", onPointerMove, true);
+                document.removeEventListener("pointerup", stopDragging, true);
+                document.removeEventListener("pointercancel", stopDragging, true);
+            };
+            const startDragging = event => {
+                if (event.button !== 0) return;
+                event.preventDefault();
+                event.stopPropagation();
+                document.getSelection()?.removeAllRanges();
+                freezePanelHeights();
+                try { splitter.setPointerCapture(event.pointerId); } catch { }
+                dragging = true;
+                document.body.classList.add("git-commit-section-resizing");
+                document.addEventListener("pointermove", onPointerMove, true);
+                document.addEventListener("pointerup", stopDragging, true);
+                document.addEventListener("pointercancel", stopDragging, true);
+            };
+            const onKeyDown = event => {
+                if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
+                event.preventDefault();
+                freezePanelHeights();
+                const firstHeight = first.getBoundingClientRect().height;
+                const secondHeight = second.getBoundingClientRect().height;
+                const nextFirstHeight = Math.max(minHeights[boundary], Math.min(firstHeight + secondHeight - minHeights[boundary + 1], firstHeight + (event.key === "ArrowDown" ? 20 : -20)));
+                sidePanel.style.setProperty(properties[boundary], `${nextFirstHeight}px`);
+                sidePanel.style.setProperty(properties[boundary + 1], `${firstHeight + secondHeight - nextFirstHeight}px`);
             };
 
             splitter.addEventListener("pointerdown", startDragging);

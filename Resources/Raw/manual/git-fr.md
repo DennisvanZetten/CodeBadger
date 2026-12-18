@@ -48,7 +48,8 @@ Passez à **Create commit** pour examiner l’arbre de travail. Si des changemen
 - Sélectionnez un fichier sous **Unstaged** pour examiner son diff.
 - Utilisez le bouton plus pour indexer un fichier, ou **Stage all** pour indexer toutes les modifications non indexées.
 - Cochez les fichiers voulus puis sélectionnez **Stage selected** pour n’indexer que ceux-ci.
-- Les fichiers sous **Staged** seront inclus dans le prochain commit. Le bouton moins désindexe un fichier.
+- Les fichiers sous **Staged** seront inclus dans le prochain commit. Le bouton moins désindexe un fichier ; cochez plusieurs fichiers puis choisissez **Unstage selected**, ou utilisez **Unstage all** pour déplacer tous les fichiers vers **Unstaged**.
+- Faites glisser les séparateurs entre **Unstaged**, **Staged** et **Commit message** pour ajuster la hauteur de chaque section.
 - **Undo selected** supprime de l’arbre de travail les modifications sélectionnées qui ne sont pas indexées. Une confirmation est demandée ; cette action est différente de la désindexation.
 
 Avant de valider, vérifiez les fichiers indexés et leur diff. L’indexation détermine précisément les changements inclus dans le commit.

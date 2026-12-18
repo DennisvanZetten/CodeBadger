@@ -1686,12 +1686,51 @@ html[data-platform="macos"] .mud-tooltip {
 }
 
 .git-commit-side-panel {
+    --git-unstaged-height: 1fr;
+    --git-staged-height: 1fr;
     display: grid;
-    grid-template-rows: minmax(8rem, 1fr) minmax(8rem, 1fr) auto;
+    grid-template-rows: minmax(6rem, var(--git-unstaged-height)) 6px minmax(6rem, var(--git-staged-height)) 6px minmax(8rem, var(--git-message-height, auto));
     gap: 0.5rem;
     height: 100% !important;
     min-height: 0;
     align-self: stretch;
+}
+
+.git-commit-section-splitter {
+    position: relative;
+    z-index: 2;
+    min-height: 6px;
+    cursor: ns-resize;
+    touch-action: none;
+    outline: none;
+}
+
+.git-commit-section-splitter::after {
+    content: "";
+    position: absolute;
+    inset: 2px 0;
+    border-radius: 999px;
+    background: var(--mud-palette-divider);
+    transition: background 120ms ease, box-shadow 120ms ease;
+}
+
+.git-commit-section-splitter:hover::after,
+.git-commit-section-splitter:focus-visible::after {
+    background: var(--mud-palette-primary);
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--mud-palette-primary) 22%, transparent);
+}
+
+html[data-platform="macos"] .git-commit-section-splitter::before {
+    content: "";
+    position: absolute;
+    inset: -8px 0;
+    z-index: 0;
+}
+
+body.git-commit-section-resizing,
+body.git-commit-section-resizing * {
+    cursor: ns-resize !important;
+    user-select: none !important;
 }
 
 .git-file-panel {

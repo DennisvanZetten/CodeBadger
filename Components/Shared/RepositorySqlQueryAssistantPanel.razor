@@ -440,7 +440,13 @@
         if (plan.DataRequests.Count > 0)
         {
             var request = await ValidateRequestAsync(plan.DataRequests, plan.Comparison is not null);
-            if (plan.Comparison is not null) request = ValidateComparison(request, plan.Comparison);
+            if (plan.Comparison is not null)
+            {
+                var narrowed = SqlAiComparisonRequestValidator.Validate(request, plan.Comparison);
+                if (request.Selections.Sum(selection => selection.Columns.Count) > narrowed.Selections.Sum(selection => selection.Columns.Count))
+                    _conversation.Add(new SqlAiConversationMessage(false, L.T("The local comparison reads only the matching keys. Other requested fields are not read or compared; they require a separate data request.")));
+                request = narrowed;
+            }
             if (Session.OversizeReplansThisTurn > 0 && request.Comparison is null)
             {
                 _pendingDataRequest = null;
@@ -470,22 +476,6 @@
         }
         _pendingDataRequest = null;
         _pendingQuestions.Clear();
-    }
-
-    private SqlAiPendingDataRequest ValidateComparison(SqlAiPendingDataRequest request, AiSqlComparisonPlan comparison)
-    {
-        if (comparison.Left is null || comparison.Right is null || comparison.Left.Keys is null || comparison.Right.Keys is null ||
-            comparison.Left.Keys.Count == 0 || comparison.Left.Keys.Count != comparison.Right.Keys.Count || request.Selections.Count != 2)
-            throw new InvalidOperationException("Invalid local comparison plan.");
-        foreach (var side in new[] { comparison.Left, comparison.Right })
-        {
-            var selection = request.Selections.SingleOrDefault(item => item.Source.Id == side.SourceId && item.ObjectName == side.ObjectName);
-            if (selection is null || !selection.Columns.SequenceEqual(side.Keys, StringComparer.Ordinal))
-                throw new InvalidOperationException("Local comparison requires exactly the approved key columns of two sources.");
-        }
-        if (comparison.Left.SourceId == comparison.Right.SourceId && comparison.Left.ObjectName == comparison.Right.ObjectName)
-            throw new InvalidOperationException("The comparison must use two different objects.");
-        return request with { Comparison = comparison };
     }
 
     private async Task ExploreSchemasAsync(List<string> sourceIds)

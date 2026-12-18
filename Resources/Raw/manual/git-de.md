@@ -48,7 +48,8 @@ Wechseln Sie zu **Create commit**, um den Working Tree zu prüfen. Wenn Änderun
 - Wählen Sie unter **Unstaged** eine Datei, um ihren Diff anzusehen.
 - Mit der Plus-Schaltfläche stagen Sie eine Datei; **Stage all** übernimmt alle nicht gestagten Änderungen.
 - Wählen Sie Dateien über die Kontrollkästchen aus und klicken Sie auf **Stage selected**, um nur diese Dateien zu stagen.
-- Dateien unter **Staged** werden in den nächsten Commit aufgenommen. Mit der Minus-Schaltfläche nehmen Sie eine Datei wieder aus dem Staging.
+- Dateien unter **Staged** werden in den nächsten Commit aufgenommen. Mit der Minus-Schaltfläche nehmen Sie eine Datei aus dem Staging; wählen Sie mehrere Dateien aus und nutzen Sie **Unstage selected** oder verwenden Sie **Unstage all**, um alle Dateien zurück zu **Unstaged** zu verschieben.
+- Ziehen Sie die Trennlinien zwischen **Unstaged**, **Staged** und **Commit message**, um die Höhe der Bereiche anzupassen.
 - **Undo selected** entfernt ausgewählte, nicht gestagte Änderungen aus dem Working Tree. Die Aktion muss bestätigt werden und ist nicht dasselbe wie Unstaging.
 
 Prüfen Sie vor dem Commit die gestagten Dateien und ihre Diffs. Durch das Staging wird genau festgelegt, welche Änderungen in den Commit gelangen.

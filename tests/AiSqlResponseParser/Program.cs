@@ -30,6 +30,22 @@ session.Conversation.Add(new SqlAiConversationMessage(true, "Find customers"));
 session.Conversation.Add(new SqlAiConversationMessage(false, "Here is the query", "SELECT 1"));
 var source = new SqlAiSourceKey(profile, "db");
 var otherSource = new SqlAiSourceKey(Guid.NewGuid(), "db");
+var comparisonPlan = new AiSqlComparisonPlan(new(source.Id, "dbo.OrderActors", ["ServicePointCode"]),
+    new(otherSource.Id, "dbo.ServicePoints", ["Code"]));
+var broadRequest = new SqlAiPendingDataRequest([
+    new(source, "left", "dbo.OrderActors", ["LNumberStibat", "ServicePointCode"], "compare"),
+    new(otherSource, "right", "dbo.ServicePoints", ["Code", "Name", "LNumberStibat"], "compare")], "provider");
+var narrowedRequest = SqlAiComparisonRequestValidator.Validate(broadRequest, comparisonPlan);
+if (!narrowedRequest.Selections[0].Columns.SequenceEqual(["ServicePointCode"]) ||
+    !narrowedRequest.Selections[1].Columns.SequenceEqual(["Code"]) || broadRequest.Selections[1].Columns.Count != 3)
+    throw new Exception("Comparison requests must only approve and read keys, without mutating the original.");
+try
+{
+    var badPlan = comparisonPlan with { Right = comparisonPlan.Right with { Keys = ["Missing"] } };
+    SqlAiComparisonRequestValidator.Validate(broadRequest, badPlan);
+    throw new Exception("An unrequested key was accepted.");
+}
+catch (InvalidOperationException exception) when (exception.Message.Contains("must be included")) { }
 session.SelectedSources.Add(otherSource);
 session.AutomaticDataSources[otherSource] = "connection identity";
 session.ApprovedDataScope[(source, "dbo.Customer")] = ["Id"];

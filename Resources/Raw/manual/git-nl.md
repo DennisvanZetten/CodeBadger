@@ -48,7 +48,8 @@ Schakel naar **Create commit** om de working tree te bekijken. Als er wijziginge
 - Selecteer een bestand onder **Unstaged** om de diff te bekijken.
 - Gebruik het plusknopje om één bestand te stagen, of **Stage all** om alle niet-gestagede wijzigingen te stagen.
 - Vink bestanden aan en gebruik **Stage selected** om alleen de selectie te stagen.
-- Bestanden onder **Staged** zijn opgenomen in de volgende commit. Met het min-knopje haal je een bestand weer uit staging.
+- Bestanden onder **Staged** zijn opgenomen in de volgende commit. Met het min-knopje haal je één bestand uit staging; vink meerdere bestanden aan en kies **Unstage selected**, of gebruik **Unstage all** om alles terug te zetten naar Unstaged.
+- Sleep de scheidingslijnen tussen **Unstaged**, **Staged** en **Commit message** om de hoogte van de secties aan te passen.
 - **Undo selected** verwijdert geselecteerde niet-gestagede wijzigingen uit de working tree. Deze actie vraagt om bevestiging en is niet hetzelfde als unstagen.
 
 Controleer de staged bestanden en de diff voordat je commit. Staging bepaalt precies welke wijzigingen in de commit terechtkomen.

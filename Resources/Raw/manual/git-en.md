@@ -48,7 +48,8 @@ Switch to **Create commit** to inspect the working tree. If there are changes, C
 - Select a file under **Unstaged** to inspect its diff.
 - Use the plus button to stage one file, or **Stage all** to stage all unstaged changes.
 - Select files with the checkboxes and choose **Stage selected** to stage only those files.
-- Files under **Staged** are included in the next commit. Use the minus button to unstage a file.
+- Files under **Staged** are included in the next commit. Use the minus button to unstage one file, or select files and use **Unstage selected**. **Unstage all** moves every staged file back to Unstaged.
+- Drag the dividers between **Unstaged**, **Staged**, and **Commit message** to adjust their heights.
 - **Undo selected** removes selected unstaged changes from the working tree. It asks for confirmation and is different from unstaging.
 
 Review the staged files and their diff before committing. Staging determines exactly which changes go into the commit.

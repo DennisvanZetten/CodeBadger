@@ -13,6 +13,26 @@ if (valid.Message != "A \"quote\"" || valid.Query != "SELECT\n1" || valid.DataRe
 var plain = AiSqlResponseParser.Parse("Please specify the desired period.");
 if (plain.Message != "Please specify the desired period.") throw new Exception("Plain text response was not retained.");
 
+var embeddedScripts = "Drie lijsten.\n\n### Verwijderen\n```sql\nBEGIN TRANSACTION;\nDELETE FROM dbo.Test WHERE Id = 1;\nCOMMIT;\n```\n\n### Aanmaken\n```tsql\nINSERT INTO dbo.Test (Id) VALUES (2);\n```\n\nControleer eerst.";
+var separate = AiSqlResponseParser.Parse(System.Text.Json.JsonSerializer.Serialize(new { message = embeddedScripts, query = "" }));
+if (separate.Message!.Contains("DELETE FROM") || separate.Message.Contains("```") || !separate.Message.Contains("Controleer eerst.") ||
+    separate.Query != "BEGIN TRANSACTION;\nDELETE FROM dbo.Test WHERE Id = 1;\nCOMMIT;\n\nINSERT INTO dbo.Test (Id) VALUES (2);")
+    throw new Exception("Embedded scripts were not separated into the copyable query field in order.");
+var plainScripts = AiSqlResponseParser.Parse(embeddedScripts);
+if (plainScripts.Query != separate.Query) throw new Exception("Plain Markdown query response was not normalized.");
+var duplicateScript = AiSqlResponseParser.Parse("{\"message\":\"```sql\\nSELECT 1;\\n```\",\"query\":\"SELECT 1;\"}");
+if (duplicateScript.Query != "SELECT 1;") throw new Exception("The same script was duplicated.");
+var wrappedJson = AiSqlResponseParser.Parse("```json\n{\"message\":\"Uitleg\",\"query\":\"```sql\\nSELECT 1;\\n```\"}\n```");
+if (wrappedJson.Message != "Uitleg" || wrappedJson.Query != "SELECT 1;") throw new Exception("Provider presentation fences were not removed.");
+var rawSql = AiSqlResponseParser.Parse("-- Controle\nSELECT * FROM dbo.Test;");
+if (rawSql.Message != "" || rawSql.Query != "-- Controle\nSELECT * FROM dbo.Test;") throw new Exception("Raw SQL was left in the explanation.");
+var otherCode = AiSqlResponseParser.Parse("Voorbeeld:\n```python\nprint('hello')\n```");
+if (otherCode.Query != "" || !otherCode.Message!.Contains("print")) throw new Exception("Non-query code was incorrectly made executable.");
+var mongoCode = AiSqlResponseParser.Parse("Zo lees je:\n```javascript\ndb.items.find({});\n```");
+if (mongoCode.Query != "db.items.find({});") throw new Exception("MongoDB commands were not separated.");
+foreach (var explanation in new[] { "Begin met controleren.", "With these fields we can compare records.", "Select the database first.", "Update your selection first." })
+    if (AiSqlResponseParser.Parse(explanation).Query != "") throw new Exception("Ordinary explanation was mistaken for a query.");
+
 try
 {
     AiSqlResponseParser.Parse("{\"message\":\"hi\",\"dataRequests\":[{\"objectName\":\"dbo.Test\",\"columns\":[\"Id\"]}");

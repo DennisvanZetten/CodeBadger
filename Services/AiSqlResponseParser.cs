@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 
 namespace CodeBadger.Services;
 
@@ -14,8 +15,12 @@ internal static class AiSqlResponseParser
     public static AiSqlDataPlan Parse(string response)
     {
         var text = response.Trim();
+        // Providers sometimes wrap the entire structured response in a Markdown fence.
+        var wrapper = Regex.Match(text, @"\A```(?:json)?\s*\r?\n(?<body>[\s\S]*?)\r?\n```\z", RegexOptions.IgnoreCase);
+        if (wrapper.Success && wrapper.Groups["body"].Value.TrimStart().StartsWith('{'))
+            text = wrapper.Groups["body"].Value.Trim();
         if (!text.StartsWith('{'))
-            return new AiSqlDataPlan(text, string.Empty, [], [], []);
+            return SeparateQueries(new AiSqlDataPlan(text, string.Empty, [], [], []));
 
         AiSqlDataPlan? plan;
         try
@@ -35,8 +40,43 @@ internal static class AiSqlResponseParser
         plan = plan with { Query = plan.Query ?? string.Empty, DataRequests = plan.DataRequests ?? [], Questions = plan.Questions ?? [], SchemaRequests = plan.SchemaRequests ?? [] };
         if (plan.DataRequests.Count == 0 && plan.Questions.Count == 0 && plan.SchemaRequests.Count == 0 && plan.Comparison is null && string.IsNullOrWhiteSpace(plan.Query) && string.IsNullOrWhiteSpace(plan.Message))
             throw new InvalidOperationException("The AI returned an empty response.");
-        return plan;
+        return SeparateQueries(plan);
     }
+
+    private static AiSqlDataPlan SeparateQueries(AiSqlDataPlan plan)
+    {
+        var queries = new List<string>();
+        var explanation = Regex.Replace(plan.Message ?? string.Empty,
+            @"(?m)^[ \t]*```(?<language>[^\r\n`]*)\r?\n(?<body>[\s\S]*?)^[ \t]*```[ \t]*$", match =>
+            {
+                var language = match.Groups["language"].Value.Trim();
+                var body = match.Groups["body"].Value.Trim();
+                var isQuery = language.Equals("sql", StringComparison.OrdinalIgnoreCase) ||
+                    language.Equals("tsql", StringComparison.OrdinalIgnoreCase) ||
+                    language.Equals("t-sql", StringComparison.OrdinalIgnoreCase) ||
+                    language.Equals("mongodb", StringComparison.OrdinalIgnoreCase) ||
+                    ((language.Length == 0 || language.Equals("javascript", StringComparison.OrdinalIgnoreCase) ||
+                        language.Equals("js", StringComparison.OrdinalIgnoreCase)) && LooksLikeQuery(body));
+                if (!isQuery) return match.Value; // Never turn arbitrary example code into an executable proposal.
+                if (body.Length > 0) queries.Add(body);
+                return string.Empty;
+            });
+        if (queries.Count == 0 && LooksLikeQuery(explanation.Trim()))
+        {
+            queries.Add(explanation.Trim());
+            explanation = string.Empty;
+        }
+        var query = (plan.Query ?? string.Empty).Trim();
+        // Strip presentation fences from the designated query field, without changing SQL.
+        var queryFence = Regex.Match(query, @"\A```[^\r\n`]*\r?\n(?<body>[\s\S]*?)\r?\n```\z");
+        if (queryFence.Success) query = queryFence.Groups["body"].Value.Trim();
+        if (query.Length > 0 && !queries.Contains(query, StringComparer.Ordinal)) queries.Insert(0, query);
+        return plan with { Message = explanation.Trim(), Query = string.Join("\n\n", queries.Distinct(StringComparer.Ordinal)) };
+    }
+
+    private static bool LooksLikeQuery(string text) => Regex.IsMatch(text,
+        @"\A(?:(?:--[^\r\n]*(?:\r?\n|$)|/\*[\s\S]*?\*/|\s)+)*(?:(?:SELECT\s+(?:\*|\d|N?'|\[)|SELECT\b[\s\S]*?\bFROM\s+|INSERT\s+INTO\b|UPDATE\b[\s\S]*?\bSET\s+|DELETE\s+FROM\b|WITH\s+\S+\s+AS\s*\(|MERGE\s+(?:INTO\s+)?\S+\s+USING\b|(?:CREATE|ALTER|DROP)\s+(?:TABLE|VIEW|INDEX|PROCEDURE|FUNCTION|DATABASE)\b|TRUNCATE\s+TABLE\b|DECLARE\s+@|SET\s+(?:@|XACT_ABORT\b|NOCOUNT\b)|BEGIN\s+(?:TRAN(?:SACTION)?|TRY)\b|EXEC(?:UTE)?\s+\S+)|db\.(?:getCollection\s*\(|[\w]+\.))",
+        RegexOptions.IgnoreCase);
 
     private static string EscapeStringControlCharacters(string text)
     {

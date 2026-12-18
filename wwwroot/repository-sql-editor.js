@@ -76,6 +76,16 @@ export function refreshEditor(editor) {
     if (editor) renderEditor(editor);
 }
 
+export function highlightAiQueries(host) {
+    if (!host) return;
+    for (const code of host.querySelectorAll(".repository-sql-ai-query-code code")) {
+        if (code.dataset.syntaxRendered === "true") continue;
+        const source = code.textContent || "";
+        code.innerHTML = highlight(source, code.parentElement?.dataset.engine === "mongodb");
+        code.dataset.syntaxRendered = "true";
+    }
+}
+
 export function startQueryTimer(host, initialMilliseconds) {
     if (!host) return;
     const label = host.querySelector(".repository-sql-query-progress-time");

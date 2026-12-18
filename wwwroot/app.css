@@ -5146,6 +5146,15 @@ body.repository-sql-resizing-y * { cursor: row-resize !important; }
 .repository-sql-ai-message.user { align-self: flex-end; background: color-mix(in srgb, var(--mud-palette-primary) 9%, var(--mud-palette-background)); }
 .repository-sql-ai-message.assistant { align-self: flex-start; }
 .repository-sql-ai-message-content { margin-top: 0.2rem; overflow-wrap: anywhere; white-space: pre-wrap; font-size: 0.85rem; }
+.repository-sql-ai-query-block { min-width: 0; margin-top: 0.5rem; overflow: hidden; border: 1px solid var(--mud-palette-lines-default); border-radius: 0.35rem; }
+.repository-sql-ai-query-header { display: flex; align-items: center; gap: 0.3rem; padding: 0.2rem 0.4rem; border-bottom: 1px solid var(--mud-palette-lines-default); }
+.repository-sql-ai-query-code { max-height: 24rem; margin: 0; padding: 0.75rem; overflow: auto; color: var(--mud-palette-text-primary); background: var(--mud-palette-background); white-space: pre; font: 0.8rem/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+.repository-sql-ai-query-code .syntax-keyword { color: var(--editor-syntax-keyword, #c586c0); }
+.repository-sql-ai-query-code .syntax-string { color: var(--editor-syntax-string, #ce9178); }
+.repository-sql-ai-query-code .syntax-comment { color: var(--editor-syntax-comment, #6a9955); }
+.repository-sql-ai-query-code .syntax-number { color: var(--editor-syntax-number, #b5cea8); }
+.repository-sql-ai-query-code .syntax-tag { color: var(--editor-syntax-tag, #9cdcfe); }
+.repository-sql-ai-query-code .syntax-type { color: var(--editor-syntax-type, #4ec9b0); }
 .repository-sql-ai-panel-actions { display: flex; flex: 0 0 auto; flex-direction: column; gap: 0.25rem; padding: 0.5rem 0.75rem; border-top: 1px solid var(--mud-palette-lines-default); }
 .repository-sql-ai-composer-actions { display: flex; min-width: 0; align-items: center; gap: 0.25rem; }
 .repository-sql-ai-panel-content > * + * { margin-top: 0.6rem; }

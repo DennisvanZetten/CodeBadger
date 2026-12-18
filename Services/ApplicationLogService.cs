@@ -25,6 +25,7 @@ public static class ApplicationLogCategories
         "CodeBadger.Database" or "Database" => Database,
         _ when category?.EndsWith("RepositorySqlEditor", StringComparison.Ordinal) == true => Database,
         _ when category?.EndsWith("RepositorySqlQueryAssistantDialog", StringComparison.Ordinal) == true => Database,
+        _ when category?.EndsWith("RepositorySqlQueryAssistantPanel", StringComparison.Ordinal) == true => Database,
         _ when category?.EndsWith("DatabaseWorkspaceService", StringComparison.Ordinal) == true => Database,
         _ when category?.EndsWith("RepositoryEditorPage", StringComparison.Ordinal) == true => Code,
         _ when category?.EndsWith("EditorLanguageServerConnection", StringComparison.Ordinal) == true => Code,

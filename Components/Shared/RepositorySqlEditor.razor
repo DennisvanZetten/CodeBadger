@@ -280,10 +280,7 @@
                             }
                         </div>
                     </div>
-                    <MudIconButton Class="repository-sql-ai-query" Size="Size.Small" Icon="@Icons.Material.Filled.AutoAwesome"
-                                   aria-label="@L.T("Build query with AI")" title="@L.T("Build query with AI")"
-                                   Disabled="@(_busy || _connectedProfile is null)" OnClick="OpenAiQueryAssistantAsync" />
-                    <MudIconButton Class="repository-sql-new-query" Size="Size.Small" Icon="@Icons.Material.Filled.Add" aria-label="@L.T("New query")" Disabled="@_busy" OnClick="AddQuery" />
+                     <MudIconButton Class="repository-sql-new-query" Size="Size.Small" Icon="@Icons.Material.Filled.Add" aria-label="@L.T("New query")" Disabled="@_busy" OnClick="AddQuery" />
                     @if (_activeTab is not null)
                     {
                         <div class="repository-sql-query-controls">
@@ -330,20 +327,46 @@
                 @if (_activeTab is not null)
                 {
                 <div class="repository-sql-results-splitter" role="separator" aria-orientation="horizontal" aria-label="@L.T("Resize query and results")" tabindex="0"></div>
-                <div class="repository-sql-results" @key="(ResultsKey)">
+                <div class="repository-sql-results">
                     <div class="repository-sql-bottom-tabs" role="tablist" aria-label="@L.T("Query output panels")">
-                        <button type="button" role="tab" aria-selected="@(!_connectionStatusTabActive)"
-                                class="repository-sql-bottom-tab @(!_connectionStatusTabActive ? "active" : null)"
-                                @onclick="() => _connectionStatusTabActive = false">@L.T("Results")</button>
+                        <button type="button" role="tab" aria-selected="@(!_connectionStatusTabActive && !_aiAssistantTabActive)"
+                                class="repository-sql-bottom-tab @(!_connectionStatusTabActive && !_aiAssistantTabActive ? "active" : null)"
+                                @onclick="() => { _connectionStatusTabActive = false; _aiAssistantTabActive = false; }">@L.T("Results")</button>
                         <button type="button" role="tab" aria-selected="@_connectionStatusTabActive"
                                 class="repository-sql-bottom-tab @(_connectionStatusTabActive ? "active" : null)"
-                                @onclick="() => _connectionStatusTabActive = true">
+                                @onclick="() => { _connectionStatusTabActive = true; _aiAssistantTabActive = false; }">
                             @L.T("Connection status")
                             @if (_connectedProfile is not null)
                             {
                                 <span class="repository-sql-connection-status-indicator" aria-label="@L.T("Connected")">●</span>
                             }
                         </button>
+                        <button type="button" role="tab" aria-selected="@_aiAssistantTabActive"
+                                class="repository-sql-bottom-tab @(_aiAssistantTabActive ? "active" : null)"
+                                @onclick="OpenAiQueryAssistantAsync">
+                            <MudIcon Icon="@Icons.Material.Filled.AutoAwesome" Size="Size.Small" />
+                            @L.T("AI assistant")
+                        </button>
+                    </div>
+                    <div class="repository-sql-ai-session-host" hidden="@(!_aiAssistantTabActive)">
+                        @if (_connectedProfile is null)
+                        {
+                            <div class="repository-sql-connection-status-panel"><MudText Typo="Typo.body2" Color="Color.Secondary">@L.T("Connect to a database to use the AI query assistant.")</MudText></div>
+                        }
+                        else
+                        {
+                            @foreach (var tab in _tabs)
+                            {
+                                <div @key="(tab.Id, _connectedProfile.Id, _selectedDatabase)" class="repository-sql-ai-session" hidden="@(tab.Id != _activeTabId)">
+                                    <RepositorySqlQueryAssistantPanel Engine="_connectedProfile.Engine"
+                                        Profile="@_connectedProfile.ForDatabase(_selectedDatabase)"
+                                        Database="@_selectedDatabase" ConnectionName="@_connectedProfile.Name"
+                                        CurrentQuery="@tab.Text" ResultsContext="@CreateAiResultsContext(tab.Id)"
+                                        SchemaContext="@_aiSchemaContext"
+                                        OnUseQuery="@(query => UseAiQueryAsync(tab.Id, query))" />
+                                </div>
+                            }
+                        }
                     </div>
                     @if (_connectionStatusTabActive)
                     {
@@ -363,7 +386,7 @@
                             }
                         </div>
                     }
-                    else
+                    else if (!_aiAssistantTabActive)
                     {
                     <div class="repository-sql-results-header">
                         <div class="repository-sql-results-summary">
@@ -693,6 +716,10 @@
     private bool _busy;
     private bool _queryInProgress;
     private bool _connectionStatusTabActive;
+    private bool _aiAssistantTabActive;
+    private string _aiSchemaContext = string.Empty;
+    private Guid? _aiSchemaProfileId;
+    private string _aiSchemaDatabase = string.Empty;
     private CancellationTokenSource? _activeQueryCancellation;
     private long _queryStartedAt;
     private Guid _activeQueryTabId;
@@ -1344,48 +1371,58 @@
 
     private async Task OpenAiQueryAssistantAsync()
     {
-        if (_connectedProfile is null) return;
-        var schemaContext = string.Empty;
+        _connectionStatusTabActive = false;
+        _aiAssistantTabActive = true;
+        if (_connectedProfile is null || (_aiSchemaProfileId == _connectedProfile.Id && _aiSchemaDatabase == _selectedDatabase)) return;
+        _aiSchemaContext = L.T("Loading database schema...");
+        var profile = _connectedProfile.ForDatabase(_selectedDatabase);
+        var profileId = _connectedProfile.Id;
+        var database = _selectedDatabase;
+        _ = LoadAiSchemaContextAsync(profile, profileId, database);
+    }
+
+    private async Task LoadAiSchemaContextAsync(DatabaseConnectionProfile profile, Guid profileId, string database)
+    {
         try
         {
-            var profile = _connectedProfile.ForDatabase(_selectedDatabase);
             var password = await DatabaseWorkspace.GetPasswordAsync(profile.Id, _lifetime.Token);
-            schemaContext = await DatabaseWorkspace.GetAiSchemaContextAsync(profile, password, _selectedDatabase, _lifetime.Token);
+            var schema = await DatabaseWorkspace.GetAiSchemaContextAsync(profile, password, database, _lifetime.Token);
+            if (_connectedProfile?.Id != profileId || _selectedDatabase != database) return;
+            _aiSchemaContext = schema;
+            _aiSchemaProfileId = profileId;
+            _aiSchemaDatabase = database;
         }
         catch (Exception exception)
         {
             Logger.LogWarning(exception, "Could not load schema context for the AI query assistant.");
-            schemaContext = L.T("Schema context could not be loaded. The assistant will generate a query without it.");
+            if (_connectedProfile?.Id != profileId || _selectedDatabase != database) return;
+            _aiSchemaContext = L.T("Schema context could not be loaded. The assistant will generate a query without it.");
         }
-        var dialog = await DialogService.ShowAsync<RepositorySqlQueryAssistantDialog>(L.T("AI query assistant"),
-            new DialogParameters<RepositorySqlQueryAssistantDialog>
-            {
-                { component => component.Engine, _connectedProfile.Engine },
-                { component => component.Profile, _connectedProfile.ForDatabase(_selectedDatabase) },
-                { component => component.Database, _selectedDatabase },
-                { component => component.ConnectionName, _connectedProfile.Name },
-                { component => component.CurrentQuery, _activeTab?.Text ?? string.Empty },
-                { component => component.ResultsContext, CreateAiResultsContext() },
-                { component => component.SchemaContext, schemaContext }
-            },
-            new DialogOptions { FullWidth = true, MaxWidth = MaxWidth.Large, CloseButton = true, CloseOnEscapeKey = true });
-        var result = await dialog.Result;
-        if (result is { Canceled: false, Data: string query } && !string.IsNullOrWhiteSpace(query))
-        {
-            await AddQuery();
-            if (_activeTab is { } tab)
-            {
-                tab.Text = query;
-                ScheduleQuerySessionSave();
-            }
-        }
+        await InvokeAsync(StateHasChanged);
     }
 
-    private string CreateAiResultsContext()
+    private async Task UseAiQueryAsync(Guid tabId, string query)
     {
-        if (_result is null && _editableResult is null) return L.T("No query results are currently available.");
+        var tab = _tabs.FirstOrDefault(item => item.Id == tabId);
+        if (tab is null || string.IsNullOrWhiteSpace(query)) return;
+        tab.Text = query;
+        if (_activeTabId == tabId)
+            await InvokeAsync(StateHasChanged);
+        ScheduleQuerySessionSave();
+    }
+
+    private string CreateAiResultsContext(Guid? tabId = null)
+    {
+        QueryResultState? state = null;
+        if (tabId == _activeTabId)
+            state = new QueryResultState(_result, _editableResult, _editableOriginal, _editingObjectName, _resultPage, _queryDuration);
+        else if (tabId is { } id)
+            _tabResults.TryGetValue(id, out state);
+        var result = state?.Result;
+        var editableResult = state?.EditableResult;
+        if (result is null && editableResult is null) return L.T("No query results are currently available.");
         var builder = new System.Text.StringBuilder();
-        if (_result is { } result)
+        if (result is not null)
         {
             if (result.IsError)
                 builder.AppendLine("Previous query error:").AppendLine(result.Message);
@@ -1396,7 +1433,7 @@
                 builder.AppendLine("Result document count: ").AppendLine(result.MongoDocuments.Count.ToString());
             }
         }
-        if (_editableResult is { } editable)
+        if (editableResult is { } editable)
         {
             builder.AppendLine("Editable result columns: ").AppendLine(string.Join(", ", editable.Columns));
             builder.AppendLine("Editable result row count: ").AppendLine(editable.Rows.Count.ToString());

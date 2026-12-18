@@ -5187,12 +5187,12 @@ body.repository-sql-resizing-y * { cursor: row-resize !important; }
 .repository-sql-ai-panel-content { min-height: 0; flex: 1 1 auto; padding: 0.75rem; overflow: auto; }
 .repository-sql-ai-conversation { display: flex; min-height: 5rem; flex-direction: column; gap: 0.65rem; padding: 0.5rem 0; }
 .repository-sql-ai-message { width: 100%; max-width: none; align-self: stretch; }
-.repository-sql-ai-message-content { margin-top: 0; overflow-wrap: anywhere; font-size: calc(0.875rem * var(--codebadger-chat-scale, 1)); }
+.repository-sql-ai-message-content { margin-top: 0; overflow-wrap: anywhere; font-size: calc(0.875rem * var(--repository-sql-ai-chat-scale, 1)); }
 .repository-sql-ai-message-content > :first-child { margin-top: 0; }
 .repository-sql-ai-message-content > :last-child { margin-bottom: 0; }
 .repository-sql-ai-query-block { min-width: 0; margin-top: 0.5rem; overflow: hidden; border: 1px solid var(--mud-palette-lines-default); border-radius: 0.35rem; }
 .repository-sql-ai-query-header { display: flex; align-items: center; gap: 0.3rem; padding: 0.2rem 0.4rem; border-bottom: 1px solid var(--mud-palette-lines-default); }
-.repository-sql-ai-query-code { max-height: 24rem; margin: 0; padding: 0.75rem; overflow: auto; color: var(--mud-palette-text-primary); background: var(--mud-palette-background); white-space: pre; font: 0.8rem/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+.repository-sql-ai-query-code { max-height: 24rem; margin: 0; padding: 0.75rem; overflow: auto; color: var(--mud-palette-text-primary); background: var(--mud-palette-background); white-space: pre; font: calc(0.8rem * var(--repository-sql-query-scale, 1))/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
 .repository-sql-ai-query-code .syntax-keyword { color: var(--editor-syntax-keyword, #c586c0); }
 .repository-sql-ai-query-code .syntax-string { color: var(--editor-syntax-string, #ce9178); }
 .repository-sql-ai-query-code .syntax-comment { color: var(--editor-syntax-comment, #6a9955); }
@@ -5202,6 +5202,12 @@ body.repository-sql-resizing-y * { cursor: row-resize !important; }
 .repository-sql-ai-panel-actions { display: flex; flex: 0 0 auto; flex-direction: column; gap: 0.25rem; padding: 0.5rem 0.75rem; border-top: 1px solid var(--mud-palette-lines-default); }
 .repository-sql-ai-composer-actions { display: flex; min-width: 0; align-items: center; gap: 0.25rem; }
 .repository-sql-ai-composer { margin: 0; }
+.repository-sql-content-scale { display: inline-flex; flex: 0 0 auto; align-items: center; gap: 0.3rem; padding: 0 0.35rem; color: var(--mud-palette-text-secondary); }
+.repository-sql-content-slider { width: 6rem; margin: 0 0.2rem; }
+.repository-sql-query-toolbar .repository-sql-content-scale { max-width: 15rem; }
+.repository-sql-query-toolbar .repository-sql-content-slider { width: clamp(3.5rem, 8vw, 6rem); }
+.repository-sql-content-scale-value { min-width: 2.5rem; color: var(--mud-palette-text-secondary); font-size: 0.7rem; text-align: center; }
+.repository-sql-ai-chat-slider { width: 5rem; }
 .repository-sql-ai-source-picker {
     right: auto;
     left: 1.9rem;
@@ -5299,7 +5305,7 @@ body.repository-sql-resizing-y * { cursor: row-resize !important; }
     color: var(--mud-palette-text-primary);
     background: var(--mud-palette-background);
     font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-    font-size: 0.9rem;
+    font-size: calc(0.82rem * var(--repository-sql-query-scale, 1));
     line-height: 1.55;
     tab-size: 4;
 }

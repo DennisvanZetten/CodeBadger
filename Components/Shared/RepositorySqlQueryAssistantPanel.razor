@@ -6,11 +6,17 @@
 @inject ISnackbar Snackbar
 @inject IJSRuntime JS
 
-<section class="repository-sql-ai-panel" aria-label="@L.T("AI query assistant")">
+<section class="repository-sql-ai-panel" aria-label="@L.T("AI query assistant")"
+         style="--repository-sql-ai-chat-scale:@(AiChatFontScalePercent / 100.0);--repository-sql-query-scale:@(QueryFontScalePercent / 100.0)">
     <header class="repository-sql-ai-panel-header">
         <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2">
             <MudIcon Icon="@Icons.Material.Filled.AutoAwesome" Color="Color.Primary" />
             <MudText Typo="Typo.subtitle1">@L.T("AI query assistant")</MudText>
+            <MudText Typo="Typo.caption">@L.T("Text")</MudText>
+            <MudSlider T="int" Value="@AiChatFontScalePercent" ValueChanged="OnAiChatFontScaleChanged"
+                       Min="70" Max="150" Step="5" Color="Color.Primary" Class="repository-sql-content-slider repository-sql-ai-chat-slider"
+                       aria-label="@L.T("AI chat text size")" />
+            <span class="repository-sql-content-scale-value">@AiChatFontScalePercent%</span>
             <MudSpacer />
             <MudButton Size="Size.Small" Variant="Variant.Text" StartIcon="@Icons.Material.Filled.DeleteSweep"
                        Disabled="@_generating" OnClick="ClearConversation">@L.T("Clear conversation")</MudButton>
@@ -223,6 +229,9 @@
     [Parameter] public EventCallback<string> OnUseQuery { get; set; }
     [Parameter] public EventCallback OnConversationChanged { get; set; }
     [Parameter] public RepositorySqlAiSession Session { get; set; } = null!;
+    [Parameter] public int AiChatFontScalePercent { get; set; } = 100;
+    [Parameter] public int QueryFontScalePercent { get; set; } = 90;
+    [Parameter] public EventCallback<int> OnAiChatFontScaleChanged { get; set; }
 
     private string _instruction { get => Session.Instruction; set => Session.Instruction = value; }
     private string _error { get => Session.Error; set => Session.Error = value; }

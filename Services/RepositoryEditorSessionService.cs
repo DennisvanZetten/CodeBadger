@@ -201,6 +201,8 @@ public sealed class RepositorySqlEditorPreferences
 {
     public int MongoResultsPageSize { get; set; } = 25;
     public string MongoResultsView { get; set; } = "json";
+    public int QueryFontScalePercent { get; set; } = 90;
+    public int AiChatFontScalePercent { get; set; } = 100;
 }
 
 public sealed class RepositorySqlQueryHistoryService

@@ -264,7 +264,14 @@
             </aside>
             <div class="repository-sql-layout-splitter" role="separator" aria-orientation="vertical" aria-label="@L.T("Resize connections panel")" tabindex="0"></div>
             <main class="repository-sql-query-area" style="@(SqlEditorSyntaxStyle + SqlJsonStyle)" @ref="_queryAreaHost">
-                <div class="repository-sql-query-toolbar">
+                 <div class="repository-sql-query-toolbar">
+                    <div class="repository-sql-content-scale" aria-label="@L.T("Query text size")">
+                        <MudText Typo="Typo.caption">@L.T("Text")</MudText>
+                        <MudSlider T="int" Value="@_queryFontScalePercent" ValueChanged="SetQueryFontScaleAsync"
+                                   Min="70" Max="150" Step="5" Color="Color.Primary"
+                                   aria-label="@L.T("Query text size")" Class="repository-sql-content-slider" />
+                        <span class="repository-sql-content-scale-value">@_queryFontScalePercent%</span>
+                    </div>
                     <div class="repository-sql-query-tabs-scroll">
                         <div class="repository-sql-query-tabs" role="tablist" aria-label="@L.T("Query tabs")">
                             @foreach (var tab in _tabs)
@@ -313,7 +320,7 @@
                 </div>
                 @if (_activeTab is { } activeTab)
                 {
-                        <div class="repository-sql-query-editor" data-engine="@(_connectedProfile?.Engine == DatabaseEngine.MongoDb ? "mongodb" : "sql")" style="@SqlEditorSyntaxStyle" @key="activeTab.Id" @ref="_activeQueryEditor">
+                        <div class="repository-sql-query-editor" data-engine="@(_connectedProfile?.Engine == DatabaseEngine.MongoDb ? "mongodb" : "sql")" style="@($"{SqlEditorSyntaxStyle};--repository-sql-query-scale:{_queryFontScalePercent / 100.0:F2}")" @key="activeTab.Id" @ref="_activeQueryEditor">
                         @if (activeTab.IsJsonView)
                         {
                             <pre class="repository-sql-json-view"><code>@activeTab.JsonContent</code></pre>
@@ -375,8 +382,10 @@
                                         ConnectionProfiles="@_profiles"
                                         IsSourceConnected="@IsAiSourceConnected"
                                         CurrentQuery="@tab.Text" ResultsContext="@CreateAiResultsContext(tab.Id)"
-                                        OnConversationChanged="@(() => AiSessions.NotifyConversationChanged(RepositoryId))"
-                                        OnUseQuery="@(query => UseAiQueryAsync(tab.Id, query))" />
+                                         OnConversationChanged="@(() => AiSessions.NotifyConversationChanged(RepositoryId))"
+                                         AiChatFontScalePercent="@_aiChatFontScalePercent" QueryFontScalePercent="@_queryFontScalePercent"
+                                         OnAiChatFontScaleChanged="SetAiChatFontScaleAsync"
+                                         OnUseQuery="@(query => UseAiQueryAsync(tab.Id, query))" />
                                 </div>
                             }
                         }
@@ -743,6 +752,8 @@
     private DotNetObjectReference<RepositorySqlEditor>? _dotNetReference;
     private bool _settingsClickAwayAttached;
     private int _mongoResultsPageSize = 25;
+    private int _queryFontScalePercent = 90;
+    private int _aiChatFontScalePercent = 100;
     private string _mongoResultsView = "json";
     private bool _databasesExpanded = true;
     private bool _objectsExpanded = true;
@@ -781,6 +792,8 @@
         var preferences = await SqlEditorPreferences.LoadAsync(_lifetime.Token);
         _mongoResultsPageSize = preferences.MongoResultsPageSize;
         _mongoResultsView = preferences.MongoResultsView;
+        _queryFontScalePercent = Math.Clamp(preferences.QueryFontScalePercent, 70, 150);
+        _aiChatFontScalePercent = Math.Clamp(preferences.AiChatFontScalePercent, 70, 150);
         RepositorySqlEditorSession? session = null;
         try { session = await SqlEditorSessions.LoadAsync(RepositoryId, _lifetime.Token); }
         catch (Exception exception) { Logger.LogWarning(exception, "Could not load SQL editor tabs for repository {RepositoryId}.", RepositoryId); }
@@ -1024,6 +1037,29 @@
         await SaveMongoResultPreferencesAsync();
     }
 
+    private async Task SetQueryFontScaleAsync(int percent)
+    {
+        _queryFontScalePercent = Math.Clamp(percent, 70, 150);
+        await SaveContentScalePreferencesAsync();
+    }
+
+    private async Task SetAiChatFontScaleAsync(int percent)
+    {
+        _aiChatFontScalePercent = Math.Clamp(percent, 70, 150);
+        await SaveContentScalePreferencesAsync();
+    }
+
+    private async Task SaveContentScalePreferencesAsync()
+    {
+        await SqlEditorPreferences.SaveAsync(new RepositorySqlEditorPreferences
+        {
+            MongoResultsPageSize = _mongoResultsPageSize,
+            MongoResultsView = _mongoResultsView,
+            QueryFontScalePercent = _queryFontScalePercent,
+            AiChatFontScalePercent = _aiChatFontScalePercent
+        }, _lifetime.Token);
+    }
+
     private async Task SetMongoResultsViewAsync(string view)
     {
         _mongoResultsView = view == "table" ? "table" : "json";
@@ -1036,7 +1072,9 @@
         await SqlEditorPreferences.SaveAsync(new RepositorySqlEditorPreferences
         {
             MongoResultsPageSize = _mongoResultsPageSize,
-            MongoResultsView = _mongoResultsView
+            MongoResultsView = _mongoResultsView,
+            QueryFontScalePercent = _queryFontScalePercent,
+            AiChatFontScalePercent = _aiChatFontScalePercent
         }, _lifetime.Token);
     }
 

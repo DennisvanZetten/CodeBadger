@@ -8,20 +8,6 @@
 
 <section class="repository-sql-ai-panel" aria-label="@L.T("AI query assistant")"
          style="--repository-sql-ai-chat-scale:@(AiChatFontScalePercent / 100.0);--repository-sql-query-scale:@(QueryFontScalePercent / 100.0)">
-    <header class="repository-sql-ai-panel-header">
-        <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2">
-            <MudIcon Icon="@Icons.Material.Filled.AutoAwesome" Color="Color.Primary" />
-            <MudText Typo="Typo.subtitle1">@L.T("AI query assistant")</MudText>
-            <MudText Typo="Typo.caption">@L.T("Text")</MudText>
-            <MudSlider T="int" Value="@AiChatFontScalePercent" ValueChanged="OnAiChatFontScaleChanged"
-                       Min="70" Max="150" Step="5" Color="Color.Primary" Class="repository-sql-content-slider repository-sql-ai-chat-slider"
-                       aria-label="@L.T("AI chat text size")" />
-            <span class="repository-sql-content-scale-value">@AiChatFontScalePercent%</span>
-            <MudSpacer />
-            <MudButton Size="Size.Small" Variant="Variant.Text" StartIcon="@Icons.Material.Filled.DeleteSweep"
-                       Disabled="@_generating" OnClick="ClearConversation">@L.T("Clear conversation")</MudButton>
-        </MudStack>
-    </header>
     <div class="repository-sql-ai-panel-content" @ref="_conversationHost">
             <div class="repository-sql-ai-conversation" role="log" aria-live="polite">
                 @foreach (var message in _conversation)
@@ -190,6 +176,16 @@
                     <MudText Typo="Typo.caption">@L.T("Loading available models...")</MudText>
                 }
             </div>
+        </div>
+        <div class="repository-sql-ai-composer-tools">
+            <MudText Typo="Typo.caption">@L.T("Text size")</MudText>
+            <MudSlider T="int" Value="@AiChatFontScalePercent" ValueChanged="OnAiChatFontScaleChanged"
+                       Min="70" Max="150" Step="5" Color="Color.Primary" Class="repository-sql-content-slider repository-sql-ai-chat-slider"
+                       aria-label="@L.T("AI chat text size")" />
+            <span class="repository-sql-content-scale-value">@AiChatFontScalePercent%</span>
+            <MudSpacer />
+            <MudButton Size="Size.Small" Variant="Variant.Text" StartIcon="@Icons.Material.Filled.DeleteSweep"
+                       Disabled="@_generating" OnClick="ClearConversation">@L.T("Clear conversation")</MudButton>
         </div>
         <div class="repository-sql-ai-composer-actions">
             <MudButton Size="Size.Small" Variant="Variant.Text" StartIcon="@Icons.Material.Filled.AttachFile"

@@ -3376,7 +3376,13 @@ body.repository-editor-resizing-y, body.repository-editor-resizing-y * { cursor:
     background: var(--mud-palette-background);
     cursor: ns-resize;
     touch-action: none;
+    user-select: none;
+    -webkit-user-select: none;
+    overscroll-behavior: none;
 }
+
+.repository-workspace-git-splitter,
+.repository-workspace-git-splitter * { user-select: none; -webkit-user-select: none; }
 
 .repository-workspace-git-splitter::after {
     content: "";
@@ -3406,6 +3412,8 @@ body.repository-git-workspace-resizing,
 body.repository-git-workspace-resizing * {
     cursor: ns-resize !important;
     user-select: none !important;
+    -webkit-user-select: none !important;
+    overscroll-behavior: none !important;
 }
 
 .repository-workspace-git-expanded > .repository-git-panel > .mud-stack {
@@ -6270,6 +6278,18 @@ body.git-commit-resizing,
 body.git-commit-resizing * {
     cursor: ew-resize !important;
     user-select: none !important;
+}
+
+body.git-history-resizing,
+body.git-history-resizing *,
+body.git-branch-groups-resizing,
+body.git-branch-groups-resizing *,
+body.git-commit-file-resizing,
+body.git-commit-file-resizing *,
+body.git-commit-resizing,
+body.git-commit-resizing * {
+    -webkit-user-select: none !important;
+    overscroll-behavior: none !important;
 }
 
 @media (max-width: 760px) {

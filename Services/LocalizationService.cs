@@ -1306,6 +1306,8 @@ public sealed class LocalizationService
         ["Clear Git messages"] = ["Clear Git messages", "Git-meldingen wissen", "Git-Meldungen löschen", "Effacer les messages Git"],
         ["No Git messages yet."] = ["No Git messages yet.", "Nog geen Git-meldingen.", "Noch keine Git-Meldungen.", "Aucun message Git pour le moment."],
         ["Fetch completed."] = ["Fetch completed.", "Fetch voltooid.", "Fetch abgeschlossen.", "Fetch terminé."],
+        ["See Git info for submodule operation details."] = ["See Git info for submodule operation details.", "Bekijk Git-info voor details over de submodulebewerking.", "Details zur Submodulaktion finden Sie unter Git-Info.", "Consultez Infos Git pour les détails de l’opération sur le sous-module."],
+        ["See Git info for Git maintenance warning details."] = ["See Git info for Git maintenance warning details.", "Bekijk Git-info voor details over de Git-onderhoudswaarschuwing.", "Details zur Git-Wartungswarnung finden Sie unter Git-Info.", "Consultez Infos Git pour les détails de l’avertissement de maintenance Git."],
         ["Hide Git view"] = ["Hide Git view", "Git-weergave verbergen", "Git-Ansicht ausblenden", "Masquer la vue Git"],
         ["Fetch failed for {0} repositories."] = ["Fetch failed for {0} repositories.", "Fetch mislukt voor {0} repository(s).", "Fetch für {0} Repositories fehlgeschlagen.", "Échec du fetch pour {0} dépôt(s)."],
         ["Git fetch failed: {0}"] = ["Git fetch failed: {0}", "Git fetch mislukt: {0}", "Git-Fetch fehlgeschlagen: {0}", "Échec du fetch Git : {0}"],

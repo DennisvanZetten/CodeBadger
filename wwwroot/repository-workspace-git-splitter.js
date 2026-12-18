@@ -68,14 +68,19 @@ export function attach(splitter, dotnet) {
     const start = event => {
         if (event.button !== 0) return;
         event.preventDefault();
+        event.stopPropagation();
+        document.getSelection()?.removeAllRanges();
         startPercent = currentPercent();
         pointerOffset = event.clientY - splitter.getBoundingClientRect().top;
         pendingPercent = null;
         dragging = true;
+        document.body.classList.add('repository-git-workspace-resizing');
+        if (event.currentTarget.setPointerCapture) {
+            try { event.currentTarget.setPointerCapture(event.pointerId); } catch { }
+        }
         if (document.documentElement.dataset.platform === 'macos') {
             try { splitter.setPointerCapture(event.pointerId); } catch { }
         }
-        document.body.classList.add('repository-git-workspace-resizing');
         window.addEventListener('pointermove', move);
         window.addEventListener('pointerup', finish);
         window.addEventListener('pointercancel', finish);

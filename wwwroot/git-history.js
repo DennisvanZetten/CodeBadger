@@ -126,6 +126,9 @@ export function attachHistorySplitter(root = document) {
                 if (event.button !== 0)
                     return;
                 event.preventDefault();
+                event.stopPropagation();
+                document.getSelection()?.removeAllRanges();
+                try { splitter.setPointerCapture(event.pointerId); } catch { }
                 freezeSectionHeights();
                 const splitterBounds = splitter.getBoundingClientRect();
                 pointerOffset = (splitterBounds.top + splitterBounds.bottom) / 2 - event.clientY;
@@ -198,6 +201,9 @@ export function attachHistorySplitter(root = document) {
                 if (event.button !== 0)
                     return;
                 event.preventDefault();
+                event.stopPropagation();
+                document.getSelection()?.removeAllRanges();
+                try { splitter.setPointerCapture(event.pointerId); } catch { }
                 dragging = true;
                 document.body.classList.add("git-commit-file-resizing");
                 // Capture-phase document listeners keep drag updates working in macOS WebViews.
@@ -295,6 +301,9 @@ export function attachHistorySplitter(root = document) {
             if (event.button !== 0)
                 return;
             event.preventDefault();
+            event.stopPropagation();
+            document.getSelection()?.removeAllRanges();
+            try { splitter.setPointerCapture(event.pointerId); } catch { }
             dragging = true;
             document.body.classList.add(resizingClass);
             document.addEventListener("pointermove", onPointerMove, true);

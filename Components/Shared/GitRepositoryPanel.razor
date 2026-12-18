@@ -149,6 +149,10 @@
                             }
                             @if (!string.IsNullOrWhiteSpace(_submoduleMessage))
                             {
+                                @if (!_submoduleOperationSucceeded)
+                                {
+                                    <MudText Typo="Typo.caption" Color="Color.Warning">@L.T("See Git info for submodule operation details.")</MudText>
+                                }
                                 <MudAlert Severity="@(_submoduleOperationSucceeded ? Severity.Success : Severity.Warning)" Variant="Variant.Outlined">@_submoduleMessage</MudAlert>
                             }
                         </MudStack>
@@ -243,6 +247,10 @@
                                 </MudStack>
                                 @if (!string.IsNullOrWhiteSpace(_maintenanceMessage))
                                 {
+                                    @if (!_maintenanceSucceeded)
+                                    {
+                                        <MudText Typo="Typo.caption" Color="Color.Warning">@L.T("See Git info for Git maintenance warning details.")</MudText>
+                                    }
                                     <MudAlert Severity="@(_maintenanceSucceeded ? Severity.Success : Severity.Warning)" Variant="Variant.Outlined">@_maintenanceMessage</MudAlert>
                                 }
                             </MudStack>
@@ -907,6 +915,7 @@
     private bool _isLoadingSubmodules = true;
     private int _submoduleRefreshVersion;
     private bool _isDisposed;
+    private bool _warningsRecorded;
 
     private async Task OpenInCodeEditorAsync(string path)
     {
@@ -1281,6 +1290,7 @@
                     ? L.T("Fetch completed.")
                     : L.T("Git fetch failed: {0}", _snapshot.Error ?? L.T("Git status unavailable.")),
                     _snapshot.IsValid ? Severity.Success : Severity.Warning);
+            RecordSnapshotWarnings();
             RefreshSoloBranchCommits();
             await InvokeAsync(StateHasChanged);
             _ = LoadSubmodulesInBackgroundAsync();
@@ -1304,6 +1314,17 @@
             if (!_isDisposed)
                 await InvokeAsync(StateHasChanged);
         }
+    }
+
+    private void RecordSnapshotWarnings()
+    {
+        _warningsRecorded = false;
+        if (string.IsNullOrWhiteSpace(_snapshot?.Warning))
+            return;
+
+        foreach (var warning in _snapshot.Warning.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+            GitActivity.Add(RepositoryPath, warning, Severity.Warning);
+        _warningsRecorded = true;
     }
 
     private async Task RefreshCommitStatusAsync()
@@ -1507,9 +1528,9 @@
             _maintenanceMessage = result.Success
                 ? L.T("Git maintenance completed successfully.")
                 : L.T("Git maintenance failed: {0}", result.Message);
-            await LoadMaintenanceSnapshotAsync();
             if (!result.Success)
                 GitActivity.Add(RepositoryPath, _maintenanceMessage, Severity.Warning);
+            await LoadMaintenanceSnapshotAsync();
         }
         finally
         {
@@ -1536,6 +1557,8 @@
             _maintenanceMessage = result.Success
                 ? L.T("Remote references pruned successfully.")
                 : L.T("Could not prune remote references: {0}", result.Message);
+            if (!result.Success)
+                GitActivity.Add(RepositoryPath, _maintenanceMessage, Severity.Warning);
             _snapshot = await GitBranchService.GetRepositorySnapshotAsync(RepositoryPath);
             await OnGitStatusRefresh.InvokeAsync();
             await LoadMaintenanceSnapshotAsync();
@@ -1557,6 +1580,8 @@
             _maintenanceMessage = result.Success
                 ? L.T("Git status optimization setting updated.")
                 : L.T("Could not update Git status optimization: {0}", result.Message);
+            if (!result.Success)
+                GitActivity.Add(RepositoryPath, _maintenanceMessage, Severity.Warning);
             await LoadMaintenanceSnapshotAsync();
         }
         finally
@@ -1584,6 +1609,8 @@
             _maintenanceMessage = result.Success
                 ? L.T("Local branch '{0}' removed.", branch.Name)
                 : L.T("Could not remove local branch '{0}': {1}", branch.Name, result.Message);
+            if (!result.Success)
+                GitActivity.Add(RepositoryPath, _maintenanceMessage, Severity.Warning);
             await LoadMaintenanceSnapshotAsync();
         }
         finally
@@ -1651,6 +1678,8 @@
             _maintenanceMessage = failures.Count == 0
                 ? L.T("Removed {0} local branches.", removed)
                 : L.T("Removed {0} of {1} branches. These branches could not be removed: {2}", removed, branches.Count, string.Join(", ", failures));
+            if (failures.Count > 0)
+                GitActivity.Add(RepositoryPath, _maintenanceMessage, Severity.Warning);
         }
         finally
         {
@@ -1722,6 +1751,8 @@
             _maintenanceMessage = failures.Count == 0
                 ? L.T("Deleted {0} remote branches from origin.", removed)
                 : L.T("Deleted {0} of {1} remote branches. Check these results: {2}", removed, branches.Count, string.Join("; ", failures));
+            if (failures.Count > 0)
+                GitActivity.Add(RepositoryPath, _maintenanceMessage, Severity.Warning);
             await LoadRemoteMaintenanceSnapshotAsync();
             _snapshot = await GitBranchService.GetRepositorySnapshotAsync(RepositoryPath);
             await OnGitStatusRefresh.InvokeAsync();
@@ -2692,6 +2723,8 @@
             var result = await operation();
             _submoduleOperationSucceeded = result.Success;
             _submoduleMessage = result.Success ? L.T("Submodule operation completed.") : result.Message;
+            if (!result.Success)
+                GitActivity.Add(RepositoryPath, result.Message, Severity.Warning);
             await RefreshAsync();
             _view = GitView.Submodules;
         }

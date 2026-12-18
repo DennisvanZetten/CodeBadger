@@ -8,6 +8,7 @@
   <ItemGroup>
     <Compile Include="../../Services/AiSqlResponseParser.cs" Link="AiSqlResponseParser.cs" />
     <Compile Include="../../Services/AiSqlPromptBuilder.cs" Link="AiSqlPromptBuilder.cs" />
+    <Compile Include="../../Services/AiSqlDataContextLimit.cs" Link="AiSqlDataContextLimit.cs" />
     <Compile Include="../../Services/RepositorySqlAiSessionStore.cs" Link="RepositorySqlAiSessionStore.cs" />
     <Compile Include="../../Services/SqlAiLocalComparison.cs" Link="SqlAiLocalComparison.cs" />
     <Compile Include="../../Services/SqlAiMongoComparisonKeys.cs" Link="SqlAiMongoComparisonKeys.cs" />

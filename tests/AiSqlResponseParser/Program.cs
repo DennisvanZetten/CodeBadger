@@ -73,6 +73,11 @@ catch (InvalidOperationException) { }
 var schemaPlan = AiSqlResponseParser.Parse("{\"message\":\"\",\"schemaRequests\":[\"" + otherSource.Id + "\"]}");
 if (schemaPlan.SchemaRequests!.Single() != otherSource.Id || schemaPlan.DataRequests!.Count != 0)
     throw new Exception("Schema exploration request was not parsed independently of data requests.");
+var limitedContext = new AiSqlDataContextLimit(12);
+limitedContext.AppendLine("first");
+try { limitedContext.AppendLine("this is too large"); throw new Exception("Oversized raw data was accepted."); }
+catch (AiSqlDataTooLargeException) { }
+if (limitedContext.ToString().Contains("this is too large")) throw new Exception("Oversized row was partially retained.");
 var temp = Path.Combine(Path.GetTempPath(), "codebadger-comparison-test-" + Guid.NewGuid().ToString("N"));
 try
 {

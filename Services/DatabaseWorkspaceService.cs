@@ -317,11 +317,11 @@ public sealed class DatabaseWorkspaceService
         return context.ToString();
     }
 
-    public async Task<string> ReadAiDataAsync(DatabaseConnectionProfile profile, string password, string database,
-        IReadOnlyDictionary<string, IReadOnlyList<string>> selections, CancellationToken cancellationToken = default)
+    internal async Task<string> ReadAiDataAsync(DatabaseConnectionProfile profile, string password, string database,
+        IReadOnlyDictionary<string, IReadOnlyList<string>> selections, int maximumCharacters, CancellationToken cancellationToken = default)
     {
         var availableObjects = await GetObjectsAsync(profile, password, database, cancellationToken);
-        var output = new System.Text.StringBuilder();
+        var output = new AiSqlDataContextLimit(maximumCharacters);
         foreach (var (objectName, requestedColumns) in selections)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -340,22 +340,27 @@ public sealed class DatabaseWorkspaceService
                 var projection = new BsonDocument { ["_id"] = 0 };
                 foreach (var column in requestedColumns)
                     projection[column] = 1;
-                var documents = await CreateMongoClient(profile, password).GetDatabase(database)
+                using var cursor = await CreateMongoClient(profile, password).GetDatabase(database)
                     .GetCollection<BsonDocument>(objectName)
                     .Find(FilterDefinition<BsonDocument>.Empty)
                     .Project<BsonDocument>(projection)
-                    .ToListAsync(cancellationToken);
-                foreach (var document in documents)
+                    .ToCursorAsync(cancellationToken);
+                var count = 0;
+                while (await cursor.MoveNextAsync(cancellationToken))
                 {
-                    var bounded = new BsonDocument();
-                    foreach (var column in requestedColumns)
+                    foreach (var document in cursor.Current)
                     {
-                        if (!document.TryGetValue(column, out var value)) continue;
-                        bounded[column] = value;
+                        var bounded = new BsonDocument();
+                        foreach (var column in requestedColumns)
+                        {
+                            if (!document.TryGetValue(column, out var value)) continue;
+                            bounded[column] = value;
+                        }
+                        output.AppendLine(bounded.ToJson());
+                        count++;
                     }
-                    output.AppendLine(bounded.ToJson());
                 }
-                if (documents.Count == 0) output.AppendLine("(no rows)");
+                if (count == 0) output.AppendLine("(no rows)");
             }
             else
             {
@@ -388,7 +393,7 @@ public sealed class DatabaseWorkspaceService
                 }
                 if (count == 0) output.AppendLine("(no rows)");
             }
-            output.AppendLine();
+            output.AppendLine(string.Empty);
         }
         return output.ToString();
     }

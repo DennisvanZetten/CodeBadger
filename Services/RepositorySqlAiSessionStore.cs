@@ -71,6 +71,7 @@ public sealed class RepositorySqlAiSession
     internal Dictionary<SqlAiSourceKey, string> ApprovedSourceIdentities { get; } = [];
     public int AutomaticReadsThisTurn { get; set; }
     public bool RequestDataDeclined { get; set; }
+    internal int OversizeReplansThisTurn { get; set; }
     internal long AccessVersion { get; set; }
     internal CancellationTokenSource? ComparisonCancellation { get; set; }
     internal SqlAiLocalComparison.Progress? ComparisonProgress { get; set; }

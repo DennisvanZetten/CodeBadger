@@ -30,6 +30,7 @@ session.Conversation.Add(new SqlAiConversationMessage(false, "Here is the query"
 var source = new SqlAiSourceKey(profile, "db");
 var otherSource = new SqlAiSourceKey(Guid.NewGuid(), "db");
 session.SelectedSources.Add(otherSource);
+session.AutomaticDataSources[otherSource] = "connection identity";
 session.ApprovedDataScope[(source, "dbo.Customer")] = ["Id"];
 session.ApprovedDataContext = "secret row value";
 if (!ReferenceEquals(session, store.Get(repository, firstTab, profile, "db")))
@@ -39,18 +40,38 @@ if (store.Get(repository, secondTab, profile, "db").Conversation.Count != 0 ||
     throw new Exception("Conversation or consent leaked across query tabs or databases.");
 var snapshot = store.Snapshot(repository, firstTab);
 var json = System.Text.Json.JsonSerializer.Serialize(snapshot);
-if (json.Contains("secret row value") || json.Contains("ApprovedDataScope"))
+if (json.Contains("secret row value") || json.Contains("ApprovedDataScope") || json.Contains("connection identity"))
     throw new Exception("Data or consent was persisted with the conversation.");
 var restoredStore = new RepositorySqlAiSessionStore();
 restoredStore.Restore(repository, firstTab, System.Text.Json.JsonSerializer.Deserialize<List<RepositorySqlAiConversationSnapshot>>(json)!);
 var restored = restoredStore.Get(repository, firstTab, profile, "db");
-if (restored.Conversation.Count != 2 || restored.Conversation[1].Query != "SELECT 1" || restored.ApprovedDataScope.Count != 0 || !restored.SelectedSources.Contains(otherSource))
+if (restored.Conversation.Count != 2 || restored.Conversation[1].Query != "SELECT 1" || restored.ApprovedDataScope.Count != 0 || restored.AutomaticDataSources.Count != 0 || !restored.SelectedSources.Contains(otherSource))
     throw new Exception("Conversation history was not restored correctly.");
 if (session.ApprovedDataScope.ContainsKey((otherSource, "dbo.Customer")))
     throw new Exception("Data consent leaked across sources.");
 var multiSource = AiSqlResponseParser.Parse("{\"message\":\"Compare\",\"dataRequests\":[{\"sourceId\":\"" + otherSource.Id + "\",\"objectName\":\"dbo.Customer\",\"columns\":[\"Id\"],\"reason\":\"compare\"}]}");
 if (multiSource.DataRequests!.Single().SourceId != otherSource.Id)
     throw new Exception("Data request source was not parsed.");
+var sources = new[]
+{
+    new AiSqlPromptSource(source.Id, "Primary", "db", "SqlServer", true, "FIRST_SCHEMA " + new string('a', 16000)),
+    new AiSqlPromptSource(otherSource.Id, "Second", "db", "SqlServer", false, "SECOND_SCHEMA " + new string('b', 16000))
+};
+var catalog = new[] { new AiSqlCatalogConnection("Primary", "SqlServer", true, [new AiSqlCatalogDatabase(source.Id, "db", true), new AiSqlCatalogDatabase(otherSource.Id, "other-db", false)]), new AiSqlCatalogConnection("Offline", "AzureSql", false, []) };
+var prompt = AiSqlPromptBuilder.Build(2048, sources, catalog, "Compare these databases", new string('c', 25000), "APPROVED_ROWS", "", "", "", "Follow-up instructions");
+if (prompt.Length > 8192 || !prompt.Contains(source.Id) || !prompt.Contains(otherSource.Id) ||
+    !prompt.Contains("FIRST_SCHEMA") || !prompt.Contains("SECOND_SCHEMA") || !prompt.Contains("APPROVED_ROWS") ||
+    !prompt.Contains("Compare these databases") || !prompt.Contains("Follow-up instructions") || !prompt.Contains("other-db") || !prompt.Contains("Offline"))
+    throw new Exception("SQL prompt lost required context or fair per-source schema under the input limit.");
+try
+{
+    AiSqlPromptBuilder.Build(2048, sources, catalog, "Compare", "", new string('x', 10000), "", "", "", "");
+    throw new Exception("Oversized approved rows were silently truncated.");
+}
+catch (InvalidOperationException) { }
+var schemaPlan = AiSqlResponseParser.Parse("{\"message\":\"\",\"schemaRequests\":[\"" + otherSource.Id + "\"]}");
+if (schemaPlan.SchemaRequests!.Single() != otherSource.Id || schemaPlan.DataRequests!.Count != 0)
+    throw new Exception("Schema exploration request was not parsed independently of data requests.");
 restored.Conversation.Add(new SqlAiConversationMessage(true, "newer"));
 restoredStore.Restore(repository, firstTab, snapshot);
 if (restored.Conversation.Count != 3) throw new Exception("Reload replaced newer in-memory history.");

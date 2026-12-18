@@ -61,6 +61,8 @@ public sealed class RepositorySqlAiSession
     public string ApprovedDataContext { get; set; } = string.Empty;
     internal List<SqlAiConversationMessage> Conversation { get; } = [];
     internal HashSet<SqlAiSourceKey> SelectedSources { get; } = [];
+    // Explicit source-level permission is transient and never restored from disk.
+    internal Dictionary<SqlAiSourceKey, string> AutomaticDataSources { get; } = [];
     internal Dictionary<(SqlAiSourceKey Source, string ObjectName), HashSet<string>> ApprovedDataScope { get; } = [];
     internal Dictionary<SqlAiSourceKey, string> ApprovedSourceIdentities { get; } = [];
     public int AutomaticReadsThisTurn { get; set; }

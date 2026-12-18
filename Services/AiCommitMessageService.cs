@@ -51,7 +51,10 @@ public sealed class AiCommitMessageService
         try
         {
             using var client = new HttpClient { Timeout = TimeSpan.FromSeconds(90) };
-            using var request = CreateSqlQueryRequest(settings, uri, model, LimitInput(prompt, settings.AiMaxInputTokens));
+            // SQL prompts are budgeted by the assistant so source identities and approved data are never silently truncated.
+            if (prompt.Length > Math.Clamp(settings.AiMaxInputTokens, 256, 200000) * 4)
+                return new AiCommitMessageResult(false, string.Empty, string.Empty, _localization.T("The SQL assistant prompt exceeds the configured AI input limit."));
+            using var request = CreateSqlQueryRequest(settings, uri, model, prompt);
             using var response = await client.SendAsync(request);
             var responseBody = await response.Content.ReadAsStringAsync();
             if (!response.IsSuccessStatusCode)

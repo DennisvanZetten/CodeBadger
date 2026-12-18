@@ -3,7 +3,7 @@ using System.Text.Json;
 
 namespace CodeBadger.Services;
 
-internal sealed record AiSqlDataPlan(string? Message, string? Query, List<AiSqlObjectDataRequest>? DataRequests, List<string>? Questions);
+internal sealed record AiSqlDataPlan(string? Message, string? Query, List<AiSqlObjectDataRequest>? DataRequests, List<string>? Questions, List<string>? SchemaRequests = null);
 internal sealed record AiSqlObjectDataRequest(string ObjectName, List<string> Columns, string Reason, string? SourceId = null);
 
 internal static class AiSqlResponseParser
@@ -12,7 +12,7 @@ internal static class AiSqlResponseParser
     {
         var text = response.Trim();
         if (!text.StartsWith('{'))
-            return new AiSqlDataPlan(text, string.Empty, [], []);
+            return new AiSqlDataPlan(text, string.Empty, [], [], []);
 
         AiSqlDataPlan? plan;
         try
@@ -29,8 +29,8 @@ internal static class AiSqlResponseParser
 
         if (plan is null)
             throw new InvalidOperationException("The AI returned an invalid response. Please retry or rephrase your request.");
-        plan = plan with { Query = plan.Query ?? string.Empty, DataRequests = plan.DataRequests ?? [], Questions = plan.Questions ?? [] };
-        if (plan.DataRequests.Count == 0 && plan.Questions.Count == 0 && string.IsNullOrWhiteSpace(plan.Query) && string.IsNullOrWhiteSpace(plan.Message))
+        plan = plan with { Query = plan.Query ?? string.Empty, DataRequests = plan.DataRequests ?? [], Questions = plan.Questions ?? [], SchemaRequests = plan.SchemaRequests ?? [] };
+        if (plan.DataRequests.Count == 0 && plan.Questions.Count == 0 && plan.SchemaRequests.Count == 0 && string.IsNullOrWhiteSpace(plan.Query) && string.IsNullOrWhiteSpace(plan.Message))
             throw new InvalidOperationException("The AI returned an empty response.");
         return plan;
     }

@@ -974,7 +974,7 @@
     private bool _explorerClipboardIsCut;
     private int _explorerWidth = 300;
     private int _referenceFileWidth = 300;
-    private int _searchFileWidth = 300;
+    private int _searchFileWidth = 220;
     private int _terminalHeight = 280;
     private IJSObjectReference? _editorSplitterModule;
     private bool _testsTabActive;
@@ -3274,7 +3274,7 @@
     private string SearchContextBefore(RepositoryEditorSearchResult result)
     {
         var column = Math.Clamp(result.Column, 0, result.Snippet.Length);
-        var start = Math.Max(0, column - 24);
+        var start = Math.Max(0, column - 48);
         return (start > 0 ? "…" : string.Empty) + result.Snippet[start..column];
     }
 
@@ -3288,7 +3288,7 @@
     {
         var start = Math.Clamp(result.Column, 0, result.Snippet.Length);
         var end = Math.Min(result.Snippet.Length, start + _searchQuery.Length);
-        var length = Math.Min(40, result.Snippet.Length - end);
+        var length = Math.Min(96, result.Snippet.Length - end);
         return result.Snippet.Substring(end, length) + (end + length < result.Snippet.Length ? "…" : string.Empty);
     }
 

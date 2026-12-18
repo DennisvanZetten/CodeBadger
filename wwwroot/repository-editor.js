@@ -278,9 +278,9 @@ window.codeBadgerEditor = {
     attachSearchResultColumnResize: function (host, dotNetReference, initialWidth) {
         if (!host || !dotNetReference || host._searchResultResizeAttached) return;
         host._searchResultResizeAttached = true;
-        host.style.setProperty("--search-file-width", `${initialWidth || 300}px`);
+        host.style.setProperty("--search-file-width", `${initialWidth || 180}px`);
         let pointerId = null;
-        let width = initialWidth || 300;
+        let width = initialWidth || 180;
         const setWidth = value => {
             const list = host.querySelector(".repository-editor-search-results-list");
             const maxWidth = Math.min(900, (list?.clientWidth || host.clientWidth) * 0.7);
@@ -312,7 +312,7 @@ window.codeBadgerEditor = {
             if (!(event.target instanceof Element) || !event.target.closest(".repository-editor-search-result-resizer") || event.button !== 0) return;
             event.preventDefault();
             pointerId = event.pointerId;
-            width = parseFloat(getComputedStyle(host).getPropertyValue("--search-file-width")) || 300;
+            width = parseFloat(getComputedStyle(host).getPropertyValue("--search-file-width")) || 180;
             document.body.classList.add("repository-editor-resizing-x");
             document.addEventListener("pointermove", move, true);
             document.addEventListener("pointerup", finish, true);
@@ -320,7 +320,7 @@ window.codeBadgerEditor = {
         });
         host.addEventListener("keydown", event => {
             if (!(event.target instanceof Element) || !event.target.closest(".repository-editor-search-result-resizer")) return;
-            const current = parseFloat(getComputedStyle(host).getPropertyValue("--search-file-width")) || 300;
+            const current = parseFloat(getComputedStyle(host).getPropertyValue("--search-file-width")) || 180;
             if (event.key === "ArrowLeft") setWidth(current - 20);
             else if (event.key === "ArrowRight") setWidth(current + 20);
             else if (event.key === "Home") setWidth(120);
@@ -339,7 +339,7 @@ window.codeBadgerEditor = {
             list.className = "repository-editor-search-results-list";
             host.append(list);
         }
-        list.style.setProperty("--search-file-width", `${fileWidth || 300}px`);
+        list.style.setProperty("--search-file-width", `${fileWidth || 180}px`);
         if (!list.__searchResultClickHandler && dotNetReference) {
             list.__searchResultClickHandler = event => {
                 const result = event.target.closest(".repository-editor-search-result");
@@ -354,7 +354,7 @@ window.codeBadgerEditor = {
         const heading = document.createElement("div");
         heading.className = "repository-editor-search-result-heading";
         heading.setAttribute("role", "row");
-        heading.style.setProperty("--search-file-width", `${fileWidth || 300}px`);
+        heading.style.setProperty("--search-file-width", `${fileWidth || 180}px`);
         const file = document.createElement("span");
         file.setAttribute("role", "columnheader");
         file.textContent = fileLabel;
@@ -365,7 +365,7 @@ window.codeBadgerEditor = {
         resizer.setAttribute("aria-label", resizeLabel);
         resizer.setAttribute("aria-valuemin", "120");
         resizer.setAttribute("aria-valuemax", "900");
-        resizer.setAttribute("aria-valuenow", String(fileWidth || 300));
+        resizer.setAttribute("aria-valuenow", String(fileWidth || 180));
         resizer.tabIndex = 0;
         const content = document.createElement("span");
         content.setAttribute("role", "columnheader");
@@ -395,15 +395,14 @@ window.codeBadgerEditor = {
             const snippet = document.createElement("code");
             snippet.className = "repository-editor-search-result-snippet";
             const column = Math.max(0, Math.min(result.column || 0, result.snippet.length));
-            const beforeStart = Math.max(0, column - 24);
             const before = document.createElement("span");
             before.className = "repository-editor-search-context";
-            before.textContent = (beforeStart > 0 ? "…" : "") + result.snippet.slice(beforeStart, column);
+            before.textContent = result.snippet.slice(0, column);
             const hit = document.createElement("mark");
             hit.className = "repository-editor-search-hit";
             hit.textContent = result.snippet.slice(column, column + query.length);
             const afterStart = Math.min(result.snippet.length, column + query.length);
-            const afterEnd = Math.min(result.snippet.length, afterStart + 40);
+            const afterEnd = Math.min(result.snippet.length, afterStart + 140);
             const after = document.createElement("span");
             after.className = "repository-editor-search-context";
             after.textContent = result.snippet.slice(afterStart, afterEnd) + (afterEnd < result.snippet.length ? "…" : "");

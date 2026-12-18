@@ -102,6 +102,7 @@
     private async Task SourcesChangedAsync()
     {
         Session.AccessVersion++;
+        Session.LastComparison = null;
         Session.ApprovedDataScope.Clear();
         Session.ApprovedSourceIdentities.Clear();
         Session.ApprovedDataContext = string.Empty;

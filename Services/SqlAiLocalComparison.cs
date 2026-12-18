@@ -9,7 +9,11 @@ namespace CodeBadger.Services;
 internal static class SqlAiLocalComparison
 {
     internal sealed record Result(long LeftRows, long RightRows, long LeftMatched, long RightMatched,
-        long LeftUnmatched, long RightUnmatched, long LeftNullKeys, long RightNullKeys, long LeftDuplicateKeys, long RightDuplicateKeys);
+        long LeftUnmatched, long RightUnmatched, long LeftNullKeys, long RightNullKeys, long LeftDuplicateKeys, long RightDuplicateKeys)
+    {
+        internal IReadOnlyList<string>? LeftOnlyKeys { get; init; }
+        internal IReadOnlyList<string>? RightOnlyKeys { get; init; }
+    }
     internal enum Stage { ReadingLeft, ReadingRight, Indexing, Comparing }
     internal sealed record Progress(Stage Stage, long LeftRows, long RightRows);
 
@@ -70,9 +74,30 @@ internal static class SqlAiLocalComparison
             var rightNull = await Scalar("SELECT COUNT(*) FROM r WHERE k IS NULL");
             var leftDuplicates = await Scalar("SELECT COUNT(*) FROM (SELECT k FROM l WHERE k IS NOT NULL GROUP BY k HAVING COUNT(*)>1)");
             var rightDuplicates = await Scalar("SELECT COUNT(*) FROM (SELECT k FROM r WHERE k IS NOT NULL GROUP BY k HAVING COUNT(*)>1)");
+            async Task<IReadOnlyList<string>?> ReadUnmatched(string own, string other)
+            {
+                // Preserve all differences or none; never expose a silently partial list.
+                const int maxCount = 10000, maxChars = 1000000;
+                await using var cmd = db.CreateCommand();
+                cmd.CommandText = $"SELECT k FROM {own} WHERE k IS NOT NULL AND NOT EXISTS (SELECT 1 FROM {other} WHERE {other}.k={own}.k) ORDER BY k";
+                await using var reader = await cmd.ExecuteReaderAsync(cancellationToken);
+                var keys = new List<string>();
+                var length = 0;
+                while (await reader.ReadAsync(cancellationToken))
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    var key = reader.GetString(0);
+                    length += key.Length;
+                    if (keys.Count >= maxCount || length > maxChars) return null;
+                    keys.Add(key);
+                }
+                return keys;
+            }
+            var leftKeys = await ReadUnmatched("l", "r");
+            var rightKeys = await ReadUnmatched("r", "l");
             cancellationToken.ThrowIfCancellationRequested();
             return new(leftRows, rightRows, leftMatched, rightMatched, leftRows - leftMatched, rightRows - rightMatched,
-                leftNull, rightNull, leftDuplicates, rightDuplicates);
+                leftNull, rightNull, leftDuplicates, rightDuplicates) { LeftOnlyKeys = leftKeys, RightOnlyKeys = rightKeys };
         }
         catch (SqliteException) when (cancellationToken.IsCancellationRequested)
         {
@@ -146,6 +171,14 @@ internal static class SqlAiLocalComparison
         if (values.Length == 0) throw new InvalidOperationException("Comparison keys cannot be empty.");
         if (values.Any(value => value is null || value is DBNull)) return null;
         return JsonSerializer.Serialize(values.Select(Canonicalize).ToArray());
+    }
+
+    internal static string DescribeKeys(IReadOnlyList<string> encodedKeys)
+    {
+        // Each value retains its explicit type prefix; no numeric or ObjectId coercion.
+        var rows = encodedKeys.Select(key => JsonSerializer.Deserialize<string[]>(key)
+            ?? throw new InvalidOperationException("Invalid comparison key."));
+        return JsonSerializer.Serialize(rows);
     }
 
     private static string Canonicalize(object? value) => value switch

@@ -92,6 +92,11 @@ try
         result.LeftUnmatched != 502 || result.RightUnmatched != 501 || result.LeftNullKeys != 1 || result.RightNullKeys != 1 ||
         result.LeftDuplicateKeys != 1 || result.RightDuplicateKeys != 1)
         throw new Exception("Local comparison did not correctly process all rows, nulls and duplicates.");
+    if (result.LeftOnlyKeys is null || result.RightOnlyKeys is null || result.LeftOnlyKeys.Count != 501 || result.RightOnlyKeys.Count != 500 ||
+        !SqlAiLocalComparison.DescribeKeys(result.LeftOnlyKeys).Contains("n:2"))
+        throw new Exception("Complete unmatched non-null keys were not preserved with duplicates and types.");
+    if (System.Text.Json.JsonSerializer.Serialize(result).Contains("LeftOnlyKeys"))
+        throw new Exception("Comparison key values must not be included in aggregate serialization.");
     if (Directory.EnumerateFileSystemEntries(temp).Any()) throw new Exception("Temporary data was not removed.");
     var stages = new List<SqlAiLocalComparison.Progress>();
     await SqlAiLocalComparison.CompareAsync(temp, Rows([1, 2]), Rows([2, 3]), progress: stages.Add);

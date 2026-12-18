@@ -7,5 +7,6 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../../Services/AiSqlResponseParser.cs" Link="AiSqlResponseParser.cs" />
+    <Compile Include="../../Services/RepositorySqlAiSessionStore.cs" Link="RepositorySqlAiSessionStore.cs" />
   </ItemGroup>
 </Project>

@@ -109,24 +109,41 @@
     [Parameter] public string ResultsContext { get; set; } = string.Empty;
     [Parameter] public string SchemaContext { get; set; } = string.Empty;
     [Parameter] public EventCallback<string> OnUseQuery { get; set; }
+    [Parameter] public EventCallback OnConversationChanged { get; set; }
+    [Parameter] public RepositorySqlAiSession Session { get; set; } = null!;
 
-    private string _instruction = string.Empty;
+    private string _instruction { get => Session.Instruction; set => Session.Instruction = value; }
     private string _generatedQuery => _conversation.LastOrDefault(message => !string.IsNullOrWhiteSpace(message.Query))?.Query ?? string.Empty;
-    private string _error = string.Empty;
-    private bool _generating;
-    private bool _dataConsent;
-    private PendingDataRequest? _pendingDataRequest;
-    private string _attachedFileName = string.Empty;
-    private string _attachedFileContent = string.Empty;
-    private string _aiProvider = string.Empty;
-    private List<string> _pendingQuestions = [];
-    private string _approvedDataContext = string.Empty;
-    private readonly List<ConversationMessage> _conversation = [];
-    private readonly Dictionary<string, HashSet<string>> _approvedDataScope = new(StringComparer.Ordinal);
-    private int _automaticReadsThisTurn;
-    private bool _requestDataDeclined;
+    private string _error { get => Session.Error; set => Session.Error = value; }
+    private bool _generating { get => Session.Generating; set => Session.Generating = value; }
+    private bool _dataConsent { get => Session.DataConsent; set => Session.DataConsent = value; }
+    private SqlAiPendingDataRequest? _pendingDataRequest { get => Session.PendingDataRequest; set => Session.PendingDataRequest = value; }
+    private string _attachedFileName { get => Session.AttachedFileName; set => Session.AttachedFileName = value; }
+    private string _attachedFileContent { get => Session.AttachedFileContent; set => Session.AttachedFileContent = value; }
+    private string _aiProvider { get => Session.AiProvider; set => Session.AiProvider = value; }
+    private List<string> _pendingQuestions { get => Session.PendingQuestions; set => Session.PendingQuestions = value; }
+    private string _approvedDataContext { get => Session.ApprovedDataContext; set => Session.ApprovedDataContext = value; }
+    private List<SqlAiConversationMessage> _conversation => Session.Conversation;
+    private Dictionary<string, HashSet<string>> _approvedDataScope => Session.ApprovedDataScope;
+    private int _automaticReadsThisTurn { get => Session.AutomaticReadsThisTurn; set => Session.AutomaticReadsThisTurn = value; }
+    private bool _requestDataDeclined { get => Session.RequestDataDeclined; set => Session.RequestDataDeclined = value; }
     private ElementReference _conversationHost;
     private IJSObjectReference? _sqlEditorModule;
+    private RepositorySqlAiSession? _subscribedSession;
+    private bool _disposed;
+
+    protected override void OnParametersSet()
+    {
+        if (ReferenceEquals(_subscribedSession, Session)) return;
+        if (_subscribedSession is not null) _subscribedSession.Changed -= SessionChanged;
+        _subscribedSession = Session;
+        _subscribedSession.Changed += SessionChanged;
+    }
+
+    private void SessionChanged()
+    {
+        if (!_disposed) _ = InvokeAsync(StateHasChanged);
+    }
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
@@ -152,7 +169,7 @@
     {
         if (string.IsNullOrWhiteSpace(_instruction)) return;
         var userMessage = _instruction.Trim();
-        _conversation.Add(new ConversationMessage(true, userMessage));
+        _conversation.Add(new SqlAiConversationMessage(true, userMessage));
         _instruction = string.Empty;
         if (_pendingDataRequest is not null)
         {
@@ -163,6 +180,7 @@
         _automaticReadsThisTurn = 0;
         _generating = true;
         _error = string.Empty;
+        await OnConversationChanged.InvokeAsync();
         try
         {
             var settings = await SettingsService.LoadAsync();
@@ -185,7 +203,12 @@
         {
             _error = L.T("Could not generate query: {0}", exception.Message);
         }
-        finally { _generating = false; }
+        finally
+        {
+            _generating = false;
+            Session.NotifyChanged();
+            await OnConversationChanged.InvokeAsync();
+        }
     }
 
     private async Task HandlePlanAsync(AiSqlDataPlan plan)
@@ -193,12 +216,12 @@
         var explanation = plan.Message?.Trim() ?? string.Empty;
         var query = plan.Query?.Trim() ?? string.Empty;
         if (!string.IsNullOrWhiteSpace(explanation) || !string.IsNullOrWhiteSpace(query))
-            _conversation.Add(new ConversationMessage(false, explanation, query));
+            _conversation.Add(new SqlAiConversationMessage(false, explanation, query));
         if (plan.Questions.Count > 0)
         {
             _pendingQuestions = plan.Questions;
             _pendingDataRequest = null;
-            _conversation.Add(new ConversationMessage(false, string.Join("\n", plan.Questions.Select(question => "• " + question))));
+            _conversation.Add(new SqlAiConversationMessage(false, string.Join("\n", plan.Questions.Select(question => "• " + question))));
             return;
         }
         if (plan.DataRequests.Count > 0)
@@ -213,7 +236,7 @@
                     return;
                 }
                 _automaticReadsThisTurn++;
-                _conversation.Add(new ConversationMessage(false,
+                _conversation.Add(new SqlAiConversationMessage(false,
                     L.T("I’m reading the requested fields from the data scope you already approved.")));
                 await GenerateWithDataAsync(request, true);
                 return;
@@ -221,7 +244,7 @@
             _pendingDataRequest = request;
             _dataConsent = false;
             if (string.IsNullOrWhiteSpace(explanation))
-                _conversation.Add(new ConversationMessage(false,
+                _conversation.Add(new SqlAiConversationMessage(false,
                     L.T("I want to inspect the requested database fields before finalizing the query. Review the data request and approve it below.")));
             return;
         }
@@ -241,11 +264,11 @@
         var request = _pendingDataRequest;
         _pendingDataRequest = null;
         _requestDataDeclined = true;
-        _conversation.Add(new ConversationMessage(true, L.T("Continue without sending that data.")));
+        _conversation.Add(new SqlAiConversationMessage(true, L.T("Continue without sending that data.")));
         await GenerateWithDataAsync(request, includeData: false);
     }
 
-    private async Task GenerateWithDataAsync(PendingDataRequest? request, bool includeData)
+    private async Task GenerateWithDataAsync(SqlAiPendingDataRequest? request, bool includeData)
     {
         if (request is null) return;
         _generating = true;
@@ -291,14 +314,16 @@
             if (ReferenceEquals(_pendingDataRequest, request)) _pendingDataRequest = null;
             _dataConsent = false;
             _generating = false;
+            Session.NotifyChanged();
+            await OnConversationChanged.InvokeAsync();
         }
     }
 
-    private bool IsWithinApprovedScope(PendingDataRequest request)
+    private bool IsWithinApprovedScope(SqlAiPendingDataRequest request)
         => request.Selections.All(selection => _approvedDataScope.TryGetValue(selection.ObjectName, out var columns)
             && selection.Columns.All(columns.Contains));
 
-    private void AddToApprovedScope(PendingDataRequest request)
+    private void AddToApprovedScope(SqlAiPendingDataRequest request)
     {
         foreach (var selection in request.Selections)
         {
@@ -393,7 +418,7 @@
         _attachedFileContent = string.Empty;
     }
 
-    private async Task<PendingDataRequest> ValidateRequestAsync(List<AiSqlObjectDataRequest> requests)
+    private async Task<SqlAiPendingDataRequest> ValidateRequestAsync(List<AiSqlObjectDataRequest> requests)
     {
         if (requests.Count == 0 || requests.Any(request => string.IsNullOrWhiteSpace(request.ObjectName)
                 || string.IsNullOrWhiteSpace(request.Reason) || request.Columns is null || request.Columns.Count == 0))
@@ -401,7 +426,7 @@
 
         var password = await DatabaseWorkspace.GetPasswordAsync(Profile.Id);
         var availableObjects = await DatabaseWorkspace.GetObjectsAsync(Profile, password, Database);
-        var validated = new List<ValidatedObjectRequest>();
+        var validated = new List<SqlAiValidatedObjectRequest>();
         foreach (var request in requests)
         {
             if (!availableObjects.Contains(request.ObjectName, StringComparer.Ordinal))
@@ -410,21 +435,15 @@
             if (request.Columns.Distinct(StringComparer.Ordinal).Count() != request.Columns.Count
                 || request.Columns.Any(column => !availableColumns.Contains(column, StringComparer.Ordinal)))
                 throw new InvalidOperationException("The AI requested a column that is not in the selected object.");
-            validated.Add(new ValidatedObjectRequest(request.ObjectName, request.Columns, request.Reason));
+            validated.Add(new SqlAiValidatedObjectRequest(request.ObjectName, request.Columns, request.Reason));
         }
         var settings = await SettingsService.LoadAsync();
-        return new PendingDataRequest(validated, settings.AiProvider);
-    }
-
-    private sealed record ValidatedObjectRequest(string ObjectName, List<string> Columns, string Reason);
-    private sealed record PendingDataRequest(List<ValidatedObjectRequest> Selections, string Provider)
-    {
-        public string Reason => string.Join("; ", Selections.Select(selection => selection.Reason).Distinct(StringComparer.Ordinal));
+        return new SqlAiPendingDataRequest(validated, settings.AiProvider);
     }
 
     private Task UseQueryAsync(string query) => OnUseQuery.InvokeAsync(query);
 
-    private void ClearConversation()
+    private async Task ClearConversation()
     {
         _conversation.Clear();
         _pendingQuestions.Clear();
@@ -438,6 +457,7 @@
         _instruction = string.Empty;
         _automaticReadsThisTurn = 0;
         _requestDataDeclined = false;
+        await OnConversationChanged.InvokeAsync();
     }
 
     private async Task CopyQueryAsync(string query)
@@ -459,10 +479,11 @@
 
     public async ValueTask DisposeAsync()
     {
+        _disposed = true;
+        if (_subscribedSession is not null) _subscribedSession.Changed -= SessionChanged;
         if (_sqlEditorModule is null) return;
         try { await _sqlEditorModule.DisposeAsync(); }
         catch (JSDisconnectedException) { }
     }
 
-    private sealed record ConversationMessage(bool IsUser, string Text, string Query = "");
 }

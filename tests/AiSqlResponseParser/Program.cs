@@ -19,4 +19,36 @@ try
 }
 catch (InvalidOperationException) { }
 
+var store = new RepositorySqlAiSessionStore();
+var repository = Guid.NewGuid();
+var firstTab = Guid.NewGuid();
+var secondTab = Guid.NewGuid();
+var profile = Guid.NewGuid();
+var session = store.Get(repository, firstTab, profile, "db");
+session.Conversation.Add(new SqlAiConversationMessage(true, "Find customers"));
+session.Conversation.Add(new SqlAiConversationMessage(false, "Here is the query", "SELECT 1"));
+session.ApprovedDataScope["dbo.Customer"] = ["Id"];
+session.ApprovedDataContext = "secret row value";
+if (!ReferenceEquals(session, store.Get(repository, firstTab, profile, "db")))
+    throw new Exception("Reopening a query did not restore its in-memory session.");
+if (store.Get(repository, secondTab, profile, "db").Conversation.Count != 0 ||
+    store.Get(repository, firstTab, profile, "other").ApprovedDataScope.Count != 0)
+    throw new Exception("Conversation or consent leaked across query tabs or databases.");
+var snapshot = store.Snapshot(repository, firstTab);
+var json = System.Text.Json.JsonSerializer.Serialize(snapshot);
+if (json.Contains("secret row value") || json.Contains("ApprovedDataScope"))
+    throw new Exception("Data or consent was persisted with the conversation.");
+var restoredStore = new RepositorySqlAiSessionStore();
+restoredStore.Restore(repository, firstTab, System.Text.Json.JsonSerializer.Deserialize<List<RepositorySqlAiConversationSnapshot>>(json)!);
+var restored = restoredStore.Get(repository, firstTab, profile, "db");
+if (restored.Conversation.Count != 2 || restored.Conversation[1].Query != "SELECT 1" || restored.ApprovedDataScope.Count != 0)
+    throw new Exception("Conversation history was not restored correctly.");
+restored.Conversation.Add(new SqlAiConversationMessage(true, "newer"));
+restoredStore.Restore(repository, firstTab, snapshot);
+if (restored.Conversation.Count != 3) throw new Exception("Reload replaced newer in-memory history.");
+store.RemoveTab(repository, firstTab);
+if (store.Get(repository, firstTab, profile, "db").Conversation.Count != 0 ||
+    store.Get(repository, firstTab, profile, "other").ApprovedDataScope.Count != 0)
+    throw new Exception("Closing a tab did not remove its sessions.");
+
 Console.WriteLine("AI SQL response parser tests passed.");

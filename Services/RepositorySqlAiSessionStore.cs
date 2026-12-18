@@ -1,0 +1,84 @@
+using System.Collections.Concurrent;
+
+namespace CodeBadger.Services;
+
+// The editor persists conversation snapshots separately; approved row values stay in memory only.
+public sealed class RepositorySqlAiSessionStore
+{
+    private readonly ConcurrentDictionary<(Guid Repository, Guid Tab, Guid Profile, string Database), RepositorySqlAiSession> _sessions = new();
+    internal event Action<Guid>? ConversationChanged;
+
+    internal RepositorySqlAiSession Get(Guid repository, Guid tab, Guid profile, string database)
+        => _sessions.GetOrAdd((repository, tab, profile, database), _ => new RepositorySqlAiSession());
+
+    internal List<RepositorySqlAiConversationSnapshot> Snapshot(Guid repository, Guid tab)
+        => _sessions.Where(entry => entry.Key.Repository == repository && entry.Key.Tab == tab)
+            .Select(entry => new RepositorySqlAiConversationSnapshot
+            {
+                ProfileId = entry.Key.Profile,
+                Database = entry.Key.Database,
+                Messages = entry.Value.Conversation.Select(message => new RepositorySqlAiMessageSnapshot
+                {
+                    IsUser = message.IsUser, Text = message.Text, Query = message.Query
+                }).ToList()
+            }).Where(snapshot => snapshot.Messages.Count > 0).ToList();
+
+    internal void Restore(Guid repository, Guid tab, IEnumerable<RepositorySqlAiConversationSnapshot> snapshots)
+    {
+        foreach (var snapshot in snapshots)
+        {
+            if (snapshot.ProfileId == Guid.Empty || snapshot.Messages is null) continue;
+            var key = (repository, tab, snapshot.ProfileId, snapshot.Database ?? string.Empty);
+            var restored = new RepositorySqlAiSession();
+            restored.Conversation.AddRange(snapshot.Messages.Select(message =>
+                new SqlAiConversationMessage(message.IsUser, message.Text ?? string.Empty, message.Query ?? string.Empty)));
+            _sessions.TryAdd(key, restored);
+        }
+    }
+
+    public void RemoveTab(Guid repository, Guid tab)
+    {
+        foreach (var key in _sessions.Keys.Where(key => key.Repository == repository && key.Tab == tab))
+            _sessions.TryRemove(key, out _);
+    }
+
+    internal void NotifyConversationChanged(Guid repository) => ConversationChanged?.Invoke(repository);
+}
+
+public sealed class RepositorySqlAiSession
+{
+    public string Instruction { get; set; } = string.Empty;
+    public string Error { get; set; } = string.Empty;
+    public bool Generating { get; set; }
+    public bool DataConsent { get; set; }
+    internal SqlAiPendingDataRequest? PendingDataRequest { get; set; }
+    public string AttachedFileName { get; set; } = string.Empty;
+    public string AttachedFileContent { get; set; } = string.Empty;
+    public string AiProvider { get; set; } = string.Empty;
+    public List<string> PendingQuestions { get; set; } = [];
+    public string ApprovedDataContext { get; set; } = string.Empty;
+    internal List<SqlAiConversationMessage> Conversation { get; } = [];
+    public Dictionary<string, HashSet<string>> ApprovedDataScope { get; } = new(StringComparer.Ordinal);
+    public int AutomaticReadsThisTurn { get; set; }
+    public bool RequestDataDeclined { get; set; }
+    public event Action? Changed;
+    public void NotifyChanged() => Changed?.Invoke();
+}
+
+internal sealed record SqlAiConversationMessage(bool IsUser, string Text, string Query = "");
+internal sealed record SqlAiValidatedObjectRequest(string ObjectName, List<string> Columns, string Reason);
+internal sealed record SqlAiPendingDataRequest(List<SqlAiValidatedObjectRequest> Selections, string Provider);
+
+public sealed class RepositorySqlAiConversationSnapshot
+{
+    public Guid ProfileId { get; set; }
+    public string Database { get; set; } = string.Empty;
+    public List<RepositorySqlAiMessageSnapshot> Messages { get; set; } = [];
+}
+
+public sealed class RepositorySqlAiMessageSnapshot
+{
+    public bool IsUser { get; set; }
+    public string Text { get; set; } = string.Empty;
+    public string Query { get; set; } = string.Empty;
+}

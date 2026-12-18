@@ -1,5 +1,6 @@
 @implements IAsyncDisposable
 @inject DatabaseWorkspaceService DatabaseWorkspace
+@inject RepositorySqlAiSessionStore AiSessions
 @inject RepositorySqlEditorSessionService SqlEditorSessions
 @inject RepositorySqlEditorPreferencesService SqlEditorPreferences
 @inject RepositorySqlQueryHistoryService SqlQueryHistory
@@ -359,10 +360,12 @@
                             {
                                 <div @key="(tab.Id, _connectedProfile.Id, _selectedDatabase)" class="repository-sql-ai-session" hidden="@(tab.Id != _activeTabId)">
                                     <RepositorySqlQueryAssistantPanel Engine="_connectedProfile.Engine"
+                                        Session="@AiSessions.Get(RepositoryId, tab.Id, _connectedProfile.Id, _selectedDatabase)"
                                         Profile="@_connectedProfile.ForDatabase(_selectedDatabase)"
                                         Database="@_selectedDatabase" ConnectionName="@_connectedProfile.Name"
                                         CurrentQuery="@tab.Text" ResultsContext="@CreateAiResultsContext(tab.Id)"
                                         SchemaContext="@_aiSchemaContext"
+                                        OnConversationChanged="@(() => AiSessions.NotifyConversationChanged(RepositoryId))"
                                         OnUseQuery="@(query => UseAiQueryAsync(tab.Id, query))" />
                                 </div>
                             }
@@ -678,6 +681,7 @@
     private readonly List<DatabaseConnectionProfile> _profiles = [];
     private readonly List<DatabaseConnectionProfile> _unassignedProfiles = [];
     private readonly Dictionary<Guid, SqlConnectionState> _connectedProfiles = [];
+    private readonly Dictionary<Guid, RepositorySqlEditorConnectionSession> _savedConnectionPreferences = [];
     private Guid? _connectionExpandedProfileId;
     private readonly CancellationTokenSource _lifetime = new();
     private CancellationTokenSource? _querySessionSaveCancellation;
@@ -725,7 +729,6 @@
     private Guid _activeQueryTabId;
     private TaskCompletionSource? _renderCompleted;
     private bool _settingsOpen;
-    private bool _restoringSession;
     private ElementReference _settingsAnchor;
     private string _sqlSyntaxTheme = "app";
     private string _sqlJsonTheme = "syntax";
@@ -752,6 +755,7 @@
 
     protected override async Task OnInitializedAsync()
     {
+        AiSessions.ConversationChanged += OnAiConversationChanged;
         var profilesTask = DatabaseWorkspace.LoadProfilesAsync(RepositoryId, RepositoryGroupId, _lifetime.Token);
         _profiles.AddRange(await profilesTask);
         var launcherSettings = await SettingsService.LoadAsync();
@@ -772,6 +776,8 @@
         {
             _tabs.AddRange(session.Tabs.Where(tab => tab.Id != Guid.Empty)
                 .Select(tab => new DatabaseQueryTab { Id = tab.Id, Title = tab.Title, Text = tab.Text, IsJsonView = tab.IsJsonView, JsonContent = tab.JsonContent, MongoJsonView = tab.MongoJsonView }));
+            foreach (var savedTab in session.Tabs.Where(tab => tab.Id != Guid.Empty))
+                AiSessions.Restore(RepositoryId, savedTab.Id, savedTab.AiConversations ?? []);
             foreach (var savedTab in session.Tabs.Where(tab => tab.Id != Guid.Empty && tab.Result is not null))
                 _tabResults[savedTab.Id] = new QueryResultState(RestoreQueryResult(savedTab.Result!), null, null,
                     string.Empty, 0, savedTab.DurationMilliseconds is { } duration ? TimeSpan.FromMilliseconds(duration) : null);
@@ -780,20 +786,15 @@
             else if (_tabs.Count > 0)
                 _activeTabId = _tabs[0].Id;
             _queryCounter = Math.Max(session.QueryCounter, _tabs.Count);
-            _restoringSession = true;
             var savedConnections = session.Connections ?? [];
             if (savedConnections.Count == 0 && session.ConnectedProfileId is { } legacyProfileId)
                 savedConnections = [new RepositorySqlEditorConnectionSession { ProfileId = legacyProfileId, SelectedDatabase = session.SelectedDatabase }];
             foreach (var savedConnection in savedConnections)
             {
-                if (_profiles.FirstOrDefault(profile => profile.Id == savedConnection.ProfileId) is { } profile)
-                    await ConnectAsync(profile, false, savedConnection);
+                if (_profiles.Any(profile => profile.Id == savedConnection.ProfileId))
+                    _savedConnectionPreferences[savedConnection.ProfileId] = savedConnection;
             }
-            var activeConnectionId = session.ActiveConnectionId ?? session.ConnectedProfileId;
-            if (activeConnectionId is { } profileId && _connectedProfiles.ContainsKey(profileId))
-                await ActivateConnectionAsync(profileId, false);
             RestoreTabResults(_activeTabId);
-            _restoringSession = false;
         }
         _loadingProfiles = false;
         ScheduleQuerySessionSave();
@@ -807,12 +808,9 @@
         ActiveConnectionId = _connectedProfile?.Id,
         ConnectedProfileId = _connectedProfile?.Id,
         SelectedDatabase = _selectedDatabase,
-        Connections = _connectedProfiles.Values.Select(connection => new RepositorySqlEditorConnectionSession
-        {
-            ProfileId = connection.Profile.Id,
-            SelectedDatabase = connection.SelectedDatabase,
-            ExpandedDatabase = connection.ExpandedDatabase
-        }).ToList(),
+        Connections = _savedConnectionPreferences.Values
+            .Where(saved => !_connectedProfiles.ContainsKey(saved.ProfileId))
+            .Concat(_connectedProfiles.Values.Select(SnapshotConnectionPreferences)).ToList(),
         Tabs = tabs.Select(tab =>
         {
             var state = tab.Id == _activeTabId && !(_queryInProgress && _activeQueryTabId == tab.Id)
@@ -822,10 +820,18 @@
             {
                 Id = tab.Id, Title = tab.Title, Text = tab.Text, IsJsonView = tab.IsJsonView,
                 JsonContent = tab.JsonContent, MongoJsonView = tab.MongoJsonView,
+                AiConversations = AiSessions.Snapshot(RepositoryId, tab.Id),
                 Result = SnapshotQueryResult(state?.Result),
                 DurationMilliseconds = state?.Duration?.TotalMilliseconds
             };
         }).ToList()
+    };
+
+    private static RepositorySqlEditorConnectionSession SnapshotConnectionPreferences(SqlConnectionState connection) => new()
+    {
+        ProfileId = connection.Profile.Id,
+        SelectedDatabase = connection.SelectedDatabase,
+        ExpandedDatabase = connection.ExpandedDatabase
     };
 
     private static DatabaseQueryResultSnapshot? SnapshotQueryResult(DatabaseQueryResult? result) => result is null ? null : new()
@@ -848,13 +854,18 @@
 
     private void ScheduleQuerySessionSave()
     {
-        if (_restoringSession) return;
         var snapshot = CreateQuerySessionSnapshot(_tabs, _activeTabId, _queryCounter);
         _querySessionSaveCancellation?.Cancel();
         _querySessionSaveCancellation?.Dispose();
         _querySessionSaveCancellation = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
         var token = _querySessionSaveCancellation.Token;
         _ = SaveQuerySessionAfterDelayAsync(snapshot, token);
+    }
+
+    private void OnAiConversationChanged(Guid repositoryId)
+    {
+        if (repositoryId == RepositoryId && !_lifetime.IsCancellationRequested)
+            _ = InvokeAsync(() => { ScheduleQuerySessionSave(); });
     }
 
     private async Task SaveQuerySessionAfterDelayAsync(RepositorySqlEditorSession snapshot, CancellationToken cancellationToken)
@@ -1095,8 +1106,7 @@
         }
     }
 
-    private async Task ConnectAsync(DatabaseConnectionProfile profile, bool activate = true,
-        RepositorySqlEditorConnectionSession? savedConnection = null)
+    private async Task ConnectAsync(DatabaseConnectionProfile profile)
     {
         _busy = true;
         _objectsLoadVersion++;
@@ -1108,15 +1118,14 @@
             if (profile.Engine != DatabaseEngine.MongoDb && string.IsNullOrWhiteSpace(candidate.Database))
                 candidate.Database = "master";
             var databases = await DatabaseWorkspace.GetDatabasesAsync(candidate, password, _lifetime.Token);
+            _savedConnectionPreferences.TryGetValue(profile.Id, out var savedConnection);
             var connection = new SqlConnectionState(profile, databases)
             {
                 SelectedDatabase = databases.FirstOrDefault(database => database.Equals(savedConnection?.SelectedDatabase ?? profile.Database, StringComparison.OrdinalIgnoreCase))
-                    ?? databases.FirstOrDefault() ?? profile.Database,
-                ExpandedDatabase = savedConnection?.ExpandedDatabase ?? string.Empty
+                    ?? databases.FirstOrDefault() ?? profile.Database
             };
             _connectedProfiles[profile.Id] = connection;
-            if (activate)
-                await ActivateConnectionAsync(profile.Id, false);
+            await ActivateConnectionAsync(profile.Id, false);
             Logger.LogInformation("Connected database profile {ProfileName} ({Engine}) at {Endpoint}, database {Database}.",
                 profile.Name, profile.Engine, profile.Endpoint, connection.SelectedDatabase);
             SetStatus(L.T("Connected."), false);
@@ -1627,6 +1636,7 @@
         await DatabaseWorkspace.DeleteProfileAsync(profile.Id, _lifetime.Token);
         _profiles.Remove(profile);
         _connectedProfiles.Remove(profile.Id);
+        _savedConnectionPreferences.Remove(profile.Id);
         if (_connectionExpandedProfileId == profile.Id) _connectionExpandedProfileId = null;
         if (_connectedProfile?.Id == profile.Id)
         {
@@ -1644,16 +1654,17 @@
 
     private async Task DisconnectProfileAsync(Guid profileId)
     {
-        if (!_connectedProfiles.ContainsKey(profileId)) return;
+        if (!_connectedProfiles.TryGetValue(profileId, out var connection)) return;
         if (_connectedProfile?.Id == profileId)
         {
+            SyncActiveConnectionState();
             await ClearActiveConnectionAsync();
             _status = L.T("Disconnected.");
             _statusIsError = false;
         }
         Logger.LogInformation("Disconnected database profile {ProfileName} ({Engine}) at {Endpoint}.",
-            _connectedProfiles[profileId].Profile.Name, _connectedProfiles[profileId].Profile.Engine,
-            _connectedProfiles[profileId].Profile.Endpoint);
+            connection.Profile.Name, connection.Profile.Engine, connection.Profile.Endpoint);
+        _savedConnectionPreferences[profileId] = SnapshotConnectionPreferences(connection);
         _connectedProfiles.Remove(profileId);
         if (_connectionExpandedProfileId == profileId) _connectionExpandedProfileId = null;
         ScheduleQuerySessionSave();
@@ -1802,6 +1813,7 @@
         var wasActive = _activeTabId == tabId;
         _tabs.RemoveAt(index);
         _tabResults.Remove(tabId);
+        AiSessions.RemoveTab(RepositoryId, tabId);
         if (!wasActive)
         {
             ScheduleQuerySessionSave();
@@ -1828,6 +1840,7 @@
     {
         CloseQueryTabContextMenu();
         await DetachResultsScrollbarAsync();
+        foreach (var tab in _tabs) AiSessions.RemoveTab(RepositoryId, tab.Id);
         _tabs.Clear();
         _tabResults.Clear();
         _queryCounter = 0;
@@ -1845,6 +1858,7 @@
         var keepTab = _tabs.FirstOrDefault(tab => tab.Id == keepTabId);
         if (keepTab is null) return;
         if (_activeTabId == keepTabId) SaveActiveTabResults();
+        foreach (var tab in _tabs.Where(tab => tab.Id != keepTabId)) AiSessions.RemoveTab(RepositoryId, tab.Id);
         foreach (var id in _tabResults.Keys.Where(id => id != keepTabId).ToArray()) _tabResults.Remove(id);
         _tabs.RemoveAll(tab => tab.Id != keepTabId);
         _queryCounter = Math.Max(1, _tabs.Count);
@@ -2377,6 +2391,7 @@
 
     public async ValueTask DisposeAsync()
     {
+        AiSessions.ConversationChanged -= OnAiConversationChanged;
         _activeQueryCancellation?.Cancel();
         var finalSession = CreateQuerySessionSnapshot(_tabs, _activeTabId, _queryCounter);
         _querySessionSaveCancellation?.Cancel();

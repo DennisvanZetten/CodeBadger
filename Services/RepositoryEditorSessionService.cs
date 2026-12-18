@@ -141,6 +141,7 @@ public sealed class RepositorySqlEditorSessionTab
     public bool IsJsonView { get; set; }
     public string? JsonContent { get; set; }
     public bool MongoJsonView { get; set; }
+    public List<RepositorySqlAiConversationSnapshot> AiConversations { get; set; } = [];
     public DatabaseQueryResultSnapshot? Result { get; set; }
     public double? DurationMilliseconds { get; set; }
 }

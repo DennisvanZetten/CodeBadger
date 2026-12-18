@@ -18,10 +18,6 @@
     </header>
     <div class="repository-sql-ai-panel-content" @ref="_conversationHost">
             <div class="repository-sql-ai-conversation" role="log" aria-live="polite">
-                @if (_conversation.Count == 0)
-                {
-                    <MudText Typo="Typo.body2" Color="Color.Secondary">@L.T("Describe the data you need. The assistant can ask questions, suggest tables and combine data after you approve access.")</MudText>
-                }
                 @foreach (var message in _conversation)
                 {
                     <div class="repository-sql-ai-message @(message.IsUser ? "user" : "assistant")">
@@ -168,7 +164,6 @@
             <MudSpacer />
             <MudText Typo="Typo.caption" Color="Color.Secondary"><span id="@_composerHintId">@L.T("Enter to send · Shift+Enter for a new line")</span></MudText>
         </div>
-        <MudText Typo="Typo.caption" Color="Color.Secondary">@L.T("Schema, current query and result metadata are included. Row values are sent only with your source-level or specific approval.")</MudText>
         @if (_showCommandHelp)
         {
             <div class="repository-sql-ai-command-help">

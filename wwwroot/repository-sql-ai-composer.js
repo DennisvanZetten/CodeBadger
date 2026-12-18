@@ -1,5 +1,10 @@
 const composers = new WeakMap();
 
+export function clickDatabaseMenu(anchorHost) {
+    const button = anchorHost?.querySelector("button");
+    if (button && !button.disabled) button.click();
+}
+
 export function attach(input, dotNetReference) {
     if (!input) return;
     const resize = () => {

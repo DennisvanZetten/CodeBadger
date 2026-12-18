@@ -176,6 +176,9 @@
                         }
                     </ul>
                 }
+                <RepositorySqlAiSourcesMenu @ref="_composerSourcesMenu" Session="@Session" Profile="@Profile" Database="@Database"
+                                            AvailableSources="@AvailableSources" Disabled="@_generating" Inline="true"
+                                            OnChanged="@OnConversationChanged" />
                 @if (_loadingModels)
                 {
                     <MudText Typo="Typo.caption">@L.T("Loading available models...")</MudText>
@@ -183,8 +186,6 @@
             </div>
         </div>
         <div class="repository-sql-ai-composer-actions">
-            <RepositorySqlAiSourcesMenu @ref="_composerSourcesMenu" Session="@Session" Profile="@Profile" Database="@Database"
-                                        AvailableSources="@AvailableSources" Disabled="@_generating" OnChanged="@OnConversationChanged" />
             <MudButton Size="Size.Small" Variant="Variant.Text" StartIcon="@Icons.Material.Filled.AttachFile"
                        OnClick="AttachFileAsync" Disabled="@_generating">@L.T("Attach data file")</MudButton>
             @if (!string.IsNullOrWhiteSpace(_attachedFileName))

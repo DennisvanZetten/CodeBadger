@@ -5202,6 +5202,15 @@ body.repository-sql-resizing-y * { cursor: row-resize !important; }
 .repository-sql-ai-panel-actions { display: flex; flex: 0 0 auto; flex-direction: column; gap: 0.25rem; padding: 0.5rem 0.75rem; border-top: 1px solid var(--mud-palette-lines-default); }
 .repository-sql-ai-composer-actions { display: flex; min-width: 0; align-items: center; gap: 0.25rem; }
 .repository-sql-ai-composer { margin: 0; }
+.repository-sql-ai-source-picker {
+    right: auto;
+    left: 1.9rem;
+    width: min(28rem, calc(100% - 1.9rem));
+    max-width: min(28rem, calc(100% - 1.9rem));
+    max-height: min(65vh, 28rem);
+}
+.repository-sql-ai-source-picker .repository-sql-ai-sources-menu { width: auto; max-height: min(55vh, 22rem); padding: 0.25rem; }
+.repository-sql-ai-source-picker-header { display: flex; align-items: center; justify-content: space-between; padding-left: 0.55rem; }
 .repository-sql-ai-composer:focus-within { border-color: var(--mud-palette-primary); }
 .repository-sql-ai-input { resize: none; }
 .repository-sql-ai-input::placeholder { color: var(--mud-palette-text-disabled); }

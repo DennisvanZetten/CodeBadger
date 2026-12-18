@@ -1,13 +1,33 @@
 @implements IDisposable
 @inject LocalizationService L
+@inject IJSRuntime JS
 
-<MudMenu @ref="_menu" Icon="@Icons.Material.Filled.Storage" Size="Size.Small" Dense="true"
-         AriaLabel="@L.T("Database sources")" Disabled="@Disabled"
-         AnchorOrigin="Origin.BottomRight" TransformOrigin="Origin.TopRight"
-         PopoverClass="repository-sql-ai-sources-popover">
-    <div class="repository-sql-ai-sources-menu">
+@if (Inline)
+{
+    @if (_inlineOpen)
+    {
+        <div class="repository-command-autocomplete repository-sql-ai-source-picker" role="dialog" aria-label="@L.T("Database sources")">
+            <div class="repository-sql-ai-source-picker-header">
+                <MudText Typo="Typo.subtitle2">@L.T("Database sources")</MudText>
+                <MudIconButton Size="Size.Small" Icon="@Icons.Material.Filled.Close" aria-label="@L.T("Close")" OnClick="CloseInline" />
+            </div>
+            @SourceMenuContent
+        </div>
+    }
+}
+else
+{
+    <MudMenu Icon="@Icons.Material.Filled.Storage" Size="Size.Small" Dense="true"
+             AriaLabel="@L.T("Database sources")" Disabled="@Disabled"
+             AnchorOrigin="Origin.BottomRight" TransformOrigin="Origin.TopRight"
+             PopoverClass="repository-sql-ai-sources-popover">
+        @SourceMenuContent
+    </MudMenu>
+}
+
+@code {
+    private RenderFragment SourceMenuContent => @<div class="repository-sql-ai-sources-menu">
         <MudText Typo="Typo.subtitle2">@L.T("Database sources")</MudText>
-        <MudText Typo="Typo.caption" Color="Color.Secondary">@L.T("Selecting a database allows the AI to automatically read and send all rows of any requested columns to the AI provider during this session. Schema metadata from connected databases may also be explored. After restart, select again to grant automatic access.")</MudText>
         <div class="repository-sql-ai-source-row">
             <MudText Typo="Typo.body2">@SourceLabel(CurrentSource) (@L.T("Current database"))</MudText>
             <MudCheckBox T="bool" Value="@HasAutomaticAccess(CurrentSource)" ValueChanged="@(value => SetAutomaticAccessAsync(CurrentSource, value))"
@@ -37,23 +57,25 @@
         {
             <MudText Typo="Typo.caption" Color="Color.Secondary">@L.T("Finish the current AI request before changing database sources.")</MudText>
         }
-    </div>
-</MudMenu>
+    </div>;
 
-@code {
     [Parameter, EditorRequired] public RepositorySqlAiSession Session { get; set; } = null!;
     [Parameter, EditorRequired] public DatabaseConnectionProfile Profile { get; set; } = null!;
     [Parameter] public string Database { get; set; } = string.Empty;
     [Parameter] public IReadOnlyList<SqlAiAvailableSource> AvailableSources { get; set; } = [];
     [Parameter] public bool Disabled { get; set; }
+    [Parameter] public bool Inline { get; set; }
     [Parameter] public EventCallback OnChanged { get; set; }
 
     private RepositorySqlAiSession? _subscribedSession;
-    private MudMenu? _menu;
+    private bool _inlineOpen;
     public async Task OpenAsync()
     {
-        if (!Disabled && _menu is not null) await _menu.OpenMenuAsync(EventArgs.Empty);
+        if (Disabled) return;
+        _inlineOpen = true;
+        await InvokeAsync(StateHasChanged);
     }
+    private void CloseInline() => _inlineOpen = false;
     private bool _disposed;
     private bool ChangesDisabled => Disabled || Session.Generating || Session.PendingDataRequest is not null;
     private SqlAiSourceKey CurrentSource => new(Profile.Id, Database);

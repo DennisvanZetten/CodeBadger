@@ -129,13 +129,34 @@
                     <div class="repository-codebadger-editor">
                         <textarea @ref="_composerInput" class="repository-sql-ai-input" rows="1"
                                   aria-label="@L.T("Your message")" aria-describedby="@_composerHintId"
-                                  placeholder="@L.T("Ask a question or refine the query.")" readonly="@_generating"
+                                  placeholder="@L.T("Ask anything or type /help for commands...")" readonly="@_generating"
                                   @bind="_instruction" @bind:event="oninput"></textarea>
                     </div>
                 </div>
+                @if (CommandSuggestions.Count > 0 || ModelSuggestions.Count > 0)
+                {
+                    <ul class="repository-command-autocomplete" role="listbox" aria-label="@L.T("Available commands")">
+                        @foreach (var command in CommandSuggestions)
+                        {
+                            <li><button type="button" class="repository-command-autocomplete-option" role="option" aria-selected="false"
+                                        data-sql-ai-command="@command.Command" @onclick="@(() => ExecuteCommandAsync(command.Command))"><code>@command.Command</code><span>@L.T(command.Description)</span></button></li>
+                        }
+                        @foreach (var model in ModelSuggestions)
+                        {
+                            <li><button type="button" class="repository-command-autocomplete-option" role="option" aria-selected="false"
+                                        data-sql-ai-command="@("/model " + model)" @onclick="@(() => SelectModelAsync(model))"><span>@model</span></button></li>
+                        }
+                    </ul>
+                }
+                @if (_loadingModels)
+                {
+                    <MudText Typo="Typo.caption">@L.T("Loading available models...")</MudText>
+                }
             </div>
         </div>
         <div class="repository-sql-ai-composer-actions">
+            <RepositorySqlAiSourcesMenu @ref="_composerSourcesMenu" Session="@Session" Profile="@Profile" Database="@Database"
+                                        AvailableSources="@AvailableSources" Disabled="@_generating" OnChanged="@OnConversationChanged" />
             <MudButton Size="Size.Small" Variant="Variant.Text" StartIcon="@Icons.Material.Filled.AttachFile"
                        OnClick="AttachFileAsync" Disabled="@_generating">@L.T("Attach data file")</MudButton>
             @if (!string.IsNullOrWhiteSpace(_attachedFileName))
@@ -148,6 +169,17 @@
             <MudText Typo="Typo.caption" Color="Color.Secondary"><span id="@_composerHintId">@L.T("Enter to send · Shift+Enter for a new line")</span></MudText>
         </div>
         <MudText Typo="Typo.caption" Color="Color.Secondary">@L.T("Schema, current query and result metadata are included. Row values are sent only with your source-level or specific approval.")</MudText>
+        @if (_showCommandHelp)
+        {
+            <div class="repository-sql-ai-command-help">
+                <MudStack Row="true" AlignItems="AlignItems.Center"><MudText Typo="Typo.subtitle2">@L.T("Available commands")</MudText><MudSpacer /><MudIconButton Size="Size.Small" Icon="@Icons.Material.Filled.Close" aria-label="@L.T("Close")" OnClick="@(() => _showCommandHelp = false)" /></MudStack>
+                @foreach (var command in ComposerCommands)
+                {
+                    <MudButton Size="Size.Small" Disabled="@_generating" OnClick="@(() => ExecuteCommandAsync(command.Command))">@command.Command — @L.T(command.Description)</MudButton>
+                }
+                <MudText Typo="Typo.caption">@L.T("Enter to send · Shift+Enter for a new line")</MudText>
+            </div>
+        }
     </footer>
 </section>
 
@@ -189,6 +221,17 @@
     private readonly string _composerHintId = "sql-ai-composer-" + Guid.NewGuid().ToString("N");
     private IJSObjectReference? _composerModule;
     private DotNetObjectReference<RepositorySqlQueryAssistantPanel>? _composerReference;
+    private RepositorySqlAiSourcesMenu? _composerSourcesMenu;
+    private static readonly (string Command, string Description)[] ComposerCommands =
+        [("/help", "Show all database AI commands"), ("/databases", "Select database sources"), ("/model", "Choose the AI model for this database conversation")];
+    private IReadOnlyList<(string Command, string Description)> CommandSuggestions => !_generating && _instruction.Trim() is { Length: > 0 } command && !command.Any(char.IsWhiteSpace)
+        ? ComposerCommands.Where(item => item.Command.StartsWith(command, StringComparison.OrdinalIgnoreCase)).ToList() : [];
+    private IReadOnlyList<string> ModelSuggestions => !_generating && _instruction.TrimStart().StartsWith("/model ", StringComparison.OrdinalIgnoreCase)
+        ? _availableModels.Where(model => model.Contains(_instruction.TrimStart()[7..].Trim(), StringComparison.OrdinalIgnoreCase)).ToList() : [];
+    private List<string> _availableModels = [];
+    private string _modelsProvider = string.Empty;
+    private bool _loadingModels;
+    private bool _showCommandHelp;
     private IJSObjectReference? _sqlEditorModule;
     private RepositorySqlAiSession? _subscribedSession;
     private bool _disposed;
@@ -279,6 +322,9 @@
     protected override void OnParametersSet()
     {
         if (ReferenceEquals(_subscribedSession, Session)) return;
+        _availableModels.Clear();
+        _modelsProvider = string.Empty;
+        _showCommandHelp = false;
         if (_subscribedSession is not null) _subscribedSession.Changed -= SessionChanged;
         _subscribedSession = Session;
         _subscribedSession.Changed += SessionChanged;
@@ -314,7 +360,82 @@
     {
         if (_disposed || _generating || string.IsNullOrWhiteSpace(text)) return;
         _instruction = text;
+        if (text.TrimStart().StartsWith('/'))
+        {
+            await ExecuteCommandAsync(text.Trim());
+            await InvokeAsync(StateHasChanged);
+            return;
+        }
         await SendMessageAsync();
+    }
+
+    private async Task ExecuteCommandAsync(string command)
+    {
+        if (_disposed || _generating || _loadingModels) return;
+        var match = ComposerCommands.FirstOrDefault(item => item.Command.Equals(command, StringComparison.OrdinalIgnoreCase));
+        if (match.Command is null && !command.Any(char.IsWhiteSpace))
+        {
+            var candidates = ComposerCommands.Where(item => item.Command.StartsWith(command, StringComparison.OrdinalIgnoreCase)).ToList();
+            if (candidates.Count == 1) match = candidates[0];
+        }
+        if (match.Command == "/databases") { await OpenDatabaseSourcesAsync(); return; }
+        if (match.Command == "/help") { _instruction = string.Empty; _showCommandHelp = true; return; }
+        if (match.Command == "/model" || command.StartsWith("/model ", StringComparison.OrdinalIgnoreCase))
+        {
+            var requestedModel = match.Command == "/model" ? string.Empty : command[7..].Trim();
+            _instruction = "/model " + requestedModel;
+            _loadingModels = true;
+            _error = string.Empty;
+            await InvokeAsync(StateHasChanged);
+            try
+            {
+                var settings = await LoadAiSettingsAsync();
+                if (_modelsProvider != settings.AiProvider || _availableModels.Count == 0)
+                {
+                    var result = await Ai.GetAvailableModelsAsync(settings);
+                    if (!result.Success) { _error = result.Error; return; }
+                    _availableModels = result.Models.ToList();
+                    _modelsProvider = settings.AiProvider;
+                }
+                if (requestedModel.Length > 0)
+                {
+                    var exact = _availableModels.FirstOrDefault(model => model.Equals(requestedModel, StringComparison.OrdinalIgnoreCase));
+                    if (exact is not null) await SelectModelAsync(exact);
+                }
+            }
+            catch (Exception exception) { _error = L.T("Could not load models: {0}", exception.Message); }
+            finally { _loadingModels = false; }
+            return;
+        }
+        _error = L.T("Unknown command. Type /help to see available commands.");
+    }
+
+    private async Task SelectModelAsync(string model)
+    {
+        if (_generating || !_availableModels.Contains(model, StringComparer.Ordinal)) return;
+        var settings = await SettingsService.LoadAsync();
+        if (settings.AiProvider != _modelsProvider) { _availableModels.Clear(); _error = L.T("The AI provider changed. Load the model list again."); return; }
+        Session.ModelOverride = model;
+        Session.ModelProvider = settings.AiProvider;
+        _instruction = string.Empty;
+        _conversation.Add(new SqlAiConversationMessage(false, L.T("AI model for this database conversation: {0}", model)));
+        await OnConversationChanged.InvokeAsync();
+    }
+
+    private async Task<LauncherSettings> LoadAiSettingsAsync()
+    {
+        var settings = await SettingsService.LoadAsync();
+        if (Session.ModelProvider == settings.AiProvider && !string.IsNullOrWhiteSpace(Session.ModelOverride))
+            settings.AiSqlQueryModel = Session.ModelOverride;
+        else { Session.ModelOverride = string.Empty; Session.ModelProvider = string.Empty; }
+        return settings;
+    }
+
+    private async Task OpenDatabaseSourcesAsync()
+    {
+        if (_disposed || _generating) return;
+        _instruction = string.Empty;
+        if (_composerSourcesMenu is not null) await _composerSourcesMenu.OpenAsync();
     }
 
     private async Task SendMessageAsync()
@@ -358,7 +479,7 @@
         await OnConversationChanged.InvokeAsync();
         try
         {
-            var settings = await SettingsService.LoadAsync();
+            var settings = await LoadAiSettingsAsync();
             if (!string.IsNullOrEmpty(_aiProvider) && !string.Equals(_aiProvider, settings.AiProvider, StringComparison.OrdinalIgnoreCase))
             {
                 _approvedDataScope.Clear();
@@ -434,7 +555,7 @@
         _error = string.Empty;
         try
         {
-            var settings = await SettingsService.LoadAsync();
+            var settings = await LoadAiSettingsAsync();
             if (!string.Equals(settings.AiProvider, details.Provider, StringComparison.OrdinalIgnoreCase))
                 throw new InvalidOperationException(L.T("The AI provider changed. Please send your message again to review data access."));
             var data = details.Result.Records is { } records
@@ -563,7 +684,7 @@
                 throw new InvalidOperationException(L.T("A database connection changed. Send your message again to review data access."));
             _selectedSchemas.Add(new AiSqlPromptSource(key.Id, source.Profile.Name, source.Database, source.Profile.Engine.ToString(), false, schema, false));
         }
-        var settings = await SettingsService.LoadAsync();
+        var settings = await LoadAiSettingsAsync();
         if (!string.Equals(settings.AiProvider, _aiProvider, StringComparison.OrdinalIgnoreCase))
             throw new InvalidOperationException(L.T("The AI provider changed. Please send your message again to review data access."));
         SetActivity(SqlAiActivity.RequestingAi);
@@ -597,7 +718,7 @@
         var accessVersion = Session.AccessVersion;
         try
         {
-            var settings = await SettingsService.LoadAsync();
+            var settings = await LoadAiSettingsAsync();
             if (!string.Equals(request.Provider, settings.AiProvider, StringComparison.OrdinalIgnoreCase))
             {
                 _approvedDataScope.Clear();
@@ -770,7 +891,7 @@
         }
         try
         {
-            var settings = await SettingsService.LoadAsync();
+            var settings = await LoadAiSettingsAsync();
             if (!string.Equals(settings.AiProvider, request.Provider, StringComparison.OrdinalIgnoreCase))
                 throw new InvalidOperationException(L.T("The AI provider changed. Please send your message again to review data access."));
             var requested = System.Text.Json.JsonSerializer.Serialize(request.Selections.Select(selection => new

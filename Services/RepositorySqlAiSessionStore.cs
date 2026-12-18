@@ -88,6 +88,8 @@ public sealed class RepositorySqlAiSession
     public string AttachedFileName { get; set; } = string.Empty;
     public string AttachedFileContent { get; set; } = string.Empty;
     public string AiProvider { get; set; } = string.Empty;
+    internal string ModelOverride { get; set; } = string.Empty;
+    internal string ModelProvider { get; set; } = string.Empty;
     public List<string> PendingQuestions { get; set; } = [];
     public string ApprovedDataContext { get; set; } = string.Empty;
     internal List<SqlAiConversationMessage> Conversation { get; } = [];

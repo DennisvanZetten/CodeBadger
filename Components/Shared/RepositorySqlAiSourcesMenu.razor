@@ -1,7 +1,7 @@
 @implements IDisposable
 @inject LocalizationService L
 
-<MudMenu Icon="@Icons.Material.Filled.Storage" Size="Size.Small" Dense="true"
+<MudMenu @ref="_menu" Icon="@Icons.Material.Filled.Storage" Size="Size.Small" Dense="true"
          AriaLabel="@L.T("Database sources")" Disabled="@Disabled"
          AnchorOrigin="Origin.BottomRight" TransformOrigin="Origin.TopRight"
          PopoverClass="repository-sql-ai-sources-popover">
@@ -49,6 +49,11 @@
     [Parameter] public EventCallback OnChanged { get; set; }
 
     private RepositorySqlAiSession? _subscribedSession;
+    private MudMenu? _menu;
+    public async Task OpenAsync()
+    {
+        if (!Disabled && _menu is not null) await _menu.OpenMenuAsync(EventArgs.Empty);
+    }
     private bool _disposed;
     private bool ChangesDisabled => Disabled || Session.Generating || Session.PendingDataRequest is not null;
     private SqlAiSourceKey CurrentSource => new(Profile.Id, Database);

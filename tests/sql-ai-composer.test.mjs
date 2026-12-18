@@ -35,6 +35,21 @@ document.activeElement = null;
 await listeners.get("keydown")(key());
 assert.equal(calls.length, 4);
 assert.equal(input.style.height, "60px");
+document.activeElement = input;
+const suggestions = ["/help", "/databases", "/model"].map(command => ({
+    dataset: { sqlAiCommand: command }, selected: "false",
+    getAttribute() { return this.selected; },
+    setAttribute(name, value) { this.selected = value; }
+}));
+input.closest = () => ({ querySelectorAll: () => suggestions });
+input.value = "/";
+await listeners.get("keydown")(key({ key: "ArrowDown" }));
+await listeners.get("keydown")(key({ key: "ArrowDown" }));
+await listeners.get("keydown")(key());
+assert.deepEqual(calls.at(-1), ["SubmitComposerAsync", "/databases"]);
+input.value = "/model";
+await listeners.get("keydown")(key());
+assert.deepEqual(calls.at(-1), ["SubmitComposerAsync", "/model"]);
 detach(input);
 assert.equal(listeners.size, 0);
 console.log("SQL AI composer tests passed.");

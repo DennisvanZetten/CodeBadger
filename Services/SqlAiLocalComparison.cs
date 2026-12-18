@@ -10,9 +10,11 @@ internal static class SqlAiLocalComparison
 {
     internal sealed record Result(long LeftRows, long RightRows, long LeftMatched, long RightMatched,
         long LeftUnmatched, long RightUnmatched, long LeftNullKeys, long RightNullKeys, long LeftDuplicateKeys, long RightDuplicateKeys);
+    internal enum Stage { ReadingLeft, ReadingRight, Indexing, Comparing }
+    internal sealed record Progress(Stage Stage, long LeftRows, long RightRows);
 
     internal static async Task<Result> CompareAsync(string directory, IAsyncEnumerable<object?[]> left,
-        IAsyncEnumerable<object?[]> right, CancellationToken cancellationToken = default)
+        IAsyncEnumerable<object?[]> right, CancellationToken cancellationToken = default, Action<Progress>? progress = null)
     {
         SQLitePCL.Batteries_V2.Init();
         Directory.CreateDirectory(directory);
@@ -28,23 +30,37 @@ internal static class SqlAiLocalComparison
             await using var db = new SqliteConnection(new SqliteConnectionStringBuilder
                 { DataSource = path, Pooling = false, Mode = SqliteOpenMode.ReadWriteCreate }.ToString());
             await db.OpenAsync(cancellationToken);
+            using var interrupt = cancellationToken.Register(() =>
+            {
+                try { SQLitePCL.raw.sqlite3_interrupt(db.Handle); }
+                catch (ObjectDisposedException) { }
+            });
             await using (var setup = db.CreateCommand())
             {
                 setup.CommandText = "PRAGMA journal_mode=DELETE; CREATE TABLE l (k TEXT); CREATE TABLE r (k TEXT);";
                 await setup.ExecuteNonQueryAsync(cancellationToken);
             }
-            var (leftRows, leftTypes) = await ImportAsync(db, "l", left, cancellationToken);
-            var (rightRows, rightTypes) = await ImportAsync(db, "r", right, cancellationToken);
+            progress?.Invoke(new(Stage.ReadingLeft, 0, 0));
+            var (leftRows, leftTypes) = await ImportAsync(db, "l", left, cancellationToken,
+                count => progress?.Invoke(new(Stage.ReadingLeft, count, 0)));
+            progress?.Invoke(new(Stage.ReadingRight, leftRows, 0));
+            var (rightRows, rightTypes) = await ImportAsync(db, "r", right, cancellationToken,
+                count => progress?.Invoke(new(Stage.ReadingRight, leftRows, count)));
             if (leftTypes.Count > 1 || rightTypes.Count > 1)
                 throw new InvalidOperationException("Comparison keys contain mixed types. No comparison was performed.");
             if (leftTypes.Count > 0 && rightTypes.Count > 0 && !leftTypes.SetEquals(rightTypes))
                 throw new InvalidOperationException("Comparison key types differ between sources. No comparison was performed.");
             await using var command = db.CreateCommand();
+            cancellationToken.ThrowIfCancellationRequested();
+            progress?.Invoke(new(Stage.Indexing, leftRows, rightRows));
             command.CommandText = "CREATE INDEX li ON l(k); CREATE INDEX ri ON r(k);";
             await command.ExecuteNonQueryAsync(cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
+            progress?.Invoke(new(Stage.Comparing, leftRows, rightRows));
             async Task<long> Scalar(string sql)
             {
                 await using var cmd = db.CreateCommand();
+                cancellationToken.ThrowIfCancellationRequested();
                 cmd.CommandText = sql;
                 return (long)(await cmd.ExecuteScalarAsync(cancellationToken) ?? 0L);
             }
@@ -54,8 +70,13 @@ internal static class SqlAiLocalComparison
             var rightNull = await Scalar("SELECT COUNT(*) FROM r WHERE k IS NULL");
             var leftDuplicates = await Scalar("SELECT COUNT(*) FROM (SELECT k FROM l WHERE k IS NOT NULL GROUP BY k HAVING COUNT(*)>1)");
             var rightDuplicates = await Scalar("SELECT COUNT(*) FROM (SELECT k FROM r WHERE k IS NOT NULL GROUP BY k HAVING COUNT(*)>1)");
+            cancellationToken.ThrowIfCancellationRequested();
             return new(leftRows, rightRows, leftMatched, rightMatched, leftRows - leftMatched, rightRows - rightMatched,
                 leftNull, rightNull, leftDuplicates, rightDuplicates);
+        }
+        catch (SqliteException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw new OperationCanceledException(cancellationToken);
         }
         finally
         {
@@ -87,7 +108,7 @@ internal static class SqlAiLocalComparison
         }
     }
 
-    private static async Task<(long Count, HashSet<string> Types)> ImportAsync(SqliteConnection db, string table, IAsyncEnumerable<object?[]> rows, CancellationToken token)
+    private static async Task<(long Count, HashSet<string> Types)> ImportAsync(SqliteConnection db, string table, IAsyncEnumerable<object?[]> rows, CancellationToken token, Action<long> progress)
     {
         await using var transaction = await db.BeginTransactionAsync(token);
         await using var insert = db.CreateCommand();
@@ -96,8 +117,10 @@ internal static class SqlAiLocalComparison
         var parameter = insert.Parameters.Add("$key", SqliteType.Text);
         long count = 0;
         var types = new HashSet<string>(StringComparer.Ordinal);
+        var lastReport = System.Diagnostics.Stopwatch.GetTimestamp();
         await foreach (var row in rows.WithCancellation(token))
         {
+            token.ThrowIfCancellationRequested();
             var key = EncodeKey(row);
             if (key is not null)
             {
@@ -107,8 +130,14 @@ internal static class SqlAiLocalComparison
             parameter.Value = key is not null ? key : DBNull.Value;
             await insert.ExecuteNonQueryAsync(token);
             count++;
+            if (System.Diagnostics.Stopwatch.GetElapsedTime(lastReport) >= TimeSpan.FromMilliseconds(250))
+            {
+                progress(count);
+                lastReport = System.Diagnostics.Stopwatch.GetTimestamp();
+            }
         }
         await transaction.CommitAsync(token);
+        progress(count);
         return (count, types);
     }
 

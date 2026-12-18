@@ -49,7 +49,19 @@
                     </div>
                 }
             </div>
-            @if (_generating)
+            @if (Session.ComparisonCancellation is not null)
+            {
+                <div class="repository-sql-ai-comparison-progress" role="status" aria-live="polite">
+                    <MudProgressLinear Indeterminate="true" Color="Color.Primary" />
+                    <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="1">
+                        <MudText Typo="Typo.caption">@ComparisonProgressText</MudText>
+                        <MudSpacer />
+                        <MudButton Size="Size.Small" Color="Color.Error" Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Stop"
+                                   Disabled="@Session.ComparisonCancellation.IsCancellationRequested" OnClick="StopComparison">@L.T("Stop comparison")</MudButton>
+                    </MudStack>
+                </div>
+            }
+            else if (_generating)
             {
                 <MudText Typo="Typo.caption" Color="Color.Secondary">@L.T("AI is thinking...")</MudText>
             }
@@ -143,6 +155,23 @@
     private IJSObjectReference? _sqlEditorModule;
     private RepositorySqlAiSession? _subscribedSession;
     private bool _disposed;
+
+    private string ComparisonProgressText => Session.ComparisonCancellation?.IsCancellationRequested == true
+        ? L.T("Stopping comparison and cleaning up...")
+        : Session.ComparisonProgress switch
+        {
+            { Stage: SqlAiLocalComparison.Stage.ReadingLeft } progress => L.T("Reading first source: {0} rows", progress.LeftRows),
+            { Stage: SqlAiLocalComparison.Stage.ReadingRight } progress => L.T("Reading second source: {0} rows (first: {1})", progress.RightRows, progress.LeftRows),
+            { Stage: SqlAiLocalComparison.Stage.Indexing } => L.T("Preparing comparison indexes..."),
+            { Stage: SqlAiLocalComparison.Stage.Comparing } => L.T("Comparing all rows..."),
+            _ => L.T("Preparing local comparison...")
+        };
+
+    private void StopComparison()
+    {
+        Session.StopComparison();
+        Session.NotifyChanged();
+    }
 
 
     private SqlAiAvailableSource ResolveSource(SqlAiSourceKey key, bool requireSelected = true)
@@ -435,9 +464,35 @@
                     var leftPassword = await DatabaseWorkspace.GetPasswordAsync(left.Profile.Id);
                     var rightPassword = await DatabaseWorkspace.GetPasswordAsync(right.Profile.Id);
                     foreach (var selection in request.Selections) ResolveValidatedSource(selection);
-                    var comparisonResult = await SqlAiLocalComparison.CompareAsync(Microsoft.Maui.Storage.FileSystem.CacheDirectory,
-                        DatabaseWorkspace.ReadComparisonKeysAsync(left.Profile, leftPassword, left.Database, leftSelection.ObjectName, comparison.Left.Keys),
-                        DatabaseWorkspace.ReadComparisonKeysAsync(right.Profile, rightPassword, right.Database, rightSelection.ObjectName, comparison.Right.Keys));
+                    var session = Session;
+                    var cacheDirectory = Microsoft.Maui.Storage.FileSystem.CacheDirectory;
+                    using var cancellation = new CancellationTokenSource();
+                    session.ComparisonCancellation = cancellation;
+                    session.ComparisonProgress = null;
+                    session.NotifyChanged();
+                    SqlAiLocalComparison.Result comparisonResult;
+                    try
+                    {
+                        comparisonResult = await Task.Run(() => SqlAiLocalComparison.CompareAsync(cacheDirectory,
+                            DatabaseWorkspace.ReadComparisonKeysAsync(left.Profile, leftPassword, left.Database, leftSelection.ObjectName, comparison.Left.Keys, cancellation.Token),
+                            DatabaseWorkspace.ReadComparisonKeysAsync(right.Profile, rightPassword, right.Database, rightSelection.ObjectName, comparison.Right.Keys, cancellation.Token),
+                            cancellation.Token, progress => _ = InvokeAsync(() =>
+                            {
+                                if (!ReferenceEquals(session.ComparisonCancellation, cancellation) || cancellation.IsCancellationRequested) return;
+                                session.ComparisonProgress = progress;
+                                session.NotifyChanged();
+                            })), CancellationToken.None);
+                        cancellation.Token.ThrowIfCancellationRequested();
+                    }
+                    finally
+                    {
+                        if (ReferenceEquals(session.ComparisonCancellation, cancellation))
+                        {
+                            session.ComparisonCancellation = null;
+                            session.ComparisonProgress = null;
+                            session.NotifyChanged();
+                        }
+                    }
                     if (Session.AccessVersion != accessVersion) throw new InvalidOperationException("Database access changed during comparison; the result was discarded.");
                     foreach (var selection in request.Selections) ResolveValidatedSource(selection);
                     collected.AppendLine("Complete local exact-key comparison (counts; null keys unmatched, string matching is ordinal and case-sensitive; source reads were sequential and not an atomic cross-server snapshot):");
@@ -476,6 +531,10 @@
                 await HandlePlanAsync(AiSqlResponseParser.Parse(result.Title));
             else
                 _error = result.Error;
+        }
+        catch (OperationCanceledException)
+        {
+            _conversation.Add(new SqlAiConversationMessage(false, L.T("Comparison stopped. No partial result was used or sent.")));
         }
         catch (Exception exception)
         {

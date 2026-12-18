@@ -88,6 +88,41 @@ try
         result.LeftDuplicateKeys != 1 || result.RightDuplicateKeys != 1)
         throw new Exception("Local comparison did not correctly process all rows, nulls and duplicates.");
     if (Directory.EnumerateFileSystemEntries(temp).Any()) throw new Exception("Temporary data was not removed.");
+    var stages = new List<SqlAiLocalComparison.Progress>();
+    await SqlAiLocalComparison.CompareAsync(temp, Rows([1, 2]), Rows([2, 3]), progress: stages.Add);
+    if (!stages.Any(item => item.Stage == SqlAiLocalComparison.Stage.ReadingLeft && item.LeftRows == 2) ||
+        !stages.Any(item => item.Stage == SqlAiLocalComparison.Stage.ReadingRight && item.RightRows == 2) ||
+        !stages.Any(item => item.Stage == SqlAiLocalComparison.Stage.Indexing) ||
+        !stages.Any(item => item.Stage == SqlAiLocalComparison.Stage.Comparing))
+        throw new Exception("Comparison progress did not report all stages and row counts.");
+    using (var cancelAtIndex = new CancellationTokenSource())
+    {
+        try
+        {
+            await SqlAiLocalComparison.CompareAsync(temp, Rows([1]), Rows([1]), cancelAtIndex.Token,
+                progress => { if (progress.Stage == SqlAiLocalComparison.Stage.Indexing) cancelAtIndex.Cancel(); });
+            throw new Exception("Cancellation during indexing was ignored.");
+        }
+        catch (OperationCanceledException) { }
+        if (Directory.EnumerateFileSystemEntries(temp).Any()) throw new Exception("Temporary data remained after cancellation during indexing.");
+    }
+    using (var cancelDuringRead = new CancellationTokenSource())
+    {
+        static async IAsyncEnumerable<object?[]> CancelRows(CancellationTokenSource cancellation)
+        {
+            yield return [1];
+            cancellation.Cancel();
+            await Task.Yield();
+            yield return [2];
+        }
+        try
+        {
+            await SqlAiLocalComparison.CompareAsync(temp, CancelRows(cancelDuringRead), Rows([1]), cancelDuringRead.Token);
+            throw new Exception("Cancellation during reading was ignored.");
+        }
+        catch (OperationCanceledException) { }
+        if (Directory.EnumerateFileSystemEntries(temp).Any()) throw new Exception("Temporary data remained after cancellation during reading.");
+    }
     try
     {
         await SqlAiLocalComparison.CompareAsync(temp, Rows([1]), Rows(["1"]));

@@ -41,7 +41,11 @@ public sealed class RepositorySqlAiSessionStore
     public void RemoveTab(Guid repository, Guid tab)
     {
         foreach (var key in _sessions.Keys.Where(key => key.Repository == repository && key.Tab == tab))
-            if (_sessions.TryRemove(key, out var session)) session.AccessVersion++;
+            if (_sessions.TryRemove(key, out var session))
+            {
+                session.AccessVersion++;
+                session.StopComparison();
+            }
     }
 
     internal void NotifyConversationChanged(Guid repository) => ConversationChanged?.Invoke(repository);
@@ -68,6 +72,13 @@ public sealed class RepositorySqlAiSession
     public int AutomaticReadsThisTurn { get; set; }
     public bool RequestDataDeclined { get; set; }
     internal long AccessVersion { get; set; }
+    internal CancellationTokenSource? ComparisonCancellation { get; set; }
+    internal SqlAiLocalComparison.Progress? ComparisonProgress { get; set; }
+    internal void StopComparison()
+    {
+        try { ComparisonCancellation?.Cancel(); }
+        catch (ObjectDisposedException) { }
+    }
     public event Action? Changed;
     public void NotifyChanged() => Changed?.Invoke();
 }

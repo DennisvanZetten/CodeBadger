@@ -12,7 +12,6 @@
 @inject IDialogService DialogService
 @inject IJSRuntime JS
 @inject ILogger<GitRepositoryPanel> Logger
-@inject WindowsTerminalSessionService TerminalService
 @inject NavigationManager Navigation
 @implements IAsyncDisposable
 
@@ -87,9 +86,6 @@
                      <MudButton Class="@(_view == GitView.Maintenance ? "git-view-active" : "git-view-inactive")"
                                 StartIcon="@Icons.Material.Filled.Build" Color="@(_view == GitView.Maintenance ? Color.Primary : Color.Default)" Variant="@(_view == GitView.Maintenance ? Variant.Filled : Variant.Outlined)"
                                 OnClick="@SwitchToMaintenanceViewAsync">@L.T("Maintenance")</MudButton>
-                    <MudButton Class="@(_view == GitView.Terminal ? "git-view-active" : "git-view-inactive")"
-                               StartIcon="@Icons.Material.Filled.Terminal" Color="@(_view == GitView.Terminal ? Color.Primary : Color.Default)" Variant="@(_view == GitView.Terminal ? Variant.Filled : Variant.Outlined)"
-                               OnClick="SwitchToTerminalViewAsync">@L.T("PowerShell")</MudButton>
                 </MudButtonGroup>
 
                 @if (_snapshot.Conflicts.Count > 0)
@@ -214,9 +210,8 @@
                                                     </div>
                                                     @if (_gitCliUpdateCheck is { IsUpdateAvailable: true })
                                                     {
-                                                        <MudButton Class="git-maintenance-update-button" Size="Size.Small" Variant="Variant.Outlined" Color="Color.Primary"
-                                                                   Disabled="@_isOperating"
-                                                                   OnClick="UpdateGitCliAsync">@L.T("Update")</MudButton>
+                                                         <MudButton Class="git-maintenance-update-button" Size="Size.Small" Variant="Variant.Outlined" Color="Color.Primary"
+                                                                    Disabled="@_isOperating" OnClick="() => OnUpdateGit.InvokeAsync()">@L.T("Update in PowerShell")</MudButton>
                                                     }
                                                 </div>
                                             </MudPaper>
@@ -866,19 +861,6 @@
                         </MudPaper>
                     </div>
                 }
-                else if (_view == GitView.Terminal)
-                {
-                    <MudPaper Class="pa-3 git-dialog-panel git-powershell-panel" Outlined="true" Elevation="0">
-                        <MudStack Spacing="1">
-                            <MudText Typo="Typo.caption" Color="Color.Secondary">@L.T("PowerShell is running in the repository folder. Commands run with your current Windows user permissions.")</MudText>
-                            @if (_terminalSessionStarted)
-                            {
-                                <RepositoryTerminal @key="_terminalGeneration" SessionId="@_terminalSessionId" RepositoryPath="@RepositoryPath"
-                                                    Command="" IsVisible="true" UsePowerShell="true" PreserveSession="true" />
-                            }
-                        </MudStack>
-                    </MudPaper>
-                }
                 else if (_view == GitView.Commit)
                 {
                     <GitCommitPanel @key="RepositoryPath" RepositoryPath="@RepositoryPath" AiSettings="@AiSettings" RepositorySettings="@RepositorySettings"
@@ -899,6 +881,7 @@
     [Parameter] public RepositoryEntry? RepositorySettings { get; set; }
     [Parameter] public GitRepositorySnapshot? GitStatus { get; set; }
     [Parameter] public EventCallback OnGitStatusRefresh { get; set; }
+    [Parameter] public EventCallback OnUpdateGit { get; set; }
     [Parameter] public EventCallback<string> OpenInCodeEditor { get; set; }
 
     private GitRepositorySnapshot? _snapshot;
@@ -943,12 +926,6 @@
     private string _remoteMaintenanceAuthorFilter = string.Empty;
     private int? _remoteMaintenanceMinimumAgeDays = 90;
     private GitView _view = GitView.History;
-    private readonly Guid _terminalSessionId = Guid.NewGuid();
-    private bool _terminalSessionStarted;
-    private int _terminalGeneration;
-    private bool _isRefreshingGitVersionAfterUpdate;
-    private readonly StringBuilder _gitUpdateOutputBuffer = new();
-    private readonly object _gitUpdateOutputLock = new();
     private bool _isBranchPanelCollapsed;
     private bool _isCommitFilesPanelCollapsed;
     private bool _showCommitBranchLabels = true;
@@ -1347,60 +1324,6 @@
         await OnGitStatusRefresh.InvokeAsync();
     }
 
-    protected override void OnInitialized()
-    {
-        TerminalService.OutputReceived += HandleGitUpdateTerminalOutput;
-    }
-
-    private void HandleGitUpdateTerminalOutput(Guid sessionId, string output)
-    {
-        if (sessionId != _terminalSessionId || _isDisposed || _isRefreshingGitVersionAfterUpdate)
-            return;
-
-        lock (_gitUpdateOutputLock)
-        {
-            _gitUpdateOutputBuffer.Append(output);
-            if (_gitUpdateOutputBuffer.Length > 4096)
-                _gitUpdateOutputBuffer.Remove(0, _gitUpdateOutputBuffer.Length - 4096);
-            if (!_gitUpdateOutputBuffer.ToString().Contains("CODEBADGER_GIT_UPDATE_COMPLETE", StringComparison.Ordinal))
-                return;
-        }
-
-        _isRefreshingGitVersionAfterUpdate = true;
-        _ = InvokeAsync(async () =>
-        {
-            try
-            {
-                // winget can return before its installer has updated PATH and Git's files.
-                await Task.Delay(TimeSpan.FromSeconds(3));
-                var refreshedVersion = await GitBranchService.GetGitVersionAsync(RepositoryPath);
-                if (refreshedVersion is not null && _maintenanceSnapshot is not null)
-                {
-                    _maintenanceSnapshot = _maintenanceSnapshot with { GitVersion = refreshedVersion };
-                    _gitCliUpdateCheck = await GitBranchService.CheckForGitCliUpdateAsync(refreshedVersion);
-                    _gitCliUpdateCheckFailed = _gitCliUpdateCheck is null;
-                    await InvokeAsync(StateHasChanged);
-                }
-
-                // Restart the shell so command discovery uses the updated PATH.
-                await TerminalService.StopAsync(_terminalSessionId);
-                TerminalService.ClearRecentOutput(_terminalSessionId);
-                _terminalGeneration++;
-                await InvokeAsync(StateHasChanged);
-            }
-            catch (Exception exception)
-            {
-                Logger.LogWarning(exception, "Could not refresh Git version after the update.");
-            }
-            finally
-            {
-                _isRefreshingGitVersionAfterUpdate = false;
-                lock (_gitUpdateOutputLock)
-                    _gitUpdateOutputBuffer.Clear();
-            }
-        });
-    }
-
     private async Task LoadSubmodulesInBackgroundAsync()
     {
         try
@@ -1420,13 +1343,6 @@
             await LoadMaintenanceSnapshotAsync();
         if (_remoteMaintenanceSnapshot is null)
             await LoadRemoteMaintenanceSnapshotAsync();
-    }
-
-    private Task SwitchToTerminalViewAsync()
-    {
-        _terminalSessionStarted = true;
-        _view = GitView.Terminal;
-        return Task.CompletedTask;
     }
 
     private async Task LoadMaintenanceSnapshotAsync()
@@ -1462,37 +1378,6 @@
         {
             _isCheckingGitCliUpdate = false;
             await InvokeAsync(StateHasChanged);
-        }
-    }
-
-    private async Task UpdateGitCliAsync()
-    {
-        if (_gitCliUpdateCheck is not { IsUpdateAvailable: true } update)
-            return;
-
-        var command = "$ProgressPreference = 'SilentlyContinue'; winget upgrade --id Git.Git --exact; if ($LASTEXITCODE -eq 0) { Write-Output 'CODEBADGER_GIT_UPDATE_COMPLETE' } else { Write-Host 'winget did not update Git. You can download the official installer at https://git-scm.com/download/win' -ForegroundColor Yellow }";
-        try
-        {
-            lock (_gitUpdateOutputLock)
-                _gitUpdateOutputBuffer.Clear();
-            if (!_terminalSessionStarted)
-            {
-                await TerminalService.StartPowerShellWithCommandAsync(_terminalSessionId, RepositoryPath, command);
-                _terminalSessionStarted = true;
-            }
-            else
-            {
-                if (!TerminalService.IsRunning(_terminalSessionId))
-                    await TerminalService.StartPowerShellAsync(_terminalSessionId, RepositoryPath);
-                await TerminalService.WriteInputAsync(_terminalSessionId, command + "\r\n");
-            }
-
-            _view = GitView.Terminal;
-            GitActivity.Add(RepositoryPath, L.T("Started Git update check for version {0} in PowerShell.", update.LatestVersion), Severity.Info);
-        }
-        catch (Exception exception)
-        {
-            GitActivity.Add(RepositoryPath, L.T("Could not start the Git update in PowerShell: {0}", exception.Message), Severity.Error);
         }
     }
 
@@ -2774,7 +2659,7 @@
 
     private sealed record BranchFolder(string? Name, IReadOnlyList<GitBranchEntry> Branches);
     private sealed record GitCommitFile(string Path, string Status);
-    private enum GitView { History, Commit, Submodules, Maintenance, Terminal }
+    private enum GitView { History, Commit, Submodules, Maintenance }
     private enum CommitDisplayOption { BranchLabels, Graph, Author, Date, Sha }
 
     private async Task PullAsync()
@@ -2986,12 +2871,6 @@
     public async ValueTask DisposeAsync()
     {
         _isDisposed = true;
-        TerminalService.OutputReceived -= HandleGitUpdateTerminalOutput;
-        if (_terminalSessionStarted)
-        {
-            await TerminalService.StopAsync(_terminalSessionId);
-            TerminalService.ClearRecentOutput(_terminalSessionId);
-        }
         if (_gitHistoryModule is not null)
         {
             try

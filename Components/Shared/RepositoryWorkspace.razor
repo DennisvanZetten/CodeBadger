@@ -13,6 +13,7 @@
 @inject IEnumerable<ICodeBadgerAgentConnector> AgentConnectors
 @inject CodeBadgerCliAgentRunner CliAgentRunner
 @inject CodeBadgerTerminalStateService TerminalStateService
+@inject WindowsTerminalSessionService WindowsTerminalSessions
 @inject LauncherSettingsService SettingsService
 @inject GitBranchService GitBranchService
 @inject GitActivityService GitActivity
@@ -761,7 +762,7 @@
             {
                 <GitRepositoryPanel @key="Repository.Path" RepositoryName="@RepositoryTitle" RepositoryPath="@Repository.Path" AiSettings="@_settings"
                                     RepositorySettings="@Repository" GitStatus="@GitSnapshot" OnGitStatusRefresh="OnGitStatusRefresh"
-                                    OpenInCodeEditor="OpenGitFileInCodeEditorAsync" />
+                                    OpenInCodeEditor="OpenGitFileInCodeEditorAsync" OnUpdateGit="StartGitPowerShellUpdateAsync" />
             }
         </div>
         @if (_activeTool == "Git")
@@ -775,6 +776,20 @@
                                     aria-selected="@(_gitBottomTab == "Terminal")" @onclick='() => SetGitBottomTab("Terminal")'>
                                 <MudIcon Icon="@Icons.Material.Filled.Terminal" Size="Size.Small" /> @L.T("Terminal")
                             </button>
+            @if (OperatingSystem.IsWindows())
+            {
+                @if (_gitBottomTab == "PowerShell" && _gitPowerShellUpdateCheck is { IsUpdateAvailable: true })
+                {
+                    <div class="repository-editor-bottom-actions">
+                        <MudIconButton Size="Size.Small" Icon="@Icons.Material.Filled.SystemUpdateAlt" aria-label="@L.T("Update Git")"
+                                       title="@L.T("Update Git")" OnClick="StartGitPowerShellUpdateAsync" />
+                    </div>
+                }
+                <button type="button" class="repository-editor-bottom-tab @(_gitBottomTab == "PowerShell" ? "is-active" : null)" role="tab"
+                                        aria-selected="@(_gitBottomTab == "PowerShell")" @onclick="ShowGitPowerShellTabAsync">
+                                    <MudIcon Icon="@Icons.Material.Filled.Terminal" Size="Size.Small" /> @L.T("PowerShell")
+                                </button>
+                            }
                         }
                         <button type="button" class="repository-editor-bottom-tab @(_gitBottomTab == "Git info" ? "is-active" : null)" role="tab"
                                 aria-selected="@(_gitBottomTab == "Git info")" @onclick='() => SetGitBottomTab("Git info")'>
@@ -789,6 +804,20 @@
                                            title="@L.T("Clear Git messages")" Disabled="@(_gitActivities.Count == 0)" OnClick="ClearGitActivities" />
                         </div>
                     }
+                    @if (OperatingSystem.IsWindows() && _gitBottomTab == "PowerShell")
+                    {
+                        <div class="repository-editor-bottom-actions">
+                            @if (_isCheckingGitPowerShellUpdate)
+                            {
+                                <MudProgressCircular Indeterminate="true" Size="Size.Small" aria-label="@L.T("Checking for Git updates...")" />
+                            }
+                            else if (_gitPowerShellUpdateCheck is { IsUpdateAvailable: true })
+                            {
+                                <MudIconButton Size="Size.Small" Icon="@Icons.Material.Filled.SystemUpdateAlt" aria-label="@L.T("Update Git")"
+                                               title="@L.T("Update Git")" OnClick="StartGitPowerShellUpdateAsync" />
+                            }
+                        </div>
+                    }
                     <MudIconButton Size="Size.Small" Icon="@Icons.Material.Filled.ExpandMore" aria-label="@L.T("Collapse bottom panel")"
                                    title="@L.T("Collapse bottom panel")" OnClick="CollapseGitBottomPanel" />
                 </header>
@@ -798,6 +827,24 @@
                         <RepositoryTerminal @key="_gitTerminalSessionId" SessionId="_gitTerminalSessionId" RepositoryPath="@Repository.Path"
                                             Command="" IsVisible="@(IsVisible && _activeTool == "Git" && _gitBottomTab == "Terminal" && _gitBottomPanelHeight > 0)" PreserveSession="true" />
                     </div>
+                    @if (OperatingSystem.IsWindows())
+                    {
+                        <div class="repository-git-bottom-content" hidden="@(_gitBottomTab != "PowerShell")">
+                            <MudText Typo="Typo.caption" Color="Color.Secondary" Class="px-3 pt-2">@L.T("PowerShell is running in the repository folder. Commands run with your current Windows user permissions.")</MudText>
+                            @if (_gitPowerShellUpdateCheck is { } gitUpdateCheck)
+                            {
+                                <MudText Typo="Typo.caption" Color="@(gitUpdateCheck.IsUpdateAvailable ? Color.Warning : Color.Success)" Class="px-3">
+                                    @L.T(gitUpdateCheck.IsUpdateAvailable ? "Git {0} is available." : "Git is up to date.", gitUpdateCheck.LatestVersion)
+                                </MudText>
+                            }
+                            @if (_gitPowerShellSessionStarted)
+                            {
+                                <RepositoryTerminal @key="_gitPowerShellTerminalGeneration" SessionId="_gitPowerShellTerminalId" RepositoryPath="@Repository.Path"
+                                                    Command="" IsVisible="@(IsVisible && _activeTool == "Git" && _gitBottomTab == "PowerShell" && !_gitBottomPanelCollapsed)"
+                                                    UsePowerShell="true" PreserveSession="true" />
+                            }
+                        </div>
+                    }
                 }
                 <div class="repository-git-bottom-content repository-git-activity-list" role="log" aria-live="polite"
                      hidden="@(_gitBottomTab != "Git info")">
@@ -944,6 +991,14 @@
     private bool _gitPanelWasOpened;
     private string _gitBottomTab = "Git info";
     private readonly Guid _gitTerminalSessionId = Guid.NewGuid();
+    private readonly Guid _gitPowerShellTerminalId = Guid.NewGuid();
+    private bool _gitPowerShellSessionStarted;
+    private int _gitPowerShellTerminalGeneration;
+    private readonly StringBuilder _gitPowerShellOutputBuffer = new();
+    private readonly object _gitPowerShellOutputLock = new();
+    private bool _isRefreshingGitPowerShellVersion;
+    private GitCliUpdateCheck? _gitPowerShellUpdateCheck;
+    private bool _isCheckingGitPowerShellUpdate;
     private IReadOnlyList<GitActivityService.GitActivity> _gitActivities = [];
     private string _activeTool = "AI";
     private bool _workspaceToolInitialized;
@@ -1670,6 +1725,48 @@
         RefreshGitActivities();
     }
 
+    private async Task LoadGitPowerShellUpdateCheckAsync(bool force = false)
+    {
+        if (!OperatingSystem.IsWindows() || (!force && _gitPowerShellUpdateCheck is not null) || _isCheckingGitPowerShellUpdate)
+            return;
+
+        _isCheckingGitPowerShellUpdate = true;
+        try
+        {
+            var version = await GitBranchService.GetGitVersionAsync(Repository.Path);
+            if (version is not null)
+                _gitPowerShellUpdateCheck = await GitBranchService.CheckForGitCliUpdateAsync(version);
+        }
+        catch (Exception exception)
+        {
+            Logger.LogDebug(exception, "Could not check for Git updates in the Git PowerShell tab.");
+        }
+        finally
+        {
+            _isCheckingGitPowerShellUpdate = false;
+            await InvokeAsync(StateHasChanged);
+        }
+    }
+
+    private async Task RefreshGitPowerShellVersionStatusAsync()
+    {
+        try
+        {
+            await Task.Delay(TimeSpan.FromSeconds(3));
+            var version = await GitBranchService.GetGitVersionAsync(Repository.Path);
+            if (version is null)
+                return;
+
+            _gitPowerShellUpdateCheck = await GitBranchService.CheckForGitCliUpdateAsync(version);
+            GitActivity.Add(Repository.Path, L.T("Git was updated to version {0}.", version), Severity.Success);
+            await InvokeAsync(StateHasChanged);
+        }
+        catch (Exception exception)
+        {
+            Logger.LogWarning(exception, "Could not refresh Git version after the update.");
+        }
+    }
+
     private static string GitActivityIcon(Severity severity) => severity switch
     {
         Severity.Error => Icons.Material.Filled.Error,
@@ -1686,6 +1783,100 @@
             _gitBottomPanelHeight = 32;
         _isGitExpanded = true;
         _gitPanelWasOpened = true;
+    }
+
+    private Task ShowGitPowerShellTabAsync()
+    {
+        _gitPowerShellSessionStarted = true;
+        _gitBottomTab = "PowerShell";
+        OpenGitBottomPanel();
+        _ = LoadGitPowerShellUpdateCheckAsync();
+        return Task.CompletedTask;
+    }
+
+    private async Task StartGitPowerShellUpdateAsync()
+    {
+        await LoadGitPowerShellUpdateCheckAsync(force: true);
+        if (_gitPowerShellUpdateCheck is not { IsUpdateAvailable: true } update)
+        {
+            if (_gitPowerShellUpdateCheck is { IsUpdateAvailable: false })
+                GitActivity.Add(Repository.Path, L.T("Git is up to date."), Severity.Success);
+            return;
+        }
+
+        const string command = "$ProgressPreference = 'SilentlyContinue'; winget upgrade --id Git.Git --exact; if ($LASTEXITCODE -eq 0) { Write-Output 'CODEBADGER_GIT_UPDATE_COMPLETE' } else { Write-Host 'winget did not update Git. You can download the official installer at https://git-scm.com/download/win' -ForegroundColor Yellow }";
+        try
+        {
+            _gitBottomTab = "PowerShell";
+            _gitBottomPanelCollapsed = false;
+            lock (_gitPowerShellOutputLock)
+                _gitPowerShellOutputBuffer.Clear();
+            if (!_gitPowerShellSessionStarted)
+            {
+                await WindowsTerminalSessions.StartPowerShellWithCommandAsync(_gitPowerShellTerminalId, Repository.Path, command);
+                _gitPowerShellSessionStarted = true;
+            }
+            else
+            {
+                if (!WindowsTerminalSessions.IsRunning(_gitPowerShellTerminalId))
+                    await WindowsTerminalSessions.StartPowerShellAsync(_gitPowerShellTerminalId, Repository.Path);
+                await WindowsTerminalSessions.WriteInputAsync(_gitPowerShellTerminalId, command + "\r\n");
+            }
+
+            GitActivity.Add(Repository.Path, L.T("Started Git update check for version {0} in PowerShell.", update.LatestVersion), Severity.Info);
+        }
+        catch (Exception exception)
+        {
+            GitActivity.Add(Repository.Path, L.T("Could not start the Git update in PowerShell: {0}", exception.Message), Severity.Error);
+        }
+    }
+
+    private void HandleGitPowerShellOutput(Guid sessionId, string output)
+    {
+        if (sessionId != _gitPowerShellTerminalId || _isDisposed || _isRefreshingGitPowerShellVersion)
+            return;
+
+        var updateFailed = false;
+        lock (_gitPowerShellOutputLock)
+        {
+            _gitPowerShellOutputBuffer.Append(output);
+            if (_gitPowerShellOutputBuffer.Length > 4096)
+                _gitPowerShellOutputBuffer.Remove(0, _gitPowerShellOutputBuffer.Length - 4096);
+            var fullOutput = _gitPowerShellOutputBuffer.ToString();
+            updateFailed = fullOutput.Contains("winget did not update Git", StringComparison.OrdinalIgnoreCase);
+            if (!updateFailed && !_gitPowerShellOutputBuffer.ToString().Contains("CODEBADGER_GIT_UPDATE_COMPLETE", StringComparison.Ordinal))
+                return;
+        }
+
+        _isRefreshingGitPowerShellVersion = true;
+        _ = InvokeAsync(async () =>
+        {
+            try
+            {
+                if (updateFailed)
+                {
+                    GitActivity.Add(Repository.Path, L.T("Git update could not be completed. See the PowerShell output for details."), Severity.Warning);
+                }
+                else
+                {
+                    await RefreshGitPowerShellVersionStatusAsync();
+                    await WindowsTerminalSessions.StopAsync(_gitPowerShellTerminalId);
+                    WindowsTerminalSessions.ClearRecentOutput(_gitPowerShellTerminalId);
+                    _gitPowerShellTerminalGeneration++;
+                }
+            }
+            catch (Exception exception)
+            {
+                Logger.LogWarning(exception, "Could not refresh Git version after its update.");
+            }
+            finally
+            {
+                _isRefreshingGitPowerShellVersion = false;
+                lock (_gitPowerShellOutputLock)
+                    _gitPowerShellOutputBuffer.Clear();
+                StateHasChanged();
+            }
+        });
     }
 
     private void CollapseGitBottomPanel() => _gitBottomPanelCollapsed = true;
@@ -1710,12 +1901,14 @@
                 OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
             _ = InvokeAsync(() =>
             {
+                var wasCollapsed = _gitBottomPanelCollapsed;
                 var latestActivityId = _gitActivities.LastOrDefault()?.Id;
                 RefreshGitActivities();
                 var hasNewActivity = _gitActivities.LastOrDefault()?.Id is { } currentId && currentId != latestActivityId;
                 if (hasNewActivity && _activeTool == "Git")
                 {
-                    _gitBottomTab = "Git info";
+                    if (wasCollapsed && _gitBottomTab != "PowerShell")
+                        _gitBottomTab = "Git info";
                     _gitBottomPanelCollapsed = false;
                     if (_gitBottomPanelHeight <= 0)
                         _gitBottomPanelHeight = 32;
@@ -4805,6 +4998,15 @@
         }
         SettingsService.SettingsSaved -= HandleSettingsSaved;
         GitActivity.ActivitiesChanged -= HandleGitActivitiesChanged;
+        if (OperatingSystem.IsWindows())
+        {
+            WindowsTerminalSessions.OutputReceived -= HandleGitPowerShellOutput;
+            if (_gitPowerShellSessionStarted)
+            {
+                await WindowsTerminalSessions.StopAsync(_gitPowerShellTerminalId);
+                WindowsTerminalSessions.ClearRecentOutput(_gitPowerShellTerminalId);
+            }
+        }
         TerminalStateService.SessionSelectionRequested -= HandleSessionSelectionRequested;
         SqlResultsShareBridge.ResultsShared -= HandleSqlResultsSharedAsync;
         _isDisposed = true;

@@ -856,11 +856,25 @@
                     {
                         @foreach (var activity in _gitActivities.Reverse())
                         {
-                            <div @key="activity.Id" class="repository-git-activity repository-git-activity-@activity.Severity.ToString().ToLowerInvariant()">
-                                <MudIcon Icon="@GitActivityIcon(activity.Severity)" Size="Size.Small" aria-hidden="true" />
-                                <span class="repository-git-activity-message">@activity.Message</span>
-                                <time datetime="@activity.Timestamp.ToString("O")">@activity.Timestamp.ToLocalTime().ToString("g")</time>
-                            </div>
+                            @if (activity.Severity == Severity.Warning)
+                            {
+                                <details @key="activity.Id" class="repository-git-activity repository-git-activity-warning">
+                                    <summary>
+                                        <MudIcon Icon="@GitActivityIcon(activity.Severity)" Size="Size.Small" aria-hidden="true" />
+                                        <span class="repository-git-activity-message">@activity.Message</span>
+                                        <time datetime="@activity.Timestamp.ToString("O")">@activity.Timestamp.ToLocalTime().ToString("g")</time>
+                                    </summary>
+                                    <div class="repository-git-activity-details">@activity.Message</div>
+                                </details>
+                            }
+                            else
+                            {
+                                <div @key="activity.Id" class="repository-git-activity repository-git-activity-@activity.Severity.ToString().ToLowerInvariant()">
+                                    <MudIcon Icon="@GitActivityIcon(activity.Severity)" Size="Size.Small" aria-hidden="true" />
+                                    <span class="repository-git-activity-message">@activity.Message</span>
+                                    <time datetime="@activity.Timestamp.ToString("O")">@activity.Timestamp.ToLocalTime().ToString("g")</time>
+                                </div>
+                            }
                         }
                     }
                 </div>

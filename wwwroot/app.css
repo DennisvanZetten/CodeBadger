@@ -2630,6 +2630,13 @@ html[data-platform="macos"] .repository-activity-spinner-opencode::before {
 .repository-git-bottom-content > .repository-terminal { height: 100%; min-height: 0; }
 .repository-git-activity-list { padding: 0.25rem 0.65rem; }
 .repository-git-activity { display: flex; align-items: center; gap: 0.55rem; min-height: 2rem; padding: 0.2rem 0.35rem; border-bottom: 1px solid var(--mud-palette-divider); font-size: 0.82rem; }
+.repository-git-activity-warning { display: block; min-height: 0; padding: 0; }
+.repository-git-activity-warning > summary { display: flex; align-items: center; gap: 0.55rem; min-height: 2rem; padding: 0.2rem 0.35rem; cursor: pointer; list-style: none; }
+.repository-git-activity-warning > summary::-webkit-details-marker { display: none; }
+.repository-git-activity-warning > summary::before { content: "›"; color: var(--mud-palette-warning); transition: transform 120ms ease; }
+.repository-git-activity-warning[open] > summary::before { transform: rotate(90deg); }
+.repository-git-activity-warning > summary .repository-git-activity-message { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.repository-git-activity-details { padding: 0.35rem 1.75rem 0.55rem; color: var(--mud-palette-text-secondary); white-space: pre-wrap; overflow-wrap: anywhere; }
 .repository-git-activity-message { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
 .repository-git-activity time { flex: 0 0 auto; color: var(--mud-palette-text-secondary); font-size: 0.72rem; }
 .repository-git-activity-success > .mud-icon-root { color: var(--mud-palette-success); }

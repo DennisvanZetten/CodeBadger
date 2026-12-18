@@ -51,9 +51,17 @@ var broadRequest = new SqlAiPendingDataRequest([
     new(source, "left", "dbo.OrderActors", ["LNumberStibat", "ServicePointCode"], "compare"),
     new(otherSource, "right", "dbo.ServicePoints", ["Code", "Name", "LNumberStibat"], "compare")], "provider");
 var narrowedRequest = SqlAiComparisonRequestValidator.Validate(broadRequest, comparisonPlan);
-if (!narrowedRequest.Selections[0].Columns.SequenceEqual(["ServicePointCode"]) ||
-    !narrowedRequest.Selections[1].Columns.SequenceEqual(["Code"]) || broadRequest.Selections[1].Columns.Count != 3)
-    throw new Exception("Comparison requests must only approve and read keys, without mutating the original.");
+if (!narrowedRequest.Selections[0].Columns.SequenceEqual(["ServicePointCode", "LNumberStibat"]) ||
+    !narrowedRequest.Selections[1].Columns.SequenceEqual(["Code", "Name", "LNumberStibat"]) || broadRequest.Selections[1].Columns.Count != 3)
+    throw new Exception("Comparison must retain requested correction values with keys first, without mutating the original.");
+var valuePlan = comparisonPlan with { CompareColumns = [new("LNumberStibat", "LNumberStibat")] };
+SqlAiComparisonRequestValidator.Validate(broadRequest, valuePlan);
+try
+{
+    SqlAiComparisonRequestValidator.Validate(broadRequest, valuePlan with { CompareColumns = [new("Name", "Name")] });
+    throw new Exception("Unrequested comparison fields were approved.");
+}
+catch (InvalidOperationException exception) when (exception.Message.Contains("Compared fields")) { }
 try
 {
     var badPlan = comparisonPlan with { Right = comparisonPlan.Right with { Keys = ["Missing"] } };
@@ -116,6 +124,50 @@ try
     {
         foreach (var value in values) { yield return [value]; await Task.Yield(); }
     }
+    static async IAsyncEnumerable<object?[]> Records(params object?[][] rows)
+    {
+        foreach (var row in rows) { yield return row; await Task.Yield(); }
+    }
+    var valueFields = new SqlAiLocalComparison.Fields(1, 1, 3, 3, [(2, 2)]);
+    var valuesResult = await SqlAiLocalComparison.CompareAsync(temp,
+        Records(["delete", "Old", null], ["same", "A", "123"], ["null-empty", "B", null], ["spaces", "C", " "], [null, "No key", "x"]),
+        Records(["insert", "O'Brien", "9"], ["same", "Other name", "123"], ["null-empty", "B", ""], ["spaces", "C", ""]), fields: valueFields);
+    if (valuesResult.ChangedRows != 2 || valuesResult.Records is not { } differences || differences.LeftOnly.Count != 1 ||
+        differences.RightOnly.Count != 1 || differences.Changed.Count != 2 || differences.RightOnly[0][1] != "s:O'Brien" ||
+        valuesResult.LeftNullKeys != 1 || differences.Changed.All(row => row.Left[2] is not null))
+        throw new Exception("Complete missing and changed record values or exact NULL/empty/space semantics were lost.");
+    var valuesJson = System.Text.Json.JsonSerializer.Serialize(valuesResult);
+    if (valuesJson.Contains("O'Brien") || valuesJson.Contains("Records") || !valuesJson.Contains("ChangedRows"))
+        throw new Exception("Record values leaked into aggregate counts.");
+    var duplicateValues = await SqlAiLocalComparison.CompareAsync(temp,
+        Records(["a", "A", "1"], ["a", "B", "2"]), Records(["a", "A", "3"]), fields: valueFields);
+    if (duplicateValues.Records is not null || duplicateValues.LeftDuplicateKeys != 1)
+        throw new Exception("Ambiguous duplicate records must not produce correction details.");
+    var largeDifferences = await SqlAiLocalComparison.CompareAsync(temp,
+        Records(["a", new string('x', 1000001), "1"]), Records(), fields: valueFields);
+    if (largeDifferences.Records is not null || largeDifferences.LeftUnmatched != 1)
+        throw new Exception("Oversized details were silently truncated.");
+    static async IAsyncEnumerable<object?[]> ProductionSizeRows(int start, int count, bool right)
+    {
+        foreach (var index in Enumerable.Range(start, count))
+        {
+            yield return [index, "Name " + index, right && index == 100 ? "corrected" : "value"];
+            if (index % 1000 == 0) await Task.Yield();
+        }
+    }
+    var productionSize = await SqlAiLocalComparison.CompareAsync(temp,
+        ProductionSizeRows(0, 32245, false), ProductionSizeRows(83, 32194, true), fields: valueFields);
+    if (productionSize.LeftMatched != 32162 || productionSize.LeftUnmatched != 83 || productionSize.RightUnmatched != 32 ||
+        productionSize.ChangedRows != 1 || productionSize.Records?.LeftOnly.Count != 83 ||
+        productionSize.Records.RightOnly.Count != 32 || productionSize.Records.Changed.Count != 1)
+        throw new Exception("Production-sized comparison failed to retain all 83 deletions, 32 inserts and value updates.");
+    try
+    {
+        await SqlAiLocalComparison.CompareAsync(temp, Records(["a", new string('x', 16000001), "1"]), Records(), fields: valueFields);
+        throw new Exception("Oversized local values must fail rather than use partial data.");
+    }
+    catch (InvalidOperationException exception) when (exception.Message.Contains("memory limit")) { }
+    if (Directory.EnumerateFileSystemEntries(temp).Any()) throw new Exception("Temporary data remained after local memory overflow.");
     var left = Enumerable.Range(0, 1000).Select(x => (object?)x).Concat([2, null]);
     var right = Enumerable.Range(500, 1000).Select(x => (object?)(long)x).Concat([500L, null]);
     var result = await SqlAiLocalComparison.CompareAsync(temp, Rows(left), Rows(right));

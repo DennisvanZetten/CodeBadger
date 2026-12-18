@@ -6,7 +6,8 @@ namespace CodeBadger.Services;
 internal sealed record AiSqlDataPlan(string? Message, string? Query, List<AiSqlObjectDataRequest>? DataRequests, List<string>? Questions, List<string>? SchemaRequests = null, AiSqlComparisonPlan? Comparison = null);
 internal sealed record AiSqlObjectDataRequest(string ObjectName, List<string> Columns, string Reason, string? SourceId = null);
 internal sealed record AiSqlComparisonSide(string SourceId, string ObjectName, List<string> Keys);
-internal sealed record AiSqlComparisonPlan(AiSqlComparisonSide Left, AiSqlComparisonSide Right);
+internal sealed record AiSqlComparisonColumn(string Left, string Right);
+internal sealed record AiSqlComparisonPlan(AiSqlComparisonSide Left, AiSqlComparisonSide Right, List<AiSqlComparisonColumn>? CompareColumns = null);
 
 internal static class AiSqlResponseParser
 {

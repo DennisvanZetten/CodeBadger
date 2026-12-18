@@ -2,8 +2,8 @@ namespace CodeBadger.Services;
 
 internal static class SqlAiComparisonRequestValidator
 {
-    // A comparison can read only its matching keys. Extra columns proposed by the model
-    // are not silently approved, read, or treated as compared values.
+    // Keep exactly the schema-validated, explicitly requested fields. Comparison pairs
+    // cannot expand the data scope; all fields are shown in the approval UI.
     internal static SqlAiPendingDataRequest Validate(SqlAiPendingDataRequest request, AiSqlComparisonPlan comparison)
     {
         if (comparison.Left is null || comparison.Right is null || comparison.Left.Keys is null || comparison.Right.Keys is null ||
@@ -12,7 +12,7 @@ internal static class SqlAiComparisonRequestValidator
         if (comparison.Left.SourceId == comparison.Right.SourceId && comparison.Left.ObjectName == comparison.Right.ObjectName)
             throw new InvalidOperationException("The comparison must use two different objects.");
 
-        var keysOnly = new List<SqlAiValidatedObjectRequest>();
+        var selections = new List<SqlAiValidatedObjectRequest>();
         foreach (var side in new[] { comparison.Left, comparison.Right })
         {
             if (side.Keys.Any(string.IsNullOrWhiteSpace) || side.Keys.Distinct(StringComparer.Ordinal).Count() != side.Keys.Count)
@@ -20,8 +20,14 @@ internal static class SqlAiComparisonRequestValidator
             var selection = request.Selections.SingleOrDefault(item => item.Source.Id == side.SourceId && item.ObjectName == side.ObjectName);
             if (selection is null || side.Keys.Any(key => !selection.Columns.Contains(key, StringComparer.Ordinal)))
                 throw new InvalidOperationException("The comparison keys must be included in the requested fields for each source.");
-            keysOnly.Add(selection with { Columns = side.Keys.ToList() });
+            selections.Add(selection with { Columns = side.Keys.Concat(selection.Columns.Except(side.Keys, StringComparer.Ordinal)).ToList() });
         }
-        return request with { Selections = keysOnly, Comparison = comparison };
+        var pairs = comparison.CompareColumns ?? [];
+        if (pairs.Any(pair => pair is null || string.IsNullOrWhiteSpace(pair.Left) || string.IsNullOrWhiteSpace(pair.Right) ||
+                !selections[0].Columns.Contains(pair.Left, StringComparer.Ordinal) || !selections[1].Columns.Contains(pair.Right, StringComparer.Ordinal)) ||
+            pairs.Select(pair => pair.Left).Distinct(StringComparer.Ordinal).Count() != pairs.Count ||
+            pairs.Select(pair => pair.Right).Distinct(StringComparer.Ordinal).Count() != pairs.Count)
+            throw new InvalidOperationException("Compared fields must be included in the requested fields and mapped once.");
+        return request with { Selections = selections, Comparison = comparison };
     }
 }

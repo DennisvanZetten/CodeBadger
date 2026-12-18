@@ -122,7 +122,7 @@ public sealed record SqlAiSourceKey(Guid ProfileId, string Database)
 internal sealed record SqlAiValidatedObjectRequest(SqlAiSourceKey Source, string SourceIdentity, string ObjectName, List<string> Columns, string Reason);
 internal sealed record SqlAiPendingDataRequest(List<SqlAiValidatedObjectRequest> Selections, string Provider, AiSqlComparisonPlan? Comparison = null);
 internal sealed record SqlAiComparisonDetails(AiSqlComparisonPlan Plan, SqlAiLocalComparison.Result Result, long AccessVersion,
-    string Provider, string LeftIdentity, string RightIdentity);
+    string Provider, string LeftIdentity, string RightIdentity, IReadOnlyList<string>? LeftColumns = null, IReadOnlyList<string>? RightColumns = null);
 
 public sealed class RepositorySqlAiConversationSnapshot
 {

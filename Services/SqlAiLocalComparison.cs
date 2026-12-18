@@ -5,7 +5,8 @@ using MongoDB.Bson;
 
 namespace CodeBadger.Services;
 
-// A deliberately restricted operation: exact key comparison, not arbitrary AI-generated SQL.
+// Exact local comparison, never arbitrary AI-generated SQL. Only keys go to disk;
+// approved row values are bounded in memory and discarded after the operation.
 internal static class SqlAiLocalComparison
 {
     internal sealed record Result(long LeftRows, long RightRows, long LeftMatched, long RightMatched,
@@ -13,13 +14,36 @@ internal static class SqlAiLocalComparison
     {
         internal IReadOnlyList<string>? LeftOnlyKeys { get; init; }
         internal IReadOnlyList<string>? RightOnlyKeys { get; init; }
+        public long ChangedRows { get; init; }
+        internal RecordDifferences? Records { get; init; }
     }
+    internal sealed record ChangedRecord(string?[] Left, string?[] Right);
+    internal sealed record RecordDifferences(IReadOnlyList<string?[]> LeftOnly, IReadOnlyList<string?[]> RightOnly,
+        IReadOnlyList<ChangedRecord> Changed);
+    internal sealed record Fields(int LeftKeyCount, int RightKeyCount, int LeftFieldCount, int RightFieldCount,
+        IReadOnlyList<(int Left, int Right)> Compared);
     internal enum Stage { ReadingLeft, ReadingRight, Indexing, Comparing }
     internal sealed record Progress(Stage Stage, long LeftRows, long RightRows);
 
     internal static async Task<Result> CompareAsync(string directory, IAsyncEnumerable<object?[]> left,
-        IAsyncEnumerable<object?[]> right, CancellationToken cancellationToken = default, Action<Progress>? progress = null)
+        IAsyncEnumerable<object?[]> right, CancellationToken cancellationToken = default, Action<Progress>? progress = null, Fields? fields = null)
     {
+        if (fields is not null && (fields.LeftKeyCount <= 0 || fields.LeftKeyCount != fields.RightKeyCount ||
+            fields.LeftKeyCount > fields.LeftFieldCount || fields.RightKeyCount > fields.RightFieldCount ||
+            fields.Compared.Any(pair => pair.Left < 0 || pair.Left >= fields.LeftFieldCount || pair.Right < 0 || pair.Right >= fields.RightFieldCount)))
+            throw new InvalidOperationException("Invalid comparison fields.");
+        var leftValues = fields is null ? null : new Dictionary<string, string?[]>(StringComparer.Ordinal);
+        var rightValues = fields is null ? null : new Dictionary<string, string?[]>(StringComparer.Ordinal);
+        long valueCharacters = 0;
+        void Retain(Dictionary<string, string?[]>? values, string? key, object?[] row)
+        {
+            if (values is null || key is null) return;
+            var encoded = row.Select(value => value is null || value is DBNull ? null : Canonicalize(value)).ToArray();
+            valueCharacters += key.Length + encoded.Sum(value => (value?.Length ?? 0) + 16) + 64;
+            if (valueCharacters > 16000000 || values.Count >= 250000)
+                throw new InvalidOperationException("The complete local row comparison exceeds the memory limit. No partial result was used. Request fewer fields.");
+            values.TryAdd(key, encoded); // Duplicate counts are computed independently; details are withheld below.
+        }
         SQLitePCL.Batteries_V2.Init();
         Directory.CreateDirectory(directory);
         var folder = Path.Combine(directory, "sql-ai-compare-" + Guid.NewGuid().ToString("N"));
@@ -46,10 +70,12 @@ internal static class SqlAiLocalComparison
             }
             progress?.Invoke(new(Stage.ReadingLeft, 0, 0));
             var (leftRows, leftTypes) = await ImportAsync(db, "l", left, cancellationToken,
-                count => progress?.Invoke(new(Stage.ReadingLeft, count, 0)));
+                count => progress?.Invoke(new(Stage.ReadingLeft, count, 0)), fields?.LeftKeyCount, fields?.LeftFieldCount,
+                (key, row) => Retain(leftValues, key, row));
             progress?.Invoke(new(Stage.ReadingRight, leftRows, 0));
             var (rightRows, rightTypes) = await ImportAsync(db, "r", right, cancellationToken,
-                count => progress?.Invoke(new(Stage.ReadingRight, leftRows, count)));
+                count => progress?.Invoke(new(Stage.ReadingRight, leftRows, count)), fields?.RightKeyCount, fields?.RightFieldCount,
+                (key, row) => Retain(rightValues, key, row));
             if (leftTypes.Count > 1 || rightTypes.Count > 1)
                 throw new InvalidOperationException("Comparison keys contain mixed types. No comparison was performed.");
             if (leftTypes.Count > 0 && rightTypes.Count > 0 && !leftTypes.SetEquals(rightTypes))
@@ -95,9 +121,48 @@ internal static class SqlAiLocalComparison
             }
             var leftKeys = await ReadUnmatched("l", "r");
             var rightKeys = await ReadUnmatched("r", "l");
+            long changedRows = 0;
+            RecordDifferences? records = null;
+            if (fields is not null && leftDuplicates == 0 && rightDuplicates == 0)
+            {
+                var changed = new List<ChangedRecord>();
+                var leftOnly = new List<string?[]>();
+                var rightOnly = new List<string?[]>();
+                long detailCharacters = 0;
+                var complete = true;
+                void AddSize(params string?[][] rows)
+                {
+                    detailCharacters += rows.Sum(row => row.Sum(value => (value?.Length ?? 0) + 8));
+                    if (detailCharacters > 1000000 || leftOnly.Count + rightOnly.Count + changed.Count >= 10000)
+                    {
+                        complete = false;
+                        leftOnly.Clear(); rightOnly.Clear(); changed.Clear();
+                    }
+                }
+                foreach (var (key, row) in leftValues!)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    if (!rightValues!.TryGetValue(key, out var other))
+                    {
+                        if (complete) { AddSize(row); if (complete) leftOnly.Add(row); }
+                    }
+                    else if (fields.Compared.Any(pair => !string.Equals(row[pair.Left], other[pair.Right], StringComparison.Ordinal)))
+                    {
+                        changedRows++;
+                        if (complete) { AddSize(row, other); if (complete) changed.Add(new(row, other)); }
+                    }
+                }
+                foreach (var (key, row) in rightValues!)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    if (!leftValues!.ContainsKey(key) && complete) { AddSize(row); if (complete) rightOnly.Add(row); }
+                }
+                if (complete) records = new(leftOnly, rightOnly, changed);
+            }
             cancellationToken.ThrowIfCancellationRequested();
             return new(leftRows, rightRows, leftMatched, rightMatched, leftRows - leftMatched, rightRows - rightMatched,
-                leftNull, rightNull, leftDuplicates, rightDuplicates) { LeftOnlyKeys = leftKeys, RightOnlyKeys = rightKeys };
+                leftNull, rightNull, leftDuplicates, rightDuplicates) { LeftOnlyKeys = leftKeys, RightOnlyKeys = rightKeys,
+                    ChangedRows = changedRows, Records = records };
         }
         catch (SqliteException) when (cancellationToken.IsCancellationRequested)
         {
@@ -133,7 +198,8 @@ internal static class SqlAiLocalComparison
         }
     }
 
-    private static async Task<(long Count, HashSet<string> Types)> ImportAsync(SqliteConnection db, string table, IAsyncEnumerable<object?[]> rows, CancellationToken token, Action<long> progress)
+    private static async Task<(long Count, HashSet<string> Types)> ImportAsync(SqliteConnection db, string table, IAsyncEnumerable<object?[]> rows, CancellationToken token, Action<long> progress,
+        int? keyCount, int? fieldCount, Action<string?, object?[]> retain)
     {
         await using var transaction = await db.BeginTransactionAsync(token);
         await using var insert = db.CreateCommand();
@@ -146,12 +212,15 @@ internal static class SqlAiLocalComparison
         await foreach (var row in rows.WithCancellation(token))
         {
             token.ThrowIfCancellationRequested();
-            var key = EncodeKey(row);
+            if (fieldCount is not null && row.Length != fieldCount) throw new InvalidOperationException("Comparison row has an unexpected field count.");
+            var keys = keyCount is null ? row : row.Take(keyCount.Value).ToArray();
+            var key = EncodeKey(keys);
             if (key is not null)
             {
-                types.Add(JsonSerializer.Serialize(row.Select(value => Canonicalize(value).Split(':', 2)[0]).ToArray()));
+                types.Add(JsonSerializer.Serialize(keys.Select(value => Canonicalize(value).Split(':', 2)[0]).ToArray()));
                 if (types.Count > 1) throw new InvalidOperationException("Comparison keys contain mixed types. No comparison was performed.");
             }
+            retain(key, row);
             parameter.Value = key is not null ? key : DBNull.Value;
             await insert.ExecuteNonQueryAsync(token);
             count++;

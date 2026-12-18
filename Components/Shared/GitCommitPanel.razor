@@ -111,27 +111,29 @@
         </MudPaper>
         <div class="git-commit-section-splitter" data-commit-section-splitter="1" role="separator" aria-orientation="horizontal" aria-label="@L.T("Resize staged and commit message sections")" tabindex="0"></div>
         <MudPaper Class="pa-3 git-dialog-panel git-message-panel" Outlined="true" Elevation="0">
-            <MudStack Spacing="2">
-                <MudStack Row="true" AlignItems="AlignItems.Center" Justify="Justify.SpaceBetween">
-                    <MudText Typo="Typo.subtitle1">@L.T("Commit message")</MudText>
-                    <MudButton Size="Size.Small" Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.AutoAwesome"
-                               Disabled="@(_isGeneratingMessage || _isCheckingAiConnection || !_hasAiConnection || StagedFiles.Count == 0)"
-                               OnClick="GenerateCommitMessageAsync">
-                        @(_isGeneratingMessage ? L.T("Generating...") : L.T("Generate with AI"))
-                    </MudButton>
+            <div class="git-message-fields">
+                <MudStack Spacing="2">
+                    <MudStack Row="true" AlignItems="AlignItems.Center" Justify="Justify.SpaceBetween">
+                        <MudText Typo="Typo.subtitle1">@L.T("Commit message")</MudText>
+                        <MudButton Size="Size.Small" Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.AutoAwesome"
+                                   Disabled="@(_isGeneratingMessage || _isCheckingAiConnection || !_hasAiConnection || StagedFiles.Count == 0)"
+                                   OnClick="GenerateCommitMessageAsync">
+                            @(_isGeneratingMessage ? L.T("Generating...") : L.T("Generate with AI"))
+                        </MudButton>
+                    </MudStack>
+                    @if (_isCheckingAiConnection)
+                    {
+                        <MudText Typo="Typo.caption" Color="Color.Secondary">@L.T("Checking AI connection...")</MudText>
+                    }
+                    <MudTextField @bind-Value="_commitTitle" Label="@L.T("Title (required)")" Margin="Margin.Dense" Variant="Variant.Outlined"
+                                  Placeholder="@L.T("Short summary of the change")" MaxLength="72" Counter="72" Immediate="true" />
+                    <MudTextField @bind-Value="_commitDescription" Label="@L.T("Description (optional)")" Lines="2" Margin="Margin.Dense" Variant="Variant.Outlined"
+                                  Placeholder="@L.T("More context about the change...")" />
                 </MudStack>
-                @if (_isCheckingAiConnection)
-                {
-                    <MudText Typo="Typo.caption" Color="Color.Secondary">@L.T("Checking AI connection...")</MudText>
-                }
-                <MudTextField @bind-Value="_commitTitle" Label="@L.T("Title (required)")" Margin="Margin.Dense" Variant="Variant.Outlined"
-                              Placeholder="@L.T("Short summary of the change")" MaxLength="72" Counter="72" Immediate="true" />
-                <MudTextField @bind-Value="_commitDescription" Label="@L.T("Description (optional)")" Lines="2" Margin="Margin.Dense" Variant="Variant.Outlined"
-                              Placeholder="@L.T("More context about the change...")" />
-                <MudButton Size="Size.Small" Variant="Variant.Filled" Color="Color.Success" StartIcon="@Icons.Material.Filled.Check"
-                           Disabled="@(_isOperating || StagedFiles.Count == 0 || string.IsNullOrWhiteSpace(_commitTitle))"
-                           OnClick="CommitChangesAsync">@L.T("Commit ({0} files)", StagedFiles.Count)</MudButton>
-            </MudStack>
+            </div>
+            <MudButton Class="git-message-commit-button" Size="Size.Small" Variant="Variant.Filled" Color="Color.Success" StartIcon="@Icons.Material.Filled.Check"
+                       Disabled="@(_isOperating || StagedFiles.Count == 0 || string.IsNullOrWhiteSpace(_commitTitle))"
+                       OnClick="CommitChangesAsync">@L.T("Commit ({0} files)", StagedFiles.Count)</MudButton>
         </MudPaper>
     </div>
 </div>

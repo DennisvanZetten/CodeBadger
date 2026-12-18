@@ -1760,7 +1760,21 @@ body.git-commit-section-resizing * {
 }
 
 .git-message-panel {
+    display: flex;
+    flex-direction: column;
     min-height: 0;
+    overflow: hidden;
+}
+
+.git-message-fields {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+}
+
+.git-message-commit-button {
+    flex: 0 0 auto;
+    margin-top: 0.5rem !important;
 }
 
 .git-message-panel .mud-input-slot,

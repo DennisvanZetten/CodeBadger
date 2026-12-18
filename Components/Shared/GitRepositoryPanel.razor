@@ -1130,8 +1130,6 @@
             _files = files;
             if (files.Count > 0)
                 _view = GitView.Commit;
-            else if (_view == GitView.Commit)
-                _view = GitView.History;
             if (_snapshot is { IsValid: true })
                 _snapshot = _snapshot with
                 {
@@ -1222,7 +1220,8 @@
                 Behind = status.Behind,
                 Conflicts = files.Where(file => file.IsConflicted).Select(file => file.Path).ToList()
             };
-            _view = files.Count > 0 ? GitView.Commit : GitView.History;
+            if (files.Count > 0)
+                _view = GitView.Commit;
             SavePreloadedData();
             _ = LoadSubmodulesInBackgroundAsync();
             await OnGitStatusRefresh.InvokeAsync();
@@ -1276,8 +1275,6 @@
             _files = await GitBranchService.GetFileChangesAsync(RepositoryPath);
             if (_snapshot?.IsValid == true && _files.Count > 0)
                 _view = GitView.Commit;
-            else if (_snapshot?.IsValid == true && _view == GitView.Commit)
-                _view = GitView.History;
             await ReportSnapshotProgressAsync(new GitSnapshotProgress("Loading stashes..."));
             _stashes = await GitBranchService.GetStashesAsync(RepositoryPath);
             SavePreloadedData();

@@ -15,6 +15,7 @@
 @inject CodeBadgerTerminalStateService TerminalStateService
 @inject LauncherSettingsService SettingsService
 @inject GitBranchService GitBranchService
+@inject GitActivityService GitActivity
 @inject AiCommitMessageService AiCommitMessageService
 @inject IDialogService DialogService
 @inject ISnackbar Snackbar
@@ -59,8 +60,8 @@
                 </MudSelect>
             </div>
         }
-        <div class="@($"repository-tool-workspace repository-workspace {(_isGitExpanded ? "repository-workspace-git-expanded" : "repository-workspace-git-collapsed")} {(IsGroupNonOwner ? "repository-workspace-no-terminal" : string.Empty)}")" hidden="@(_activeTool is "Code" or "Database")"
-             style="@($"--repository-git-height: {(_gitPanelHeight / 100).ToString(System.Globalization.CultureInfo.InvariantCulture)}fr; --repository-agent-height: {(1 - _gitPanelHeight / 100).ToString(System.Globalization.CultureInfo.InvariantCulture)}fr")">
+        <div class="@($"repository-tool-workspace repository-workspace {(_isGitExpanded ? "repository-workspace-git-expanded" : "repository-workspace-git-collapsed")} {(_activeTool == "Git" ? "repository-workspace-git-tab" : string.Empty)} {(IsGroupNonOwner ? "repository-workspace-no-terminal" : string.Empty)}")" hidden="@(_activeTool is "Code" or "Database")"
+             style="@($"--repository-git-height: {(_gitPanelHeight / 100).ToString(System.Globalization.CultureInfo.InvariantCulture)}fr; --repository-git-bottom-height: {(_gitBottomPanelHeight / 100).ToString(System.Globalization.CultureInfo.InvariantCulture)}fr; --repository-agent-height: {(1 - _gitPanelHeight / 100).ToString(System.Globalization.CultureInfo.InvariantCulture)}fr")">
         <div class="repository-agent-workspace">
         @if (!_workspaceSettingsLoaded)
         {
@@ -742,8 +743,10 @@
         }
         </div>
 
-        <div class="repository-workspace-git-splitter" @ref="_workspaceSplitterGrip" role="separator" aria-orientation="horizontal"
-             aria-label="@L.T("Resize terminal and Git panels")" tabindex="0">
+        <div class="repository-workspace-git-splitter @(_activeTool == "Git" ? "repository-git-bottom-splitter" : null)" @ref="_workspaceSplitterGrip" role="separator" aria-orientation="horizontal"
+             aria-label="@(_activeTool == "Git" ? L.T("Resize Git bottom panel") : L.T("Resize terminal and Git panels"))"
+             aria-valuemin="0" aria-valuemax="100" aria-valuenow="@(_activeTool == "Git" ? _gitBottomPanelHeight : _gitPanelHeight)"
+             tabindex="0">
         </div>
 
         <div class="repository-git-panel">
@@ -760,6 +763,59 @@
                                     OpenInCodeEditor="OpenGitFileInCodeEditorAsync" />
             }
         </div>
+        @if (_activeTool == "Git")
+        {
+            <section class="repository-git-bottom-panel" aria-label="@L.T("Git bottom panel")" @ref="_gitBottomPanel">
+                <header class="repository-editor-bottom-header">
+                    <div class="repository-editor-bottom-tabs" role="tablist" aria-label="@L.T("Git bottom panel tabs")">
+                        @if (!IsGroupNonOwner)
+                        {
+                            <button type="button" class="repository-editor-bottom-tab @(_gitBottomTab == "Terminal" ? "is-active" : null)" role="tab"
+                                    aria-selected="@(_gitBottomTab == "Terminal")" @onclick='() => SetGitBottomTab("Terminal")'>
+                                <MudIcon Icon="@Icons.Material.Filled.Terminal" Size="Size.Small" /> @L.T("Terminal")
+                            </button>
+                        }
+                        <button type="button" class="repository-editor-bottom-tab @(_gitBottomTab == "Git info" ? "is-active" : null)" role="tab"
+                                aria-selected="@(_gitBottomTab == "Git info")" @onclick='() => SetGitBottomTab("Git info")'>
+                            <MudIcon Icon="@Icons.Material.Filled.Info" Size="Size.Small" /> @L.T("Git info")
+                            <span class="repository-editor-reference-count" hidden="@(_gitActivities.Count == 0)">@_gitActivities.Count</span>
+                        </button>
+                    </div>
+                    @if (_gitBottomTab == "Git info")
+                    {
+                        <div class="repository-editor-bottom-actions">
+                            <MudIconButton Size="Size.Small" Icon="@Icons.Material.Filled.DeleteSweep" aria-label="@L.T("Clear Git messages")"
+                                           title="@L.T("Clear Git messages")" Disabled="@(_gitActivities.Count == 0)" OnClick="ClearGitActivities" />
+                        </div>
+                    }
+                </header>
+                @if (!IsGroupNonOwner)
+                {
+                    <div class="repository-git-bottom-content" hidden="@(_gitBottomTab != "Terminal")">
+                        <RepositoryTerminal @key="_gitTerminalSessionId" SessionId="_gitTerminalSessionId" RepositoryPath="@Repository.Path"
+                                            Command="" IsVisible="@(IsVisible && _activeTool == "Git" && _gitBottomTab == "Terminal" && _gitBottomPanelHeight > 0)" PreserveSession="true" />
+                    </div>
+                }
+                <div class="repository-git-bottom-content repository-git-activity-list" role="log" aria-live="polite"
+                     hidden="@(_gitBottomTab != "Git info")">
+                    @if (_gitActivities.Count == 0)
+                    {
+                        <MudText Typo="Typo.body2" Color="Color.Secondary" Class="pa-3">@L.T("No Git messages yet.")</MudText>
+                    }
+                    else
+                    {
+                        @foreach (var activity in _gitActivities.Reverse())
+                        {
+                            <div @key="activity.Id" class="repository-git-activity repository-git-activity-@activity.Severity.ToString().ToLowerInvariant()">
+                                <MudIcon Icon="@GitActivityIcon(activity.Severity)" Size="Size.Small" aria-hidden="true" />
+                                <span class="repository-git-activity-message">@activity.Message</span>
+                                <time datetime="@activity.Timestamp.ToString("O")">@activity.Timestamp.ToLocalTime().ToString("g")</time>
+                            </div>
+                        }
+                    }
+                </div>
+            </section>
+        }
         </div>
         @if (_codeToolOpened)
         {
@@ -872,8 +928,12 @@
     private bool _workspaceSettingsLoaded;
     private bool _gitWorkspaceSplitterAttached;
     private double _gitPanelHeight = 100;
+    private double _gitBottomPanelHeight = 32;
     private bool _isGitExpanded;
     private bool _gitPanelWasOpened;
+    private string _gitBottomTab = "Terminal";
+    private readonly Guid _gitTerminalSessionId = Guid.NewGuid();
+    private IReadOnlyList<GitActivityService.GitActivity> _gitActivities = [];
     private string _activeTool = "AI";
     private bool _workspaceToolInitialized;
     private RepositoryEditorPage? _codeEditorReference;
@@ -919,11 +979,12 @@
         _databaseToolOpened |= tool == "Database";
         if (tool is "AI" or "Git")
         {
+            if (tool == "Git")
+                _gitBottomTab = IsGroupNonOwner ? "Git info" : "Terminal";
             _isGitExpanded = tool == "Git" || IsGroupNonOwner;
             if (_isGitExpanded)
             {
                 _gitPanelWasOpened = true;
-                _gitPanelHeight = 100;
             }
         }
     }
@@ -1111,6 +1172,7 @@
     private string _agentCommand = "opencode";
     private ElementReference _terminalStack;
     private ElementReference _workspaceSplitterGrip;
+    private ElementReference _gitBottomPanel;
     private IJSObjectReference? _splitterModule;
     private IJSObjectReference? _gitWorkspaceSplitterModule;
     private IJSObjectReference? _conversationScrollModule;
@@ -1591,8 +1653,43 @@
     protected override void OnInitialized()
     {
         SettingsService.SettingsSaved += HandleSettingsSaved;
+        GitActivity.ActivitiesChanged += HandleGitActivitiesChanged;
         TerminalStateService.SessionSelectionRequested += HandleSessionSelectionRequested;
         SqlResultsShareBridge.ResultsShared += HandleSqlResultsSharedAsync;
+        RefreshGitActivities();
+    }
+
+    private static string GitActivityIcon(Severity severity) => severity switch
+    {
+        Severity.Error => Icons.Material.Filled.Error,
+        Severity.Warning => Icons.Material.Filled.Warning,
+        Severity.Success => Icons.Material.Filled.CheckCircle,
+        _ => Icons.Material.Filled.Info
+    };
+
+    private void SetGitBottomTab(string tab)
+    {
+        _gitBottomTab = tab;
+        if (_gitBottomPanelHeight <= 0)
+            _gitBottomPanelHeight = 32;
+        _isGitExpanded = true;
+        _gitPanelWasOpened = true;
+    }
+
+    private void RefreshGitActivities() => _gitActivities = GitActivity.GetActivities(Repository.Path);
+
+    private void ClearGitActivities() => GitActivity.Clear(Repository.Path);
+
+    private void HandleGitActivitiesChanged(string path)
+    {
+        if (string.Equals(Path.TrimEndingDirectorySeparator(Path.GetFullPath(path)),
+                Path.TrimEndingDirectorySeparator(Path.GetFullPath(Repository.Path)),
+                OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
+            _ = InvokeAsync(() =>
+            {
+                RefreshGitActivities();
+                StateHasChanged();
+            });
     }
 
     private async Task HandleSqlResultsSharedAsync(Guid repositoryId, RepositorySqlShareRequest request)
@@ -1786,13 +1883,15 @@
         if (groupChanged && previousGroupId is not null && currentGroupId is not null)
         {
             _activeTool = "Git";
+            _gitBottomTab = IsGroupNonOwner ? "Git info" : "Terminal";
             _isGitExpanded = true;
             _gitPanelWasOpened = true;
-            _gitPanelHeight = 100;
+            _gitBottomPanelHeight = 32;
         }
         if (!_workspaceToolInitialized && RepositoryGroup is { CodeBadgerTerminalEnabled: true } && !IsSharedAiOwner)
         {
             _activeTool = "Git";
+            _gitBottomTab = IsGroupNonOwner ? "Git info" : "Terminal";
             _gitPanelWasOpened = true;
             _isGitExpanded = true;
         }
@@ -1886,10 +1985,11 @@
         if (_wasGroupNonOwner == IsGroupNonOwner)
             return;
         _wasGroupNonOwner = IsGroupNonOwner;
-        _isGitExpanded = IsGroupNonOwner;
+        _isGitExpanded = IsGroupNonOwner || _activeTool == "Git";
         if (IsGroupNonOwner)
         {
             _gitPanelWasOpened = true;
+            _gitBottomTab = "Git info";
             if (_activeTool == "AI")
                 _activeTool = "Git";
         }
@@ -4642,8 +4742,12 @@
     [JSInvokable]
     public Task SetGitPanelSize(double percent) => InvokeAsync(() =>
     {
-        _gitPanelHeight = Math.Clamp(percent, 0, 100);
-        _isGitExpanded = _gitPanelHeight > 0;
+        var size = Math.Clamp(percent, 0, 100);
+        if (_activeTool == "Git")
+            _gitBottomPanelHeight = size;
+        else
+            _gitPanelHeight = size;
+        _isGitExpanded = _activeTool == "Git" ? size > 0 : _gitPanelHeight > 0;
         if (_isGitExpanded)
             _gitPanelWasOpened = true;
         StateHasChanged();
@@ -4662,6 +4766,7 @@
             catch (JSException) { }
         }
         SettingsService.SettingsSaved -= HandleSettingsSaved;
+        GitActivity.ActivitiesChanged -= HandleGitActivitiesChanged;
         TerminalStateService.SessionSelectionRequested -= HandleSessionSelectionRequested;
         SqlResultsShareBridge.ResultsShared -= HandleSqlResultsSharedAsync;
         _isDisposed = true;

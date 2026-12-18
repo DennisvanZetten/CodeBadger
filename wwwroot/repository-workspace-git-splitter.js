@@ -13,21 +13,27 @@ export function attach(splitter, dotnet) {
     let latestClientY = 0;
     const clamp = value => Math.max(0, Math.min(100, value));
     const snap = value => value <= 4 ? 0 : value >= 96 ? 100 : value;
+    const isGitBottomPanel = () => splitter.classList.contains('repository-git-bottom-splitter');
+    const sizeProperty = () => isGitBottomPanel() ? '--repository-git-bottom-height' : '--repository-git-height';
     const currentPercent = () => workspace.classList.contains('repository-workspace-git-collapsed')
-        ? 0 : (parseFloat(workspace.style.getPropertyValue('--repository-git-height')) || 0) * 100;
+        ? 0 : (parseFloat(workspace.style.getPropertyValue(sizeProperty())) || 0) * 100;
     const preview = percent => {
         pendingPercent = snap(clamp(percent));
         workspace.classList.toggle('repository-workspace-git-collapsed', pendingPercent === 0);
         workspace.classList.toggle('repository-workspace-git-expanded', pendingPercent !== 0);
-        workspace.style.setProperty('--repository-git-height', `${pendingPercent / 100}fr`);
-        workspace.style.setProperty('--repository-agent-height', `${1 - pendingPercent / 100}fr`);
+        workspace.style.setProperty(sizeProperty(), `${pendingPercent / 100}fr`);
+        if (!isGitBottomPanel())
+            workspace.style.setProperty('--repository-agent-height', `${1 - pendingPercent / 100}fr`);
     };
     const updatePosition = () => {
         pendingFrame = 0;
         if (!dragging) return;
         const bounds = workspace.getBoundingClientRect();
         const available = Math.max(1, bounds.height - splitter.offsetHeight);
-        preview(100 - (latestClientY - bounds.top - pointerOffset) * 100 / available);
+        const distance = latestClientY - bounds.top - pointerOffset;
+        preview(isGitBottomPanel()
+            ? (bounds.height - distance) * 100 / available
+            : 100 - distance * 100 / available);
     };
     const move = event => {
         if (!dragging) return;
@@ -77,8 +83,9 @@ export function attach(splitter, dotnet) {
     const keydown = event => {
         if (!['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) return;
         event.preventDefault();
-        const next = event.key === 'Home' ? 100 : event.key === 'End' ? 0
-            : snap(clamp(currentPercent() + (event.key === 'ArrowUp' ? 6 : -6)));
+        const next = event.key === 'Home' ? (isGitBottomPanel() ? 0 : 100)
+            : event.key === 'End' ? (isGitBottomPanel() ? 100 : 0)
+                : snap(clamp(currentPercent() + (event.key === 'ArrowUp' ? (isGitBottomPanel() ? -6 : 6) : (isGitBottomPanel() ? 6 : -6))));
         dotnet.invokeMethodAsync('SetGitPanelSize', next);
     };
     splitter.addEventListener('pointerdown', start);

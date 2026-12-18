@@ -2591,6 +2591,45 @@ html[data-platform="macos"] .repository-activity-spinner-opencode::before {
     gap: 0;
 }
 
+.repository-workspace.repository-workspace-git-expanded.repository-workspace-git-tab {
+    grid-template-rows: minmax(0, 1fr) 14px minmax(0, var(--repository-git-bottom-height, 0.32fr));
+}
+
+.repository-workspace.repository-workspace-git-collapsed.repository-workspace-git-tab {
+    grid-template-rows: minmax(0, 1fr) 14px 0fr;
+}
+
+.repository-workspace.repository-workspace-git-tab {
+    grid-template-rows: minmax(0, 1fr) 14px minmax(0, var(--repository-git-bottom-height, 0.32fr));
+}
+
+.repository-workspace.repository-workspace-git-tab.repository-workspace-git-collapsed {
+    grid-template-rows: minmax(0, 1fr) 14px 0fr;
+}
+
+.repository-workspace-git-tab > .repository-agent-workspace { display: none; }
+.repository-workspace-git-tab > .repository-git-panel { grid-row: 1; }
+.repository-workspace-git-tab > .repository-workspace-git-splitter { grid-row: 2; }
+.repository-workspace-git-tab > .repository-git-bottom-panel { grid-row: 3; }
+.repository-workspace-git-tab.repository-workspace-git-collapsed > .repository-workspace-git-splitter { display: block; }
+.repository-workspace-git-tab.repository-workspace-git-collapsed > .repository-git-panel { display: flex; }
+.repository-workspace-git-tab > .repository-git-panel,
+.repository-workspace-git-tab > .repository-git-bottom-panel { min-width: 0; min-height: 0; overflow: hidden; }
+.repository-workspace-git-tab > .repository-git-panel { display: flex; flex-direction: column; padding: 0.2rem 0.5rem 0.5rem; }
+.repository-workspace-git-tab > .repository-git-panel > .repository-git-panel { flex: 1 1 0; min-height: 0; overflow: auto; }
+.repository-git-bottom-panel { display: flex; flex-direction: column; min-height: 0; border-top: 1px solid var(--mud-palette-divider); }
+.repository-git-bottom-panel[hidden] { display: none !important; }
+.repository-git-bottom-content { flex: 1 1 auto; min-height: 0; overflow: auto; }
+.repository-git-bottom-content[hidden] { display: none !important; }
+.repository-git-bottom-content > .repository-terminal { height: 100%; min-height: 0; }
+.repository-git-activity-list { padding: 0.25rem 0.65rem; }
+.repository-git-activity { display: flex; align-items: center; gap: 0.55rem; min-height: 2rem; padding: 0.2rem 0.35rem; border-bottom: 1px solid var(--mud-palette-divider); font-size: 0.82rem; }
+.repository-git-activity-message { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.repository-git-activity time { flex: 0 0 auto; color: var(--mud-palette-text-secondary); font-size: 0.72rem; }
+.repository-git-activity-success > .mud-icon-root { color: var(--mud-palette-success); }
+.repository-git-activity-warning > .mud-icon-root { color: var(--mud-palette-warning); }
+.repository-git-activity-error > .mud-icon-root { color: var(--mud-palette-error); }
+
 .repository-workspace.repository-workspace-git-collapsed {
     grid-template-rows: minmax(0, 1fr) 14px auto;
     overflow: hidden;
@@ -2608,6 +2647,14 @@ html[data-platform="macos"] .repository-activity-spinner-opencode::before {
 
 .repository-workspace.repository-workspace-no-terminal.repository-workspace-git-expanded {
     grid-template-rows: minmax(0, 1fr);
+}
+
+.repository-workspace.repository-workspace-no-terminal.repository-workspace-git-tab {
+    grid-template-rows: minmax(0, 1fr) 14px minmax(0, var(--repository-git-bottom-height, 0.32fr));
+}
+.repository-workspace-no-terminal.repository-workspace-git-tab > .repository-workspace-git-splitter { display: block; }
+.repository-workspace-no-terminal.repository-workspace-git-tab.repository-workspace-git-collapsed {
+    grid-template-rows: minmax(0, 1fr) 14px 0fr;
 }
 
 .repository-build-test-page {
@@ -5408,6 +5455,10 @@ body.repository-sql-column-resizing * { cursor: col-resize !important; user-sele
     min-height: 0;
     overflow: auto;
 }
+
+.repository-workspace-git-tab > .repository-git-panel { overflow: hidden; }
+.repository-git-bottom-content > .repository-terminal-panel,
+.repository-git-bottom-content > .repository-terminal { height: 100%; min-height: 0; }
 
 .repository-git-panel > .repository-inline-commit-workspace {
     height: auto !important;

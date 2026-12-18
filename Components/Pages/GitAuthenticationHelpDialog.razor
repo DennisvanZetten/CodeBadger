@@ -1,4 +1,5 @@
 @inject LocalizationService L
+@inject GitActivityService GitActivity
 @inject IJSRuntime JS
 @inject ISnackbar Snackbar
 @inject ILogger<GitAuthenticationHelpDialog> Logger
@@ -63,6 +64,7 @@
     [Parameter, EditorRequired] public string Host { get; set; } = string.Empty;
     [Parameter, EditorRequired] public string Error { get; set; } = string.Empty;
     [Parameter] public bool ShowGitKrakenNote { get; set; }
+    [Parameter] public string? RepositoryPath { get; set; }
 
     private static readonly string[] GitHubCommands = ["gh auth login", "gh auth setup-git"];
 
@@ -71,13 +73,21 @@
         try
         {
             await JS.InvokeVoidAsync("navigator.clipboard.writeText", command);
-            Snackbar.Add(L.T("Command copied."), Severity.Success);
+            Notify(L.T("Command copied."), Severity.Success);
         }
         catch (JSException exception)
         {
             Logger.LogWarning(exception, "Could not copy a Git authentication command to the clipboard.");
-            Snackbar.Add(L.T("Could not copy to clipboard."), Severity.Error);
+            Notify(L.T("Could not copy to clipboard."), Severity.Error);
         }
+    }
+
+    private void Notify(string message, Severity severity)
+    {
+        if (!string.IsNullOrWhiteSpace(RepositoryPath))
+            GitActivity.Add(RepositoryPath, message, severity);
+        else
+            Snackbar.Add(message, severity);
     }
 
     private void Close() => MudDialog.Close();

@@ -2,9 +2,9 @@
 @using CodeBadger.Models
 @inject LocalizationService L
 @inject GitBranchService GitBranchService
+@inject GitActivityService GitActivity
 @inject AiCommitMessageService AiCommitMessageService
 @inject IDialogService DialogService
-@inject ISnackbar Snackbar
 
 <div class="git-commit-workspace repository-inline-commit-workspace" inert="@IsRefreshing" aria-busy="@(IsRefreshing ? "true" : "false")">
     <MudPaper Class="pa-3 git-dialog-panel git-diff-panel" Outlined="true" Elevation="0">
@@ -247,8 +247,8 @@
                 var result = await GitBranchService.StageFileAsync(RepositoryPath, file.Path);
                 if (!result.Success) failed++;
             }
-            if (failed > 0) Snackbar.Add(L.T("Stage failed for {0} file(s).", failed), Severity.Error);
-            if (conflictedCount > 0) Snackbar.Add(L.T("Skipped {0} conflicted file(s).", conflictedCount), Severity.Warning);
+            if (failed > 0) GitActivity.Add(RepositoryPath, L.T("Stage failed for {0} file(s).", failed), Severity.Error);
+            if (conflictedCount > 0) GitActivity.Add(RepositoryPath, L.T("Skipped {0} conflicted file(s).", conflictedCount), Severity.Warning);
             await RefreshAsync();
         }
         finally { _isOperating = false; }
@@ -260,7 +260,7 @@
         var conflictedCount = SelectedUnstagedFiles.Count(file => file.IsConflicted);
         if (files.Count == 0)
         {
-            if (conflictedCount > 0) Snackbar.Add(L.T("Skipped {0} conflicted file(s).", conflictedCount), Severity.Warning);
+            if (conflictedCount > 0) GitActivity.Add(RepositoryPath, L.T("Skipped {0} conflicted file(s).", conflictedCount), Severity.Warning);
             return;
         }
 
@@ -275,8 +275,8 @@
                 else _selectedUnstagedFilePaths.Remove(file.Path);
             }
             await RefreshAsync();
-            if (failed > 0) Snackbar.Add(L.T("Stage failed for {0} file(s).", failed), Severity.Error);
-            if (conflictedCount > 0) Snackbar.Add(L.T("Skipped {0} conflicted file(s).", conflictedCount), Severity.Warning);
+            if (failed > 0) GitActivity.Add(RepositoryPath, L.T("Stage failed for {0} file(s).", failed), Severity.Error);
+            if (conflictedCount > 0) GitActivity.Add(RepositoryPath, L.T("Skipped {0} conflicted file(s).", conflictedCount), Severity.Warning);
         }
         finally { _isOperating = false; }
     }
@@ -344,8 +344,8 @@
                 }
             }
             await RefreshAsync();
-            if (failed > 0) Snackbar.Add(L.T("Undo failed for {0} file(s).", failed), Severity.Error);
-            else if (discarded > 0) Snackbar.Add(L.T("Unstaged changes undone."), Severity.Success);
+            if (failed > 0) GitActivity.Add(RepositoryPath, L.T("Undo failed for {0} file(s).", failed), Severity.Error);
+            else if (discarded > 0) GitActivity.Add(RepositoryPath, L.T("Unstaged changes undone."), Severity.Success);
         }
         finally { _isOperating = false; }
     }
@@ -356,7 +356,7 @@
         try
         {
             var result = await operation();
-            if (!result.Success) Snackbar.Add(result.Message, Severity.Error);
+            if (!result.Success) GitActivity.Add(RepositoryPath, result.Message, Severity.Error);
             await RefreshAsync();
         }
         finally { _isOperating = false; }
@@ -370,7 +370,7 @@
             var diff = await GitBranchService.GetStagedDiffAsync(RepositoryPath);
             if (!diff.Success)
             {
-                Snackbar.Add(L.T("Failed to load staged diff: {0}", diff.Message), Severity.Error);
+                GitActivity.Add(RepositoryPath, L.T("Failed to load staged diff: {0}", diff.Message), Severity.Error);
                 return;
             }
             var branch = await GitBranchService.GetCurrentBranchAsync(RepositoryPath);
@@ -381,7 +381,7 @@
                 _commitTitle = result.Title;
                 _commitDescription = result.Description;
             }
-            else Snackbar.Add(result.Error, Severity.Error);
+            else GitActivity.Add(RepositoryPath, result.Error, Severity.Error);
         }
         finally { _isGeneratingMessage = false; }
     }
@@ -395,7 +395,7 @@
                 ? _commitTitle.Trim()
                 : $"{_commitTitle.Trim()}\n\n{_commitDescription.Trim()}";
             var result = await GitBranchService.CommitAsync(RepositoryPath, message);
-            Snackbar.Add(result.Success ? L.T("Commit created.") : L.T("Commit failed: {0}", result.Message),
+            GitActivity.Add(RepositoryPath, result.Success ? L.T("Commit created.") : L.T("Commit failed: {0}", result.Message),
                 result.Success ? Severity.Success : Severity.Error);
             if (result.Success)
             {

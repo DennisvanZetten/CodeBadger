@@ -1,9 +1,9 @@
 @implements IAsyncDisposable
 @inject LocalizationService L
 @inject GitBranchService GitBranchService
+@inject GitActivityService GitActivity
 @inject AiCommitMessageService AiCommitMessageService
 @inject LauncherSettingsService LauncherSettingsService
-@inject ISnackbar Snackbar
 @inject IJSRuntime JS
 
 <MudDialog Class="git-conflict-dialog">
@@ -426,7 +426,7 @@
             var result = await AiCommitMessageService.ResolveConflictAsync(settings, _workingContent, RepositoryPath);
             if (!result.Success)
             {
-                Snackbar.Add(result.Error, Severity.Error);
+            GitActivity.Add(RepositoryPath, result.Error, Severity.Error);
                 return;
             }
 
@@ -444,7 +444,6 @@
         _resultRenderPending = true;
             _pendingResultEditorValue = _result;
             _alignResultOnNextRender = true;
-            Snackbar.Add(L.T("AI conflict proposal ready. Review it before saving."), Severity.Success);
         }
         finally
         {
@@ -635,16 +634,16 @@
             var result = await GitBranchService.SaveResolvedConflictAsync(RepositoryPath, ConflictPath, _result, _fingerprint, _lineEnding, _hasUtf8Bom);
             if (!result.Success)
             {
-                Snackbar.Add(result.Message, Severity.Error);
+                GitActivity.Add(RepositoryPath, result.Message, Severity.Error);
                 return;
             }
             if (result.AlreadyResolved)
             {
-                Snackbar.Add(result.Message, Severity.Info);
+                GitActivity.Add(RepositoryPath, result.Message, Severity.Info);
                 MudDialog.Close(DialogResult.Ok(true));
                 return;
             }
-            Snackbar.Add(L.T("Conflict resolved and staged."), Severity.Success);
+            GitActivity.Add(RepositoryPath, L.T("Conflict resolved and staged."), Severity.Success);
             MudDialog.Close(DialogResult.Ok(true));
         }
         finally { _saving = false; }
@@ -658,16 +657,16 @@
             var result = await GitBranchService.KeepCurrentConflictFileAsync(RepositoryPath, ConflictPath);
             if (!result.Success)
             {
-                Snackbar.Add(result.Message, Severity.Error);
+                GitActivity.Add(RepositoryPath, result.Message, Severity.Error);
                 return;
             }
             if (result.AlreadyResolved)
             {
-                Snackbar.Add(result.Message, Severity.Info);
+                GitActivity.Add(RepositoryPath, result.Message, Severity.Info);
                 MudDialog.Close(DialogResult.Ok(true));
                 return;
             }
-            Snackbar.Add(L.T("Current file kept and marked resolved."), Severity.Success);
+            GitActivity.Add(RepositoryPath, L.T("Current file kept and marked resolved."), Severity.Success);
             MudDialog.Close(DialogResult.Ok(true));
         }
         finally { _saving = false; }

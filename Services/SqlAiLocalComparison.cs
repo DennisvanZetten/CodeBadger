@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.Json;
 using Microsoft.Data.Sqlite;
+using MongoDB.Bson;
 
 namespace CodeBadger.Services;
 
@@ -34,6 +35,8 @@ internal static class SqlAiLocalComparison
             }
             var (leftRows, leftTypes) = await ImportAsync(db, "l", left, cancellationToken);
             var (rightRows, rightTypes) = await ImportAsync(db, "r", right, cancellationToken);
+            if (leftTypes.Count > 1 || rightTypes.Count > 1)
+                throw new InvalidOperationException("Comparison keys contain mixed types. No comparison was performed.");
             if (leftTypes.Count > 0 && rightTypes.Count > 0 && !leftTypes.SetEquals(rightTypes))
                 throw new InvalidOperationException("Comparison key types differ between sources. No comparison was performed.");
             await using var command = db.CreateCommand();
@@ -96,7 +99,11 @@ internal static class SqlAiLocalComparison
         await foreach (var row in rows.WithCancellation(token))
         {
             var key = EncodeKey(row);
-            if (key is not null) types.Add(JsonSerializer.Serialize(row.Select(value => Canonicalize(value).Split(':', 2)[0]).ToArray()));
+            if (key is not null)
+            {
+                types.Add(JsonSerializer.Serialize(row.Select(value => Canonicalize(value).Split(':', 2)[0]).ToArray()));
+                if (types.Count > 1) throw new InvalidOperationException("Comparison keys contain mixed types. No comparison was performed.");
+            }
             parameter.Value = key is not null ? key : DBNull.Value;
             await insert.ExecuteNonQueryAsync(token);
             count++;
@@ -117,6 +124,7 @@ internal static class SqlAiLocalComparison
         string text => "s:" + text,
         byte[] bytes => "b:" + Convert.ToBase64String(bytes),
         Guid guid => "g:" + guid.ToString("D"),
+        ObjectId id => "oid:" + id.ToString(),
         bool boolean => boolean ? "bool:1" : "bool:0",
         byte or short or int or long or decimal => "n:" + Convert.ToDecimal(value, CultureInfo.InvariantCulture).ToString("G29", CultureInfo.InvariantCulture),
         // Temporal key types are deliberately rejected: timezone and SQL datetime precision semantics differ.

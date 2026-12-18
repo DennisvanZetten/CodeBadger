@@ -297,7 +297,7 @@
         }
         if (plan.DataRequests.Count > 0)
         {
-            var request = await ValidateRequestAsync(plan.DataRequests);
+            var request = await ValidateRequestAsync(plan.DataRequests, plan.Comparison is not null);
             if (plan.Comparison is not null) request = ValidateComparison(request, plan.Comparison);
             if (IsWithinApprovedScope(request))
             {
@@ -332,9 +332,8 @@
         foreach (var side in new[] { comparison.Left, comparison.Right })
         {
             var selection = request.Selections.SingleOrDefault(item => item.Source.Id == side.SourceId && item.ObjectName == side.ObjectName);
-            if (selection is null || !selection.Columns.SequenceEqual(side.Keys, StringComparer.Ordinal) ||
-                ResolveSource(selection.Source, false).Profile.Engine == DatabaseEngine.MongoDb)
-                throw new InvalidOperationException("Local comparison requires exactly the approved key columns of two SQL databases.");
+            if (selection is null || !selection.Columns.SequenceEqual(side.Keys, StringComparer.Ordinal))
+                throw new InvalidOperationException("Local comparison requires exactly the approved key columns of two sources.");
         }
         if (comparison.Left.SourceId == comparison.Right.SourceId && comparison.Left.ObjectName == comparison.Right.ObjectName)
             throw new InvalidOperationException("The comparison must use two different objects.");
@@ -593,7 +592,7 @@
         _attachedFileContent = string.Empty;
     }
 
-    private async Task<SqlAiPendingDataRequest> ValidateRequestAsync(List<AiSqlObjectDataRequest> requests)
+    private async Task<SqlAiPendingDataRequest> ValidateRequestAsync(List<AiSqlObjectDataRequest> requests, bool localComparison)
     {
         if (requests.Count == 0 || requests.Any(request => string.IsNullOrWhiteSpace(request.ObjectName)
                 || string.IsNullOrWhiteSpace(request.Reason) || request.Columns is null || request.Columns.Count == 0))
@@ -611,10 +610,20 @@
             var availableObjects = await DatabaseWorkspace.GetObjectsAsync(source.Profile, password, source.Database);
             if (!availableObjects.Contains(request.ObjectName, StringComparer.Ordinal))
                 throw new InvalidOperationException("The AI requested an object that is not in the selected database source.");
-            var availableColumns = await DatabaseWorkspace.GetColumnsAsync(source.Profile, password, source.Database, request.ObjectName);
-            if (request.Columns.Distinct(StringComparer.Ordinal).Count() != request.Columns.Count
-                || request.Columns.Any(column => !availableColumns.Contains(column, StringComparer.Ordinal)))
+            if (request.Columns.Distinct(StringComparer.Ordinal).Count() != request.Columns.Count)
                 throw new InvalidOperationException("The AI requested a column that is not in the selected object.");
+            if (localComparison && source.Profile.Engine == DatabaseEngine.MongoDb)
+            {
+                foreach (var column in request.Columns)
+                    if (!await DatabaseWorkspace.MongoFieldExistsAsync(source.Profile, password, source.Database, request.ObjectName, column))
+                        throw new InvalidOperationException("The MongoDB field is invalid or was not found in any document.");
+            }
+            else
+            {
+                var availableColumns = await DatabaseWorkspace.GetColumnsAsync(source.Profile, password, source.Database, request.ObjectName);
+                if (request.Columns.Any(column => !availableColumns.Contains(column, StringComparer.Ordinal)))
+                    throw new InvalidOperationException("The AI requested a column that is not in the selected object.");
+            }
             if (validated.Any(item => item.Source == key && item.ObjectName == request.ObjectName))
                 throw new InvalidOperationException("The AI requested the same object more than once in one source.");
             validated.Add(new SqlAiValidatedObjectRequest(key, SourceIdentity(source), request.ObjectName, request.Columns, request.Reason));

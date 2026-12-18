@@ -397,10 +397,23 @@ public sealed class DatabaseWorkspaceService
         string database, string objectName, IReadOnlyList<string> columns,
         [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
-        if (profile.Engine == DatabaseEngine.MongoDb)
-            throw new InvalidOperationException("Full local comparison currently supports SQL Server and Azure SQL only.");
         var objects = await GetObjectsAsync(profile, password, database, cancellationToken);
         if (!objects.Contains(objectName, StringComparer.Ordinal)) throw new InvalidOperationException("The comparison table is unavailable.");
+        if (profile.Engine == DatabaseEngine.MongoDb)
+        {
+            if (columns.Count == 0 || columns.Any(column => !SqlAiMongoComparisonKeys.IsValidField(column)))
+                throw new InvalidOperationException("Only top-level MongoDB fields can be compared.");
+            var collection = CreateMongoClient(profile, password).GetDatabase(database).GetCollection<BsonDocument>(objectName);
+            var projection = new BsonDocument();
+            foreach (var column in columns) projection[column] = 1;
+            if (!columns.Contains("_id", StringComparer.Ordinal)) projection["_id"] = 0;
+            using var cursor = await collection.Find(FilterDefinition<BsonDocument>.Empty)
+                .Project<BsonDocument>(projection).ToCursorAsync(cancellationToken);
+            while (await cursor.MoveNextAsync(cancellationToken))
+                foreach (var document in cursor.Current)
+                    yield return SqlAiMongoComparisonKeys.Extract(document, columns);
+            yield break;
+        }
         var availableColumns = await GetColumnsAsync(profile, password, database, objectName, cancellationToken);
         if (columns.Count == 0 || columns.Any(column => !availableColumns.Contains(column, StringComparer.Ordinal)))
             throw new InvalidOperationException("The comparison key is unavailable.");
@@ -418,6 +431,14 @@ public sealed class DatabaseWorkspaceService
             for (var i = 0; i < row.Length; i++) row[i] = await reader.IsDBNullAsync(i, cancellationToken) ? null : reader.GetValue(i);
             yield return row;
         }
+    }
+
+    internal async Task<bool> MongoFieldExistsAsync(DatabaseConnectionProfile profile, string password, string database,
+        string collectionName, string field, CancellationToken cancellationToken = default)
+    {
+        if (!SqlAiMongoComparisonKeys.IsValidField(field)) return false;
+        var collection = CreateMongoClient(profile, password).GetDatabase(database).GetCollection<BsonDocument>(collectionName);
+        return await collection.Find(Builders<BsonDocument>.Filter.Exists(field)).Limit(1).AnyAsync(cancellationToken);
     }
 
     public async Task<IReadOnlyList<string>> GetColumnsAsync(DatabaseConnectionProfile profile, string password,

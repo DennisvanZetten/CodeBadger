@@ -1,4 +1,5 @@
 using CodeBadger.Services;
+using MongoDB.Bson;
 
 var literalNewline = "{\"message\":\"I will explain\nthis query\",\"query\":\"SELECT *\nFROM dbo.Test\",\"questions\":[],\"dataRequests\":[]}";
 var parsed = AiSqlResponseParser.Parse(literalNewline);
@@ -97,6 +98,30 @@ try
     var textResult = await SqlAiLocalComparison.CompareAsync(temp, Rows(["Abc", "abc", null]), Rows(["abc"]));
     if (textResult.LeftMatched != 1 || textResult.LeftUnmatched != 2 || textResult.LeftNullKeys != 1)
         throw new Exception("Comparison must be case-sensitive and not match null keys.");
+    static async IAsyncEnumerable<object?[]> MongoRows(IEnumerable<BsonDocument> documents)
+    {
+        foreach (var document in documents) { yield return SqlAiMongoComparisonKeys.Extract(document, ["key"]); await Task.Yield(); }
+    }
+    var mongo = Enumerable.Range(500, 1000).Select(i => new BsonDocument("key", new BsonInt64(i)))
+        .Concat([new BsonDocument(), new BsonDocument("key", BsonNull.Value), new BsonDocument("key", 500)]);
+    var mixed = await SqlAiLocalComparison.CompareAsync(temp, Rows(Enumerable.Range(0, 1000).Select(i => (object?)i)), MongoRows(mongo));
+    if (mixed.LeftMatched != 500 || mixed.LeftUnmatched != 500 || mixed.RightRows != 1003 ||
+        mixed.RightMatched != 501 || mixed.RightNullKeys != 2 || mixed.RightDuplicateKeys != 1)
+        throw new Exception("SQL/Mongo comparison must process every document, including missing fields and duplicates.");
+    var oid = ObjectId.GenerateNewId();
+    var mongoOid = SqlAiMongoComparisonKeys.Extract(new BsonDocument("key", oid), ["key"]);
+    if (SqlAiLocalComparison.EncodeKey(mongoOid) == SqlAiLocalComparison.EncodeKey([oid.ToString()]))
+        throw new Exception("Mongo ObjectId was incorrectly equated with a string.");
+    try { SqlAiMongoComparisonKeys.Extract(new BsonDocument("key", new BsonArray { 1 }), ["key"]); throw new Exception("Mongo arrays must not be compared as scalar keys."); }
+    catch (InvalidOperationException) { }
+    if (SqlAiMongoComparisonKeys.IsValidField("a.b") || SqlAiMongoComparisonKeys.IsValidField("$where"))
+        throw new Exception("Unsafe or nested Mongo fields must be rejected.");
+    try
+    {
+        await SqlAiLocalComparison.CompareAsync(temp, Rows(["1"]), MongoRows([new BsonDocument("key", "1"), new BsonDocument("key", 1)]));
+        throw new Exception("Mixed MongoDB key types must not be silently compared.");
+    }
+    catch (InvalidOperationException exception) when (exception.Message.Contains("mixed types")) { }
     using var cancelled = new CancellationTokenSource();
     cancelled.Cancel();
     try { await SqlAiLocalComparison.CompareAsync(temp, Rows([1]), Rows([1]), cancelled.Token); throw new Exception("Cancellation was ignored."); }

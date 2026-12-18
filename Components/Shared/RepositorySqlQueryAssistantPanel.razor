@@ -122,9 +122,19 @@
             }
     </div>
     <footer class="repository-sql-ai-panel-actions">
-        <MudTextField T="string" @bind-Value="_instruction" Immediate="true" Label="@L.T("Your message")"
-                      Placeholder="@L.T("Ask a question or refine the query.")"
-                      Lines="2" Sizing="InputSizing.Auto" Variant="Variant.Outlined" Disabled="@_generating" />
+        <div class="repository-codebadger-composer repository-sql-ai-composer">
+            <div class="repository-codebadger-composer-body">
+                <div class="repository-codebadger-input-row">
+                    <span class="repository-codebadger-prompt" aria-hidden="true">›</span>
+                    <div class="repository-codebadger-editor">
+                        <textarea @ref="_composerInput" class="repository-sql-ai-input" rows="1"
+                                  aria-label="@L.T("Your message")" aria-describedby="@_composerHintId"
+                                  placeholder="@L.T("Ask a question or refine the query.")" readonly="@_generating"
+                                  @bind="_instruction" @bind:event="oninput"></textarea>
+                    </div>
+                </div>
+            </div>
+        </div>
         <div class="repository-sql-ai-composer-actions">
             <MudButton Size="Size.Small" Variant="Variant.Text" StartIcon="@Icons.Material.Filled.AttachFile"
                        OnClick="AttachFileAsync" Disabled="@_generating">@L.T("Attach data file")</MudButton>
@@ -135,10 +145,7 @@
                                OnClick="RemoveAttachedFile" Disabled="@_generating" />
             }
             <MudSpacer />
-            <MudButton Size="Size.Small" Color="Color.Primary" Variant="Variant.Filled" StartIcon="@Icons.Material.Filled.Send"
-                       Disabled="@(_generating || string.IsNullOrWhiteSpace(_instruction))" OnClick="SendMessageAsync">
-                @L.T("Send")
-            </MudButton>
+            <MudText Typo="Typo.caption" Color="Color.Secondary"><span id="@_composerHintId">@L.T("Enter to send · Shift+Enter for a new line")</span></MudText>
         </div>
         <MudText Typo="Typo.caption" Color="Color.Secondary">@L.T("Schema, current query and result metadata are included. Row values are sent only with your source-level or specific approval.")</MudText>
     </footer>
@@ -178,6 +185,10 @@
     private int _automaticReadsThisTurn { get => Session.AutomaticReadsThisTurn; set => Session.AutomaticReadsThisTurn = value; }
     private bool _requestDataDeclined { get => Session.RequestDataDeclined; set => Session.RequestDataDeclined = value; }
     private ElementReference _conversationHost;
+    private ElementReference _composerInput;
+    private readonly string _composerHintId = "sql-ai-composer-" + Guid.NewGuid().ToString("N");
+    private IJSObjectReference? _composerModule;
+    private DotNetObjectReference<RepositorySqlQueryAssistantPanel>? _composerReference;
     private IJSObjectReference? _sqlEditorModule;
     private RepositorySqlAiSession? _subscribedSession;
     private bool _disposed;
@@ -280,6 +291,14 @@
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
+        try
+        {
+            _composerModule ??= await JS.InvokeAsync<IJSObjectReference>("import", "./repository-sql-ai-composer.js");
+            _composerReference ??= DotNetObjectReference.Create(this);
+            await _composerModule.InvokeVoidAsync("attach", _composerInput, _composerReference);
+        }
+        catch (JSException) { }
+        catch (ObjectDisposedException) { }
         if (!_conversation.Any(message => !string.IsNullOrWhiteSpace(message.Query))) return;
         try
         {
@@ -288,6 +307,14 @@
         }
         catch (JSException) { }
         catch (ObjectDisposedException) { }
+    }
+
+    [JSInvokable]
+    public async Task SubmitComposerAsync(string text)
+    {
+        if (_disposed || _generating || string.IsNullOrWhiteSpace(text)) return;
+        _instruction = text;
+        await SendMessageAsync();
     }
 
     private async Task SendMessageAsync()
@@ -949,6 +976,17 @@
     {
         _disposed = true;
         if (_subscribedSession is not null) _subscribedSession.Changed -= SessionChanged;
+        if (_composerModule is not null)
+        {
+            try
+            {
+                await _composerModule.InvokeVoidAsync("detach", _composerInput);
+                await _composerModule.DisposeAsync();
+            }
+            catch (JSDisconnectedException) { }
+            catch (ObjectDisposedException) { }
+        }
+        _composerReference?.Dispose();
         if (_sqlEditorModule is null) return;
         try { await _sqlEditorModule.DisposeAsync(); }
         catch (JSDisconnectedException) { }

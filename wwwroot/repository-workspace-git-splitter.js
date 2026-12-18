@@ -15,12 +15,15 @@ export function attach(splitter, dotnet) {
     const snap = value => value <= 4 ? 0 : value >= 96 ? 100 : value;
     const isGitBottomPanel = () => splitter.classList.contains('repository-git-bottom-splitter');
     const sizeProperty = () => isGitBottomPanel() ? '--repository-git-bottom-height' : '--repository-git-height';
-    const currentPercent = () => workspace.classList.contains('repository-workspace-git-collapsed')
+    const currentPercent = () => (workspace.classList.contains('repository-workspace-git-collapsed') ||
+        (isGitBottomPanel() && workspace.classList.contains('repository-workspace-git-bottom-collapsed')))
         ? 0 : (parseFloat(workspace.style.getPropertyValue(sizeProperty())) || 0) * 100;
     const preview = percent => {
         pendingPercent = snap(clamp(percent));
         workspace.classList.toggle('repository-workspace-git-collapsed', pendingPercent === 0);
         workspace.classList.toggle('repository-workspace-git-expanded', pendingPercent !== 0);
+        if (isGitBottomPanel())
+            workspace.classList.toggle('repository-workspace-git-bottom-collapsed', pendingPercent === 0);
         workspace.style.setProperty(sizeProperty(), `${pendingPercent / 100}fr`);
         if (!isGitBottomPanel())
             workspace.style.setProperty('--repository-agent-height', `${1 - pendingPercent / 100}fr`);

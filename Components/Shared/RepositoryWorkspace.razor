@@ -60,7 +60,7 @@
                 </MudSelect>
             </div>
         }
-        <div class="@($"repository-tool-workspace repository-workspace {(_isGitExpanded ? "repository-workspace-git-expanded" : "repository-workspace-git-collapsed")} {(_activeTool == "Git" ? "repository-workspace-git-tab" : string.Empty)} {(IsGroupNonOwner ? "repository-workspace-no-terminal" : string.Empty)}")" hidden="@(_activeTool is "Code" or "Database")"
+        <div class="@($"repository-tool-workspace repository-workspace {(_isGitExpanded ? "repository-workspace-git-expanded" : "repository-workspace-git-collapsed")} {(_activeTool == "Git" ? "repository-workspace-git-tab" : string.Empty)} {(_activeTool == "Git" && _gitBottomPanelCollapsed ? "repository-workspace-git-bottom-collapsed" : string.Empty)} {(IsGroupNonOwner ? "repository-workspace-no-terminal" : string.Empty)}")" hidden="@(_activeTool is "Code" or "Database")"
              style="@($"--repository-git-height: {(_gitPanelHeight / 100).ToString(System.Globalization.CultureInfo.InvariantCulture)}fr; --repository-git-bottom-height: {(_gitBottomPanelHeight / 100).ToString(System.Globalization.CultureInfo.InvariantCulture)}fr; --repository-agent-height: {(1 - _gitPanelHeight / 100).ToString(System.Globalization.CultureInfo.InvariantCulture)}fr")">
         <div class="repository-agent-workspace">
         @if (!_workspaceSettingsLoaded)
@@ -744,6 +744,7 @@
         </div>
 
         <div class="repository-workspace-git-splitter @(_activeTool == "Git" ? "repository-git-bottom-splitter" : null)" @ref="_workspaceSplitterGrip" role="separator" aria-orientation="horizontal"
+             hidden="@(_activeTool == "Git" && (_gitBottomPanelCollapsed || _gitBottomPanelHeight <= 0))"
              aria-label="@(_activeTool == "Git" ? L.T("Resize Git bottom panel") : L.T("Resize terminal and Git panels"))"
              aria-valuemin="0" aria-valuemax="100" aria-valuenow="@(_activeTool == "Git" ? _gitBottomPanelHeight : _gitPanelHeight)"
              tabindex="0">
@@ -765,7 +766,7 @@
         </div>
         @if (_activeTool == "Git")
         {
-            <section class="repository-git-bottom-panel" aria-label="@L.T("Git bottom panel")" @ref="_gitBottomPanel">
+            <section class="repository-git-bottom-panel" aria-label="@L.T("Git bottom panel")" hidden="@(_gitBottomPanelCollapsed || _gitBottomPanelHeight <= 0)" @ref="_gitBottomPanel">
                 <header class="repository-editor-bottom-header">
                     <div class="repository-editor-bottom-tabs" role="tablist" aria-label="@L.T("Git bottom panel tabs")">
                         @if (!IsGroupNonOwner)
@@ -788,6 +789,8 @@
                                            title="@L.T("Clear Git messages")" Disabled="@(_gitActivities.Count == 0)" OnClick="ClearGitActivities" />
                         </div>
                     }
+                    <MudIconButton Size="Size.Small" Icon="@Icons.Material.Filled.ExpandMore" aria-label="@L.T("Collapse bottom panel")"
+                                   title="@L.T("Collapse bottom panel")" OnClick="CollapseGitBottomPanel" />
                 </header>
                 @if (!IsGroupNonOwner)
                 {
@@ -841,6 +844,13 @@
                     <span class="repository-unified-behind" title="@L.T("Behind")">↓ @snapshot.Behind</span>
                 }
             </div>
+            @if (_activeTool == "Git" && _gitBottomPanelCollapsed)
+            {
+                <MudTooltip Text="@L.T("Open bottom panel")">
+                    <MudIconButton Size="Size.Small" Icon="@Icons.Material.Filled.ExpandLess" aria-label="@L.T("Open bottom panel")"
+                                   title="@L.T("Open bottom panel")" OnClick="OpenGitBottomPanel" />
+                </MudTooltip>
+            }
             @if (_activeTool == "AI" && ShowCodeBadgerTerminal &&
                  _terminalSessions.FirstOrDefault(candidate => candidate.Id == _selectedTerminalSessionId) is { } statusSession)
             {
@@ -929,9 +939,10 @@
     private bool _gitWorkspaceSplitterAttached;
     private double _gitPanelHeight = 100;
     private double _gitBottomPanelHeight = 32;
+    private bool _gitBottomPanelCollapsed = true;
     private bool _isGitExpanded;
     private bool _gitPanelWasOpened;
-    private string _gitBottomTab = "Terminal";
+    private string _gitBottomTab = "Git info";
     private readonly Guid _gitTerminalSessionId = Guid.NewGuid();
     private IReadOnlyList<GitActivityService.GitActivity> _gitActivities = [];
     private string _activeTool = "AI";
@@ -980,7 +991,7 @@
         if (tool is "AI" or "Git")
         {
             if (tool == "Git")
-                _gitBottomTab = IsGroupNonOwner ? "Git info" : "Terminal";
+                _gitBottomTab = "Git info";
             _isGitExpanded = tool == "Git" || IsGroupNonOwner;
             if (_isGitExpanded)
             {
@@ -1670,10 +1681,22 @@
     private void SetGitBottomTab(string tab)
     {
         _gitBottomTab = tab;
+        _gitBottomPanelCollapsed = false;
         if (_gitBottomPanelHeight <= 0)
             _gitBottomPanelHeight = 32;
         _isGitExpanded = true;
         _gitPanelWasOpened = true;
+    }
+
+    private void CollapseGitBottomPanel() => _gitBottomPanelCollapsed = true;
+
+    private void OpenGitBottomPanel()
+    {
+        _gitBottomPanelCollapsed = false;
+        if (_gitBottomPanelHeight <= 0)
+            _gitBottomPanelHeight = 32;
+        if (_gitBottomTab == "Git info" && _gitActivities.Count == 0)
+            _gitBottomTab = "Terminal";
     }
 
     private void RefreshGitActivities() => _gitActivities = GitActivity.GetActivities(Repository.Path);
@@ -1687,7 +1710,18 @@
                 OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
             _ = InvokeAsync(() =>
             {
+                var latestActivityId = _gitActivities.LastOrDefault()?.Id;
                 RefreshGitActivities();
+                var hasNewActivity = _gitActivities.LastOrDefault()?.Id is { } currentId && currentId != latestActivityId;
+                if (hasNewActivity && _activeTool == "Git")
+                {
+                    _gitBottomTab = "Git info";
+                    _gitBottomPanelCollapsed = false;
+                    if (_gitBottomPanelHeight <= 0)
+                        _gitBottomPanelHeight = 32;
+                    _isGitExpanded = true;
+                    _gitPanelWasOpened = true;
+                }
                 StateHasChanged();
             });
     }
@@ -1883,17 +1917,19 @@
         if (groupChanged && previousGroupId is not null && currentGroupId is not null)
         {
             _activeTool = "Git";
-            _gitBottomTab = IsGroupNonOwner ? "Git info" : "Terminal";
+            _gitBottomTab = "Git info";
             _isGitExpanded = true;
+            _gitBottomPanelCollapsed = true;
             _gitPanelWasOpened = true;
             _gitBottomPanelHeight = 32;
         }
         if (!_workspaceToolInitialized && RepositoryGroup is { CodeBadgerTerminalEnabled: true } && !IsSharedAiOwner)
         {
             _activeTool = "Git";
-            _gitBottomTab = IsGroupNonOwner ? "Git info" : "Terminal";
+            _gitBottomTab = "Git info";
             _gitPanelWasOpened = true;
             _isGitExpanded = true;
+            _gitBottomPanelCollapsed = true;
         }
         _workspaceToolInitialized = true;
 
@@ -4747,6 +4783,8 @@
             _gitBottomPanelHeight = size;
         else
             _gitPanelHeight = size;
+        if (_activeTool == "Git" && size <= 0)
+            _gitBottomPanelCollapsed = true;
         _isGitExpanded = _activeTool == "Git" ? size > 0 : _gitPanelHeight > 0;
         if (_isGitExpanded)
             _gitPanelWasOpened = true;

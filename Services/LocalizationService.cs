@@ -1303,6 +1303,8 @@ public sealed class LocalizationService
         ["Git info"] = ["Git info", "Git-info", "Git-Info", "Infos Git"],
         ["Git bottom panel"] = ["Git bottom panel", "Git-onderpaneel", "Git-Unterbereich", "Panneau inférieur Git"],
         ["Git bottom panel tabs"] = ["Git bottom panel tabs", "Git-onderpaneeltabs", "Git-Unterbereich-Tabs", "Onglets du panneau inférieur Git"],
+        ["Collapse bottom panel"] = ["Collapse bottom panel", "Onderpaneel inklappen", "Unterbereich einklappen", "Réduire le panneau inférieur"],
+        ["Open bottom panel"] = ["Open bottom panel", "Onderpaneel openen", "Unterbereich öffnen", "Ouvrir le panneau inférieur"],
         ["Clear Git messages"] = ["Clear Git messages", "Git-meldingen wissen", "Git-Meldungen löschen", "Effacer les messages Git"],
         ["No Git messages yet."] = ["No Git messages yet.", "Nog geen Git-meldingen.", "Noch keine Git-Meldungen.", "Aucun message Git pour le moment."],
         ["Fetch completed."] = ["Fetch completed.", "Fetch voltooid.", "Fetch abgeschlossen.", "Fetch terminé."],

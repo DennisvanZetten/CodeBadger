@@ -2599,6 +2599,11 @@ html[data-platform="macos"] .repository-activity-spinner-opencode::before {
     grid-template-rows: minmax(0, 1fr) 14px 0fr;
 }
 
+.repository-workspace.repository-workspace-git-tab.repository-workspace-git-bottom-collapsed {
+    grid-template-rows: minmax(0, 1fr);
+}
+.repository-workspace.repository-workspace-git-tab.repository-workspace-git-bottom-collapsed > .repository-workspace-git-splitter { display: none; }
+
 .repository-workspace.repository-workspace-git-tab {
     grid-template-rows: minmax(0, 1fr) 14px minmax(0, var(--repository-git-bottom-height, 0.32fr));
 }
@@ -2611,6 +2616,7 @@ html[data-platform="macos"] .repository-activity-spinner-opencode::before {
 .repository-workspace-git-tab > .repository-git-panel { grid-row: 1; }
 .repository-workspace-git-tab > .repository-workspace-git-splitter { grid-row: 2; }
 .repository-workspace-git-tab > .repository-git-bottom-panel { grid-row: 3; }
+.repository-workspace-git-tab.repository-workspace-git-bottom-collapsed > .repository-git-bottom-panel { display: none; }
 .repository-workspace-git-tab.repository-workspace-git-collapsed > .repository-workspace-git-splitter { display: block; }
 .repository-workspace-git-tab.repository-workspace-git-collapsed > .repository-git-panel { display: flex; }
 .repository-workspace-git-tab > .repository-git-panel,

@@ -272,7 +272,62 @@ window.codeBadgerEditor = {
         else if (activeBox.bottom > listBox.bottom)
             list.scrollTop += activeBox.bottom - listBox.bottom;
     },
-    updateSearchResultsList: function (host, results, query, dotNetReference) {
+    attachSearchResultColumnResize: function (host, dotNetReference, initialWidth) {
+        if (!host || !dotNetReference || host._searchResultResizeAttached) return;
+        host._searchResultResizeAttached = true;
+        host.style.setProperty("--search-file-width", `${initialWidth || 300}px`);
+        let pointerId = null;
+        let width = initialWidth || 300;
+        const setWidth = value => {
+            const list = host.querySelector(".repository-editor-search-results-list");
+            const maxWidth = Math.min(900, (list?.clientWidth || host.clientWidth) * 0.7);
+            width = Math.round(Math.max(120, Math.min(maxWidth, value)));
+            host.style.setProperty("--search-file-width", `${width}px`);
+            list?.style.setProperty("--search-file-width", `${width}px`);
+            list?.querySelector(".repository-editor-search-result-heading")?.style.setProperty("--search-file-width", `${width}px`);
+            const splitter = host.querySelector(".repository-editor-search-result-resizer");
+            splitter?.setAttribute("aria-valuenow", String(width));
+        };
+        const move = event => {
+            if (event.pointerId !== pointerId) return;
+            event.preventDefault();
+            const list = host.querySelector(".repository-editor-search-results-list");
+            if (!list) return;
+            setWidth(event.clientX - list.getBoundingClientRect().left);
+        };
+        const finish = event => {
+            if (pointerId === null || (event?.pointerId != null && event.pointerId !== pointerId)) return;
+            const commit = event?.type === "pointerup" && host.isConnected;
+            pointerId = null;
+            document.body.classList.remove("repository-editor-resizing-x");
+            document.removeEventListener("pointermove", move, true);
+            document.removeEventListener("pointerup", finish, true);
+            document.removeEventListener("pointercancel", finish, true);
+            if (commit) dotNetReference.invokeMethodAsync("SetSearchResultFileWidth", width).catch(() => {});
+        };
+        host.addEventListener("pointerdown", event => {
+            if (!event.target.closest(".repository-editor-search-result-resizer") || event.button !== 0) return;
+            event.preventDefault();
+            pointerId = event.pointerId;
+            width = parseFloat(getComputedStyle(host).getPropertyValue("--search-file-width")) || 300;
+            document.body.classList.add("repository-editor-resizing-x");
+            document.addEventListener("pointermove", move, true);
+            document.addEventListener("pointerup", finish, true);
+            document.addEventListener("pointercancel", finish, true);
+        });
+        host.addEventListener("keydown", event => {
+            if (!event.target.closest(".repository-editor-search-result-resizer")) return;
+            const current = parseFloat(getComputedStyle(host).getPropertyValue("--search-file-width")) || 300;
+            if (event.key === "ArrowLeft") setWidth(current - 20);
+            else if (event.key === "ArrowRight") setWidth(current + 20);
+            else if (event.key === "Home") setWidth(120);
+            else if (event.key === "End") setWidth(900);
+            else return;
+            event.preventDefault();
+            dotNetReference.invokeMethodAsync("SetSearchResultFileWidth", width).catch(() => {});
+        });
+    },
+    updateSearchResultsList: function (host, results, query, dotNetReference, fileWidth, fileLabel, contentLabel, lineLabel, resizeLabel) {
         if (!host || !Array.isArray(results)) return;
         let list = host.querySelector(":scope > .repository-editor-search-results-list");
         if (!list) {
@@ -281,6 +336,7 @@ window.codeBadgerEditor = {
             list.className = "repository-editor-search-results-list";
             host.append(list);
         }
+        list.style.setProperty("--search-file-width", `${fileWidth || 300}px`);
         if (!list.__searchResultClickHandler && dotNetReference) {
             list.__searchResultClickHandler = event => {
                 const result = event.target.closest(".repository-editor-search-result");
@@ -292,6 +348,30 @@ window.codeBadgerEditor = {
         }
 
         const fragment = document.createDocumentFragment();
+        const heading = document.createElement("div");
+        heading.className = "repository-editor-search-result-heading";
+        heading.setAttribute("role", "row");
+        heading.style.setProperty("--search-file-width", `${fileWidth || 300}px`);
+        const file = document.createElement("span");
+        file.setAttribute("role", "columnheader");
+        file.textContent = fileLabel;
+        const resizer = document.createElement("div");
+        resizer.className = "repository-editor-search-result-resizer";
+        resizer.setAttribute("role", "separator");
+        resizer.setAttribute("aria-orientation", "vertical");
+        resizer.setAttribute("aria-label", resizeLabel);
+        resizer.setAttribute("aria-valuemin", "120");
+        resizer.setAttribute("aria-valuemax", "900");
+        resizer.setAttribute("aria-valuenow", String(fileWidth || 300));
+        resizer.tabIndex = 0;
+        const content = document.createElement("span");
+        content.setAttribute("role", "columnheader");
+        content.textContent = contentLabel;
+        const lineHeading = document.createElement("span");
+        lineHeading.setAttribute("role", "columnheader");
+        lineHeading.textContent = lineLabel;
+        heading.append(file, resizer, content, lineHeading);
+        fragment.append(heading);
         for (const [index, result] of results.entries()) {
             const button = document.createElement("button");
             button.type = "button";
@@ -325,7 +405,9 @@ window.codeBadgerEditor = {
             after.className = "repository-editor-search-context";
             after.textContent = result.snippet.slice(afterStart, afterEnd) + (afterEnd < result.snippet.length ? "…" : "");
             snippet.append(before, hit, after);
-            button.append(location, line, snippet);
+            const spacer = document.createElement("span");
+            spacer.setAttribute("aria-hidden", "true");
+            button.append(location, spacer, snippet, line);
             fragment.append(button);
         }
         const scrollTop = list.scrollTop;

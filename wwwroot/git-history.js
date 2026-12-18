@@ -285,7 +285,10 @@ export function attachHistorySplitter(root = document) {
                 event.stopPropagation();
                 document.getSelection()?.removeAllRanges();
                 freezePanelHeights();
-                try { splitter.setPointerCapture(event.pointerId); } catch { }
+                if (document.documentElement.dataset.platform === "macos") {
+                    try { splitter.setPointerCapture(event.pointerId); } catch { }
+                }
+                splitter.focus({ preventScroll: true });
                 dragging = true;
                 document.body.classList.add("git-commit-section-resizing");
                 document.addEventListener("pointermove", onPointerMove, true);

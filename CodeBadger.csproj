@@ -87,6 +87,8 @@
         <PackageReference Include="Tomlyn" Version="2.11.0" />
         <PackageReference Include="YamlDotNet" Version="16.3.0" />
         <PackageReference Include="Microsoft.Data.SqlClient" Version="6.1.3" />
+        <PackageReference Include="Microsoft.Data.Sqlite.Core" Version="10.0.16" />
+        <PackageReference Include="SQLitePCLRaw.bundle_e_sqlite3" Version="2.1.14" />
         <!-- SqlClient 6.1.3 pulls an older MSAL version whose macOS detection rejects Mac Catalyst. -->
         <PackageReference Include="Microsoft.Identity.Client" Version="4.83.3" />
         <PackageReference Include="MongoDB.Driver" Version="3.5.0" />

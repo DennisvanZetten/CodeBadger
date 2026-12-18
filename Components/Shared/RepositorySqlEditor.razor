@@ -294,6 +294,14 @@
                                     <MudSelectItem T="string" Value="@database">@database</MudSelectItem>
                                 }
                             </MudSelect>
+                            @if (_connectedProfile is not null)
+                            {
+                                <RepositorySqlAiSourcesMenu @key="(_activeTabId, _connectedProfile.Id, _selectedDatabase)"
+                                    Session="@AiSessions.Get(RepositoryId, _activeTabId, _connectedProfile.Id, _selectedDatabase)"
+                                    Profile="@_connectedProfile" Database="@_selectedDatabase"
+                                    AvailableSources="@AvailableAiSources" Disabled="@_busy"
+                                    OnChanged="@(() => AiSessions.NotifyConversationChanged(RepositoryId))" />
+                            }
                             <MudButton Class="repository-sql-run-stop" Size="Size.Small"
                                        Variant="Variant.Filled" Color="@(_queryInProgress ? Color.Error : Color.Primary)"
                                        StartIcon="@(_queryInProgress ? Icons.Material.Filled.Stop : Icons.Material.Filled.PlayArrow)"

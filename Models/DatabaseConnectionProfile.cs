@@ -57,6 +57,15 @@ public sealed class DatabaseConnectionProfile
 
 public sealed record SqlAiAvailableSource(DatabaseConnectionProfile Profile, string Database);
 
+public static class SqlAiSourceIdentity
+{
+    public static string Get(SqlAiAvailableSource source) => System.Text.Json.JsonSerializer.Serialize(new
+    {
+        source.Profile.Id, source.Profile.Engine, source.Profile.Endpoint, source.Profile.UserName,
+        source.Profile.UseIntegratedSecurity, source.Profile.AzureAuthentication, source.Database
+    });
+}
+
 public sealed class DatabaseQueryTab
 {
     public Guid Id { get; set; } = Guid.NewGuid();

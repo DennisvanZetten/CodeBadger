@@ -1,0 +1,117 @@
+@implements IDisposable
+@inject LocalizationService L
+
+<MudMenu Icon="@Icons.Material.Filled.Storage" Size="Size.Small" Dense="true"
+         AriaLabel="@L.T("Database sources")" Disabled="@Disabled"
+         AnchorOrigin="Origin.BottomRight" TransformOrigin="Origin.TopRight"
+         PopoverClass="repository-sql-ai-sources-popover">
+    <div class="repository-sql-ai-sources-menu">
+        <MudText Typo="Typo.subtitle2">@L.T("Database sources")</MudText>
+        <MudText Typo="Typo.caption" Color="Color.Secondary">@L.T("Selecting a database allows the AI to automatically read and send all rows of any requested columns to the AI provider during this session. Schema metadata from connected databases may also be explored. After restart, select again to grant automatic access.")</MudText>
+        <div class="repository-sql-ai-source-row">
+            <MudText Typo="Typo.body2">@SourceLabel(CurrentSource) (@L.T("Current database"))</MudText>
+            <MudCheckBox T="bool" Value="@HasAutomaticAccess(CurrentSource)" ValueChanged="@(value => SetAutomaticAccessAsync(CurrentSource, value))"
+                         Disabled="@ChangesDisabled" Label="@L.T("Allow automatic data access")" />
+        </div>
+        @foreach (var source in AvailableSources.Where(source => Key(source) != CurrentSource))
+        {
+            var key = Key(source);
+            <div class="repository-sql-ai-source-row" @key="key">
+                <MudCheckBox T="bool" Value="@Session.SelectedSources.Contains(key)" ValueChanged="@(value => SetSourceAsync(key, value))"
+                             Disabled="@ChangesDisabled" Label="@SourceLabel(key)" />
+                @if (Session.SelectedSources.Contains(key) && !HasAutomaticAccess(key))
+                {
+                    <MudCheckBox T="bool" Value="false" ValueChanged="@(value => SetAutomaticAccessAsync(key, value))"
+                                 Disabled="@ChangesDisabled" Label="@L.T("Allow automatic data access")" />
+                }
+            </div>
+        }
+        @foreach (var key in Session.SelectedSources.Where(key => !AvailableSources.Any(source => Key(source) == key)).ToList())
+        {
+            <div class="repository-sql-ai-source-row" @key="key">
+                <MudCheckBox T="bool" Value="true" ValueChanged="@(value => SetSourceAsync(key, value))"
+                             Disabled="@ChangesDisabled" Label="@(SourceLabel(key) + " — " + L.T("Not connected"))" />
+            </div>
+        }
+        @if (Session.Generating || Session.PendingDataRequest is not null)
+        {
+            <MudText Typo="Typo.caption" Color="Color.Secondary">@L.T("Finish the current AI request before changing database sources.")</MudText>
+        }
+    </div>
+</MudMenu>
+
+@code {
+    [Parameter, EditorRequired] public RepositorySqlAiSession Session { get; set; } = null!;
+    [Parameter, EditorRequired] public DatabaseConnectionProfile Profile { get; set; } = null!;
+    [Parameter] public string Database { get; set; } = string.Empty;
+    [Parameter] public IReadOnlyList<SqlAiAvailableSource> AvailableSources { get; set; } = [];
+    [Parameter] public bool Disabled { get; set; }
+    [Parameter] public EventCallback OnChanged { get; set; }
+
+    private RepositorySqlAiSession? _subscribedSession;
+    private bool _disposed;
+    private bool ChangesDisabled => Disabled || Session.Generating || Session.PendingDataRequest is not null;
+    private SqlAiSourceKey CurrentSource => new(Profile.Id, Database);
+    private static SqlAiSourceKey Key(SqlAiAvailableSource source) => new(source.Profile.Id, source.Database);
+    private SqlAiAvailableSource? FindSource(SqlAiSourceKey key) => AvailableSources.FirstOrDefault(source => Key(source) == key);
+    private string SourceLabel(SqlAiSourceKey key) => (FindSource(key)?.Profile.Name ?? L.T("Not connected")) + " / " + key.Database + " [" + key.ProfileId.ToString("N")[..8] + "]";
+    private bool HasAutomaticAccess(SqlAiSourceKey key) => FindSource(key) is { } source
+        && Session.AutomaticDataSources.TryGetValue(key, out var identity) && identity == SqlAiSourceIdentity.Get(source);
+
+    protected override void OnParametersSet()
+    {
+        if (ReferenceEquals(_subscribedSession, Session)) return;
+        if (_subscribedSession is not null) _subscribedSession.Changed -= SessionChanged;
+        _subscribedSession = Session;
+        Session.Changed += SessionChanged;
+    }
+
+    private void SessionChanged()
+    {
+        if (!_disposed) _ = InvokeAsync(StateHasChanged);
+    }
+
+    private async Task SetSourceAsync(SqlAiSourceKey key, bool selected)
+    {
+        if (ChangesDisabled) return;
+        if (selected)
+        {
+            var source = FindSource(key);
+            if (source is null) return;
+            Session.SelectedSources.Add(key);
+            Session.AutomaticDataSources[key] = SqlAiSourceIdentity.Get(source);
+        }
+        else
+        {
+            Session.SelectedSources.Remove(key);
+            Session.AutomaticDataSources.Remove(key);
+        }
+        await SourcesChangedAsync();
+    }
+
+    private async Task SetAutomaticAccessAsync(SqlAiSourceKey key, bool selected)
+    {
+        if (ChangesDisabled || (key != CurrentSource && !Session.SelectedSources.Contains(key))) return;
+        var source = FindSource(key);
+        if (source is null) return;
+        if (selected) Session.AutomaticDataSources[key] = SqlAiSourceIdentity.Get(source);
+        else Session.AutomaticDataSources.Remove(key);
+        await SourcesChangedAsync();
+    }
+
+    private async Task SourcesChangedAsync()
+    {
+        Session.AccessVersion++;
+        Session.ApprovedDataScope.Clear();
+        Session.ApprovedSourceIdentities.Clear();
+        Session.ApprovedDataContext = string.Empty;
+        Session.NotifyChanged();
+        await OnChanged.InvokeAsync();
+    }
+
+    public void Dispose()
+    {
+        _disposed = true;
+        if (_subscribedSession is not null) _subscribedSession.Changed -= SessionChanged;
+    }
+}

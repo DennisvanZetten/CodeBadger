@@ -72,6 +72,38 @@ catch (InvalidOperationException) { }
 var schemaPlan = AiSqlResponseParser.Parse("{\"message\":\"\",\"schemaRequests\":[\"" + otherSource.Id + "\"]}");
 if (schemaPlan.SchemaRequests!.Single() != otherSource.Id || schemaPlan.DataRequests!.Count != 0)
     throw new Exception("Schema exploration request was not parsed independently of data requests.");
+var temp = Path.Combine(Path.GetTempPath(), "codebadger-comparison-test-" + Guid.NewGuid().ToString("N"));
+try
+{
+    static async IAsyncEnumerable<object?[]> Rows(IEnumerable<object?> values)
+    {
+        foreach (var value in values) { yield return [value]; await Task.Yield(); }
+    }
+    var left = Enumerable.Range(0, 1000).Select(x => (object?)x).Concat([2, null]);
+    var right = Enumerable.Range(500, 1000).Select(x => (object?)(long)x).Concat([500L, null]);
+    var result = await SqlAiLocalComparison.CompareAsync(temp, Rows(left), Rows(right));
+    if (result.LeftRows != 1002 || result.RightRows != 1002 || result.LeftMatched != 500 || result.RightMatched != 501 ||
+        result.LeftUnmatched != 502 || result.RightUnmatched != 501 || result.LeftNullKeys != 1 || result.RightNullKeys != 1 ||
+        result.LeftDuplicateKeys != 1 || result.RightDuplicateKeys != 1)
+        throw new Exception("Local comparison did not correctly process all rows, nulls and duplicates.");
+    if (Directory.EnumerateFileSystemEntries(temp).Any()) throw new Exception("Temporary data was not removed.");
+    try
+    {
+        await SqlAiLocalComparison.CompareAsync(temp, Rows([1]), Rows(["1"]));
+        throw new Exception("Incompatible key types were compared.");
+    }
+    catch (InvalidOperationException exception) when (exception.Message.Contains("types differ")) { }
+    if (Directory.EnumerateFileSystemEntries(temp).Any()) throw new Exception("Temporary data was not removed after failure.");
+    var textResult = await SqlAiLocalComparison.CompareAsync(temp, Rows(["Abc", "abc", null]), Rows(["abc"]));
+    if (textResult.LeftMatched != 1 || textResult.LeftUnmatched != 2 || textResult.LeftNullKeys != 1)
+        throw new Exception("Comparison must be case-sensitive and not match null keys.");
+    using var cancelled = new CancellationTokenSource();
+    cancelled.Cancel();
+    try { await SqlAiLocalComparison.CompareAsync(temp, Rows([1]), Rows([1]), cancelled.Token); throw new Exception("Cancellation was ignored."); }
+    catch (OperationCanceledException) { }
+    if (Directory.EnumerateFileSystemEntries(temp).Any()) throw new Exception("Temporary data was not removed after cancellation.");
+}
+finally { if (Directory.Exists(temp)) Directory.Delete(temp, true); }
 restored.Conversation.Add(new SqlAiConversationMessage(true, "newer"));
 restoredStore.Restore(repository, firstTab, snapshot);
 if (restored.Conversation.Count != 3) throw new Exception("Reload replaced newer in-memory history.");

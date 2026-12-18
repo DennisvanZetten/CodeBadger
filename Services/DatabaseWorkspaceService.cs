@@ -388,10 +388,36 @@ public sealed class DatabaseWorkspaceService
                 }
                 if (count == 0) output.AppendLine("(no rows)");
             }
-
             output.AppendLine();
         }
         return output.ToString();
+    }
+
+    internal async IAsyncEnumerable<object?[]> ReadComparisonKeysAsync(DatabaseConnectionProfile profile, string password,
+        string database, string objectName, IReadOnlyList<string> columns,
+        [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken = default)
+    {
+        if (profile.Engine == DatabaseEngine.MongoDb)
+            throw new InvalidOperationException("Full local comparison currently supports SQL Server and Azure SQL only.");
+        var objects = await GetObjectsAsync(profile, password, database, cancellationToken);
+        if (!objects.Contains(objectName, StringComparer.Ordinal)) throw new InvalidOperationException("The comparison table is unavailable.");
+        var availableColumns = await GetColumnsAsync(profile, password, database, objectName, cancellationToken);
+        if (columns.Count == 0 || columns.Any(column => !availableColumns.Contains(column, StringComparer.Ordinal)))
+            throw new InvalidOperationException("The comparison key is unavailable.");
+        var parts = objectName.Split('.', 2);
+        if (parts.Length != 2) throw new InvalidOperationException("Invalid table name.");
+        static string Quote(string value) => "[" + value.Replace("]", "]]", StringComparison.Ordinal) + "]";
+        await using var connection = CreateSqlConnection(profile.ForDatabase(database), password);
+        await connection.OpenAsync(cancellationToken);
+        await using var command = connection.CreateCommand();
+        command.CommandText = $"SELECT {string.Join(", ", columns.Select(Quote))} FROM {Quote(parts[0])}.{Quote(parts[1])}";
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        while (await reader.ReadAsync(cancellationToken))
+        {
+            var row = new object?[columns.Count];
+            for (var i = 0; i < row.Length; i++) row[i] = await reader.IsDBNullAsync(i, cancellationToken) ? null : reader.GetValue(i);
+            yield return row;
+        }
     }
 
     public async Task<IReadOnlyList<string>> GetColumnsAsync(DatabaseConnectionProfile profile, string password,

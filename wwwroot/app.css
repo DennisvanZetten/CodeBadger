@@ -5140,9 +5140,10 @@ body.repository-sql-resizing-y * { cursor: row-resize !important; }
 .repository-sql-ai-session[hidden], .repository-sql-ai-session-host[hidden] { display: none; }
 .repository-sql-ai-panel { display: flex; min-height: 0; min-width: 0; flex: 1 1 auto; flex-direction: column; }
 .repository-sql-ai-panel-header { flex: 0 0 auto; padding: 0.25rem 0.75rem; border-bottom: 1px solid var(--mud-palette-lines-default); }
-.repository-sql-ai-sources { flex: 0 1 auto; max-height: 12rem; overflow: auto; padding: 0.35rem 0.75rem; border-bottom: 1px solid var(--mud-palette-lines-default); }
-.repository-sql-ai-sources summary { cursor: pointer; }
-.repository-sql-ai-sources .mud-checkbox { display: flex; }
+.repository-sql-ai-sources-popover { z-index: 1402; }
+.repository-sql-ai-sources-menu { width: min(26rem, 85vw); max-height: min(28rem, 65vh); overflow: auto; padding: 0.75rem; }
+.repository-sql-ai-source-row { border-top: 1px solid var(--mud-palette-lines-default); padding: 0.25rem 0; }
+.repository-sql-ai-source-row .mud-checkbox { display: flex; margin: 0; }
 .repository-sql-ai-panel-content { min-height: 0; flex: 1 1 auto; padding: 0.75rem; overflow: auto; }
 .repository-sql-ai-conversation { display: flex; min-height: 5rem; flex-direction: column; gap: 0.65rem; padding: 0.5rem 0; }
 .repository-sql-ai-message { max-width: min(90%, 70rem); padding: 0.55rem 0.75rem; border: 1px solid var(--mud-palette-lines-default); border-radius: 0.55rem; background: var(--mud-palette-background); }

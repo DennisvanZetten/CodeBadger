@@ -9,5 +9,8 @@
     <Compile Include="../../Services/AiSqlResponseParser.cs" Link="AiSqlResponseParser.cs" />
     <Compile Include="../../Services/AiSqlPromptBuilder.cs" Link="AiSqlPromptBuilder.cs" />
     <Compile Include="../../Services/RepositorySqlAiSessionStore.cs" Link="RepositorySqlAiSessionStore.cs" />
+    <Compile Include="../../Services/SqlAiLocalComparison.cs" Link="SqlAiLocalComparison.cs" />
+    <PackageReference Include="Microsoft.Data.Sqlite.Core" Version="10.0.16" />
+    <PackageReference Include="SQLitePCLRaw.bundle_e_sqlite3" Version="2.1.14" />
   </ItemGroup>
 </Project>

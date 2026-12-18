@@ -41,7 +41,7 @@ public sealed class RepositorySqlAiSessionStore
     public void RemoveTab(Guid repository, Guid tab)
     {
         foreach (var key in _sessions.Keys.Where(key => key.Repository == repository && key.Tab == tab))
-            _sessions.TryRemove(key, out _);
+            if (_sessions.TryRemove(key, out var session)) session.AccessVersion++;
     }
 
     internal void NotifyConversationChanged(Guid repository) => ConversationChanged?.Invoke(repository);
@@ -67,6 +67,7 @@ public sealed class RepositorySqlAiSession
     internal Dictionary<SqlAiSourceKey, string> ApprovedSourceIdentities { get; } = [];
     public int AutomaticReadsThisTurn { get; set; }
     public bool RequestDataDeclined { get; set; }
+    internal long AccessVersion { get; set; }
     public event Action? Changed;
     public void NotifyChanged() => Changed?.Invoke();
 }
@@ -77,7 +78,7 @@ public sealed record SqlAiSourceKey(Guid ProfileId, string Database)
     public string Id => ProfileId.ToString("N") + ":" + Database;
 }
 internal sealed record SqlAiValidatedObjectRequest(SqlAiSourceKey Source, string SourceIdentity, string ObjectName, List<string> Columns, string Reason);
-internal sealed record SqlAiPendingDataRequest(List<SqlAiValidatedObjectRequest> Selections, string Provider);
+internal sealed record SqlAiPendingDataRequest(List<SqlAiValidatedObjectRequest> Selections, string Provider, AiSqlComparisonPlan? Comparison = null);
 
 public sealed class RepositorySqlAiConversationSnapshot
 {

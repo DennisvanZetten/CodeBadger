@@ -251,20 +251,22 @@ export function attachHistorySplitter(root = document) {
             const properties = ["--git-unstaged-height", "--git-staged-height", "--git-message-height"];
             const minHeights = [96, 96, 128];
             let dragging = false;
-            const freezePanelHeights = () => {
-                for (const [index, panel] of panels.entries())
-                    sidePanel.style.setProperty(properties[index], `${panel.getBoundingClientRect().height}px`);
+            const applyPanelHeights = heights => {
+                for (const [index, height] of heights.entries())
+                    sidePanel.style.setProperty(properties[index], `${Math.max(1, height)}fr`);
             };
             const resizeAt = clientY => {
-                const firstHeight = first.getBoundingClientRect().height;
-                const secondHeight = second.getBoundingClientRect().height;
+                const heights = panels.map(panel => panel.getBoundingClientRect().height);
+                const firstHeight = heights[boundary];
+                const secondHeight = heights[boundary + 1];
                 const splitterHeight = splitter.getBoundingClientRect().height;
                 const rowGap = parseFloat(getComputedStyle(sidePanel).rowGap) || 0;
                 const pairHeight = firstHeight + secondHeight;
                 const desiredFirstHeight = clientY - first.getBoundingClientRect().top - rowGap - splitterHeight / 2;
                 const nextFirstHeight = Math.max(minHeights[boundary], Math.min(pairHeight - minHeights[boundary + 1], desiredFirstHeight));
-                sidePanel.style.setProperty(properties[boundary], `${nextFirstHeight}px`);
-                sidePanel.style.setProperty(properties[boundary + 1], `${pairHeight - nextFirstHeight}px`);
+                heights[boundary] = nextFirstHeight;
+                heights[boundary + 1] = pairHeight - nextFirstHeight;
+                applyPanelHeights(heights);
             };
             const onPointerMove = event => {
                 if (!dragging) return;
@@ -284,7 +286,6 @@ export function attachHistorySplitter(root = document) {
                 event.preventDefault();
                 event.stopPropagation();
                 document.getSelection()?.removeAllRanges();
-                freezePanelHeights();
                 if (document.documentElement.dataset.platform === "macos") {
                     try { splitter.setPointerCapture(event.pointerId); } catch { }
                 }
@@ -298,12 +299,13 @@ export function attachHistorySplitter(root = document) {
             const onKeyDown = event => {
                 if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
                 event.preventDefault();
-                freezePanelHeights();
-                const firstHeight = first.getBoundingClientRect().height;
-                const secondHeight = second.getBoundingClientRect().height;
+                const heights = panels.map(panel => panel.getBoundingClientRect().height);
+                const firstHeight = heights[boundary];
+                const secondHeight = heights[boundary + 1];
                 const nextFirstHeight = Math.max(minHeights[boundary], Math.min(firstHeight + secondHeight - minHeights[boundary + 1], firstHeight + (event.key === "ArrowDown" ? 20 : -20)));
-                sidePanel.style.setProperty(properties[boundary], `${nextFirstHeight}px`);
-                sidePanel.style.setProperty(properties[boundary + 1], `${firstHeight + secondHeight - nextFirstHeight}px`);
+                heights[boundary] = nextFirstHeight;
+                heights[boundary + 1] = firstHeight + secondHeight - nextFirstHeight;
+                applyPanelHeights(heights);
             };
 
             splitter.addEventListener("pointerdown", startDragging);

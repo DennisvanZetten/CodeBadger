@@ -20,7 +20,7 @@ public sealed class RepositoryEditorService
     {
         ".git", "node_modules", "bin", "obj", ".vs", ".idea"
     };
-        private static readonly JsonSerializerOptions SearchIndexJsonOptions = new() { PropertyNameCaseInsensitive = true };
+    private static readonly JsonSerializerOptions SearchIndexJsonOptions = new() { PropertyNameCaseInsensitive = true };
     private readonly ConcurrentDictionary<string, RepositoryTextIndex> _searchIndexes = new(
         OperatingSystem.IsWindows() || OperatingSystem.IsMacOS() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
 
@@ -250,6 +250,20 @@ public sealed class RepositoryEditorService
                 await LoadAsync(cancellationToken);
                 var resultsByFile = new Dictionary<string, IReadOnlyList<RepositoryEditorSearchResult>>(_documents.Comparer);
                 var cachedResultsByFile = new HashSet<string>(_documents.Comparer);
+                // The scan below can call this once per matching file, which can be thousands of
+                // times during the initial index build. Each call dispatches to the UI thread, so
+                // without throttling it floods the UI message queue and the app appears to hang.
+                var lastUiPublishUtcTicks = 0L;
+                async Task PublishToCallerAsync(bool force = false)
+                {
+                    if (resultsFound is null) return;
+                    var nowUtcTicks = DateTime.UtcNow.Ticks;
+                    if (!force && lastUiPublishUtcTicks != 0 &&
+                        nowUtcTicks - lastUiPublishUtcTicks < TimeSpan.FromMilliseconds(200).Ticks)
+                        return;
+                    lastUiPublishUtcTicks = nowUtcTicks;
+                    await resultsFound(results.ToArray());
+                }
                 void PublishResults()
                 {
                     results.Clear();
@@ -276,7 +290,7 @@ public sealed class RepositoryEditorService
                         resultsByFile[document.RelativePath] = cachedMatches;
                     cachedResultsByFile.Add(document.RelativePath);
                     PublishResults();
-                    if (resultsFound is not null) await resultsFound(results.ToArray());
+                    await PublishToCallerAsync();
                     if (results.Count >= MaxSearchResults) break;
                 }
 
@@ -306,7 +320,7 @@ public sealed class RepositoryEditorService
                                 RemoveDocument(stalePath);
                                 if (!hadResults) continue;
                                 PublishResults();
-                                if (resultsFound is not null) await resultsFound(results.ToArray());
+                                await PublishToCallerAsync();
                             }
                             lastStaleCheckUtcTicks = DateTime.UtcNow.Ticks;
                         }
@@ -333,7 +347,7 @@ public sealed class RepositoryEditorService
                         if (fileMatches.Count == 0) continue;
                         resultsByFile[entry.RelativePath] = fileMatches;
                         PublishResults();
-                        if (resultsFound is not null) await resultsFound(results.ToArray());
+                        await PublishToCallerAsync();
                         if (pendingCachedDocuments.Count == 0 && results.Count >= MaxSearchResults)
                             break;
                     }
@@ -346,7 +360,7 @@ public sealed class RepositoryEditorService
                         RemoveDocument(stalePath);
                         if (!hadResults) continue;
                         PublishResults();
-                        if (resultsFound is not null) await resultsFound(results.ToArray());
+                        await PublishToCallerAsync();
                     }
                     _needsFullScan = scanGeneration != Volatile.Read(ref _watcherGeneration);
                     foreach (var changedPath in _changedPaths.Keys.ToArray())
@@ -357,10 +371,10 @@ public sealed class RepositoryEditorService
                         var resultsChanged = await RefreshResultAsync(root, changedPath, query, excludedPaths, resultsByFile, cancellationToken);
                         if (!resultsChanged) continue;
                         PublishResults();
-                        if (resultsFound is not null) await resultsFound(results.ToArray());
+                        await PublishToCallerAsync();
                     }
                     PublishResults();
-                    if (resultsFound is not null) await resultsFound(results.ToArray());
+                    await PublishToCallerAsync(force: true);
                 }
                 else
                 {
@@ -384,8 +398,10 @@ public sealed class RepositoryEditorService
                             resultsChanged = resultsByFile.Remove(path);
                         if (!changed && !resultsChanged) continue;
                         PublishResults();
-                        if (resultsFound is not null) await resultsFound(results.ToArray());
+                        await PublishToCallerAsync();
                     }
+                    PublishResults();
+                    await PublishToCallerAsync(force: true);
                 }
 
                 if (_dirty) await SaveAsync(cancellationToken);

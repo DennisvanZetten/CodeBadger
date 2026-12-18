@@ -480,7 +480,7 @@
                             <button type="button" class="repository-editor-bottom-tab @(_searchTabActive ? "is-active" : null)" role="tab"
                                     aria-selected="@_searchTabActive" @onclick="ShowSearchTab">
                                 <MudIcon Icon="@Icons.Material.Filled.Search" Size="Size.Small" /> @L.T("Search")
-                            <span class="repository-editor-reference-count" hidden="@(_searchResults is null)">@(_searchResults?.Count ?? 0)</span>
+                            <span class="repository-editor-reference-count" hidden="@(_searchResults is null && !_searchBusy)">@SearchResultCount</span>
                             </button>
                         }
                         @if (_buildTerminalOpen)
@@ -510,7 +510,7 @@
                         <span class="repository-editor-search-results-heading">
                             @if (_searchBusy && _searchIndexingBusy)
                             {
-                                @L.T("Searching repository… {0} matches", _searchResults?.Count ?? 0)
+                                @L.T("Searching repository… {0} matches", SearchResultCount)
                             }
                             else if (_searchBusy)
                             {
@@ -518,7 +518,7 @@
                             }
                             else
                             {
-                                @L.T("{0} matches", _searchResults?.Count ?? 0)
+                                @L.T("{0} matches", SearchResultCount)
                             }
                         </span>
                         @if (_searchBusy)
@@ -902,6 +902,7 @@
     private bool _searchAll;
     private List<RepositoryEditorSearchResult>? _searchResults;
     private IReadOnlyList<RepositoryEditorSearchResult>? _searchResultsForRender;
+    private int SearchResultCount => (_searchBusy && _searchAll ? _searchResultsForRender?.Count : _searchResults?.Count) ?? 0;
     private int _activeSearchResultIndex = -1;
     private RepositoryEditorSearchResult? _activeSearchResult;
     private int _searchInstanceKey;

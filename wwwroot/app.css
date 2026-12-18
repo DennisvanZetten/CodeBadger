@@ -5296,6 +5296,39 @@ body.repository-sql-resizing-y * { cursor: row-resize !important; }
 .repository-sql-query-tab-close .mud-icon-root { font-size: 0.95rem; }
 .repository-sql-tab-context-menu { min-width: 12rem; }
 
+/* Keep the SQL editor's three stacked toolbars compact so more room stays available
+   for the query, results and conversation panes. */
+.repository-sql-query-toolbar {
+    min-height: 1.8rem;
+    gap: 0.15rem;
+    padding: 0 0.3rem;
+    font-size: 0.72rem;
+}
+.repository-sql-query-tabs { gap: 0.2rem; padding: 0; }
+.repository-sql-query-tab { padding: 0.2rem 0.45rem; font-size: 0.72rem; line-height: 1.25; }
+.repository-sql-query-tab-wrap { gap: 0.05rem; padding: 0 0.12rem; }
+.repository-sql-query-tab-close { width: 1rem; height: 1rem; }
+.repository-sql-query-tab-close .mud-icon-root { font-size: 0.75rem; }
+.repository-sql-query-controls { height: 1.75rem; gap: 0.15rem; }
+.repository-sql-execution-database .mud-input-control > .mud-input-control-input-container,
+.repository-sql-execution-database .mud-input-control .mud-input,
+.repository-sql-execution-database .mud-input-slot { height: 1.5rem; min-height: 1.5rem; font-size: 0.72rem; }
+.repository-sql-execution-database .mud-input-slot { padding-top: 0; padding-bottom: 0; }
+.repository-sql-run-stop.mud-button-root { height: 1.5rem; min-height: 1.5rem; min-width: 3.5rem; padding: 0.1rem 0.45rem; font-size: 0.7rem; line-height: 1.2; }
+.repository-sql-query-toolbar > .repository-sql-new-query.mud-icon-button { width: 1.6rem; height: 1.6rem; padding: 0.25rem; }
+
+.repository-sql-bottom-tabs { gap: 0.2rem; padding: 0.08rem 0.5rem 0; font-size: 0.72rem; }
+.repository-sql-bottom-tab { gap: 0.22rem; padding: 0.22rem 0.48rem; border-bottom-width: 1px; font-size: 0.72rem; line-height: 1.3; }
+.repository-sql-bottom-tab .mud-icon-root { font-size: 0.85rem; }
+.repository-sql-connection-status-indicator { font-size: 0.65rem; }
+
+.repository-sql-ai-panel-header { padding: 0.05rem 0.55rem; }
+.repository-sql-ai-panel-header .mud-typography { font-size: 0.78rem; line-height: 1.3; }
+.repository-sql-ai-panel-header .mud-icon-root { font-size: 0.95rem; }
+.repository-sql-ai-panel-header .mud-button-root { min-height: 1.55rem; padding: 0.1rem 0.4rem; font-size: 0.68rem; line-height: 1.2; }
+.repository-sql-ai-panel-header .mud-button-start-icon { margin-inline-end: 0.25rem; }
+.repository-sql-ai-panel-header .mud-button-start-icon .mud-icon-root { font-size: 0.85rem; }
+
 .repository-sql-query-editor {
     position: relative;
     min-width: 0;

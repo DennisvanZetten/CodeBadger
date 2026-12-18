@@ -35,6 +35,15 @@
                                     <span>· @AssistantModelLabel</span>
                                 }
                             }
+                            @if (!string.IsNullOrWhiteSpace(message.Text))
+                            {
+                                <div class="repository-codebadger-message-copy">
+                                    <MudIconButton Size="Size.Small" title="@L.T("Copy message")"
+                                                   Icon="@Icons.Material.Filled.ContentCopy"
+                                                   aria-label="@L.T("Copy message")"
+                                                   OnClick="@(() => CopyMessageAsync(message.Text))" />
+                                </div>
+                            }
                         </div>
                         @if (!string.IsNullOrWhiteSpace(message.Text))
                         {
@@ -1107,6 +1116,23 @@
             await Microsoft.Maui.ApplicationModel.DataTransfer.Clipboard.Default.SetTextAsync(query);
 #else
             await JS.InvokeVoidAsync("navigator.clipboard.writeText", query);
+#endif
+            Snackbar.Add(L.T("Message copied."), Severity.Success);
+        }
+        catch (Exception)
+        {
+            Snackbar.Add(L.T("Could not copy to clipboard."), Severity.Error);
+        }
+    }
+
+    private async Task CopyMessageAsync(string text)
+    {
+        try
+        {
+#if MACCATALYST
+            await Microsoft.Maui.ApplicationModel.DataTransfer.Clipboard.Default.SetTextAsync(text);
+#else
+            await JS.InvokeVoidAsync("navigator.clipboard.writeText", text);
 #endif
             Snackbar.Add(L.T("Message copied."), Severity.Success);
         }

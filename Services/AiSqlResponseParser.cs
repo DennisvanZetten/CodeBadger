@@ -4,7 +4,7 @@ using System.Text.Json;
 namespace CodeBadger.Services;
 
 internal sealed record AiSqlDataPlan(string? Message, string? Query, List<AiSqlObjectDataRequest>? DataRequests, List<string>? Questions);
-internal sealed record AiSqlObjectDataRequest(string ObjectName, List<string> Columns, string Reason);
+internal sealed record AiSqlObjectDataRequest(string ObjectName, List<string> Columns, string Reason, string? SourceId = null);
 
 internal static class AiSqlResponseParser
 {

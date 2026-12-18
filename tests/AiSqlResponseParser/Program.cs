@@ -27,7 +27,10 @@ var profile = Guid.NewGuid();
 var session = store.Get(repository, firstTab, profile, "db");
 session.Conversation.Add(new SqlAiConversationMessage(true, "Find customers"));
 session.Conversation.Add(new SqlAiConversationMessage(false, "Here is the query", "SELECT 1"));
-session.ApprovedDataScope["dbo.Customer"] = ["Id"];
+var source = new SqlAiSourceKey(profile, "db");
+var otherSource = new SqlAiSourceKey(Guid.NewGuid(), "db");
+session.SelectedSources.Add(otherSource);
+session.ApprovedDataScope[(source, "dbo.Customer")] = ["Id"];
 session.ApprovedDataContext = "secret row value";
 if (!ReferenceEquals(session, store.Get(repository, firstTab, profile, "db")))
     throw new Exception("Reopening a query did not restore its in-memory session.");
@@ -41,8 +44,13 @@ if (json.Contains("secret row value") || json.Contains("ApprovedDataScope"))
 var restoredStore = new RepositorySqlAiSessionStore();
 restoredStore.Restore(repository, firstTab, System.Text.Json.JsonSerializer.Deserialize<List<RepositorySqlAiConversationSnapshot>>(json)!);
 var restored = restoredStore.Get(repository, firstTab, profile, "db");
-if (restored.Conversation.Count != 2 || restored.Conversation[1].Query != "SELECT 1" || restored.ApprovedDataScope.Count != 0)
+if (restored.Conversation.Count != 2 || restored.Conversation[1].Query != "SELECT 1" || restored.ApprovedDataScope.Count != 0 || !restored.SelectedSources.Contains(otherSource))
     throw new Exception("Conversation history was not restored correctly.");
+if (session.ApprovedDataScope.ContainsKey((otherSource, "dbo.Customer")))
+    throw new Exception("Data consent leaked across sources.");
+var multiSource = AiSqlResponseParser.Parse("{\"message\":\"Compare\",\"dataRequests\":[{\"sourceId\":\"" + otherSource.Id + "\",\"objectName\":\"dbo.Customer\",\"columns\":[\"Id\"],\"reason\":\"compare\"}]}");
+if (multiSource.DataRequests!.Single().SourceId != otherSource.Id)
+    throw new Exception("Data request source was not parsed.");
 restored.Conversation.Add(new SqlAiConversationMessage(true, "newer"));
 restoredStore.Restore(repository, firstTab, snapshot);
 if (restored.Conversation.Count != 3) throw new Exception("Reload replaced newer in-memory history.");

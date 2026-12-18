@@ -55,6 +55,8 @@ public sealed class DatabaseConnectionProfile
     };
 }
 
+public sealed record SqlAiAvailableSource(DatabaseConnectionProfile Profile, string Database);
+
 public sealed class DatabaseQueryTab
 {
     public Guid Id { get; set; } = Guid.NewGuid();

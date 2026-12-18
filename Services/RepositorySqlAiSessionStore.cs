@@ -17,11 +17,12 @@ public sealed class RepositorySqlAiSessionStore
             {
                 ProfileId = entry.Key.Profile,
                 Database = entry.Key.Database,
+                Sources = entry.Value.SelectedSources.ToList(),
                 Messages = entry.Value.Conversation.Select(message => new RepositorySqlAiMessageSnapshot
                 {
                     IsUser = message.IsUser, Text = message.Text, Query = message.Query
                 }).ToList()
-            }).Where(snapshot => snapshot.Messages.Count > 0).ToList();
+            }).Where(snapshot => snapshot.Messages.Count > 0 || snapshot.Sources.Count > 0).ToList();
 
     internal void Restore(Guid repository, Guid tab, IEnumerable<RepositorySqlAiConversationSnapshot> snapshots)
     {
@@ -30,6 +31,7 @@ public sealed class RepositorySqlAiSessionStore
             if (snapshot.ProfileId == Guid.Empty || snapshot.Messages is null) continue;
             var key = (repository, tab, snapshot.ProfileId, snapshot.Database ?? string.Empty);
             var restored = new RepositorySqlAiSession();
+            restored.SelectedSources.UnionWith(snapshot.Sources ?? []);
             restored.Conversation.AddRange(snapshot.Messages.Select(message =>
                 new SqlAiConversationMessage(message.IsUser, message.Text ?? string.Empty, message.Query ?? string.Empty)));
             _sessions.TryAdd(key, restored);
@@ -58,7 +60,9 @@ public sealed class RepositorySqlAiSession
     public List<string> PendingQuestions { get; set; } = [];
     public string ApprovedDataContext { get; set; } = string.Empty;
     internal List<SqlAiConversationMessage> Conversation { get; } = [];
-    public Dictionary<string, HashSet<string>> ApprovedDataScope { get; } = new(StringComparer.Ordinal);
+    internal HashSet<SqlAiSourceKey> SelectedSources { get; } = [];
+    internal Dictionary<(SqlAiSourceKey Source, string ObjectName), HashSet<string>> ApprovedDataScope { get; } = [];
+    internal Dictionary<SqlAiSourceKey, string> ApprovedSourceIdentities { get; } = [];
     public int AutomaticReadsThisTurn { get; set; }
     public bool RequestDataDeclined { get; set; }
     public event Action? Changed;
@@ -66,13 +70,18 @@ public sealed class RepositorySqlAiSession
 }
 
 internal sealed record SqlAiConversationMessage(bool IsUser, string Text, string Query = "");
-internal sealed record SqlAiValidatedObjectRequest(string ObjectName, List<string> Columns, string Reason);
+public sealed record SqlAiSourceKey(Guid ProfileId, string Database)
+{
+    public string Id => ProfileId.ToString("N") + ":" + Database;
+}
+internal sealed record SqlAiValidatedObjectRequest(SqlAiSourceKey Source, string SourceIdentity, string ObjectName, List<string> Columns, string Reason);
 internal sealed record SqlAiPendingDataRequest(List<SqlAiValidatedObjectRequest> Selections, string Provider);
 
 public sealed class RepositorySqlAiConversationSnapshot
 {
     public Guid ProfileId { get; set; }
     public string Database { get; set; } = string.Empty;
+    public List<SqlAiSourceKey> Sources { get; set; } = [];
     public List<RepositorySqlAiMessageSnapshot> Messages { get; set; } = [];
 }
 

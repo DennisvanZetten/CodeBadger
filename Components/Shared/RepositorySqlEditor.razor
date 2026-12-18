@@ -363,8 +363,9 @@
                                         Session="@AiSessions.Get(RepositoryId, tab.Id, _connectedProfile.Id, _selectedDatabase)"
                                         Profile="@_connectedProfile.ForDatabase(_selectedDatabase)"
                                         Database="@_selectedDatabase" ConnectionName="@_connectedProfile.Name"
+                                        AvailableSources="@AvailableAiSources"
+                                        IsSourceConnected="@IsAiSourceConnected"
                                         CurrentQuery="@tab.Text" ResultsContext="@CreateAiResultsContext(tab.Id)"
-                                        SchemaContext="@_aiSchemaContext"
                                         OnConversationChanged="@(() => AiSessions.NotifyConversationChanged(RepositoryId))"
                                         OnUseQuery="@(query => UseAiQueryAsync(tab.Id, query))" />
                                 </div>
@@ -721,9 +722,6 @@
     private bool _queryInProgress;
     private bool _connectionStatusTabActive;
     private bool _aiAssistantTabActive;
-    private string _aiSchemaContext = string.Empty;
-    private Guid? _aiSchemaProfileId;
-    private string _aiSchemaDatabase = string.Empty;
     private CancellationTokenSource? _activeQueryCancellation;
     private long _queryStartedAt;
     private Guid _activeQueryTabId;
@@ -752,6 +750,11 @@
     private Guid _activeTabId;
     private DatabaseQueryTab? _activeTab => _tabs.FirstOrDefault(tab => tab.Id == _activeTabId);
     private string ResultsKey => $"results:{_activeTabId}";
+    private IReadOnlyList<SqlAiAvailableSource> AvailableAiSources => _connectedProfiles.Values
+        .SelectMany(connection => connection.Databases.Select(database => new SqlAiAvailableSource(connection.Profile, database)))
+        .ToList();
+    private bool IsAiSourceConnected(SqlAiSourceKey source) => _connectedProfiles.TryGetValue(source.ProfileId, out var connection)
+        && connection.Databases.Contains(source.Database, StringComparer.Ordinal);
 
     protected override async Task OnInitializedAsync()
     {
@@ -1378,36 +1381,10 @@
             await OpenHistoryEntryAsync(entry);
     }
 
-    private async Task OpenAiQueryAssistantAsync()
+    private void OpenAiQueryAssistantAsync()
     {
         _connectionStatusTabActive = false;
         _aiAssistantTabActive = true;
-        if (_connectedProfile is null || (_aiSchemaProfileId == _connectedProfile.Id && _aiSchemaDatabase == _selectedDatabase)) return;
-        _aiSchemaContext = L.T("Loading database schema...");
-        var profile = _connectedProfile.ForDatabase(_selectedDatabase);
-        var profileId = _connectedProfile.Id;
-        var database = _selectedDatabase;
-        _ = LoadAiSchemaContextAsync(profile, profileId, database);
-    }
-
-    private async Task LoadAiSchemaContextAsync(DatabaseConnectionProfile profile, Guid profileId, string database)
-    {
-        try
-        {
-            var password = await DatabaseWorkspace.GetPasswordAsync(profile.Id, _lifetime.Token);
-            var schema = await DatabaseWorkspace.GetAiSchemaContextAsync(profile, password, database, _lifetime.Token);
-            if (_connectedProfile?.Id != profileId || _selectedDatabase != database) return;
-            _aiSchemaContext = schema;
-            _aiSchemaProfileId = profileId;
-            _aiSchemaDatabase = database;
-        }
-        catch (Exception exception)
-        {
-            Logger.LogWarning(exception, "Could not load schema context for the AI query assistant.");
-            if (_connectedProfile?.Id != profileId || _selectedDatabase != database) return;
-            _aiSchemaContext = L.T("Schema context could not be loaded. The assistant will generate a query without it.");
-        }
-        await InvokeAsync(StateHasChanged);
     }
 
     private async Task UseAiQueryAsync(Guid tabId, string query)

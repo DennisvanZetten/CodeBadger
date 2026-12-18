@@ -63,9 +63,12 @@
             }
             else if (_generating)
             {
-                <MudText Typo="Typo.caption" Color="Color.Secondary">@L.T("AI is thinking...")</MudText>
+                <div role="status" aria-live="polite">
+                    <MudProgressLinear Indeterminate="true" Color="Color.Primary" />
+                    <MudText Typo="Typo.caption" Color="Color.Secondary">@ActivityText</MudText>
+                </div>
             }
-            @if (_pendingDataRequest is not null)
+            @if (_pendingDataRequest is not null && !_generating)
             {
                 <MudAlert Dense="true" Severity="Severity.Warning" Variant="Variant.Outlined">
                     <MudText Typo="Typo.subtitle2">@L.T("The AI requests permission to read database data")</MudText>
@@ -145,7 +148,7 @@
 
     private string _instruction { get => Session.Instruction; set => Session.Instruction = value; }
     private string _error { get => Session.Error; set => Session.Error = value; }
-    private bool _generating { get => Session.Generating; set => Session.Generating = value; }
+    private bool _generating => Session.Generating;
     private bool _dataConsent { get => Session.DataConsent; set => Session.DataConsent = value; }
     private SqlAiPendingDataRequest? _pendingDataRequest { get => Session.PendingDataRequest; set => Session.PendingDataRequest = value; }
     private string _attachedFileName { get => Session.AttachedFileName; set => Session.AttachedFileName = value; }
@@ -167,7 +170,19 @@
     private IJSObjectReference? _sqlEditorModule;
     private RepositorySqlAiSession? _subscribedSession;
     private bool _disposed;
-    private bool _showComparisonDetailsApproval;
+    private bool _showComparisonDetailsApproval { get => Session.ShowComparisonDetailsApproval; set => Session.ShowComparisonDetailsApproval = value; }
+
+    private string ActivityText => L.T(Session.Activity switch
+    {
+        SqlAiActivity.LoadingSchema => "Loading database schema...",
+        SqlAiActivity.ValidatingRequest => "Checking the requested database fields...",
+        SqlAiActivity.ReadingData => "Reading approved database data...",
+        SqlAiActivity.Comparing => "Preparing local comparison...",
+        SqlAiActivity.Replanning => "The AI is preparing a different approach...",
+        _ => "Waiting for the AI provider..."
+    });
+
+    private void SetActivity(SqlAiActivity activity) => Session.SetActivity(activity);
 
     private string ComparisonProgressText => Session.ComparisonCancellation?.IsCancellationRequested == true
         ? L.T("Stopping comparison and cleaning up...")
@@ -266,7 +281,7 @@
 
     private async Task SendMessageAsync()
     {
-        if (string.IsNullOrWhiteSpace(_instruction)) return;
+        if (_generating || string.IsNullOrWhiteSpace(_instruction)) return;
         var userMessage = _instruction.Trim();
         _conversation.Add(new SqlAiConversationMessage(true, userMessage));
         _instruction = string.Empty;
@@ -298,9 +313,8 @@
         _automaticReadsThisTurn = 0;
         Session.OversizeReplansThisTurn = 0;
         _schemaReadsThisTurn = 0;
-        _generating = true;
+        using var activity = Session.BeginActivity(SqlAiActivity.LoadingSchema, root: true);
         _error = string.Empty;
-        Session.NotifyChanged();
         await OnConversationChanged.InvokeAsync();
         try
         {
@@ -324,6 +338,7 @@
                 prompt = BuildContextPrompt(settings.AiMaxInputTokens, followUp + " Previously approved row values are no longer in context; do not assume they remain available.");
             }
             _requestDataDeclined = false;
+            SetActivity(SqlAiActivity.RequestingAi);
             var result = await Ai.GenerateSqlQueryAsync(settings, prompt);
             if (result.Success)
                 await HandlePlanAsync(AiSqlResponseParser.Parse(result.Title));
@@ -336,8 +351,7 @@
         }
         finally
         {
-            _generating = false;
-            Session.NotifyChanged();
+            activity.Dispose();
             await OnConversationChanged.InvokeAsync();
         }
     }
@@ -372,9 +386,8 @@
             }
         }
         _showComparisonDetailsApproval = false;
-        _generating = true;
+        using var activity = Session.BeginActivity(SqlAiActivity.LoadingSchema, root: true);
         _error = string.Empty;
-        Session.NotifyChanged();
         try
         {
             var settings = await SettingsService.LoadAsync();
@@ -398,6 +411,7 @@
             var prompt = BuildContextPrompt(settings.AiMaxInputTokens,
                 "The user explicitly approved sending these complete unmatched key lists. They contain only key columns, not other values. Never invent missing values. If an insert/update requires other fields, ask for them or request approved data; do not invent defaults. Use simple one-record statements with literal values when possible, executing against only the target database. The data is a prior non-atomic snapshot and must be rechecked before execution.", data);
             _approvedDataContext = data;
+            SetActivity(SqlAiActivity.RequestingAi);
             var result = await Ai.GenerateSqlQueryAsync(settings, prompt);
             if (result.Success) await HandlePlanAsync(AiSqlResponseParser.Parse(result.Title));
             else _error = result.Error;
@@ -409,8 +423,7 @@
         catch (Exception exception) { _error = L.T("Could not generate query: {0}", L.T(exception.Message)); }
         finally
         {
-            _generating = false;
-            Session.NotifyChanged();
+            activity.Dispose();
             await OnConversationChanged.InvokeAsync();
         }
     }
@@ -439,6 +452,7 @@
         }
         if (plan.DataRequests.Count > 0)
         {
+            SetActivity(SqlAiActivity.ValidatingRequest);
             var request = await ValidateRequestAsync(plan.DataRequests, plan.Comparison is not null);
             if (plan.Comparison is not null)
             {
@@ -480,6 +494,7 @@
 
     private async Task ExploreSchemasAsync(List<string> sourceIds)
     {
+        SetActivity(SqlAiActivity.LoadingSchema);
         if (sourceIds.Count > 3 || _schemaReadsThisTurn + sourceIds.Count > 6 ||
             sourceIds.Any(string.IsNullOrWhiteSpace) || sourceIds.Distinct(StringComparer.Ordinal).Count() != sourceIds.Count)
             throw new InvalidOperationException(L.T("The assistant reached the schema exploration limit for this message."));
@@ -504,6 +519,7 @@
         var settings = await SettingsService.LoadAsync();
         if (!string.Equals(settings.AiProvider, _aiProvider, StringComparison.OrdinalIgnoreCase))
             throw new InvalidOperationException(L.T("The AI provider changed. Please send your message again to review data access."));
+        SetActivity(SqlAiActivity.RequestingAi);
         var result = await Ai.GenerateSqlQueryAsync(settings, BuildContextPrompt(settings.AiMaxInputTokens,
             "Schema exploration is complete for the requested sources. Use the supplied metadata; request another schema only if needed. To obtain rows from an unselected connected source, return a dataRequest so the app can ask the user for approval."));
         if (result.Success) await HandlePlanAsync(AiSqlResponseParser.Parse(result.Title));
@@ -512,26 +528,25 @@
 
     private async Task ApproveDataRequestAsync()
     {
-        if (!_dataConsent || _pendingDataRequest is null) return;
-        await GenerateWithDataAsync(_pendingDataRequest, includeData: true);
+        if (_generating || !_dataConsent || _pendingDataRequest is null) return;
+        await GenerateWithDataAsync(_pendingDataRequest, includeData: true, root: true);
     }
 
     private async Task ContinueWithoutDataAsync()
     {
-        if (_pendingDataRequest is null) return;
+        if (_generating || _pendingDataRequest is null) return;
         var request = _pendingDataRequest;
         _pendingDataRequest = null;
         _requestDataDeclined = true;
         _conversation.Add(new SqlAiConversationMessage(true, L.T("Continue without sending that data.")));
-        await GenerateWithDataAsync(request, includeData: false);
+        await GenerateWithDataAsync(request, includeData: false, root: true);
     }
 
-    private async Task GenerateWithDataAsync(SqlAiPendingDataRequest? request, bool includeData)
+    private async Task GenerateWithDataAsync(SqlAiPendingDataRequest? request, bool includeData, bool root = false)
     {
         if (request is null) return;
-        _generating = true;
+        using var activity = Session.BeginActivity(SqlAiActivity.LoadingSchema, root);
         _error = string.Empty;
-        Session.NotifyChanged();
         var accessVersion = Session.AccessVersion;
         try
         {
@@ -567,6 +582,7 @@
                 var collected = new AiSqlDataContextLimit(maxInputCharacters);
                 if (request.Comparison is { } comparison)
                 {
+                    SetActivity(SqlAiActivity.Comparing);
                     var leftSelection = request.Selections.Single(item => item.Source.Id == comparison.Left.SourceId && item.ObjectName == comparison.Left.ObjectName);
                     var rightSelection = request.Selections.Single(item => item.Source.Id == comparison.Right.SourceId && item.ObjectName == comparison.Right.ObjectName);
                     var left = ResolveValidatedSource(leftSelection);
@@ -614,6 +630,7 @@
                 }
                 else
                 {
+                    SetActivity(SqlAiActivity.ReadingData);
                     foreach (var group in request.Selections.GroupBy(selection => selection.Source))
                     {
                         var source = ResolveValidatedSource(group.First());
@@ -641,6 +658,7 @@
                 if (request.Comparison is null) AddToApprovedScope(request);
                 _approvedDataContext = proposedDataContext;
             }
+            SetActivity(SqlAiActivity.RequestingAi);
             var result = await Ai.GenerateSqlQueryAsync(settings, prompt);
             if (result.Success)
                 await HandlePlanAsync(AiSqlResponseParser.Parse(result.Title));
@@ -667,14 +685,14 @@
         {
             if (ReferenceEquals(_pendingDataRequest, request)) _pendingDataRequest = null;
             _dataConsent = false;
-            _generating = false;
-            Session.NotifyChanged();
+            activity.Dispose();
             await OnConversationChanged.InvokeAsync();
         }
     }
 
     private async Task ReplanOversizeDataAsync(SqlAiPendingDataRequest request)
     {
+        SetActivity(SqlAiActivity.Replanning);
         if (ReferenceEquals(_pendingDataRequest, request)) _pendingDataRequest = null;
         _dataConsent = false;
         _approvedDataContext = string.Empty;

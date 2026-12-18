@@ -21,6 +21,21 @@ try
 catch (InvalidOperationException) { }
 
 var store = new RepositorySqlAiSessionStore();
+var activitySession = new RepositorySqlAiSession();
+using (activitySession.BeginActivity(SqlAiActivity.RequestingAi))
+{
+    using (activitySession.BeginActivity(SqlAiActivity.ReadingData))
+        if (!activitySession.Generating || activitySession.Activity != SqlAiActivity.ReadingData)
+            throw new Exception("Nested AI activity did not stay visible.");
+    try { activitySession.BeginActivity(SqlAiActivity.RequestingAi, root: true); throw new Exception("Concurrent AI turns must be rejected."); }
+    catch (InvalidOperationException exception) when (exception.Message.Contains("already in progress")) { }
+    if (!activitySession.Generating || activitySession.Activity == SqlAiActivity.None)
+        throw new Exception("Finishing a nested operation incorrectly ended the outer AI turn.");
+}
+if (activitySession.Generating || activitySession.Activity != SqlAiActivity.None)
+    throw new Exception("AI activity remained active after the turn finished.");
+activitySession.ShowComparisonDetailsApproval = true;
+if (!activitySession.ShowComparisonDetailsApproval) throw new Exception("Comparison approval state was lost.");
 var repository = Guid.NewGuid();
 var firstTab = Guid.NewGuid();
 var secondTab = Guid.NewGuid();

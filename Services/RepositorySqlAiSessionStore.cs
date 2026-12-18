@@ -55,7 +55,34 @@ public sealed class RepositorySqlAiSession
 {
     public string Instruction { get; set; } = string.Empty;
     public string Error { get; set; } = string.Empty;
-    public bool Generating { get; set; }
+    public bool Generating => _activityDepth > 0;
+    private int _activityDepth;
+    internal SqlAiActivity Activity { get; private set; }
+    internal bool ShowComparisonDetailsApproval { get; set; }
+    internal ActivityLease BeginActivity(SqlAiActivity activity, bool root = false)
+    {
+        if (root && _activityDepth != 0) throw new InvalidOperationException("An AI request is already in progress.");
+        _activityDepth++;
+        SetActivity(activity);
+        return new ActivityLease(this);
+    }
+    internal void SetActivity(SqlAiActivity activity)
+    {
+        Activity = activity;
+        NotifyChanged();
+    }
+    internal sealed class ActivityLease(RepositorySqlAiSession session) : IDisposable
+    {
+        private bool _disposed;
+        public void Dispose()
+        {
+            if (_disposed) return;
+            _disposed = true;
+            if (--session._activityDepth == 0) session.Activity = SqlAiActivity.None;
+            else session.Activity = SqlAiActivity.RequestingAi;
+            session.NotifyChanged();
+        }
+    }
     public bool DataConsent { get; set; }
     internal SqlAiPendingDataRequest? PendingDataRequest { get; set; }
     public string AttachedFileName { get; set; } = string.Empty;
@@ -84,6 +111,8 @@ public sealed class RepositorySqlAiSession
     public event Action? Changed;
     public void NotifyChanged() => Changed?.Invoke();
 }
+
+internal enum SqlAiActivity { None, LoadingSchema, RequestingAi, ValidatingRequest, ReadingData, Comparing, Replanning }
 
 internal sealed record SqlAiConversationMessage(bool IsUser, string Text, string Query = "");
 public sealed record SqlAiSourceKey(Guid ProfileId, string Database)

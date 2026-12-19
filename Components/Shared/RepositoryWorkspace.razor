@@ -46,7 +46,7 @@
                 </button>
             }
         </nav>
-        <div class="@($"repository-tool-workspace repository-workspace {(_isGitExpanded ? "repository-workspace-git-expanded" : "repository-workspace-git-collapsed")} {(_activeTool == "Git" ? "repository-workspace-git-tab" : string.Empty)} {(IsGroupNonOwner ? "repository-workspace-no-terminal" : string.Empty)}")" hidden="@(_activeTool is "Code" or "Database" or "Analyse")"
+        <div class="@($"repository-tool-workspace repository-workspace {(_isGitExpanded ? "repository-workspace-git-expanded" : "repository-workspace-git-collapsed")} {(_activeTool == "Git" ? "repository-workspace-git-tab" : string.Empty)} {(_activeTool == "Git" && _gitBottomPanelCollapsed ? "repository-workspace-git-bottom-collapsed" : string.Empty)} {(IsGroupNonOwner ? "repository-workspace-no-terminal" : string.Empty)}")" hidden="@(_activeTool is "Code" or "Database" or "Analyse")"
              style="@($"--repository-git-height: {(_gitPanelHeight / 100).ToString(System.Globalization.CultureInfo.InvariantCulture)}fr; --repository-git-bottom-height: {(_gitBottomPanelHeight / 100).ToString(System.Globalization.CultureInfo.InvariantCulture)}fr; --repository-agent-height: {(1 - _gitPanelHeight / 100).ToString(System.Globalization.CultureInfo.InvariantCulture)}fr")">
         <div class="repository-agent-workspace">
         @if (!_workspaceSettingsLoaded)
@@ -1018,6 +1018,14 @@
     private int? _pendingCodeEditorLine;
     private string? _lastAppliedRequestedFilePath;
     private int? _lastAppliedRequestedFileLine;
+    // MudTabs keeps every repository workspace alive so terminals, editors and
+    // database state are immediately available when a tab is selected again.
+    // Do not, however, re-render each inactive workspace whenever Home updates
+    // a tab header or a Git/activity snapshot. The previously active workspace
+    // gets one final render to become hidden; selecting it again always renders
+    // it with the latest parameters.
+    private bool _hasRendered;
+    private bool _wasWorkspaceActive;
     private bool IsTerminalVisible => IsVisible && _activeTool is "AI" or "Git";
 
     private static string GetRepositoryDisplayTitle(RepositoryEntry repository) =>
@@ -2299,6 +2307,8 @@
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
+        _hasRendered = true;
+        _wasWorkspaceActive = IsWorkspaceActive;
         foreach (var measuredSession in _terminalSessions.Where(session => session.MeasureCompletionRender))
         {
             measuredSession.MeasureCompletionRender = false;
@@ -2460,6 +2470,9 @@
             }
         }
     }
+
+    protected override bool ShouldRender() =>
+        !_hasRendered || IsWorkspaceActive || _wasWorkspaceActive;
 
     private void ToggleAiPanel() => _aiPanelMode = _aiPanelMode == AiPanelMode.Collapsed
         ? AiPanelMode.Expanded

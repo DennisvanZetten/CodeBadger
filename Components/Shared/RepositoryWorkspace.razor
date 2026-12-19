@@ -36,7 +36,7 @@
     else
     {
         <nav class="repository-tool-navigation" aria-label="@L.T("Repository tools")">
-            @foreach (var tool in new[] { "AI", "Git", "Code", "Database" })
+            @foreach (var tool in new[] { "AI", "Git", "Code", "Database", "Analyse" })
             {
                 <button type="button" class="@(_activeTool == tool ? "is-active" : null) @((tool == "AI" && IsSharedAiTarget) ? "repository-tool-shared-ai-target" : null)"
                         title="@L.T(ToolTitle(tool))" aria-label="@L.T(ToolTitle(tool))"
@@ -46,7 +46,7 @@
                 </button>
             }
         </nav>
-        <div class="@($"repository-tool-workspace repository-workspace {(_isGitExpanded ? "repository-workspace-git-expanded" : "repository-workspace-git-collapsed")} {(_activeTool == "Git" ? "repository-workspace-git-tab" : string.Empty)} {(_activeTool == "Git" && _gitBottomPanelCollapsed ? "repository-workspace-git-bottom-collapsed" : string.Empty)} {(IsGroupNonOwner ? "repository-workspace-no-terminal" : string.Empty)}")" hidden="@(_activeTool is "Code" or "Database")"
+        <div class="@($"repository-tool-workspace repository-workspace {(_isGitExpanded ? "repository-workspace-git-expanded" : "repository-workspace-git-collapsed")} {(_activeTool == "Git" ? "repository-workspace-git-tab" : string.Empty)} {(IsGroupNonOwner ? "repository-workspace-no-terminal" : string.Empty)}")" hidden="@(_activeTool is "Code" or "Database" or "Analyse")"
              style="@($"--repository-git-height: {(_gitPanelHeight / 100).ToString(System.Globalization.CultureInfo.InvariantCulture)}fr; --repository-git-bottom-height: {(_gitBottomPanelHeight / 100).ToString(System.Globalization.CultureInfo.InvariantCulture)}fr; --repository-agent-height: {(1 - _gitPanelHeight / 100).ToString(System.Globalization.CultureInfo.InvariantCulture)}fr")">
         <div class="repository-agent-workspace">
         @if (!_workspaceSettingsLoaded)
@@ -736,7 +736,7 @@
              tabindex="0">
         </div>
 
-        <div class="repository-git-panel">
+            <div class="repository-git-panel">
             @if (GitSnapshot is { IsValid: false } status)
             {
                 <MudAlert Dense="true" Severity="Severity.Warning" Variant="Variant.Outlined" Class="mt-2">
@@ -868,7 +868,7 @@
         </div>
         @if (_codeToolOpened)
         {
-            <div class="repository-tool-editor" hidden="@(_activeTool != "Code")">
+        <div class="repository-tool-editor" hidden="@(_activeTool != "Code")">
                 <RepositoryEditorPage @ref="_codeEditorReference" RepositoryId="@Repository.Id" IsActive="@(IsWorkspaceActive && _activeTool == "Code")"
                                       OnClose="ReturnToTerminal" />
             </div>
@@ -877,6 +877,12 @@
         {
             <div class="repository-tool-editor" hidden="@(_activeTool != "Database")">
                 <RepositorySqlEditorPage @key="Repository.Id" RepositoryId="@Repository.Id" OnClose="ReturnToTerminal" />
+            </div>
+        }
+        @if (_analysisToolOpened)
+        {
+            <div class="repository-analysis-host" hidden="@(_activeTool != "Analyse")">
+                <RepositoryAnalysisPanel @key="Repository.Id" Repository="Repository" OnSendToAi="SendAnalysisRecommendationToAiAsync" />
             </div>
         }
         <footer class="repository-unified-statusbar" aria-label="@L.T("Repository status")">
@@ -1005,6 +1011,9 @@
     private string? _lastRequestedTool;
     private bool _codeToolOpened;
     private bool _databaseToolOpened;
+    private bool _analysisToolOpened;
+    private Guid? _pendingAnalysisPromptSessionId;
+    private string _pendingAnalysisPrompt = string.Empty;
     private string? _pendingCodeEditorPath;
     private int? _pendingCodeEditorLine;
     private string? _lastAppliedRequestedFilePath;
@@ -1020,6 +1029,7 @@
         "Git" => Icons.Material.Filled.AccountTree,
         "Code" => Icons.Material.Filled.Code,
         "Database" => Icons.Material.Filled.Storage,
+        "Analyse" => Icons.Material.Filled.Analytics,
         _ => Icons.Material.Filled.Apps
     };
 
@@ -1029,6 +1039,7 @@
         "Git" => "Git overview",
         "Code" => "Code editor",
         "Database" => "Database editor",
+        "Analyse" => "Repository analysis",
         _ => tool
     };
 
@@ -1042,12 +1053,13 @@
         _activeTool = tool;
         _codeToolOpened |= tool == "Code";
         _databaseToolOpened |= tool == "Database";
-        if (tool is "AI" or "Git")
+        _analysisToolOpened |= tool == "Analyse";
+        if (tool is "AI" or "Git" or "Analyse")
         {
             if (tool == "Git")
                 _gitBottomTab = "Git info";
-            _isGitExpanded = tool == "Git" || IsGroupNonOwner;
-            if (_isGitExpanded)
+            _isGitExpanded = tool is "Git" or "Analyse" || IsGroupNonOwner;
+            if (_isGitExpanded && tool == "Git")
             {
                 _gitPanelWasOpened = true;
             }
@@ -2302,6 +2314,14 @@
             await _codeEditorReference.OpenFileFromAgentAsync(pendingPath, line);
         }
 
+        if (_activeTool == "AI" && _pendingAnalysisPromptSessionId is { } analysisSessionId)
+        {
+            _pendingAnalysisPromptSessionId = null;
+            var prompt = _pendingAnalysisPrompt;
+            _pendingAnalysisPrompt = string.Empty;
+            await SubmitTerminalInputAsync(analysisSessionId.ToString(), prompt);
+        }
+
         if (!_gitWorkspaceSplitterAttached && _workspaceSplitterGrip.Id is not null)
         {
             try
@@ -3006,6 +3026,38 @@
     }
 
     private Task AddTerminalSession() => AddTerminalSessionAsync();
+
+    private async Task SendAnalysisRecommendationToAiAsync(RepositoryAnalysisRecommendation recommendation)
+    {
+        if (!ShowCodeBadgerTerminal)
+        {
+            Snackbar.Add(L.T("Enable the CodeBadger terminal before sending an analysis to AI."), Severity.Warning);
+            return;
+        }
+        var prompt = new StringBuilder()
+            .AppendLine("Please investigate and address this repository analysis recommendation.")
+            .AppendLine()
+            .Append("Title: ").AppendLine(recommendation.Title)
+            .Append("Priority: ").AppendLine(recommendation.Priority)
+            .Append("Category: ").AppendLine(recommendation.Category)
+            .AppendLine()
+            .AppendLine(recommendation.Description);
+        if (recommendation.Files.Count > 0)
+            prompt.AppendLine().AppendLine("Relevant files:").AppendJoin("\n", recommendation.Files.Select(file => "- " + file));
+
+        var sessionState = new CodeBadgerTerminalSessionState { Id = Guid.NewGuid(), Mode = "Plan" };
+        _terminalState.Sessions.Add(sessionState);
+        var session = new CodeBadgerTerminalSession(sessionState);
+        _terminalSessions.Add(session);
+        _selectedTerminalSessionId = session.Id;
+        _terminalState.SelectedSessionId = session.Id;
+        _pendingAnalysisPromptSessionId = session.Id;
+        _pendingAnalysisPrompt = prompt.ToString().Trim();
+        await PersistTerminalStateAsync();
+        SelectTool("AI");
+        await InvokeAsync(StateHasChanged);
+        Snackbar.Add(L.T("Analysis recommendation sent to a new AI session."), Severity.Success);
+    }
 
     private void OpenTerminalSessionContextMenu(Guid sessionId, MouseEventArgs args)
     {

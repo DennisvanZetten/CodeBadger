@@ -213,6 +213,12 @@ public sealed class GitBranchService
     public Task<GitOperationResult> GetWorkingTreeStatusAsync(string path) =>
         RunGitAsync(path, "status", "--porcelain=v1", "-uall");
 
+    public async Task<string?> GetHeadCommitAsync(string path)
+    {
+        var result = await RunGitAsync(path, "rev-parse", "--verify", "HEAD");
+        return result.Success ? result.Output.Trim() : null;
+    }
+
     private async Task<(GitOperationResult Status, string? Warning)> GetStatusWithSubmoduleFallbackAsync(string path)
     {
         var status = await RunGitAsync(path, "status", "--porcelain=v1", "-uall");

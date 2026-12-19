@@ -228,6 +228,7 @@
     private List<RepositoryEntry> _activeRepositories = [];
     private readonly Dictionary<RepositoryEntry, GitBranchInfo> _branches = [];
     private readonly Dictionary<RepositoryEntry, GitRepositorySnapshot> _gitSnapshots = [];
+    private readonly Dictionary<Guid, string> _gitStatusHeads = [];
     private readonly Dictionary<Guid, DateTime> _lastInvalidSnapshotRetry = [];
     private readonly HashSet<Guid> _runningSessions = [];
     private readonly HashSet<Guid> _questionSessions = [];
@@ -883,6 +884,8 @@
             _lastInvalidSnapshotRetry.Remove(repositoryId);
         var validRepositoryIds = _activeRepositories.Select(repository => repository.Id).ToHashSet();
         _repositoriesLoading.RemoveWhere(repositoryId => !validRepositoryIds.Contains(repositoryId));
+        foreach (var repositoryId in _gitStatusHeads.Keys.Where(id => !validRepositoryIds.Contains(id)).ToArray())
+            _gitStatusHeads.Remove(repositoryId);
     }
 
     private static string RepositoryTitle(RepositoryEntry repository) => string.IsNullOrWhiteSpace(repository.Name)
@@ -943,7 +946,13 @@
         await InvokeAsync(StateHasChanged);
         try
         {
+            var headBefore = includeAheadBehind
+                ? await GitBranchService.GetHeadCommitAsync(repository.Path)
+                : null;
             var status = await Task.Run(() => GitBranchService.GetRepositoryStatusAsync(repository.Path, includeAheadBehind), cancellationToken);
+            var headAfter = status.IsValid && includeAheadBehind
+                ? await GitBranchService.GetHeadCommitAsync(repository.Path)
+                : null;
             var snapshot = status.IsValid
                 ? new GitRepositorySnapshot(status.Branch.Branch ?? string.Empty, status.ChangedFiles,
                     status.StagedFiles, status.UnstagedFiles, status.Ahead, status.Behind, [], [], [], null)
@@ -952,6 +961,10 @@
             {
                 _branches[repository] = status.Branch;
                 _gitSnapshots[repository] = snapshot;
+                if (headBefore is not null && headBefore == headAfter)
+                    _gitStatusHeads[repository.Id] = headBefore;
+                else if (includeAheadBehind)
+                    _gitStatusHeads.Remove(repository.Id);
                 if (snapshot.IsValid)
                     _lastInvalidSnapshotRetry.Remove(repository.Id);
                 StateHasChanged();
@@ -1060,6 +1073,10 @@
                         continue;
                     }
 
+                    // A commit or checkout outside CodeBadger changes HEAD without requesting a refresh.
+                    // Only recalculate ahead/behind when that happens; the regular check remains local.
+                    var head = await GitBranchService.GetHeadCommitAsync(repository.Path);
+
                     await InvokeAsync(() =>
                     {
                         if (_isRefreshingBranches || _repositoriesLoading.Contains(repository.Id))
@@ -1067,6 +1084,15 @@
 
                         if (!_gitSnapshots.TryGetValue(repository, out var snapshot) || !snapshot.IsValid)
                         {
+                            return;
+                        }
+
+                        var branchChanged = !string.Equals(status.Branch.Branch ?? "HEAD", snapshot.Branch, StringComparison.Ordinal);
+                        var headChanged = head is not null &&
+                            (!_gitStatusHeads.TryGetValue(repository.Id, out var previousHead) || previousHead != head);
+                        if (branchChanged || headChanged)
+                        {
+                            _ = LoadRepositoryStatusAsync(repository, cancellationToken);
                             return;
                         }
 

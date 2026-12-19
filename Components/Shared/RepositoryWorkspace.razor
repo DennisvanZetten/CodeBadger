@@ -4093,6 +4093,27 @@
         AddTerminalCommandResponse(session, result.Success
             ? L.T("Commit created successfully: {0}", title.Trim())
             : L.T("Commit failed: {0}", result.Message));
+        if (result.Success)
+            _ = RefreshGitStatusAfterTerminalCommitAsync(Repository.Path);
+    }
+
+    private async Task RefreshGitStatusAfterTerminalCommitAsync(string repositoryPath)
+    {
+        try
+        {
+            // Update the local ahead count immediately; fetching remote changes must not block the terminal.
+            await InvokeAsync(() => OnGitStatusRefresh.InvokeAsync());
+            var fetch = await GitBranchService.FetchAsync(repositoryPath);
+            if (!fetch.Success)
+                Logger.LogWarning("Could not fetch remote Git status after terminal commit for {RepositoryPath}: {Error}", repositoryPath, fetch.Message);
+            if (!_isDisposed && string.Equals(Repository.Path, repositoryPath, StringComparison.Ordinal))
+                await InvokeAsync(() => OnGitStatusRefresh.InvokeAsync());
+        }
+        catch (Exception exception)
+        {
+            if (!_isDisposed)
+                Logger.LogWarning(exception, "Could not refresh Git status after terminal commit for {RepositoryPath}.", repositoryPath);
+        }
     }
 
     private void AddTerminalCommandResponse(CodeBadgerTerminalSession session, string text) =>

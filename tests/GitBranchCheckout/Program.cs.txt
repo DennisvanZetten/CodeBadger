@@ -32,6 +32,7 @@ namespace GitBranchCheckout
 
                 var service = new GitBranchService(new LocalizationService(), NullLogger<GitBranchService>.Instance);
                 await TestHistoryOrderAsync(root, service);
+                await TestCommitStatusAsync(root, remote, source, service);
                 var result = await service.CheckoutRemoteBranchAndPullAsync(work, "origin/feature/remote-only");
                 AssertSuccess(result);
                 await AssertGit(work, "feature/remote-only", "branch", "--show-current");
@@ -192,6 +193,31 @@ namespace GitBranchCheckout
             {
                 Directory.Delete(root, recursive: true);
             }
+        }
+
+        private static async Task TestCommitStatusAsync(string root, string remote, string source, GitBranchService service)
+        {
+            var work = Path.Combine(root, "status-work");
+            await Git(root, "clone", "--branch", "main", remote, work);
+            await Git(work, "config", "user.name", "Test");
+            await Git(work, "config", "user.email", "test@example.com");
+            var beforeHead = await service.GetHeadCommitAsync(work);
+            await File.WriteAllTextAsync(Path.Combine(work, "local.txt"), "local change");
+            await Git(work, "add", "local.txt");
+            AssertSuccess(await service.CommitAsync(work, "local commit"));
+            var afterHead = await service.GetHeadCommitAsync(work);
+            var localStatus = await service.GetRepositoryStatusAsync(work);
+            if (beforeHead is null || afterHead is null || beforeHead == afterHead ||
+                !localStatus.IsValid || localStatus.ChangedFiles != 0 || localStatus.Ahead != 1 || localStatus.Behind != 0)
+                throw new InvalidOperationException($"Expected a clean worktree one commit ahead, got {localStatus}.");
+
+            await Git(source, "switch", "main");
+            await Git(source, "commit", "--allow-empty", "-m", "remote update for status");
+            await Git(source, "push", "origin", "main");
+            AssertSuccess(await service.FetchAsync(work));
+            var fetchedStatus = await service.GetRepositoryStatusAsync(work);
+            if (!fetchedStatus.IsValid || fetchedStatus.Ahead != 1 || fetchedStatus.Behind != 1)
+                throw new InvalidOperationException($"Expected one commit ahead and behind after fetch, got {fetchedStatus}.");
         }
 
         private static async Task TestHistoryOrderAsync(string root, GitBranchService service)

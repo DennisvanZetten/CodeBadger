@@ -88,6 +88,14 @@ var packageAuditJson = """
     """;
 var audited = RepositoryAnalysisService.ParseNuGetAuditOutput(packageAuditJson, "CodeBadger.csproj");
 Assert(audited.Count == 1 && audited[0].Package == "Snappier" && audited[0].Severity == "High", "NuGet CLI audit JSON should parse transitive package vulnerabilities.");
+var noisyAudit = RepositoryAnalysisService.ParseNuGetAuditOutput("SDK warning: package audit\n" + packageAuditJson + "\nFinished.", "CodeBadger.csproj");
+Assert(noisyAudit.Count == 1 && noisyAudit[0].Package == "Snappier", "Warnings surrounding NuGet JSON must not break the audit.");
+try
+{
+    RepositoryAnalysisService.ParseNuGetAuditOutput("{\"projects\":[],\"errors\":[\"Feed unavailable\"]}", "CodeBadger.csproj");
+    throw new InvalidOperationException("Failed audit must not be accepted as a clean report.");
+}
+catch (System.Text.Json.JsonException) { }
 var priorityOrder = RepositoryAnalysisService.OrderByPriority([
     new RepositoryAnalysisRecommendation { Title = "Low", Priority = "Low" },
     new RepositoryAnalysisRecommendation { Title = "Critical", Priority = "Critical" },

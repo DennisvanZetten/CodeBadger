@@ -130,12 +130,6 @@
                             @L.T("NuGet audit found {0} vulnerable package(s). Severity and advisory details are from the package audit.", _selectedRun.PackageVulnerabilities.Count)
                         </MudAlert>
                     }
-                    else if (_selectedRun.Areas.Contains("Security", StringComparer.Ordinal) && _selectedRun.SecurityAuditStatus == "Unavailable")
-                    {
-                        <MudAlert Severity="Severity.Warning" Variant="Variant.Outlined" Class="repository-analysis-audit-summary">
-                            @L.T("NuGet audit unavailable. Dependency vulnerability coverage may be incomplete.")
-                        </MudAlert>
-                    }
                     <div class="repository-analysis-rescan-toolbar">
                         @if (_selectedRun.LastRescannedAt is { } lastRescannedAt)
                         {
@@ -383,6 +377,8 @@
                 catch (Exception exception)
                 {
                     run.SecurityAuditStatus = "Unavailable";
+                    if (exception is RepositoryPackageAuditException auditException)
+                        run.PackageVulnerabilities = auditException.Vulnerabilities.ToList();
                     AddMessage("Warning", L.T("NuGet audit unavailable: {0}", exception.Message));
                 }
                 packageVulnerabilities = run.PackageVulnerabilities;

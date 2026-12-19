@@ -191,6 +191,9 @@ public sealed class RepositoryAnalysisService
             EnumerateFiles(scope).Where(path => path.EndsWith(".csproj", StringComparison.OrdinalIgnoreCase))
                 .Distinct(StringComparer.OrdinalIgnoreCase).Take(40).ToArray();
         var results = new Dictionary<(string Project, string Package, string Version), HashSet<(string Severity, string Advisory)>>();
+        var failures = new List<string>();
+        if (targets.Length == 0)
+            throw new InvalidOperationException("No .NET project or solution was found for the NuGet audit.");
 
         foreach (var target in targets)
         {
@@ -199,7 +202,9 @@ public sealed class RepositoryAnalysisService
             using var process = new Process { StartInfo = new ProcessStartInfo
             {
                 FileName = FindDotnetExecutable(),
-                WorkingDirectory = scope,
+                // MacCatalyst's posix_spawn does not support an explicit working directory.
+                // The audit target is absolute, so it does not require one.
+                WorkingDirectory = OperatingSystem.IsMacCatalyst() ? string.Empty : scope,
                 RedirectStandardOutput = true,
                 RedirectStandardError = true,
                 UseShellExecute = false,
@@ -209,31 +214,38 @@ public sealed class RepositoryAnalysisService
                 process.StartInfo.ArgumentList.Add(argument);
             try
             {
-                if (!process.Start()) continue;
+                if (!process.Start()) throw new InvalidOperationException("Could not start the NuGet audit process.");
                 var outputTask = process.StandardOutput.ReadToEndAsync(cancellationToken);
                 var errorTask = process.StandardError.ReadToEndAsync(cancellationToken);
                 using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
                 timeout.CancelAfter(TimeSpan.FromMinutes(2));
                 try { await process.WaitForExitAsync(timeout.Token); }
-                catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+                catch (OperationCanceledException)
                 {
                     try { process.Kill(true); } catch (InvalidOperationException) { }
-                    progress?.Report($"NuGet audit timed out for {Path.GetRelativePath(root, target)}.");
+                    cancellationToken.ThrowIfCancellationRequested();
+                    var message = $"NuGet audit timed out for {Path.GetRelativePath(root, target)}.";
+                    failures.Add(message);
+                    progress?.Report(message);
                     continue;
                 }
                 var output = await outputTask;
                 var error = await errorTask;
                 if (process.ExitCode != 0)
                 {
-                    progress?.Report($"NuGet audit could not check {Path.GetRelativePath(root, target)}: {Clip(error, 1200)}");
+                    var message = $"NuGet audit could not check {Path.GetRelativePath(root, target)} (exit {process.ExitCode}): {Clip(string.IsNullOrWhiteSpace(error) ? output : error, 1200)}";
+                    failures.Add(message);
+                    progress?.Report(message);
                     continue;
                 }
                 ParseNuGetAudit(output, Path.GetRelativePath(root, target), results);
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
-            catch (Exception exception) when (exception is IOException or InvalidOperationException or System.ComponentModel.Win32Exception or JsonException)
+            catch (Exception exception) when (exception is IOException or InvalidOperationException or System.ComponentModel.Win32Exception or JsonException or NotSupportedException)
             {
-                progress?.Report($"NuGet audit could not check {Path.GetRelativePath(root, target)}: {Clip(exception.Message, 1200)}");
+                var message = $"NuGet audit could not check {Path.GetRelativePath(root, target)}: {Clip(exception.Message, 1200)}";
+                failures.Add(message);
+                progress?.Report(message);
             }
         }
 
@@ -241,6 +253,8 @@ public sealed class RepositoryAnalysisService
             item.Key.Project, item.Key.Package, item.Key.Version,
             item.Value.Select(value => value.Severity).OrderByDescending(SeverityRank).FirstOrDefault() ?? "Unknown",
             item.Value.Select(value => value.Advisory).Where(value => !string.IsNullOrWhiteSpace(value)).Distinct(StringComparer.OrdinalIgnoreCase).ToArray())).ToArray();
+        if (failures.Count > 0)
+            throw new RepositoryPackageAuditException(string.Join("\n", failures), vulnerabilities);
         progress?.Report(vulnerabilities.Length == 0
             ? "NuGet audit completed; no known vulnerable packages were reported."
             : $"NuGet audit found {vulnerabilities.Length} vulnerable package(s).");
@@ -259,8 +273,11 @@ public sealed class RepositoryAnalysisService
     private static void ParseNuGetAudit(string output, string projectPath,
         Dictionary<(string Project, string Package, string Version), HashSet<(string Severity, string Advisory)>> results)
     {
-        using var document = JsonDocument.Parse(output);
-        if (!document.RootElement.TryGetProperty("projects", out var projects) || projects.ValueKind != JsonValueKind.Array) return;
+        using var document = ParseNuGetDocument(output);
+        if (!document.RootElement.TryGetProperty("projects", out var projects) || projects.ValueKind != JsonValueKind.Array)
+            throw new JsonException("The NuGet audit returned no valid projects array.");
+        if (document.RootElement.TryGetProperty("errors", out var errors) && errors.ValueKind == JsonValueKind.Array && errors.GetArrayLength() > 0)
+            throw new JsonException("The NuGet audit reported errors: " + errors.GetRawText());
         foreach (var project in projects.EnumerateArray())
         {
             if (!project.TryGetProperty("frameworks", out var frameworks) || frameworks.ValueKind != JsonValueKind.Array) continue;
@@ -310,6 +327,20 @@ public sealed class RepositoryAnalysisService
         "low" => 1,
         _ => 0
     };
+
+    private static JsonDocument ParseNuGetDocument(string output)
+    {
+        foreach (var candidate in JsonCandidates(output.Trim()))
+        {
+            JsonDocument document;
+            try { document = JsonDocument.Parse(candidate); }
+            catch (JsonException) { continue; }
+            if (document.RootElement.ValueKind == JsonValueKind.Object && document.RootElement.TryGetProperty("projects", out _))
+                return document;
+            document.Dispose();
+        }
+        throw new JsonException("The NuGet audit did not return a valid JSON report.");
+    }
 
     private static string Clip(string value, int maximum) => value.Length <= maximum ? value : value[..maximum] + "…";
 
@@ -823,6 +854,11 @@ public sealed record RepositoryAnalysisResult(string ApplicationOverview,
     IReadOnlyList<RepositoryAnalysisRecommendation> Recommendations, int AiCalls, int ContextBatches);
 public sealed record RepositoryPackageVulnerability(string Project, string Package, string Version,
     string Severity, IReadOnlyList<string> Advisories);
+public sealed class RepositoryPackageAuditException(string message, IReadOnlyList<RepositoryPackageVulnerability> vulnerabilities)
+    : Exception(message)
+{
+    public IReadOnlyList<RepositoryPackageVulnerability> Vulnerabilities { get; } = vulnerabilities;
+}
 public sealed record RepositoryAnalysisRescanResult(Guid Id, string Status, string Evidence);
 
 public sealed class RepositoryAnalysisRecommendation

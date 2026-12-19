@@ -35,6 +35,19 @@ try
     Assert(context.Length <= 8000, "Context must respect the input budget.");
     Assert(!context.Contains(new string('x', 6001)), "A single file must not consume the entire context.");
     Assert(context.Contains("[Middle excerpt]") && context.Contains("[End excerpt]"), "Large files must include more than their header.");
+    await File.WriteAllTextAsync(Path.Combine(root, "feature-a", "first.csproj"), "<Project />");
+    var scoped = await service.ReadRepositoryContextAsync(root, projectPath: "feature-a/first.csproj");
+    Assert(scoped.Context.Contains("feature-a/first.cs") && !scoped.Context.Contains("feature-b/second.cs"), "Project selection must exclude other project directories.");
+    var repositoryId = Guid.NewGuid();
+    var firstRun = new RepositoryAnalysisRun();
+    var secondRun = new RepositoryAnalysisRun();
+    await service.SaveAsync(repositoryId, firstRun);
+    await service.SaveAsync(repositoryId, secondRun);
+    await service.RemoveAsync(repositoryId, firstRun.Id);
+    var remaining = await service.LoadAsync(repositoryId);
+    Assert(remaining.Count == 1 && remaining[0].Id == secondRun.Id, "Deleting a run must preserve other runs.");
+    await service.RemoveAsync(repositoryId, null);
+    Assert((await service.LoadAsync(repositoryId)).Count == 0, "Clear all must remove history.");
 }
 finally { Directory.Delete(root, true); }
 
@@ -54,8 +67,29 @@ var result = await RepositoryAnalysisService.AnalyzeAsync(["Functional"], new st
 Assert(result.ContextBatches == 2 && result.AiCalls >= 6, "Analysis must research, synthesize, analyze and review instead of making one call.");
 Assert(result.Recommendations.Count == 1 && result.Recommendations[0].Title == "End-to-end workflow", "Only quality-reviewed recommendations may be returned.");
 Assert(stages.Any(stage => stage.Contains("Quality review")), "Progress must report quality review.");
+Assert(stages.Any(stage => stage.Contains("completed in")) && stages.Any(stage => stage.Contains("draft recommendations")), "Progress must report completed AI calls and intermediate results.");
 
-Console.WriteLine("Repository analysis classification and context checks passed.");
+Assert(RepositoryAnalysisService.ParseRecommendations("Here is the analysis:\n```json\n" + response + "\n```\nEnd.", selected).Count == 2,
+    "JSON surrounded by prose and fences must be accepted.");
+Assert(RepositoryAnalysisService.ParseRecommendations("{\"recommendations\":[],}", selected).Count == 0,
+    "Trailing commas must be accepted.");
+try
+{
+    RepositoryAnalysisService.ParseRecommendations("{\"recommendations\":[", selected);
+    throw new InvalidOperationException("Truncated JSON must not be accepted.");
+}
+catch (FormatException) { }
+var repairs = 0;
+var recovered = await RepositoryAnalysisService.AnalyzeAsync(["Problems"], "Source", "Demo", 48000,
+    (request, token) =>
+    {
+        if (request.StartsWith("Act as a repository researcher") || request.StartsWith("Synthesize")) return Task.FromResult("Overview");
+        if (request.StartsWith("Convert the following")) { repairs++; return Task.FromResult(response); }
+        return Task.FromResult("An unformatted analysis response.");
+    }, _ => Task.CompletedTask);
+Assert(repairs == 2 && recovered.Recommendations.Count == 1 && recovered.Recommendations[0].Category == "Problems",
+    "Draft and review formatting failures must each recover once without bypassing category validation.");
+Console.WriteLine("Repository analysis classification, formatting recovery and context checks passed.");
 
 static void Assert(bool condition, string message)
 {

@@ -6,6 +6,8 @@
 @inject LocalizationService L
 @inject ISnackbar Snackbar
 @inject IJSRuntime JS
+@inject IDialogService DialogService
+@inject RepositoryProjectDetectionService ProjectDetection
 
 <section class="repository-analysis @(_infoCollapsed ? "repository-analysis-info-collapsed" : null) @(_historyCollapsed ? "repository-analysis-history-collapsed" : null)" style="--analysis-font-scale:@((_fontScalePercent / 100.0).ToString(System.Globalization.CultureInfo.InvariantCulture));--analysis-history-width:@(_historyWidth.ToString(System.Globalization.CultureInfo.InvariantCulture))%;--analysis-info-height:@(_infoHeight.ToString(System.Globalization.CultureInfo.InvariantCulture))%">
     <aside id="@_historyPanelId" class="repository-analysis-history" aria-label="@L.T("Analysis history")" hidden="@_historyCollapsed">
@@ -13,6 +15,7 @@
             <MudText Typo="Typo.subtitle1">@L.T("History")</MudText>
             <div class="repository-analysis-history-actions">
                 <MudIconButton Size="Size.Small" Icon="@Icons.Material.Filled.Refresh" aria-label="@L.T("Refresh history")" title="@L.T("Refresh history")" OnClick="LoadHistoryAsync" />
+                <MudIconButton Size="Size.Small" Icon="@Icons.Material.Filled.DeleteSweep" aria-label="@L.T("Clear analysis history")" title="@L.T("Clear analysis history")" Disabled="@(_isRunning || _runs.Count == 0 || _busyRecommendations.Count > 0)" OnClick="ClearHistoryAsync" />
                 <MudIconButton Size="Size.Small" Icon="@Icons.Material.Filled.ChevronLeft" aria-label="@L.T("Collapse analysis history")" title="@L.T("Collapse analysis history")" aria-expanded="true" aria-controls="@_historyPanelId" OnClick="ToggleHistoryPanel" />
             </div>
         </header>
@@ -25,13 +28,17 @@
             <div class="repository-analysis-history-list">
                 @foreach (var run in _runs)
                 {
+                    <div class="repository-analysis-history-row">
                     <button type="button" class="repository-analysis-history-item @(_selectedRun?.Id == run.Id ? "is-active" : null)" @onclick="() => SelectRun(run)">
                         <span class="repository-analysis-history-areas">@string.Join(", ", run.Areas.Select(area => L.T(area)))</span>
                         <span class="repository-analysis-history-meta">
                             <time class="repository-analysis-history-date" datetime="@run.CreatedAt.ToString("O")">@run.CreatedAt.ToLocalTime().ToString("g")</time>
                             <span class="repository-analysis-history-status">@L.T(run.Status)</span>
                         </span>
+                        @if (!string.IsNullOrWhiteSpace(run.ProjectPath)) { <span class="repository-analysis-history-meta">@run.ProjectPath</span> }
                     </button>
+                    <MudIconButton Size="Size.Small" Icon="@Icons.Material.Filled.DeleteOutline" aria-label="@L.T("Delete analysis run")" title="@L.T("Delete analysis run")" Disabled="@(_isRunning || _busyRecommendations.Count > 0)" OnClick="() => DeleteRunAsync(run)" />
+                    </div>
                 }
             </div>
         }
@@ -44,6 +51,13 @@
         <div class="repository-analysis-main-content">
             <header class="repository-analysis-toolbar">
                 <MudStack Spacing="1" Class="repository-analysis-type-picker">
+                    @if (_projects.Count > 0)
+                    {
+                        <MudSelect T="string" @bind-Value="_selectedProject" Label="@L.T("Analysis project")" Variant="Variant.Outlined" Margin="Margin.Dense" Disabled="@_isRunning">
+                            <MudSelectItem T="string" Value="@string.Empty">@L.T("Entire repository")</MudSelectItem>
+                            @foreach (var project in _projects) { <MudSelectItem T="string" Value="@project.RelativePath">@project.Name</MudSelectItem> }
+                        </MudSelect>
+                    }
                     <MudText Typo="Typo.subtitle1">@L.T("Analysis areas")</MudText>
                     <div class="repository-analysis-area-list">
                         @foreach (var area in AnalysisAreas)
@@ -168,6 +182,8 @@
     private readonly List<RepositoryAnalysisRun> _runs = [];
     private readonly List<AnalysisMessage> _messages = [];
     private readonly HashSet<Guid> _busyRecommendations = [];
+    private IReadOnlyList<RepositoryProjectTarget> _projects = [];
+    private string _selectedProject = string.Empty;
     private RepositoryAnalysisRun? _selectedRun;
     private CancellationTokenSource? _analysisCancellation;
     private ElementReference _historySplitter;
@@ -196,6 +212,7 @@
             _selectedRun = null;
         _wasActive = IsActive;
         if (_historyLoaded) return;
+        _projects = await Task.Run(() => ProjectDetection.DetectProjects(Repository.Path));
         _historyLoadTask ??= LoadHistoryAsync();
         await _historyLoadTask;
         _historyLoaded = true;
@@ -233,13 +250,31 @@
     private void SelectRun(RepositoryAnalysisRun run) => _selectedRun = run;
     private void ToggleHistoryPanel() => _historyCollapsed = !_historyCollapsed;
 
+    private async Task DeleteRunAsync(RepositoryAnalysisRun run)
+    {
+        if (_isRunning || _busyRecommendations.Count > 0) return;
+        if (await DialogService.ShowMessageBoxAsync(L.T("Delete analysis run"), L.T("Permanently delete this analysis run and its recommendations?"), yesText: L.T("Delete"), cancelText: L.T("Cancel")) != true) return;
+        await Analysis.RemoveAsync(Repository.Id, run.Id);
+        _runs.RemoveAll(item => item.Id == run.Id);
+        if (_selectedRun?.Id == run.Id) _selectedRun = null;
+    }
+
+    private async Task ClearHistoryAsync()
+    {
+        if (_isRunning || _busyRecommendations.Count > 0) return;
+        if (await DialogService.ShowMessageBoxAsync(L.T("Clear analysis history"), L.T("Permanently delete all analysis runs and their recommendations for this repository?"), yesText: L.T("Delete"), cancelText: L.T("Cancel")) != true) return;
+        await Analysis.RemoveAsync(Repository.Id, null);
+        _runs.Clear();
+        _selectedRun = null;
+    }
+
     private async Task RunAnalysisAsync()
     {
         if (_isRunning || _selectedAreas.Count == 0) return;
         _isRunning = true;
         _analysisCancellation = new CancellationTokenSource();
         var token = _analysisCancellation.Token;
-        var run = new RepositoryAnalysisRun { Areas = AnalysisAreas.Where(_selectedAreas.Contains).ToList(), Status = "Running" };
+        var run = new RepositoryAnalysisRun { Areas = AnalysisAreas.Where(_selectedAreas.Contains).ToList(), Status = "Running", ProjectPath = _selectedProject };
         _runningRun = run;
         _runs.Insert(0, run);
         _selectedRun = run;
@@ -255,10 +290,11 @@
                 AddMessage("Info", message);
                 _ = InvokeAsync(StateHasChanged);
             });
-            var (context, filesRead) = await Analysis.ReadRepositoryContextAsync(Repository.Path, progress, token);
+            var (context, filesRead) = await Analysis.ReadRepositoryContextAsync(Repository.Path, progress, token, projectPath: run.ProjectPath);
             if (filesRead == 0) throw new InvalidOperationException(L.T("No readable source files were found in this repository."));
             AddMessage("Info", L.T("Sending {0} source files to the configured AI provider.", filesRead));
-            var result = await RepositoryAnalysisService.AnalyzeAsync(run.Areas, context, Repository.Name, inputLimit,
+            var scopeName = string.IsNullOrWhiteSpace(run.ProjectPath) ? Repository.Name : $"{Repository.Name} — selected project: {run.ProjectPath} (other projects were not analyzed)";
+            var result = await RepositoryAnalysisService.AnalyzeAsync(run.Areas, context, scopeName, inputLimit,
                 async (prompt, cancellationToken) =>
                 {
                     var response = await Ai.GenerateRepositoryAnalysisAsync(settings, prompt, cancellationToken);

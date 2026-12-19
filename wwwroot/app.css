@@ -2639,6 +2639,9 @@ html[data-platform="macos"] .repository-activity-spinner-opencode::before {
 .repository-analysis-history-collapsed .repository-analysis-vertical-splitter { visibility: hidden; }
 .repository-analysis-section-header { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; min-height: 40px; padding: 0.2rem 0.5rem; border-bottom: 1px solid var(--mud-palette-divider); }
 .repository-analysis-history-list { flex: 1 1 auto; overflow: auto; }
+.repository-analysis-history-row { display: flex; align-items: center; border-bottom: 1px solid var(--mud-palette-divider); }
+.repository-analysis-history-row .repository-analysis-history-item { flex: 1 1 0; min-width: 0; border-bottom: 0; }
+.repository-analysis-history-row > .mud-icon-button { flex: 0 0 auto; }
 .repository-analysis-history-item { display: flex; flex-direction: column; gap: 0.12rem; width: 100%; padding: 0.35rem 0.5rem; text-align: left; color: inherit; background: transparent; border: 0; border-bottom: 1px solid var(--mud-palette-divider); cursor: pointer; line-height: 1.25; }
 .repository-analysis-history-item:hover, .repository-analysis-history-item.is-active { background: var(--mud-palette-action-default-hover); }
 .repository-analysis-history-areas { font-weight: 600; overflow-wrap: anywhere; }

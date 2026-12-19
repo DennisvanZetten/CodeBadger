@@ -2767,8 +2767,8 @@ body.repository-analysis-resizing, body.repository-analysis-resizing * { user-se
 .repository-git-bottom-content { flex: 1 1 auto; min-height: 0; overflow: auto; }
 .repository-git-bottom-content[hidden] { display: none !important; }
 .repository-git-bottom-content > .repository-terminal { height: 100%; min-height: 0; }
-.repository-git-activity-list { padding: 0.25rem 0.65rem; }
-.repository-git-activity { display: flex; align-items: center; gap: 0.55rem; min-height: 2rem; padding: 0.2rem 0.35rem; border-bottom: 1px solid var(--mud-palette-divider); font-size: 0.82rem; }
+.repository-git-activity-list { padding: 0.25rem 0.65rem; font-size: 0.75rem; }
+.repository-git-activity { display: flex; align-items: center; gap: 0.55rem; min-height: 2rem; padding: 0.2rem 0.35rem; border-bottom: 1px solid var(--mud-palette-divider); font-size: 0.75rem; }
 .repository-git-activity-expandable { display: block; min-height: 0; padding: 0; }
 .repository-git-activity-expandable > summary { display: flex; align-items: center; gap: 0.55rem; min-height: 2rem; padding: 0.2rem 0.35rem; cursor: pointer; list-style: none; }
 .repository-git-activity-expandable > summary::-webkit-details-marker { display: none; }
@@ -2778,7 +2778,7 @@ body.repository-analysis-resizing, body.repository-analysis-resizing * { user-se
 .repository-git-activity-expandable > summary .repository-git-activity-message { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .repository-git-activity-details { padding: 0.35rem 1.75rem 0.55rem; color: var(--mud-palette-text-secondary); white-space: pre-wrap; overflow-wrap: anywhere; }
 .repository-git-activity-command { padding: 0.35rem 1.75rem 0.55rem; overflow-wrap: anywhere; }
-.repository-git-activity-command code { color: var(--mud-palette-text-primary); font-size: 0.78rem; }
+.repository-git-activity-command code { color: var(--mud-palette-text-primary); font-size: 0.72rem; }
 .repository-git-activity-message { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
 .repository-git-activity time { flex: 0 0 auto; color: var(--mud-palette-text-secondary); font-size: 0.72rem; }
 .repository-git-activity-success > .mud-icon-root { color: var(--mud-palette-success); }

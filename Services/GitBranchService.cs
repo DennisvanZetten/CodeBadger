@@ -39,9 +39,11 @@ public sealed class GitBranchService
                 : _localization.T("Could not determine the current Git branch: {0}", GitFailureDetail(branchResult)));
 
         string? warning = null;
+        string? fetchCommand = null;
         if (fetch)
         {
             var fetchResult = await RunGitAsync(path, "fetch", "--all", "--prune");
+            fetchCommand = fetchResult.GitCommand;
             if (!fetchResult.Success)
                 warning = _localization.T("Unable to fetch remotes: {0}", fetchResult.Message);
         }
@@ -134,7 +136,8 @@ public sealed class GitBranchService
             laidOutCommits,
             conflicts,
             null,
-            warning);
+            warning,
+            fetchCommand);
     }
 
     private static Task ReportProgressAsync(Func<GitSnapshotProgress, Task>? progress, string stage, int? branchCount = null) =>
@@ -2186,8 +2189,12 @@ public sealed class GitBranchService
         var formattedArguments = OperatingSystem.IsMacCatalyst()
             ? new[] { "-C", path }.Concat(arguments).ToArray()
             : arguments;
-        return $"git {FormatArguments(formattedArguments)}";
+        return $"git {string.Join(" ", formattedArguments.Select(FormatArgumentWithoutRedaction))}";
     }
+
+    private static string FormatArgumentWithoutRedaction(string argument) => argument.Any(char.IsWhiteSpace)
+        ? "\"" + argument.Replace("\"", "\\\"", StringComparison.Ordinal) + "\""
+        : argument;
 
     private static string TruncateLogOutput(string value)
     {
@@ -2290,7 +2297,8 @@ public sealed record GitRepositorySnapshot(
     IReadOnlyList<GitCommitEntry> Commits,
     IReadOnlyList<string> Conflicts,
     string? Error,
-    string? Warning = null)
+    string? Warning = null,
+    string? FetchCommand = null)
 {
     public bool IsValid => Error is null;
 

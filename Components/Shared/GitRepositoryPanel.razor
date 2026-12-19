@@ -1261,14 +1261,12 @@
         _isLoadingSubmodules = true;
         try
         {
-            if (fetch)
-                GitActivity.Add(RepositoryPath, L.T("Fetching remotes..."), Severity.Info);
             _snapshot = await GitBranchService.GetRepositorySnapshotAsync(RepositoryPath, fetch, ReportSnapshotProgressAsync);
             if (fetch)
                 GitActivity.Add(RepositoryPath, _snapshot.IsValid
                     ? L.T("Fetch completed.")
                     : L.T("Git fetch failed: {0}", _snapshot.Error ?? L.T("Git status unavailable.")),
-                    _snapshot.IsValid ? Severity.Success : Severity.Warning);
+                    _snapshot.IsValid ? Severity.Success : Severity.Warning, _snapshot.FetchCommand);
             RecordSnapshotWarnings();
             RefreshSoloBranchCommits();
             await InvokeAsync(StateHasChanged);

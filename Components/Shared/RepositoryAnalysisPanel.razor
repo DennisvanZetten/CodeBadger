@@ -250,23 +250,30 @@
             await SaveRunAsync(run, token);
             var settings = await SettingsService.LoadAsync();
             var inputLimit = Math.Clamp(settings.AiMaxInputTokens, 256, 200000) * 4;
-            var promptOverhead = RepositoryAnalysisService.BuildPrompt(run.Areas, string.Empty, Repository.Name).Length;
-            var promptBudget = Math.Max(0, inputLimit - promptOverhead);
-            if (promptBudget == 0) throw new InvalidOperationException(L.T("The repository analysis prompt exceeds the configured AI input limit."));
             var progress = new Progress<string>(message =>
             {
                 AddMessage("Info", message);
                 _ = InvokeAsync(StateHasChanged);
             });
-            var (context, filesRead) = await Analysis.ReadRepositoryContextAsync(Repository.Path, progress, token, promptBudget);
+            var (context, filesRead) = await Analysis.ReadRepositoryContextAsync(Repository.Path, progress, token);
             if (filesRead == 0) throw new InvalidOperationException(L.T("No readable source files were found in this repository."));
             AddMessage("Info", L.T("Sending {0} source files to the configured AI provider.", filesRead));
-            var prompt = RepositoryAnalysisService.BuildPrompt(run.Areas, context, Repository.Name);
-            var result = await Ai.GenerateRepositoryAnalysisAsync(settings, prompt, token);
-            if (!result.Success) throw new InvalidOperationException(result.Error);
-            run.Recommendations = RepositoryAnalysisService.ParseRecommendations(result.Title, run.Areas).ToList();
-            run.Summary = run.Recommendations.Count == 1 && run.Recommendations[0].Category == "General"
-                ? string.Empty : L.T("Analysis complete: {0} recommendations from {1} files.", run.Recommendations.Count, filesRead);
+            var result = await RepositoryAnalysisService.AnalyzeAsync(run.Areas, context, Repository.Name, inputLimit,
+                async (prompt, cancellationToken) =>
+                {
+                    var response = await Ai.GenerateRepositoryAnalysisAsync(settings, prompt, cancellationToken);
+                    if (!response.Success) throw new InvalidOperationException(response.Error);
+                    return response.Title;
+                }, async message =>
+                {
+                    AddMessage("Info", message);
+                    await InvokeAsync(StateHasChanged);
+                }, token);
+            run.Recommendations = result.Recommendations.ToList();
+            run.ApplicationOverview = result.ApplicationOverview;
+            run.AiCalls = result.AiCalls;
+            run.ContextBatches = result.ContextBatches;
+            run.Summary = L.T("Analysis complete: {0} recommendations from {1} files.", run.Recommendations.Count, filesRead);
             run.Status = "Completed";
             AddMessage("Success", L.T("Analysis completed with {0} recommendations.", run.Recommendations.Count));
         }

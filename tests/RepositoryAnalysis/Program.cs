@@ -26,16 +26,34 @@ Directory.CreateDirectory(Path.Combine(root, "feature-a"));
 Directory.CreateDirectory(Path.Combine(root, "feature-b"));
 try
 {
-    await File.WriteAllTextAsync(Path.Combine(root, "README.md"), "Overview " + new string('x', 2000));
+    await File.WriteAllTextAsync(Path.Combine(root, "README.md"), "Overview " + new string('x', 10000));
     await File.WriteAllTextAsync(Path.Combine(root, "feature-a", "first.cs"), "class First { }");
     await File.WriteAllTextAsync(Path.Combine(root, "feature-b", "second.cs"), "class Second { }");
     var service = new RepositoryAnalysisService();
-    var (context, count) = await service.ReadRepositoryContextAsync(root, maxCharacters: 5000);
+    var (context, count) = await service.ReadRepositoryContextAsync(root, maxCharacters: 8000);
     Assert(count == 3 && context.Contains("feature-a/first.cs") && context.Contains("feature-b/second.cs"), "Context should cover multiple areas of the repository.");
-    Assert(context.Length <= 5000, "Context must respect the input budget.");
-    Assert(!context.Contains(new string('x', 1700)), "A single file must not consume the entire context.");
+    Assert(context.Length <= 8000, "Context must respect the input budget.");
+    Assert(!context.Contains(new string('x', 6001)), "A single file must not consume the entire context.");
+    Assert(context.Contains("[Middle excerpt]") && context.Contains("[End excerpt]"), "Large files must include more than their header.");
 }
 finally { Directory.Delete(root, true); }
+
+var prompts = new List<string>();
+var stages = new List<string>();
+var result = await RepositoryAnalysisService.AnalyzeAsync(["Functional"], new string('a', 35000), "Demo", 48000,
+    (request, token) =>
+    {
+        prompts.Add(request);
+        Assert(request.Length <= 48000, "Each AI request must respect its input limit.");
+        if (request.Contains("independent quality reviewer"))
+            return Task.FromResult("{\"recommendations\":[{\"title\":\"End-to-end workflow\",\"description\":\"Product improvement\",\"category\":\"Functional\"}]}");
+        if (request.StartsWith("Act as a repository researcher") || request.StartsWith("Synthesize"))
+            return Task.FromResult("The application supports an existing workflow. Evidence: README.md.");
+        return Task.FromResult(response);
+    }, message => { stages.Add(message); return Task.CompletedTask; });
+Assert(result.ContextBatches == 2 && result.AiCalls >= 6, "Analysis must research, synthesize, analyze and review instead of making one call.");
+Assert(result.Recommendations.Count == 1 && result.Recommendations[0].Title == "End-to-end workflow", "Only quality-reviewed recommendations may be returned.");
+Assert(stages.Any(stage => stage.Contains("Quality review")), "Progress must report quality review.");
 
 Console.WriteLine("Repository analysis classification and context checks passed.");
 

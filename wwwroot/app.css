@@ -2640,10 +2640,9 @@ html[data-platform="macos"] .repository-activity-spinner-opencode::before {
 .repository-analysis-vertical-splitter, .repository-analysis-horizontal-splitter { position: relative; z-index: 2; touch-action: none; user-select: none; -webkit-user-select: none; }
 .repository-analysis-vertical-splitter { cursor: col-resize; }
 .repository-analysis-horizontal-splitter { cursor: row-resize; }
-.repository-analysis-vertical-splitter::after, .repository-analysis-horizontal-splitter::after { content: ""; position: absolute; top: 50%; left: 50%; width: 3px; height: 3px; border-radius: 50%; background: var(--mud-palette-text-secondary); box-shadow: 7px 0 0 var(--mud-palette-text-secondary); opacity: 0.75; transform: translate(-5px, -50%); pointer-events: none; }
-.repository-analysis-vertical-splitter::after { box-shadow: 0 7px 0 var(--mud-palette-text-secondary); transform: translate(-50%, -5px); }
-.repository-analysis-vertical-splitter:hover::after, .repository-analysis-vertical-splitter:focus-visible::after { background: var(--mud-palette-primary); box-shadow: 0 7px 0 var(--mud-palette-primary); opacity: 1; }
-.repository-analysis-horizontal-splitter:hover::after, .repository-analysis-horizontal-splitter:focus-visible::after { background: var(--mud-palette-primary); box-shadow: 7px 0 0 var(--mud-palette-primary); opacity: 1; }
+.repository-analysis-vertical-splitter::after, .repository-analysis-horizontal-splitter::after { content: ""; position: absolute; top: 50%; left: 50%; width: 3px; height: 3px; border-radius: 50%; background: var(--mud-palette-text-secondary); box-shadow: -7px 0 0 var(--mud-palette-text-secondary), 7px 0 0 var(--mud-palette-text-secondary); opacity: 0.75; transform: translate(-50%, -50%); pointer-events: none; }
+.repository-analysis-vertical-splitter::after { transform: translate(-50%, -50%) rotate(90deg); }
+.repository-analysis-vertical-splitter:hover::after, .repository-analysis-vertical-splitter:focus-visible::after, .repository-analysis-horizontal-splitter:hover::after, .repository-analysis-horizontal-splitter:focus-visible::after { background: var(--mud-palette-primary); box-shadow: -7px 0 0 var(--mud-palette-primary), 7px 0 0 var(--mud-palette-primary); opacity: 1; }
 .repository-analysis-main { display: grid; grid-template-rows: minmax(0, 1fr) 14px minmax(0, var(--analysis-info-height, 24%)); min-width: 0; min-height: 0; overflow: hidden; }
 .repository-analysis-main-content { min-width: 0; min-height: 0; overflow: auto; padding: 0 0.4rem 0.5rem; }
 .repository-analysis-toolbar { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 0.75rem; padding: 0.35rem 0 0.65rem; }

@@ -735,6 +735,24 @@ html[data-platform="macos"] .mud-tooltip {
     text-overflow: ellipsis;
 }
 
+.repository-group-settings-header {
+    width: 100%;
+    min-width: 0;
+    flex-wrap: nowrap;
+}
+
+.repository-group-settings-header .repository-group-name-field {
+    flex: 1 1 0;
+    width: 0;
+    min-width: 0;
+}
+
+.repository-group-settings-header .repository-group-count-chip,
+.repository-group-settings-header .mud-icon-button {
+    flex: 0 0 auto;
+    white-space: nowrap;
+}
+
 .repository-terminal-group-notice {
     margin-bottom: 0.75rem;
 }

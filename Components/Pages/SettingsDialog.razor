@@ -158,9 +158,9 @@
                     {
                         <MudPaper @key="group.Id" Outlined="true" Elevation="0" Class="pa-3">
                             <MudStack Spacing="2">
-                                <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="1">
-                                    <MudTextField @bind-Value="group.Name" Label="@L.T("Group name")" Variant="Variant.Outlined" Margin="Margin.Dense" />
-                                    <MudChip T="string" Size="Size.Small" Variant="Variant.Outlined">@Settings.Repositories.Count(repository => repository.GroupId == group.Id) @L.T("repositories")</MudChip>
+                                <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="1" Class="repository-group-settings-header">
+                                    <MudTextField @bind-Value="group.Name" Label="@L.T("Group name")" Variant="Variant.Outlined" Margin="Margin.Dense" Class="repository-group-name-field" />
+                                    <MudChip T="string" Size="Size.Small" Variant="Variant.Outlined" Class="repository-group-count-chip">@Settings.Repositories.Count(repository => repository.GroupId == group.Id) @L.T("repositories")</MudChip>
                                     <MudIconButton Size="Size.Small" Icon="@Icons.Material.Filled.DeleteOutline" Color="Color.Error"
                                                    aria-label="@L.T("Remove group")" OnClick="@(() => RemoveRepositoryGroup(group))" />
                                 </MudStack>

@@ -7,11 +7,14 @@
 @inject ISnackbar Snackbar
 @inject IJSRuntime JS
 
-<section class="repository-analysis @(_infoCollapsed ? "repository-analysis-info-collapsed" : null)" style="--analysis-font-scale:@_fontScale.ToString(System.Globalization.CultureInfo.InvariantCulture);--analysis-history-width:@(_historyWidth.ToString(System.Globalization.CultureInfo.InvariantCulture))%;--analysis-info-height:@(_infoHeight.ToString(System.Globalization.CultureInfo.InvariantCulture))%">
-    <aside class="repository-analysis-history" aria-label="@L.T("Analysis history")">
+<section class="repository-analysis @(_infoCollapsed ? "repository-analysis-info-collapsed" : null) @(_historyCollapsed ? "repository-analysis-history-collapsed" : null)" style="--analysis-font-scale:@_fontScale.ToString(System.Globalization.CultureInfo.InvariantCulture);--analysis-history-width:@(_historyWidth.ToString(System.Globalization.CultureInfo.InvariantCulture))%;--analysis-info-height:@(_infoHeight.ToString(System.Globalization.CultureInfo.InvariantCulture))%">
+    <aside id="@_historyPanelId" class="repository-analysis-history" aria-label="@L.T("Analysis history")" hidden="@_historyCollapsed">
         <header class="repository-analysis-section-header">
             <MudText Typo="Typo.subtitle1">@L.T("History")</MudText>
-            <MudIconButton Size="Size.Small" Icon="@Icons.Material.Filled.Refresh" aria-label="@L.T("Refresh history")" title="@L.T("Refresh history")" OnClick="LoadHistoryAsync" />
+            <div class="repository-analysis-history-actions">
+                <MudIconButton Size="Size.Small" Icon="@Icons.Material.Filled.Refresh" aria-label="@L.T("Refresh history")" title="@L.T("Refresh history")" OnClick="LoadHistoryAsync" />
+                <MudIconButton Size="Size.Small" Icon="@Icons.Material.Filled.ChevronLeft" aria-label="@L.T("Collapse analysis history")" title="@L.T("Collapse analysis history")" aria-expanded="true" aria-controls="@_historyPanelId" OnClick="ToggleHistoryPanel" />
+            </div>
         </header>
         @if (_runs.Count == 0)
         {
@@ -33,6 +36,9 @@
             </div>
         }
     </aside>
+    <button type="button" class="repository-analysis-history-reopen" hidden="@(!_historyCollapsed)" title="@L.T("Open analysis history")" aria-label="@L.T("Open analysis history")" aria-expanded="false" aria-controls="@_historyPanelId" @onclick="ToggleHistoryPanel">
+        <MudIcon Icon="@Icons.Material.Filled.ChevronRight" Size="Size.Small" />
+    </button>
     <div class="repository-analysis-vertical-splitter" role="separator" aria-orientation="vertical" aria-label="@L.T("Resize analysis history")" aria-valuemin="15" aria-valuemax="45" aria-valuenow="@_historyWidth" tabindex="0" @ref="_historySplitter"></div>
     <main class="repository-analysis-main" aria-label="@L.T("Repository analysis")">
         <div class="repository-analysis-main-content">
@@ -154,6 +160,7 @@
 @code {
     [Parameter, EditorRequired] public RepositoryEntry Repository { get; set; } = null!;
     [Parameter] public EventCallback<RepositoryAnalysisRecommendation> OnSendToAi { get; set; }
+    [Parameter] public bool IsActive { get; set; }
 
     private static readonly IReadOnlyList<string> AnalysisAreas = RepositoryAnalysisService.Areas;
     private readonly HashSet<string> _selectedAreas = new(StringComparer.Ordinal);
@@ -167,6 +174,12 @@
     private IJSObjectReference? _splitterModule;
     private DotNetObjectReference<RepositoryAnalysisPanel>? _selfReference;
     private bool _splittersAttached;
+    private bool _historyCollapsed;
+    private bool _wasActive;
+    private bool _historyLoaded;
+    private Task? _historyLoadTask;
+    private RepositoryAnalysisRun? _runningRun;
+    private readonly string _historyPanelId = "analysis-history-" + Guid.NewGuid().ToString("N");
     private bool _infoCollapsed;
     private bool _isRunning;
     private double _historyWidth = 25;
@@ -179,8 +192,13 @@
 
     protected override async Task OnParametersSetAsync()
     {
-        if (_runs.Count == 0)
-            await LoadHistoryAsync();
+        if (IsActive && !_wasActive)
+            _selectedRun = null;
+        _wasActive = IsActive;
+        if (_historyLoaded) return;
+        _historyLoadTask ??= LoadHistoryAsync();
+        await _historyLoadTask;
+        _historyLoaded = true;
     }
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
@@ -202,14 +220,18 @@
         var loaded = await Analysis.LoadAsync(Repository.Id);
         _runs.Clear();
         _runs.AddRange(loaded);
+        if (_runningRun is { } runningRun)
+        {
+            _runs.RemoveAll(run => run.Id == runningRun.Id);
+            _runs.Insert(0, runningRun);
+        }
         if (_selectedRun is not null)
             _selectedRun = _runs.FirstOrDefault(run => run.Id == _selectedRun.Id);
-        if (_selectedRun is null && !_isRunning)
-            _selectedRun = _runs.FirstOrDefault();
         await InvokeAsync(StateHasChanged);
     }
 
     private void SelectRun(RepositoryAnalysisRun run) => _selectedRun = run;
+    private void ToggleHistoryPanel() => _historyCollapsed = !_historyCollapsed;
 
     private async Task RunAnalysisAsync()
     {
@@ -218,6 +240,7 @@
         _analysisCancellation = new CancellationTokenSource();
         var token = _analysisCancellation.Token;
         var run = new RepositoryAnalysisRun { Areas = AnalysisAreas.Where(_selectedAreas.Contains).ToList(), Status = "Running" };
+        _runningRun = run;
         _runs.Insert(0, run);
         _selectedRun = run;
         AddMessage("Info", L.T("Starting repository analysis for {0}.", string.Join(", ", run.Areas)));
@@ -262,6 +285,7 @@
         finally
         {
             _isRunning = false;
+            _runningRun = null;
             _analysisCancellation?.Dispose();
             _analysisCancellation = null;
             await SaveRunAsync(run, CancellationToken.None);

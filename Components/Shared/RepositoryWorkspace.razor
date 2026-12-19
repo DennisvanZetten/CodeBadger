@@ -882,7 +882,7 @@
         @if (_analysisToolOpened)
         {
             <div class="repository-analysis-host" hidden="@(_activeTool != "Analyse")">
-                <RepositoryAnalysisPanel @key="Repository.Id" Repository="Repository" OnSendToAi="SendAnalysisRecommendationToAiAsync" />
+                <RepositoryAnalysisPanel @key="Repository.Id" Repository="Repository" IsActive="@(_activeTool == "Analyse")" OnSendToAi="SendAnalysisRecommendationToAiAsync" />
             </div>
         }
         <footer class="repository-unified-statusbar" aria-label="@L.T("Repository status")">

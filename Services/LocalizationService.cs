@@ -1366,6 +1366,8 @@ public sealed class LocalizationService
         ["Resize Git bottom panel"] = ["Resize Git bottom panel", "Git-onderpaneel aanpassen", "Git-Unterbereich anpassen", "Redimensionner le panneau inférieur Git"],
         ["Repository analysis"] = ["Repository analysis", "Repository-analyse", "Repository-Analyse", "Analyse du dépôt"],
         ["Analysis history"] = ["Analysis history", "Analysegeschiedenis", "Analyseverlauf", "Historique des analyses"],
+        ["Collapse analysis history"] = ["Collapse analysis history", "Analysegeschiedenis inklappen", "Analyseverlauf einklappen", "Réduire l’historique des analyses"],
+        ["Open analysis history"] = ["Open analysis history", "Analysegeschiedenis openen", "Analyseverlauf öffnen", "Ouvrir l’historique des analyses"],
         ["Resize analysis history"] = ["Resize analysis history", "Analysegeschiedenis aanpassen", "Analyseverlauf anpassen", "Redimensionner l’historique des analyses"],
         ["Resize analysis progress panel"] = ["Resize analysis progress panel", "Analysevoortgangspaneel aanpassen", "Analysefortschritt-Bereich anpassen", "Redimensionner le panneau de progression de l’analyse"],
         ["History"] = ["History", "Geschiedenis", "Verlauf", "Historique"],

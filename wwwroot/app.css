@@ -2668,6 +2668,10 @@ html[data-platform="macos"] .repository-activity-spinner-opencode::before {
 .repository-analysis-recommendation-actions { flex-wrap: wrap; justify-content: flex-end; }
 .repository-analysis-badges, .repository-analysis-files { display: flex; flex-wrap: wrap; gap: 0.35rem; margin-top: 0.35rem; }
 .repository-analysis-recommendation-description { white-space: pre-wrap; overflow-wrap: anywhere; margin-top: 0.65rem; }
+.repository-analysis-rescan-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; flex-wrap: wrap; }
+.repository-analysis-rescan-evidence { display: block; margin-top: 0.45rem; white-space: pre-wrap; overflow-wrap: anywhere; }
+.repository-analysis-recommendation-resolved { opacity: 0.72; }
+.repository-analysis-recommendation-resolved .mud-typography-subtitle1 { text-decoration: line-through; text-decoration-color: var(--mud-palette-success); }
 .repository-analysis-info { display: flex; flex-direction: column; min-height: 0; border-top: 1px solid var(--mud-palette-divider); overflow: hidden; }
 .repository-analysis-info-title { min-width: 0; }
 .repository-analysis-progress { flex: 0 0 auto; }

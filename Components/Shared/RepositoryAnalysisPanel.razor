@@ -103,15 +103,36 @@
                     {
                         <MudPaper Outlined="true" Elevation="0" Class="pa-3 repository-analysis-summary"><MudText Typo="Typo.body1">@_selectedRun.Summary</MudText></MudPaper>
                     }
-                    @foreach (var recommendation in _selectedRun.Recommendations)
+                    @if (!string.IsNullOrWhiteSpace(_selectedRun.ApplicationOverview))
                     {
-                        <MudPaper @key="recommendation.Id" Outlined="true" Elevation="0" Class="pa-3 repository-analysis-recommendation">
+                        <MudExpansionPanels Dense="true" Elevation="0" Outlined="true" Class="repository-analysis-overview">
+                            <MudExpansionPanel Text="@L.T("Application overview")">
+                                <MudText Typo="Typo.body2" Class="repository-analysis-recommendation-description">@_selectedRun.ApplicationOverview</MudText>
+                            </MudExpansionPanel>
+                        </MudExpansionPanels>
+                    }
+                    <div class="repository-analysis-rescan-toolbar">
+                        @if (_selectedRun.LastRescannedAt is { } lastRescannedAt)
+                        {
+                            <MudText Typo="Typo.caption" Color="Color.Secondary">@L.T("Last checked: {0}", lastRescannedAt.ToLocalTime().ToString("g"))</MudText>
+                        }
+                        <MudButton Size="Size.Small" Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Refresh" Disabled="@(_isRunning || _isRescanning || _selectedRun.Recommendations.Count == 0)" OnClick="RescanRunAsync">
+                            @_isRescanning ? L.T("Checking findings") : L.T("Check if resolved")
+                        </MudButton>
+                    </div>
+                    @foreach (var recommendation in RepositoryAnalysisService.OrderByPriority(_selectedRun.Recommendations))
+                    {
+                        <MudPaper @key="recommendation.Id" Outlined="true" Elevation="0" Class="@($"pa-3 repository-analysis-recommendation {FindingStatusClass(recommendation.RescanStatus)}")">
                             <div class="repository-analysis-recommendation-header">
                                 <div>
                                     <MudText Typo="Typo.subtitle1">@recommendation.Title</MudText>
                                     <div class="repository-analysis-badges">
                                         @if (!string.IsNullOrWhiteSpace(recommendation.Category)) { <MudChip T="string" Size="Size.Small" Variant="Variant.Outlined">@L.T(recommendation.Category)</MudChip> }
                                         <MudChip T="string" Size="Size.Small" Color="PriorityColor(recommendation.Priority)" Variant="Variant.Outlined">@L.T(recommendation.Priority)</MudChip>
+                                        @if (!string.IsNullOrWhiteSpace(recommendation.RescanStatus))
+                                        {
+                                            <MudChip T="string" Size="Size.Small" Color="FindingStatusColor(recommendation.RescanStatus)" Variant="Variant.Outlined">@L.T(recommendation.RescanStatus)</MudChip>
+                                        }
                                     </div>
                                 </div>
                                 <div class="repository-analysis-recommendation-actions">
@@ -127,6 +148,10 @@
                                 </div>
                             </div>
                             <MudText Typo="Typo.body2" Class="repository-analysis-recommendation-description">@recommendation.Description</MudText>
+                            @if (!string.IsNullOrWhiteSpace(recommendation.RescanEvidence))
+                            {
+                                <MudText Typo="Typo.caption" Color="Color.Secondary" Class="repository-analysis-rescan-evidence">@recommendation.RescanEvidence</MudText>
+                            }
                             @if (recommendation.Files.Count > 0)
                             {
                                 <div class="repository-analysis-files">
@@ -201,6 +226,7 @@
     private readonly string _historyPanelId = "analysis-history-" + Guid.NewGuid().ToString("N");
     private bool _infoCollapsed;
     private bool _isRunning;
+    private bool _isRescanning;
     private double _historyWidth = 25;
     private double _infoHeight = 24;
     private int _fontScalePercent = 100;
@@ -340,6 +366,68 @@
             await InvokeAsync(StateHasChanged);
         }
     }
+
+    private async Task RescanRunAsync()
+    {
+        if (_selectedRun is not { Recommendations.Count: > 0 } run || _isRunning || _isRescanning) return;
+        _isRescanning = true;
+        AddMessage("Info", L.T("Rechecking {0} findings.", run.Recommendations.Count));
+        await InvokeAsync(StateHasChanged);
+        try
+        {
+            var settings = await SettingsService.LoadAsync();
+            var inputLimit = Math.Clamp(settings.AiMaxInputTokens, 256, 200000) * 4;
+            var progress = new Progress<string>(message => _ = InvokeAsync(() =>
+            {
+                AddMessage("Info", message);
+                StateHasChanged();
+            }));
+            var (context, filesRead) = await Analysis.ReadRepositoryContextAsync(Repository.Path, progress,
+                projectPath: run.ProjectPath);
+            if (filesRead == 0) throw new InvalidOperationException(L.T("No readable source files were found in this repository."));
+            var scopeName = string.IsNullOrWhiteSpace(run.ProjectPath) ? Repository.Name : $"{Repository.Name} — {run.ProjectPath}";
+            var checkedCount = await RepositoryAnalysisService.RescanAsync(run.Recommendations, context, scopeName,
+                LocalizationService.NormalizeLanguage(settings.Language), inputLimit,
+                async (prompt, cancellationToken) =>
+                {
+                    var result = await Ai.GenerateRepositoryAnalysisAsync(settings, prompt, cancellationToken);
+                    if (!result.Success) throw new InvalidOperationException(result.Error);
+                    return result.Title;
+                }, message => InvokeAsync(() =>
+                {
+                    AddMessage("Info", message);
+                    StateHasChanged();
+                }));
+            run.LastRescannedAt = run.Recommendations.Select(item => item.LastRescannedAt).Where(date => date.HasValue).Max();
+            await Analysis.SaveAsync(Repository.Id, run);
+            AddMessage("Success", L.T("Rechecked {0} findings.", checkedCount));
+        }
+        catch (Exception exception)
+        {
+            AddMessage("Error", L.T("Could not check findings: {0}", exception.Message));
+            Snackbar.Add(L.T("Could not check findings: {0}", exception.Message), Severity.Error);
+        }
+        finally
+        {
+            _isRescanning = false;
+            await InvokeAsync(StateHasChanged);
+        }
+    }
+
+    private static Color FindingStatusColor(string status) => status switch
+    {
+        "Resolved" => Color.Success,
+        "Open" => Color.Warning,
+        _ => Color.Info
+    };
+
+    private static string FindingStatusClass(string status) => status switch
+    {
+        "Resolved" => "repository-analysis-recommendation-resolved",
+        "Open" => "repository-analysis-recommendation-open",
+        "Uncertain" => "repository-analysis-recommendation-uncertain",
+        _ => string.Empty
+    };
 
     private async Task CreateTicketAsync(RepositoryAnalysisRecommendation recommendation)
     {

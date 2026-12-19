@@ -59,16 +59,37 @@ var result = await RepositoryAnalysisService.AnalyzeAsync(["Functional"], new st
         prompts.Add(request);
         Assert(request.Length <= 48000, "Each AI request must respect its input limit.");
         if (request.Contains("independent quality reviewer"))
-            return Task.FromResult("{\"recommendations\":[{\"title\":\"End-to-end workflow\",\"description\":\"Product improvement\",\"category\":\"Functional\"}]}");
+            return Task.FromResult("{\"recommendations\":[{\"title\":\"End-to-end workflow\",\"description\":\"Product improvement\",\"category\":\"Functional\",\"priority\":\"Critical\"}]}");
         if (request.StartsWith("Act as a repository researcher") || request.StartsWith("Synthesize"))
             return Task.FromResult("The application supports an existing workflow. Evidence: README.md.");
         return Task.FromResult(response);
     }, message => { stages.Add(message); return Task.CompletedTask; }, language: "nl");
 Assert(result.ContextBatches == 2 && result.AiCalls >= 6, "Analysis must research, synthesize, analyze and review instead of making one call.");
 Assert(result.Recommendations.Count == 1 && result.Recommendations[0].Title == "End-to-end workflow", "Only quality-reviewed recommendations may be returned.");
+Assert(result.Recommendations[0].Priority == "Critical", "Recommendations should retain priority for ordering.");
 Assert(stages.Any(stage => stage.Contains("Quality review")), "Progress must report quality review.");
 Assert(stages.Any(stage => stage.Contains("completed in")) && stages.Any(stage => stage.Contains("draft recommendations")), "Progress must report completed AI calls and intermediate results.");
 Assert(prompts.All(request => request.Contains("Dutch (Nederlands)")), "Every analysis stage must receive the user's selected language.");
+
+var openFinding = result.Recommendations[0];
+var resolvedFinding = new RepositoryAnalysisRecommendation { Id = Guid.NewGuid(), Title = "Old crash", Category = "Problems", Description = "Can crash" };
+var rescanRequests = 0;
+var checkedCount = await RepositoryAnalysisService.RescanAsync([openFinding, resolvedFinding], "current source", "Demo", "nl", 48000,
+    (request, token) =>
+    {
+        rescanRequests++;
+        Assert(request.Contains("Dutch (Nederlands)"), "Rescan must use the user's language.");
+        return Task.FromResult($"{{\"results\":[{{\"id\":\"{openFinding.Id}\",\"status\":\"Open\",\"evidence\":\"Source still contains this pattern.\"}},{{\"id\":\"{resolvedFinding.Id}\",\"status\":\"Resolved\",\"evidence\":\"Current implementation validates the value.\"}}]}}");
+    }, _ => Task.CompletedTask);
+Assert(checkedCount == 2 && rescanRequests == 1, "A rescan should check each saved finding in one request.");
+Assert(openFinding.RescanStatus == "Open" && resolvedFinding.RescanStatus == "Resolved", "Rescan statuses should be stored on each finding.");
+var priorityOrder = RepositoryAnalysisService.OrderByPriority([
+    new RepositoryAnalysisRecommendation { Title = "Low", Priority = "Low" },
+    new RepositoryAnalysisRecommendation { Title = "Critical", Priority = "Critical" },
+    new RepositoryAnalysisRecommendation { Title = "Unknown", Priority = "Other" },
+    new RepositoryAnalysisRecommendation { Title = "High", Priority = "High" }
+]).Select(item => item.Title).ToArray();
+Assert(priorityOrder.SequenceEqual(["Critical", "High", "Low", "Unknown"]), "Findings should sort by descending priority with unknown values last.");
 
 Assert(RepositoryAnalysisService.ParseRecommendations("Here is the analysis:\n```json\n" + response + "\n```\nEnd.", selected).Count == 2,
     "JSON surrounded by prose and fences must be accepted.");

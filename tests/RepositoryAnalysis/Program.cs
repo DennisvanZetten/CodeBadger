@@ -63,11 +63,12 @@ var result = await RepositoryAnalysisService.AnalyzeAsync(["Functional"], new st
         if (request.StartsWith("Act as a repository researcher") || request.StartsWith("Synthesize"))
             return Task.FromResult("The application supports an existing workflow. Evidence: README.md.");
         return Task.FromResult(response);
-    }, message => { stages.Add(message); return Task.CompletedTask; });
+    }, message => { stages.Add(message); return Task.CompletedTask; }, language: "nl");
 Assert(result.ContextBatches == 2 && result.AiCalls >= 6, "Analysis must research, synthesize, analyze and review instead of making one call.");
 Assert(result.Recommendations.Count == 1 && result.Recommendations[0].Title == "End-to-end workflow", "Only quality-reviewed recommendations may be returned.");
 Assert(stages.Any(stage => stage.Contains("Quality review")), "Progress must report quality review.");
 Assert(stages.Any(stage => stage.Contains("completed in")) && stages.Any(stage => stage.Contains("draft recommendations")), "Progress must report completed AI calls and intermediate results.");
+Assert(prompts.All(request => request.Contains("Dutch (Nederlands)")), "Every analysis stage must receive the user's selected language.");
 
 Assert(RepositoryAnalysisService.ParseRecommendations("Here is the analysis:\n```json\n" + response + "\n```\nEnd.", selected).Count == 2,
     "JSON surrounded by prose and fences must be accepted.");
@@ -83,8 +84,8 @@ var repairs = 0;
 var recovered = await RepositoryAnalysisService.AnalyzeAsync(["Problems"], "Source", "Demo", 48000,
     (request, token) =>
     {
-        if (request.StartsWith("Act as a repository researcher") || request.StartsWith("Synthesize")) return Task.FromResult("Overview");
-        if (request.StartsWith("Convert the following")) { repairs++; return Task.FromResult(response); }
+        if (request.Contains("Act as a repository researcher") || request.Contains("Synthesize")) return Task.FromResult("Overview");
+        if (request.Contains("Convert the following")) { repairs++; return Task.FromResult("{\"recommendations\":[{\"title\":\"Possible crash\",\"description\":\"Potential null failure\",\"category\":\"Problems\"}]}"); }
         return Task.FromResult("An unformatted analysis response.");
     }, _ => Task.CompletedTask);
 Assert(repairs == 2 && recovered.Recommendations.Count == 1 && recovered.Recommendations[0].Category == "Problems",

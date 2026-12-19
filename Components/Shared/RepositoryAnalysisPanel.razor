@@ -309,7 +309,7 @@
                 {
                     AddMessage("Info", message);
                     StateHasChanged();
-                }), token);
+                }), token, LocalizationService.NormalizeLanguage(settings.Language));
             run.Recommendations = result.Recommendations.ToList();
             run.ApplicationOverview = result.ApplicationOverview;
             run.AiCalls = result.AiCalls;

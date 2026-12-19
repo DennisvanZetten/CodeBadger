@@ -145,6 +145,7 @@
     [Parameter] public IReadOnlyList<GitFileChange>? InitialFiles { get; set; }
     [Parameter] public bool IsRefreshing { get; set; }
     [Parameter] public EventCallback OnGitStatusRefresh { get; set; }
+    [Parameter] public EventCallback OnCommitCreated { get; set; }
     [Parameter] public EventCallback<string> OpenInCodeEditor { get; set; }
 
     private IReadOnlyList<GitFileChange> _files = [];
@@ -471,6 +472,7 @@
                 _selectedFileIsStaged = false;
                 _selectedDiff = string.Empty;
                 await RefreshAsync();
+                await OnCommitCreated.InvokeAsync();
             }
         }
         finally { _isOperating = false; }

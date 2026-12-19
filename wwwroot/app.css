@@ -2656,7 +2656,7 @@ html[data-platform="macos"] .repository-activity-spinner-opencode::before {
 .repository-analysis-area-list .mud-checkbox { margin: 0; }
 .repository-analysis-toolbar-actions, .repository-analysis-text-scale, .repository-analysis-recommendation-actions, .repository-analysis-recommendation-header, .repository-analysis-info-title { display: flex; align-items: center; gap: 0.4rem; }
 .repository-analysis-toolbar-actions { flex-wrap: wrap; justify-content: flex-end; }
-.repository-analysis-text-scale { border: 1px solid var(--mud-palette-divider); border-radius: 5px; padding: 0 0.2rem; }
+.repository-analysis-text-scale { color: var(--mud-palette-text-secondary); gap: 0.55rem; white-space: nowrap; }
 .repository-analysis-text-scale span { min-width: 2.4rem; text-align: center; font-size: 0.8em; }
 .repository-analysis-advice-list { display: flex; flex-direction: column; gap: 0.65rem; }
 .repository-analysis-empty { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 0.7rem; min-height: 220px; text-align: center; }

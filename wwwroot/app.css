@@ -2671,6 +2671,7 @@ html[data-platform="macos"] .repository-activity-spinner-opencode::before {
 .repository-analysis-info { display: flex; flex-direction: column; min-height: 0; border-top: 1px solid var(--mud-palette-divider); overflow: hidden; }
 .repository-analysis-info-title { min-width: 0; }
 .repository-analysis-progress { flex: 0 0 auto; }
+.repository-analysis-current-step { flex: 0 0 auto; padding: 0.3rem 0.7rem; color: var(--mud-palette-primary); font-size: 0.86em; border-bottom: 1px solid var(--mud-palette-divider); overflow-wrap: anywhere; }
 .repository-analysis-message-list { flex: 1 1 auto; min-height: 0; overflow: auto; padding: 0.25rem 0.55rem; }
 .repository-analysis-message { display: flex; align-items: center; gap: 0.5rem; min-height: 1.8rem; padding: 0.15rem 0.25rem; border-bottom: 1px solid var(--mud-palette-divider); font-size: 0.86em; }
 .repository-analysis-message > span { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }

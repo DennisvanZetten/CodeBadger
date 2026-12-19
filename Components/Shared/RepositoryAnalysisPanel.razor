@@ -150,6 +150,7 @@
             @if (_isRunning)
             {
                 <MudProgressLinear Indeterminate="true" Color="Color.Primary" Class="repository-analysis-progress" />
+                <div class="repository-analysis-current-step" role="status" aria-live="polite">@_currentStep</div>
             }
             <div class="repository-analysis-message-list" role="log" aria-live="polite">
                 @if (_messages.Count == 0)
@@ -158,7 +159,7 @@
                 }
                 else
                 {
-                    @foreach (var message in _messages)
+                    @foreach (var message in _messages.AsEnumerable().Reverse())
                     {
                         <div class="repository-analysis-message repository-analysis-message-@message.Level.ToLowerInvariant()">
                             <MudIcon Icon="@MessageIcon(message.Level)" Size="Size.Small" />
@@ -181,6 +182,7 @@
     private readonly HashSet<string> _selectedAreas = new(StringComparer.Ordinal);
     private readonly List<RepositoryAnalysisRun> _runs = [];
     private readonly List<AnalysisMessage> _messages = [];
+    private string _currentStep = string.Empty;
     private readonly HashSet<Guid> _busyRecommendations = [];
     private IReadOnlyList<RepositoryProjectTarget> _projects = [];
     private string _selectedProject = string.Empty;
@@ -287,8 +289,11 @@
             var inputLimit = Math.Clamp(settings.AiMaxInputTokens, 256, 200000) * 4;
             var progress = new Progress<string>(message =>
             {
-                AddMessage("Info", message);
-                _ = InvokeAsync(StateHasChanged);
+                _ = InvokeAsync(() =>
+                {
+                    AddMessage("Info", message);
+                    StateHasChanged();
+                });
             });
             var (context, filesRead) = await Analysis.ReadRepositoryContextAsync(Repository.Path, progress, token, projectPath: run.ProjectPath);
             if (filesRead == 0) throw new InvalidOperationException(L.T("No readable source files were found in this repository."));
@@ -300,11 +305,11 @@
                     var response = await Ai.GenerateRepositoryAnalysisAsync(settings, prompt, cancellationToken);
                     if (!response.Success) throw new InvalidOperationException(response.Error);
                     return response.Title;
-                }, async message =>
+                }, message => InvokeAsync(() =>
                 {
                     AddMessage("Info", message);
-                    await InvokeAsync(StateHasChanged);
-                }, token);
+                    StateHasChanged();
+                }), token);
             run.Recommendations = result.Recommendations.ToList();
             run.ApplicationOverview = result.ApplicationOverview;
             run.AiCalls = result.AiCalls;
@@ -367,9 +372,14 @@
         _infoCollapsed = !_infoCollapsed;
         _ = InvokeAsync(StateHasChanged);
     }
-    private void ClearMessages() => _messages.Clear();
+    private void ClearMessages()
+    {
+        _messages.Clear();
+        if (!_isRunning) _currentStep = string.Empty;
+    }
     private void AddMessage(string level, string text)
     {
+        if (_isRunning) _currentStep = text;
         _messages.Add(new AnalysisMessage(level, text, DateTimeOffset.Now));
         if (_messages.Count > 500) _messages.RemoveAt(0);
     }

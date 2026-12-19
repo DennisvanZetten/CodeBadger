@@ -1683,7 +1683,7 @@ html[data-platform="macos"] .mud-tooltip {
 .git-submodules-panel { flex: 1 1 auto; min-height: 0; overflow: auto; }
 .git-submodule-tree { overflow: auto; }
 .git-submodule-tree-level { display: grid; gap: 0.5rem; }
-.git-submodule-item { border: 1px solid var(--mud-palette-lines-default); border-radius: 0.5rem; padding: 0.5rem 0.75rem; }
+.git-submodule-item { border: 1px solid var(--mud-palette-lines-default); border-radius: 0.5rem; padding: 0.5rem 0.75rem; font-size: 0.9rem; }
 .git-submodule-item > summary { display: flex; align-items: center; gap: 0.75rem; cursor: pointer; min-width: 0; }
 .git-submodule-name { font-weight: 600; }
 .git-submodule-path { color: var(--mud-palette-text-secondary); overflow-wrap: anywhere; flex: 1 1 auto; }

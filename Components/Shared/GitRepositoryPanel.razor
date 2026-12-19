@@ -2655,8 +2655,8 @@
             var result = await operation();
             _submoduleOperationSucceeded = result.Success;
             _submoduleMessage = result.Success ? L.T("Submodule operation completed.") : result.Message;
-            if (!result.Success)
-                GitActivity.Add(RepositoryPath, result.Message, Severity.Warning);
+            GitActivity.Add(RepositoryPath, result.Success ? L.T("Submodule operation completed.") : result.Message,
+                result.Success ? Severity.Success : Severity.Warning, result.GitCommand);
             await RefreshAsync();
             _view = GitView.Submodules;
         }

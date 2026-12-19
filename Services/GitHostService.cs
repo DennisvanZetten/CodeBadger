@@ -9,7 +9,7 @@ public sealed record GitHostConnection(string Provider, bool IsAvailable, string
 public sealed record GitHostRepository(string Name, string Url, string FullName, bool IsPrivate = false);
 public sealed record GitHostProject(string Name, string Id);
 
-public sealed class GitHostService(LocalizationService localization, ILogger<GitHostService> logger)
+public sealed class GitHostService(LocalizationService localization, ILogger<GitHostService> logger, GitActivityService gitActivity)
 {
     public async Task<GitHostConnection> CheckGitCredentialManagerAsync()
     {
@@ -316,6 +316,8 @@ public sealed class GitHostService(LocalizationService localization, ILogger<Git
             await process.WaitForExitAsync();
             var output = await outputTask;
             var error = await errorTask;
+            if (executable.Equals("git", StringComparison.OrdinalIgnoreCase))
+                RecordGitHostCommand(startInfo, process.ExitCode == 0);
             if (process.ExitCode == 0)
                 logger.LogInformation("Git host CLI {Executable} completed with exit code 0 in {ElapsedMilliseconds} ms.", executable, Stopwatch.GetElapsedTime(startedAt).TotalMilliseconds);
             else
@@ -401,6 +403,8 @@ public sealed class GitHostService(LocalizationService localization, ILogger<Git
             await process.WaitForExitAsync();
             var output = await outputTask;
             var error = await errorTask;
+            if (executable.Equals("git", StringComparison.OrdinalIgnoreCase))
+                RecordGitHostCommand(startInfo, process.ExitCode == 0);
             if (process.ExitCode == 0)
                 logger.LogInformation("Git host CLI {Executable} completed with exit code 0 in {ElapsedMilliseconds} ms.", executable, Stopwatch.GetElapsedTime(startedAt).TotalMilliseconds);
             else
@@ -431,6 +435,23 @@ public sealed class GitHostService(LocalizationService localization, ILogger<Git
                 $"{localization.T("The selected destination folder does not exist.")} ({exception.GetType().Name}: {exception.Message})");
         }
     }
+
+    private void RecordGitHostCommand(ProcessStartInfo startInfo, bool success)
+    {
+        var path = string.IsNullOrWhiteSpace(startInfo.WorkingDirectory) ? Environment.CurrentDirectory : startInfo.WorkingDirectory;
+        var commandArguments = startInfo.ArgumentList.ToArray();
+        var command = $"git {string.Join(" ", commandArguments.Select(FormatGitCommandArgument))}";
+        if (!gitActivity.RecordCommand(path, command))
+            gitActivity.RecordStandaloneCommand(path, command, commandArguments, success);
+    }
+
+    private static string FormatGitCommandArgument(string argument) => argument.Any(char.IsWhiteSpace)
+        ? "\"" + argument.Replace("\\", "\\\\", StringComparison.Ordinal)
+            .Replace("\"", "\\\"", StringComparison.Ordinal)
+            .Replace("\r", "\\r", StringComparison.Ordinal)
+            .Replace("\n", "\\n", StringComparison.Ordinal)
+            .Replace("\t", "\\t", StringComparison.Ordinal) + "\""
+        : argument;
 
     private static string GetProcessWorkingDirectory(ProcessStartInfo startInfo) =>
         string.IsNullOrWhiteSpace(startInfo.WorkingDirectory) ? Environment.CurrentDirectory : startInfo.WorkingDirectory;

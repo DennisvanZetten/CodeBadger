@@ -17,11 +17,13 @@ public sealed class TicketMcpService
     };
     private readonly AgentConfigService _agentConfig;
     private readonly ILogger<TicketMcpService> _logger;
+    private readonly GitActivityService _gitActivity;
 
-    public TicketMcpService(AgentConfigService agentConfig, ILogger<TicketMcpService> logger)
+    public TicketMcpService(AgentConfigService agentConfig, ILogger<TicketMcpService> logger, GitActivityService gitActivity)
     {
         _agentConfig = agentConfig;
         _logger = logger;
+        _gitActivity = gitActivity;
     }
 
     public async Task<TicketReference> CreateTicketAsync(RepositoryEntry repository, IdeaType itemType, string title, string description,
@@ -216,7 +218,7 @@ public sealed class TicketMcpService
         return args;
     }
 
-    private static async Task<(string Owner, string Name)> GetGitHubRepositoryAsync(string path, CancellationToken cancellationToken)
+    private async Task<(string Owner, string Name)> GetGitHubRepositoryAsync(string path, CancellationToken cancellationToken)
     {
         var startInfo = new ProcessStartInfo
         {
@@ -230,6 +232,9 @@ public sealed class TicketMcpService
         var output = await process.StandardOutput.ReadToEndAsync(cancellationToken);
         var error = await process.StandardError.ReadToEndAsync(cancellationToken);
         await process.WaitForExitAsync(cancellationToken);
+        var command = "git remote get-url origin";
+        if (!_gitActivity.RecordCommand(path, command))
+            _gitActivity.RecordStandaloneCommand(path, command, ["remote", "get-url", "origin"], process.ExitCode == 0);
         if (process.ExitCode != 0)
             throw new InvalidOperationException("Could not determine the GitHub repository from the origin remote: " + error.Trim());
 

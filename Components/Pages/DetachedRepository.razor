@@ -2,6 +2,7 @@
 @inject LauncherSettingsService SettingsService
 @inject LocalizationService L
 @inject GitBranchService GitBranchService
+@inject GitActivityService GitActivity
 @inject StartupDetectionService StartupDetection
 @inject RepositoryDetachedWindowService DetachedWindows
 @inject NavigationManager Navigation
@@ -73,7 +74,11 @@
             return;
         _title = string.IsNullOrWhiteSpace(_repository.Name) ? Path.GetFileName(_repository.Path) : _repository.Name;
         if (Directory.Exists(_repository.Path))
+        {
+            using var commandCapture = GitActivity.CaptureCommands(_repository.Path,
+                activityMessage: "Git repository loaded.");
             _snapshot = await GitBranchService.GetRepositorySnapshotAsync(_repository.Path);
+        }
         _ = MonitorGitStatusAsync(_statusMonitorCancellation.Token);
     }
 
@@ -156,6 +161,7 @@
             {
                 if (_repository is null || !Directory.Exists(_repository.Path))
                     continue;
+                using var commandCapture = GitActivity.CaptureCommands(_repository.Path, logOnDispose: false);
                 var status = await GitBranchService.GetRepositoryStatusAsync(_repository.Path);
                 if (!status.IsValid)
                     continue;

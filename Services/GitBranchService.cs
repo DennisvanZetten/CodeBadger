@@ -2091,13 +2091,14 @@ public sealed class GitBranchService
                     path, processWorkingDirectory, FindGitOnPath());
                 return new GitOperationResult(false, _localization.T("Git could not be started."), string.Empty, GitCommand: FormatGitCommand(path, arguments));
             }
-            _gitActivity.RecordCommand(path, fullCommand);
             var outputTask = process.StandardOutput.ReadToEndAsync();
             var errorTask = process.StandardError.ReadToEndAsync();
             await process.WaitForExitAsync();
             var output = await outputTask;
             var error = await errorTask;
             var success = process.ExitCode == 0 || (allowExitCodeOne && process.ExitCode == 1);
+            if (!_gitActivity.RecordCommand(path, fullCommand))
+                _gitActivity.RecordStandaloneCommand(path, fullCommand, arguments, success);
             var elapsed = System.Diagnostics.Stopwatch.GetElapsedTime(startedAt);
             if (success)
             {
@@ -2188,7 +2189,7 @@ public sealed class GitBranchService
         return string.Join(" ", safeArguments);
     }
 
-    private static string FormatGitCommand(string path, IReadOnlyList<string> arguments)
+    internal static string FormatGitCommand(string path, IReadOnlyList<string> arguments)
     {
         var formattedArguments = OperatingSystem.IsMacCatalyst()
             ? new[] { "-C", path }.Concat(arguments).ToArray()

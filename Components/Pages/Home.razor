@@ -2,6 +2,7 @@
 @inject LauncherSettingsService SettingsService
 @inject LocalizationService L
 @inject GitBranchService GitBranchService
+@inject GitActivityService GitActivity
 @inject GroupGitPreloadService GroupGitPreload
 @inject OpenCodeActivityService OpenCodeActivity
 @inject SlackNotificationService SlackNotifications
@@ -747,6 +748,8 @@
             {
                 foreach (var repository in repositories)
                 {
+                    using var commandCapture = GitActivity.CaptureCommands(repository.Path,
+                        activityMessage: "Git repository data preloaded.");
                     await GroupGitPreload.PreloadAsync(repository.Id, repository.Path, cancellationToken);
                     await Task.Delay(TimeSpan.FromMilliseconds(750), cancellationToken);
                 }
@@ -944,6 +947,8 @@
         }
 
         await InvokeAsync(StateHasChanged);
+        using var commandCapture = GitActivity.CaptureCommands(repository.Path,
+            activityMessage: "Git repository status checked.");
         try
         {
             var headBefore = includeAheadBehind
@@ -1049,6 +1054,8 @@
                     var repository = dockedRepositories[_activeTabIndex];
                     if (!Directory.Exists(repository.Path))
                         continue;
+
+                    using var commandCapture = GitActivity.CaptureCommands(repository.Path, logOnDispose: false);
 
                     if (_isRefreshingBranches || _repositoriesLoading.Contains(repository.Id))
                         continue;

@@ -1261,6 +1261,7 @@
         _isLoadingSubmodules = true;
         try
         {
+            using var commandCapture = fetch ? GitActivity.CaptureCommands(RepositoryPath) : null;
             _snapshot = await GitBranchService.GetRepositorySnapshotAsync(RepositoryPath, fetch, ReportSnapshotProgressAsync);
             if (fetch)
                 GitActivity.Add(RepositoryPath, _snapshot.IsValid

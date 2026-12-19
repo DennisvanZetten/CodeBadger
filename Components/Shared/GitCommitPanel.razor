@@ -269,6 +269,7 @@
 
     private async Task StageAllAsync()
     {
+        using var commandCapture = GitActivity.CaptureCommands(RepositoryPath);
         _isOperating = true;
         try
         {
@@ -296,6 +297,7 @@
             return;
         }
 
+        using var commandCapture = GitActivity.CaptureCommands(RepositoryPath);
         _isOperating = true;
         try
         {
@@ -320,6 +322,7 @@
     private async Task UnstageFilesAsync(IReadOnlyList<GitFileChange> files)
     {
         if (files.Count == 0) return;
+        using var commandCapture = GitActivity.CaptureCommands(RepositoryPath);
         _isOperating = true;
         try
         {
@@ -373,6 +376,7 @@
             if (confirmed != true) return;
         }
 
+        using var commandCapture = GitActivity.CaptureCommands(RepositoryPath);
         _isOperating = true;
         try
         {
@@ -419,6 +423,7 @@
 
     private async Task RunFileOperationAsync(Func<Task<GitOperationResult>> operation)
     {
+        using var commandCapture = GitActivity.CaptureCommands(RepositoryPath);
         _isOperating = true;
         try
         {
@@ -455,6 +460,7 @@
 
     private async Task CommitChangesAsync()
     {
+        using var commandCapture = GitActivity.CaptureCommands(RepositoryPath);
         _isOperating = true;
         try
         {

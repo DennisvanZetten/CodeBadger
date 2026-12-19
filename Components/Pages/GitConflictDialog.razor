@@ -628,6 +628,7 @@
 
     private async Task SaveAsync()
     {
+        using var commandCapture = GitActivity.CaptureCommands(RepositoryPath);
         _saving = true;
         try
         {
@@ -651,6 +652,7 @@
 
     private async Task KeepCurrentContentAsync()
     {
+        using var commandCapture = GitActivity.CaptureCommands(RepositoryPath);
         _saving = true;
         try
         {

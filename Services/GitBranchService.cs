@@ -14,11 +14,13 @@ public sealed class GitBranchService
     private static readonly HttpClient GitReleaseHttp = CreateGitReleaseHttpClient();
     private readonly LocalizationService _localization;
     private readonly ILogger<GitBranchService> _logger;
+    private readonly GitActivityService _gitActivity;
 
-    public GitBranchService(LocalizationService localization, ILogger<GitBranchService> logger)
+    public GitBranchService(LocalizationService localization, ILogger<GitBranchService> logger, GitActivityService gitActivity)
     {
         _localization = localization;
         _logger = logger;
+        _gitActivity = gitActivity;
     }
 
     public async Task<GitRepositorySnapshot> GetRepositorySnapshotAsync(
@@ -2045,6 +2047,7 @@ public sealed class GitBranchService
     private async Task<GitOperationResult> RunGitCoreAsync(string path, bool allowExitCodeOne, params string[] arguments)
     {
         var command = FormatArguments(arguments);
+        var fullCommand = FormatGitCommand(path, arguments);
         using var repositoryScope = _logger.BeginScope(new Dictionary<string, object?> { ["RepositoryPath"] = path });
         if (OperatingSystem.IsIOS() && !OperatingSystem.IsMacCatalyst())
             return new GitOperationResult(false, _localization.T("Git is not available in PATH."), string.Empty);
@@ -2088,6 +2091,7 @@ public sealed class GitBranchService
                     path, processWorkingDirectory, FindGitOnPath());
                 return new GitOperationResult(false, _localization.T("Git could not be started."), string.Empty, GitCommand: FormatGitCommand(path, arguments));
             }
+            _gitActivity.RecordCommand(path, fullCommand);
             var outputTask = process.StandardOutput.ReadToEndAsync();
             var errorTask = process.StandardError.ReadToEndAsync();
             await process.WaitForExitAsync();
@@ -2193,7 +2197,12 @@ public sealed class GitBranchService
     }
 
     private static string FormatArgumentWithoutRedaction(string argument) => argument.Any(char.IsWhiteSpace)
-        ? "\"" + argument.Replace("\"", "\\\"", StringComparison.Ordinal) + "\""
+        ? "\"" + argument
+            .Replace("\\", "\\\\", StringComparison.Ordinal)
+            .Replace("\"", "\\\"", StringComparison.Ordinal)
+            .Replace("\r", "\\r", StringComparison.Ordinal)
+            .Replace("\n", "\\n", StringComparison.Ordinal)
+            .Replace("\t", "\\t", StringComparison.Ordinal) + "\""
         : argument;
 
     private static string TruncateLogOutput(string value)

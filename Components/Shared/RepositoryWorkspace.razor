@@ -855,7 +855,12 @@
                                     }
                                     @if (!string.IsNullOrWhiteSpace(activity.GitCommand))
                                     {
-                                        <div class="repository-git-activity-command"><code>@activity.GitCommand</code></div>
+                                        <div class="repository-git-activity-command">
+                                            @foreach (var command in activity.GitCommand.Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries))
+                                            {
+                                                <code>@command</code>
+                                            }
+                                        </div>
                                     }
                                 </details>
                             }

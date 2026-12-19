@@ -7,10 +7,45 @@ public sealed class GitActivityService
 {
     public sealed record GitActivity(Guid Id, string RepositoryPath, string Message, Severity Severity, DateTimeOffset Timestamp, string? GitCommand);
 
+    private sealed class CommandCapture(string repositoryPath, CommandCapture? parent)
+    {
+        public string RepositoryPath { get; } = repositoryPath;
+        public CommandCapture? Parent { get; } = parent;
+        public List<string> Commands { get; } = [];
+    }
+
+    private sealed class CommandCaptureScope(GitActivityService service, CommandCapture capture) : IDisposable
+    {
+        public string? Commands => capture.Commands.Count == 0 ? null : string.Join(Environment.NewLine, capture.Commands);
+
+        public void Dispose()
+        {
+            if (ReferenceEquals(service._commandCapture.Value, capture))
+                service._commandCapture.Value = capture.Parent;
+        }
+    }
+
     private const int MaxActivitiesPerRepository = 100;
     private readonly ConcurrentDictionary<string, List<GitActivity>> _activities = new(StringComparer.OrdinalIgnoreCase);
+    private readonly AsyncLocal<CommandCapture?> _commandCapture = new();
 
     public event Action<string>? ActivitiesChanged;
+
+    public IDisposable CaptureCommands(string repositoryPath)
+    {
+        var key = NormalizePath(repositoryPath);
+        var capture = new CommandCapture(key ?? string.Empty, _commandCapture.Value);
+        _commandCapture.Value = capture;
+        return new CommandCaptureScope(this, capture);
+    }
+
+    public void RecordCommand(string repositoryPath, string command)
+    {
+        var key = NormalizePath(repositoryPath);
+        var capture = _commandCapture.Value;
+        if (key is not null && capture is not null && string.Equals(capture.RepositoryPath, key, StringComparison.OrdinalIgnoreCase))
+            capture.Commands.Add(command);
+    }
 
     public IReadOnlyList<GitActivity> GetActivities(string repositoryPath)
     {
@@ -27,6 +62,10 @@ public sealed class GitActivityService
         var key = NormalizePath(repositoryPath);
         if (key is null || string.IsNullOrWhiteSpace(message))
             return;
+
+        var capture = _commandCapture.Value;
+        if (capture is not null && string.Equals(capture.RepositoryPath, key, StringComparison.OrdinalIgnoreCase))
+            gitCommand = capture.Commands.Count == 0 ? gitCommand : string.Join(Environment.NewLine, capture.Commands);
 
         var items = _activities.GetOrAdd(key, _ => []);
         lock (items)

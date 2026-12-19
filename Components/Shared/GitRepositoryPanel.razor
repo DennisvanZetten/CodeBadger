@@ -1722,6 +1722,7 @@
 
     private async Task StashChangesAsync()
     {
+        using var commandCapture = GitActivity.CaptureCommands(RepositoryPath);
         _isOperating = true;
         try
         {
@@ -1751,6 +1752,7 @@
         if (_isOperating)
             return;
 
+        using var commandCapture = GitActivity.CaptureCommands(RepositoryPath);
         _isOperating = true;
         try
         {
@@ -1789,6 +1791,7 @@
         if (stash is null || _isOperating)
             return;
 
+        using var commandCapture = GitActivity.CaptureCommands(RepositoryPath);
         _isOperating = true;
         try
         {
@@ -1824,6 +1827,7 @@
         if (confirmed != true)
             return;
 
+        using var commandCapture = GitActivity.CaptureCommands(RepositoryPath);
         _isOperating = true;
         try
         {
@@ -1882,6 +1886,7 @@
         if (stash is null || _isOperating || string.IsNullOrWhiteSpace(_editedStashMessage))
             return;
 
+        using var commandCapture = GitActivity.CaptureCommands(RepositoryPath);
         _isOperating = true;
         try
         {
@@ -2281,6 +2286,7 @@
         if (_isCreatingBranch || string.IsNullOrWhiteSpace(_newBranchName))
             return;
 
+        using var commandCapture = GitActivity.CaptureCommands(RepositoryPath);
         _isCreatingBranch = true;
         try
         {
@@ -2312,6 +2318,7 @@
             return;
 
         CloseCommitContextMenu();
+        using var commandCapture = GitActivity.CaptureCommands(RepositoryPath);
         _isOperating = true;
         try
         {
@@ -2343,6 +2350,7 @@
 
         CloseCommitContextMenu();
         _contextMenuNeedsPosition = false;
+        using var commandCapture = GitActivity.CaptureCommands(RepositoryPath);
         _isOperating = true;
         try
         {
@@ -2373,6 +2381,7 @@
             return;
 
         CloseCommitContextMenu();
+        using var commandCapture = GitActivity.CaptureCommands(RepositoryPath);
         _isOperating = true;
         try
         {
@@ -2415,6 +2424,7 @@
             return;
 
         CloseCommitContextMenu();
+        using var commandCapture = GitActivity.CaptureCommands(RepositoryPath);
         _isOperating = true;
         try
         {
@@ -2454,6 +2464,7 @@
             return;
 
         CloseCommitContextMenu();
+        using var commandCapture = GitActivity.CaptureCommands(RepositoryPath);
         _isOperating = true;
         try
         {
@@ -2635,6 +2646,7 @@
 
     private async Task RunSubmoduleOperationAsync(Func<Task<GitOperationResult>> operation, string progress)
     {
+        using var commandCapture = GitActivity.CaptureCommands(RepositoryPath);
         _isOperating = true;
         _loadingStage = progress;
         _submoduleMessage = null;
@@ -2759,6 +2771,7 @@
 
     private async Task RunGitOperationAsync(Func<Task<GitOperationResult>> operation, string name)
     {
+        using var commandCapture = GitActivity.CaptureCommands(RepositoryPath);
         _isOperating = true;
         _loadingStage = name == "Pull" ? "Pulling changes..." : "Pushing changes...";
         try
@@ -2846,6 +2859,7 @@
 
     private async Task CheckoutBranchAsync(string branch, bool remote)
     {
+        using var commandCapture = GitActivity.CaptureCommands(RepositoryPath);
         _isOperating = true;
         try
         {

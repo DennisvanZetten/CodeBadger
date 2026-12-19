@@ -83,6 +83,11 @@ var checkedCount = await RepositoryAnalysisService.RescanAsync([openFinding, res
     }, _ => Task.CompletedTask);
 Assert(checkedCount == 2 && rescanRequests == 1, "A rescan should check each saved finding in one request.");
 Assert(openFinding.RescanStatus == "Open" && resolvedFinding.RescanStatus == "Resolved", "Rescan statuses should be stored on each finding.");
+var packageAuditJson = """
+    {"projects":[{"frameworks":[{"transitivePackages":[{"id":"Snappier","resolvedVersion":"1.0.0","vulnerabilities":[{"severity":"High","advisoryurl":"https://example.test/GHSA"}]}]}]}]}
+    """;
+var audited = RepositoryAnalysisService.ParseNuGetAuditOutput(packageAuditJson, "CodeBadger.csproj");
+Assert(audited.Count == 1 && audited[0].Package == "Snappier" && audited[0].Severity == "High", "NuGet CLI audit JSON should parse transitive package vulnerabilities.");
 var priorityOrder = RepositoryAnalysisService.OrderByPriority([
     new RepositoryAnalysisRecommendation { Title = "Low", Priority = "Low" },
     new RepositoryAnalysisRecommendation { Title = "Critical", Priority = "Critical" },
@@ -90,6 +95,13 @@ var priorityOrder = RepositoryAnalysisService.OrderByPriority([
     new RepositoryAnalysisRecommendation { Title = "High", Priority = "High" }
 ]).Select(item => item.Title).ToArray();
 Assert(priorityOrder.SequenceEqual(["Critical", "High", "Low", "Unknown"]), "Findings should sort by descending priority with unknown values last.");
+var auditRecommendations = RepositoryAnalysisService.BuildNuGetVulnerabilityRecommendations([
+    new RepositoryPackageVulnerability("CodeBadger.csproj", "Snappier", "1.0.0", "High", ["https://example.test/GHSA"]),
+    new RepositoryPackageVulnerability("CodeBadger.csproj", "SharpCompress", "0.30.1", "Moderate", ["https://example.test/GHSA-M"])
+]);
+Assert(auditRecommendations.Count == 2 && auditRecommendations[0].Priority == "High" &&
+       auditRecommendations[0].Description.Contains("https://example.test/GHSA"),
+    "Known package advisories should remain actionable findings with their severity and links.");
 
 Assert(RepositoryAnalysisService.ParseRecommendations("Here is the analysis:\n```json\n" + response + "\n```\nEnd.", selected).Count == 2,
     "JSON surrounded by prose and fences must be accepted.");
@@ -126,4 +138,8 @@ namespace Microsoft.Maui.Storage
     }
 }
 
-namespace CodeBadger.Models { }
+namespace CodeBadger.Models
+{
+    public static class TicketSystems { }
+    public class RepositoryEntry { }
+}

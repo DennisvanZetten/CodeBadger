@@ -245,6 +245,7 @@
     private bool _isRefreshingBranches;
     private bool _isDockDragActive;
     private readonly HashSet<Guid> _repositoriesLoading = [];
+    private readonly HashSet<Guid> _repositoryStatusRefreshPending = [];
     private readonly Dictionary<Guid, string> _macCompletedReviews = [];
     private int _activeTabIndex;
     private Guid? _requestedTerminalSessionId;
@@ -933,7 +934,11 @@
         bool includeAheadBehind = true)
     {
         if (!_repositoriesLoading.Add(repository.Id))
+        {
+            if (includeAheadBehind)
+                _repositoryStatusRefreshPending.Add(repository.Id);
             return;
+        }
 
         await InvokeAsync(StateHasChanged);
         try
@@ -966,6 +971,8 @@
         finally
         {
             _repositoriesLoading.Remove(repository.Id);
+            if (_repositoryStatusRefreshPending.Remove(repository.Id) && !cancellationToken.IsCancellationRequested)
+                _ = LoadRepositoryStatusAsync(repository, cancellationToken, includeAheadBehind: true);
             await InvokeAsync(StateHasChanged);
         }
     }
@@ -1069,8 +1076,8 @@
                             ChangedFiles = status.ChangedFiles,
                             StagedFiles = status.StagedFiles,
                             UnstagedFiles = status.UnstagedFiles,
-                            Ahead = status.Ahead,
-                            Behind = status.Behind
+                            Ahead = snapshot.Ahead,
+                            Behind = snapshot.Behind
                         };
                         if (updatedSnapshot == snapshot &&
                             _branches.TryGetValue(repository, out var previousBranch) && previousBranch == status.Branch)

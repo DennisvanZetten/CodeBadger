@@ -6,6 +6,9 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
   <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+  <ItemGroup>
     <Compile Include="../../Services/RepositoryAnalysisService.cs" Link="RepositoryAnalysisService.cs" />
   </ItemGroup>
 </Project>

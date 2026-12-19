@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Diagnostics;
 using System.Text;
 using System.Text.Json;
 using CodeBadger.Models;
@@ -107,14 +108,15 @@ public sealed class RepositoryAnalysisService
         var root = Path.GetFullPath(repositoryPath);
         if (!Directory.Exists(root)) throw new DirectoryNotFoundException($"Repository path does not exist: {repositoryPath}");
         var scope = root;
-        if (!string.IsNullOrWhiteSpace(projectPath))
-        {
-            var fullPath = Path.GetFullPath(Path.Combine(root, projectPath));
+            if (!string.IsNullOrWhiteSpace(projectPath))
+            {
+                var fullPath = Path.GetFullPath(Path.Combine(root, projectPath));
             if (!fullPath.StartsWith(root.TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar,
                     OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
                 throw new InvalidOperationException("The selected project is outside the repository.");
             if (!File.Exists(fullPath)) throw new FileNotFoundException("The selected project no longer exists.", fullPath);
-            scope = Path.GetDirectoryName(fullPath)!;
+                if (!fullPath.EndsWith(".sln", StringComparison.OrdinalIgnoreCase) && !fullPath.EndsWith(".slnx", StringComparison.OrdinalIgnoreCase))
+                    scope = Path.GetDirectoryName(fullPath)!;
         }
         var output = new StringBuilder();
         var filesRead = 0;
@@ -161,6 +163,172 @@ public sealed class RepositoryAnalysisService
         return (output.ToString(), filesRead);
     }
 
+    public async Task<IReadOnlyList<RepositoryPackageVulnerability>> AuditNuGetVulnerabilitiesAsync(string repositoryPath,
+        IProgress<string>? progress = null, CancellationToken cancellationToken = default, string? projectPath = null)
+    {
+        var root = Path.GetFullPath(repositoryPath);
+        var scope = root;
+        string? selectedSolution = null;
+        if (!string.IsNullOrWhiteSpace(projectPath))
+        {
+            var project = Path.GetFullPath(Path.Combine(root, projectPath));
+            if (!project.StartsWith(root.TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar,
+                    OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal) || !File.Exists(project))
+                throw new InvalidOperationException("The selected project is outside the repository or no longer exists.");
+            if (File.Exists(project) && (project.EndsWith(".sln", StringComparison.OrdinalIgnoreCase) || project.EndsWith(".slnx", StringComparison.OrdinalIgnoreCase)))
+                selectedSolution = project;
+            else scope = Path.GetDirectoryName(project)!;
+        }
+
+        var solution = selectedSolution ?? (string.IsNullOrWhiteSpace(projectPath) && Directory.Exists(scope)
+            ? Directory.EnumerateFiles(scope, "*.sln", SearchOption.TopDirectoryOnly).OrderBy(path => path, StringComparer.OrdinalIgnoreCase).FirstOrDefault()
+                ?? Directory.EnumerateFiles(scope, "*.slnx", SearchOption.TopDirectoryOnly).OrderBy(path => path, StringComparer.OrdinalIgnoreCase).FirstOrDefault()
+            : null);
+        var targets = solution is not null ? new[] { solution } :
+            !string.IsNullOrWhiteSpace(projectPath) && (projectPath.EndsWith(".sln", StringComparison.OrdinalIgnoreCase) || projectPath.EndsWith(".slnx", StringComparison.OrdinalIgnoreCase))
+                ? EnumerateFiles(scope).Where(path => path.EndsWith(".csproj", StringComparison.OrdinalIgnoreCase)).Distinct(StringComparer.OrdinalIgnoreCase).Take(40).ToArray()
+            : !string.IsNullOrWhiteSpace(projectPath) ? [Path.GetFullPath(Path.Combine(root, projectPath))] :
+            EnumerateFiles(scope).Where(path => path.EndsWith(".csproj", StringComparison.OrdinalIgnoreCase))
+                .Distinct(StringComparer.OrdinalIgnoreCase).Take(40).ToArray();
+        var results = new Dictionary<(string Project, string Package, string Version), HashSet<(string Severity, string Advisory)>>();
+
+        foreach (var target in targets)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            progress?.Report($"Checking NuGet advisories for {Path.GetRelativePath(root, target)}…");
+            using var process = new Process { StartInfo = new ProcessStartInfo
+            {
+                FileName = FindDotnetExecutable(),
+                WorkingDirectory = scope,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                UseShellExecute = false,
+                CreateNoWindow = true
+            }};
+            foreach (var argument in new[] { "list", target, "package", "--vulnerable", "--include-transitive", "--format", "json" })
+                process.StartInfo.ArgumentList.Add(argument);
+            try
+            {
+                if (!process.Start()) continue;
+                var outputTask = process.StandardOutput.ReadToEndAsync(cancellationToken);
+                var errorTask = process.StandardError.ReadToEndAsync(cancellationToken);
+                using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                timeout.CancelAfter(TimeSpan.FromMinutes(2));
+                try { await process.WaitForExitAsync(timeout.Token); }
+                catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+                {
+                    try { process.Kill(true); } catch (InvalidOperationException) { }
+                    progress?.Report($"NuGet audit timed out for {Path.GetRelativePath(root, target)}.");
+                    continue;
+                }
+                var output = await outputTask;
+                var error = await errorTask;
+                if (process.ExitCode != 0)
+                {
+                    progress?.Report($"NuGet audit could not check {Path.GetRelativePath(root, target)}: {Clip(error, 1200)}");
+                    continue;
+                }
+                ParseNuGetAudit(output, Path.GetRelativePath(root, target), results);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
+            catch (Exception exception) when (exception is IOException or InvalidOperationException or System.ComponentModel.Win32Exception or JsonException)
+            {
+                progress?.Report($"NuGet audit could not check {Path.GetRelativePath(root, target)}: {Clip(exception.Message, 1200)}");
+            }
+        }
+
+        var vulnerabilities = results.Select(item => new RepositoryPackageVulnerability(
+            item.Key.Project, item.Key.Package, item.Key.Version,
+            item.Value.Select(value => value.Severity).OrderByDescending(SeverityRank).FirstOrDefault() ?? "Unknown",
+            item.Value.Select(value => value.Advisory).Where(value => !string.IsNullOrWhiteSpace(value)).Distinct(StringComparer.OrdinalIgnoreCase).ToArray())).ToArray();
+        progress?.Report(vulnerabilities.Length == 0
+            ? "NuGet audit completed; no known vulnerable packages were reported."
+            : $"NuGet audit found {vulnerabilities.Length} vulnerable package(s).");
+        return vulnerabilities;
+    }
+
+    public static IReadOnlyList<RepositoryPackageVulnerability> ParseNuGetAuditOutput(string output, string projectPath)
+    {
+        var results = new Dictionary<(string Project, string Package, string Version), HashSet<(string Severity, string Advisory)>>();
+        ParseNuGetAudit(output, projectPath, results);
+        return results.Select(item => new RepositoryPackageVulnerability(item.Key.Project, item.Key.Package, item.Key.Version,
+            item.Value.Select(value => value.Severity).OrderByDescending(SeverityRank).FirstOrDefault() ?? "Unknown",
+            item.Value.Select(value => value.Advisory).Where(value => !string.IsNullOrWhiteSpace(value)).Distinct(StringComparer.OrdinalIgnoreCase).ToArray())).ToArray();
+    }
+
+    private static void ParseNuGetAudit(string output, string projectPath,
+        Dictionary<(string Project, string Package, string Version), HashSet<(string Severity, string Advisory)>> results)
+    {
+        using var document = JsonDocument.Parse(output);
+        if (!document.RootElement.TryGetProperty("projects", out var projects) || projects.ValueKind != JsonValueKind.Array) return;
+        foreach (var project in projects.EnumerateArray())
+        {
+            if (!project.TryGetProperty("frameworks", out var frameworks) || frameworks.ValueKind != JsonValueKind.Array) continue;
+            foreach (var framework in frameworks.EnumerateArray())
+            {
+                var packages = new List<JsonElement>();
+                if (framework.TryGetProperty("transitivePackages", out var transitive) && transitive.ValueKind == JsonValueKind.Array)
+                    packages.AddRange(transitive.EnumerateArray().Select(item => item.Clone()));
+                if (framework.TryGetProperty("topLevelPackages", out var topLevel) && topLevel.ValueKind == JsonValueKind.Array)
+                    packages.AddRange(topLevel.EnumerateArray().Select(item => item.Clone()));
+                foreach (var package in packages)
+                {
+                    var vulnerabilities = package.TryGetProperty("vulnerabilities", out var vulnerabilityArray) && vulnerabilityArray.ValueKind == JsonValueKind.Array
+                        ? vulnerabilityArray.EnumerateArray().Select(item => item.Clone()).ToArray() : [];
+                    if (vulnerabilities.Length == 0 &&
+                        package.TryGetProperty("severity", out var severities) && severities.ValueKind == JsonValueKind.Array &&
+                        package.TryGetProperty("advisoryurl", out var advisoryUrls) && advisoryUrls.ValueKind == JsonValueKind.Array)
+                    {
+                        vulnerabilities = severities.EnumerateArray().Select((severity, index) =>
+                        {
+                            var advisory = index < advisoryUrls.GetArrayLength() ? advisoryUrls[index].GetString() : string.Empty;
+                            using var advisoryDocument = JsonDocument.Parse(JsonSerializer.Serialize(new { severity = severity.GetString(), advisoryurl = advisory }));
+                            return advisoryDocument.RootElement.Clone();
+                        }).ToArray();
+                    }
+                    if (vulnerabilities.Length == 0) continue;
+                    var id = package.TryGetProperty("id", out var idElement) ? idElement.GetString() ?? "Unknown package" : "Unknown package";
+                    var version = package.TryGetProperty("resolvedVersion", out var versionElement) ? versionElement.GetString() ?? "unknown" : "unknown";
+                    var key = (projectPath, id, version);
+                    if (!results.TryGetValue(key, out var advisories)) results[key] = advisories = [];
+                    foreach (var vulnerability in vulnerabilities)
+                    {
+                        var severity = vulnerability.TryGetProperty("severity", out var severityElement) ? severityElement.GetString() ?? "Unknown" : "Unknown";
+                        var advisory = vulnerability.TryGetProperty("advisoryurl", out var advisoryElement) ? advisoryElement.GetString() ?? string.Empty : string.Empty;
+                        advisories.Add((severity, advisory));
+                    }
+                }
+            }
+        }
+    }
+
+    private static int SeverityRank(string severity) => severity.ToLowerInvariant() switch
+    {
+        "critical" => 4,
+        "high" => 3,
+        "moderate" => 2,
+        "low" => 1,
+        _ => 0
+    };
+
+    private static string Clip(string value, int maximum) => value.Length <= maximum ? value : value[..maximum] + "…";
+
+    private static string FindDotnetExecutable()
+    {
+        var executable = OperatingSystem.IsWindows() ? "dotnet.exe" : "dotnet";
+        var candidates = (Environment.GetEnvironmentVariable("PATH") ?? string.Empty)
+            .Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Select(directory => Path.Combine(directory.Trim('"'), executable)).ToList();
+        var dotnetRoot = Environment.GetEnvironmentVariable("DOTNET_ROOT");
+        if (!string.IsNullOrWhiteSpace(dotnetRoot)) candidates.Insert(0, Path.Combine(dotnetRoot, executable));
+        if (OperatingSystem.IsWindows()) candidates.Add(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "dotnet", executable));
+        else candidates.AddRange([
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".dotnet", executable),
+            "/usr/local/share/dotnet/dotnet", "/usr/local/bin/dotnet",
+            "/opt/homebrew/share/dotnet/dotnet", "/opt/homebrew/bin/dotnet"]);
+        return candidates.FirstOrDefault(File.Exists) ?? throw new FileNotFoundException("The .NET SDK could not be found on PATH.");
+    }
+
     public static string BuildPrompt(IReadOnlyList<string> areas, string context, string repositoryName)
     {
         var selected = Areas.Where(area => areas.Contains(area, StringComparer.Ordinal)).ToArray();
@@ -175,7 +343,7 @@ public sealed class RepositoryAnalysisService
         prompt.AppendLine("- Technical: substantial application-wide or cross-cutting architectural and technical improvements, such as a better architecture, integration, reliability strategy, scalability or platform design. Explain the current situation, proposed solution, expected application-wide benefit and trade-offs. Do not report an isolated bug or a minor single-file refactor as a technical improvement.");
         prompt.AppendLine("- Functional: improvements to the application's own user-facing capabilities, workflows, accessibility or user experience and the value they provide. Explain the user need and a concrete capability or workflow improvement. Do not report implementation details, crashes, exceptions, security defects or code quality as functional improvements. Distinguish an inferred opportunity from a confirmed missing requirement.");
         prompt.AppendLine("- Problems: concrete suspected defects in existing behaviour, such as crashes, incorrect results or broken flows. Explain the evidence, conditions and impact; call it a potential problem if it has not been reproduced. Do not present hypothetical defects as verified.");
-        prompt.AppendLine("- Security: specific security risks and improvements supported by the supplied evidence.");
+        prompt.AppendLine("- Security: identify concrete vulnerabilities using both source and any supplied native package-manager audit evidence. For known vulnerable dependencies, preserve package name, resolved version, severity, advisory identifier/URL, and project. Do not dismiss a verified package advisory because exploitability in this app is unproven; explain direct-vs-transitive status and actual exposure separately. Do not declare dependencies safe merely because only a limited source excerpt was supplied.");
         prompt.AppendLine("- Performance: significant bottlenecks or application-level performance opportunities supported by evidence; distinguish hypotheses from measurements.");
         prompt.AppendLine("- Maintainability: systemic maintainability and developer-experience improvements; avoid minor style or isolated cleanup suggestions.");
         prompt.AppendLine("A finding must fit its category's definition. If Problems is not selected, omit isolated bugs and crashes rather than placing them in another category. A functional issue must be about user-facing product value, not the technical cause of a defect.");
@@ -190,11 +358,13 @@ public sealed class RepositoryAnalysisService
     public static async Task<RepositoryAnalysisResult> AnalyzeAsync(IReadOnlyList<string> areas,
         string context, string repositoryName, int inputLimit,
         Func<string, CancellationToken, Task<string>> complete,
-        Func<string, Task> report, CancellationToken cancellationToken = default, string language = "en")
+        Func<string, Task> report, CancellationToken cancellationToken = default, string language = "en",
+        IReadOnlyList<RepositoryPackageVulnerability>? packageVulnerabilities = null)
     {
         var selected = Areas.Where(area => areas.Contains(area, StringComparer.Ordinal)).ToArray();
         if (selected.Length == 0) throw new ArgumentException("Select at least one supported analysis area.", nameof(areas));
         var languageInstruction = LanguageInstruction(language);
+        packageVulnerabilities ??= [];
         var overhead = BuildPrompt(selected, string.Empty, repositoryName).Length + 2500;
         var batchSize = Math.Min(28000, inputLimit - overhead);
         if (batchSize < 2000) throw new InvalidOperationException("The AI input limit is too small for an in-depth repository analysis. Increase it in AI provider settings.");
@@ -261,10 +431,31 @@ public sealed class RepositoryAnalysisService
             "Keep the overview under 5000 characters.\nResearch:\n" + research[..Math.Min(research.Length, researchBudget)]);
         overview = overview[..Math.Min(overview.Length, 5500)];
         var accepted = new List<RepositoryAnalysisRecommendation>();
+        var auditRecommendations = BuildNuGetVulnerabilityRecommendations(packageVulnerabilities).ToList();
 
         foreach (var area in selected)
         {
             var candidates = new List<RepositoryAnalysisRecommendation>();
+            if (area == "Security")
+            {
+                foreach (var vulnerability in packageVulnerabilities)
+                {
+                    var finding = new RepositoryAnalysisRecommendation
+                    {
+                        Title = $"Vulnerable NuGet package: {vulnerability.Package} {vulnerability.Version}",
+                        Category = "Security",
+                        Priority = vulnerability.Severity.ToLowerInvariant() switch
+                        {
+                            "critical" => "Critical", "high" => "High", "moderate" => "Normal", "low" => "Low", _ => "Normal"
+                        },
+                        Files = [vulnerability.Project],
+                        Description = $"NuGet's vulnerability audit reports {vulnerability.Severity} severity for resolved package {vulnerability.Package} {vulnerability.Version} in project {vulnerability.Project}. Advisory: {string.Join(", ", vulnerability.Advisories)}. Check the advisory's affected versions and usage details, update the direct dependency that brings this package into the graph, then rerun the package audit. This is a confirmed vulnerable dependency; this audit does not by itself establish whether the vulnerable code path is reachable in the application."
+                    };
+                    finding.EvidenceFingerprint = ComputeFindingFingerprint(finding);
+                    candidates.Add(finding);
+                }
+                await report($"Security: added {packageVulnerabilities.Count} authoritative NuGet advisory finding(s) to the review.");
+            }
             for (var index = 0; index < batches.Count; index++)
             {
                 await report($"Deep analysis: {area} ({index + 1}/{batches.Count})…");
@@ -279,6 +470,8 @@ public sealed class RepositoryAnalysisService
                     "Do not pad the list, propose existing functionality or claim an inferred feature is a missing requirement.";
                 var response = await Ask(prompt);
                 var findings = await ParseWithRepair(response, area);
+                foreach (var finding in findings)
+                    finding.EvidenceFingerprint = ComputeFindingFingerprint(finding);
                 candidates.AddRange(findings);
                 await report($"{area}: collected {findings.Count} draft recommendations from source batch {index + 1}.");
             }
@@ -318,13 +511,27 @@ public sealed class RepositoryAnalysisService
                     "\nDraft recommendations:\n" + candidateBatch;
                 var response = await Ask(review);
                 var reviewed = await ParseWithRepair(response, area);
+                foreach (var finding in reviewed)
+                    if (string.IsNullOrWhiteSpace(finding.EvidenceFingerprint))
+                        finding.EvidenceFingerprint = ComputeFindingFingerprint(finding);
                 accepted.AddRange(reviewed);
             await report($"{area}: quality review retained {reviewed.Count} recommendations.");
             }
         }
 
+        accepted.RemoveAll(finding => auditRecommendations.Any(audit => finding.Category == "Security" &&
+            finding.Title.Contains(audit.Title.Replace("Vulnerable NuGet package: ", string.Empty, StringComparison.Ordinal), StringComparison.OrdinalIgnoreCase)));
+        accepted.AddRange(auditRecommendations);
         return new RepositoryAnalysisResult(overview, accepted
-            .DistinctBy(item => (item.Category, item.Title.Trim().ToLowerInvariant())).ToList(), calls, batches.Count);
+            .DistinctBy(item => !string.IsNullOrWhiteSpace(item.EvidenceFingerprint)
+                ? item.EvidenceFingerprint
+                : ComputeFindingFingerprint(item)).ToList(), calls, batches.Count);
+    }
+
+    public static string ComputeFindingFingerprint(RepositoryAnalysisRecommendation finding)
+    {
+        var evidence = string.Join("|", new[] { finding.Category, finding.Title }.Concat(finding.Files.OrderBy(file => file, StringComparer.OrdinalIgnoreCase)));
+        return Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(evidence))).ToLowerInvariant();
     }
 
     public static async Task<int> RescanAsync(IReadOnlyList<RepositoryAnalysisRecommendation> recommendations,
@@ -413,6 +620,27 @@ public sealed class RepositoryAnalysisService
             "low" => 3,
             _ => 4
         });
+
+    public static IReadOnlyList<RepositoryAnalysisRecommendation> BuildNuGetVulnerabilityRecommendations(
+        IReadOnlyList<RepositoryPackageVulnerability> vulnerabilities)
+    {
+        return vulnerabilities.Select(vulnerability =>
+        {
+            var finding = new RepositoryAnalysisRecommendation
+            {
+                Title = $"Vulnerable NuGet package: {vulnerability.Package} {vulnerability.Version}",
+                Category = "Security",
+                Priority = vulnerability.Severity.ToLowerInvariant() switch
+                {
+                    "critical" => "Critical", "high" => "High", "moderate" => "Normal", "low" => "Low", _ => "Normal"
+                },
+                Files = [vulnerability.Project],
+                Description = $"NuGet's vulnerability audit reports {vulnerability.Severity} severity for resolved package {vulnerability.Package} {vulnerability.Version} in project {vulnerability.Project}. Advisory: {string.Join(", ", vulnerability.Advisories)}. Check the advisory's affected versions and usage details, update the direct dependency that brings this package into the graph, then rerun the package audit. This confirms a vulnerable dependency; this package audit does not establish whether the vulnerable code path is reachable in this application."
+            };
+            finding.EvidenceFingerprint = ComputeFindingFingerprint(finding);
+            return finding;
+        }).ToArray();
+    }
 
     private static string LanguageInstruction(string? language) =>
         $"Write all human-readable research, overview and recommendation text in {language switch
@@ -586,11 +814,15 @@ public sealed class RepositoryAnalysisRun
     public int AiCalls { get; set; }
     public int ContextBatches { get; set; }
     public DateTimeOffset? LastRescannedAt { get; set; }
+    public List<RepositoryPackageVulnerability> PackageVulnerabilities { get; set; } = [];
+    public string SecurityAuditStatus { get; set; } = string.Empty;
     public List<RepositoryAnalysisRecommendation> Recommendations { get; set; } = [];
 }
 
 public sealed record RepositoryAnalysisResult(string ApplicationOverview,
     IReadOnlyList<RepositoryAnalysisRecommendation> Recommendations, int AiCalls, int ContextBatches);
+public sealed record RepositoryPackageVulnerability(string Project, string Package, string Version,
+    string Severity, IReadOnlyList<string> Advisories);
 public sealed record RepositoryAnalysisRescanResult(Guid Id, string Status, string Evidence);
 
 public sealed class RepositoryAnalysisRecommendation
@@ -606,4 +838,5 @@ public sealed class RepositoryAnalysisRecommendation
     public string RescanStatus { get; set; } = string.Empty;
     public string RescanEvidence { get; set; } = string.Empty;
     public DateTimeOffset? LastRescannedAt { get; set; }
+    public string EvidenceFingerprint { get; set; } = string.Empty;
 }

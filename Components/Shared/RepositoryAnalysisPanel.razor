@@ -51,7 +51,7 @@
         <div class="repository-analysis-main-content">
             <header class="repository-analysis-toolbar">
                 <MudStack Spacing="1" Class="repository-analysis-type-picker">
-                    @if (_projects.Count > 0)
+                    @if (_projects.Count > 1)
                     {
                         <MudSelect T="string" @bind-Value="_selectedProject" Label="@L.T("Analysis project")" Variant="Variant.Outlined" Margin="Margin.Dense" Disabled="@_isRunning">
                             <MudSelectItem T="string" Value="@string.Empty">@L.T("Entire repository")</MudSelectItem>

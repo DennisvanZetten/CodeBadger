@@ -2083,7 +2083,7 @@ public sealed class GitBranchService
             {
                 _logger.LogError("Git process start returned no process. RepositoryPath={RepositoryPath}, ProcessWorkingDirectory={ProcessWorkingDirectory}, GitOnPath={GitOnPath}",
                     path, processWorkingDirectory, FindGitOnPath());
-                return new GitOperationResult(false, _localization.T("Git could not be started."), string.Empty);
+                return new GitOperationResult(false, _localization.T("Git could not be started."), string.Empty, GitCommand: FormatGitCommand(path, arguments));
             }
             var outputTask = process.StandardOutput.ReadToEndAsync();
             var errorTask = process.StandardError.ReadToEndAsync();
@@ -2107,7 +2107,7 @@ public sealed class GitBranchService
                     _logger.LogWarning("Git command failed with exit code {ExitCode} in {ElapsedMilliseconds} ms: git {GitArguments}. Error: {GitError}",
                         process.ExitCode, elapsed.TotalMilliseconds, command, errorOutput);
             }
-            return new GitOperationResult(success, success ? output.Trim() : error.Trim(), output, process.ExitCode);
+            return new GitOperationResult(success, success ? output.Trim() : error.Trim(), output, process.ExitCode, GitCommand: FormatGitCommand(path, arguments));
         }
         catch (Win32Exception exception)
         {
@@ -2118,19 +2118,19 @@ public sealed class GitBranchService
             var message = OperatingSystem.IsMacCatalyst()
                 ? $"Git could not be started ({exception.GetType().Name}: {exception.Message})"
                 : _localization.T("Git is not available in PATH.");
-            return new GitOperationResult(false, message, string.Empty);
+            return new GitOperationResult(false, message, string.Empty, GitCommand: FormatGitCommand(path, arguments));
         }
         catch (DirectoryNotFoundException exception)
         {
             _logger.LogWarning(exception,
                 "Git process working directory does not exist. RepositoryPath={RepositoryPath}, RepositoryExists={RepositoryExists}, ProcessWorkingDirectory={ProcessWorkingDirectory}, GitOnPath={GitOnPath}",
                 path, Directory.Exists(path), GetProcessWorkingDirectory(startInfo), FindGitOnPath());
-            return new GitOperationResult(false, _localization.T("Path does not exist"), string.Empty);
+            return new GitOperationResult(false, _localization.T("Path does not exist"), string.Empty, GitCommand: FormatGitCommand(path, arguments));
         }
         catch (InvalidOperationException exception)
         {
             _logger.LogError(exception, "Could not execute git command: git {GitArguments}", command);
-            return new GitOperationResult(false, exception.Message, string.Empty);
+            return new GitOperationResult(false, exception.Message, string.Empty, GitCommand: FormatGitCommand(path, arguments));
         }
     }
 
@@ -2181,6 +2181,14 @@ public sealed class GitBranchService
         return string.Join(" ", safeArguments);
     }
 
+    private static string FormatGitCommand(string path, IReadOnlyList<string> arguments)
+    {
+        var formattedArguments = OperatingSystem.IsMacCatalyst()
+            ? new[] { "-C", path }.Concat(arguments).ToArray()
+            : arguments;
+        return $"git {FormatArguments(formattedArguments)}";
+    }
+
     private static string TruncateLogOutput(string value)
     {
         const int maximumLength = 2000;
@@ -2213,7 +2221,7 @@ public sealed record GitFileChange(string Path, bool IsStaged, bool IsUnstaged, 
     public bool IsUntracked => Status == "??";
 }
 public sealed record GitStashEntry(string Reference, string Message, string Date, string CommitHash);
-public sealed record GitOperationResult(bool Success, string Message, string Output, int ExitCode = 0, bool Cancelled = false, bool AlreadyResolved = false);
+public sealed record GitOperationResult(bool Success, string Message, string Output, int ExitCode = 0, bool Cancelled = false, bool AlreadyResolved = false, string? GitCommand = null);
 public sealed record GitMaintenanceSnapshot(
     string GitVersion,
     long LooseObjectCount,

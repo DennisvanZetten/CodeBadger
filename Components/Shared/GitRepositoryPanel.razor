@@ -1729,7 +1729,7 @@
         {
             var result = await GitBranchService.StashChangesAsync(RepositoryPath);
             GitActivity.Add(RepositoryPath, result.Success ? L.T("Changes stashed.") : result.Message,
-                result.Success ? Severity.Success : Severity.Error);
+                result.Success ? Severity.Success : Severity.Error, result.GitCommand);
             await RefreshAsync();
             await RefreshStashesAsync();
             if (result.Success)
@@ -1758,7 +1758,7 @@
         {
             var result = await GitBranchService.PopStashAsync(RepositoryPath, GetCurrentStashReference(stash));
             GitActivity.Add(RepositoryPath, result.Success ? L.T("Stash popped.") : L.T("Could not pop stash: {0}", result.Message),
-                result.Success ? Severity.Success : Severity.Error);
+                result.Success ? Severity.Success : Severity.Error, result.GitCommand);
             if (result.Success && _hiddenStashCommitHashes.Remove(stash.CommitHash))
                 await SaveHiddenStashesAsync();
             await RefreshAsync();
@@ -1796,7 +1796,7 @@
         {
             var result = await GitBranchService.ApplyStashAsync(RepositoryPath, GetCurrentStashReference(stash));
             GitActivity.Add(RepositoryPath, result.Success ? L.T("Stash applied.") : L.T("Could not apply stash: {0}", result.Message),
-                result.Success ? Severity.Success : Severity.Error);
+                result.Success ? Severity.Success : Severity.Error, result.GitCommand);
             await RefreshAsync();
             await RefreshStashesAsync();
         }
@@ -1831,7 +1831,7 @@
         {
             var result = await GitBranchService.DropStashAsync(RepositoryPath, GetCurrentStashReference(stash));
             GitActivity.Add(RepositoryPath, result.Success ? L.T("Stash deleted.") : L.T("Could not delete stash: {0}", result.Message),
-                result.Success ? Severity.Success : Severity.Error);
+                result.Success ? Severity.Success : Severity.Error, result.GitCommand);
             if (result.Success)
                 _hiddenStashCommitHashes.Remove(stash.CommitHash);
             await SaveHiddenStashesAsync();
@@ -1889,7 +1889,7 @@
         {
             var result = await GitBranchService.EditStashMessageAsync(RepositoryPath, stash, _editedStashMessage);
             GitActivity.Add(RepositoryPath, result.Success ? L.T("Stash message updated.") : result.Message,
-                result.Success ? Severity.Success : Severity.Error);
+                result.Success ? Severity.Success : Severity.Error, result.GitCommand);
             if (result.Success)
             {
                 _stashBeingEdited = null;
@@ -2290,14 +2290,14 @@
             var result = await GitBranchService.CreateAndCheckoutBranchAsync(RepositoryPath, _newBranchName, _createBranchStartPoint, autoSync);
             if (!result.Success)
             {
-                GitActivity.Add(RepositoryPath, L.T("Could not create branch: {0}", result.Message), Severity.Error);
+                GitActivity.Add(RepositoryPath, L.T("Could not create branch: {0}", result.Message), Severity.Error, result.GitCommand);
                 return;
             }
 
             _isCreateBranchDialogOpen = false;
             GitActivity.Add(RepositoryPath, string.IsNullOrWhiteSpace(result.Message)
                 ? L.T("Branch '{0}' created and checked out.", _newBranchName.Trim())
-                : result.Message, string.IsNullOrWhiteSpace(result.Message) ? Severity.Success : Severity.Warning);
+                : result.Message, string.IsNullOrWhiteSpace(result.Message) ? Severity.Success : Severity.Warning, result.GitCommand);
             await RefreshAsync();
         }
         finally
@@ -2328,7 +2328,7 @@
             GitActivity.Add(RepositoryPath, result.Success
                     ? L.T("Branch '{0}' merged into '{1}'.", sourceBranch, targetBranch)
                     : L.T("Merge failed: {0}", result.Message),
-                result.Success ? Severity.Success : Severity.Error);
+                result.Success ? Severity.Success : Severity.Error, result.GitCommand);
             await RefreshAsync();
         }
         finally
@@ -2359,7 +2359,7 @@
             GitActivity.Add(RepositoryPath, result.Success
                     ? L.T("Checked out commit {0} in detached HEAD.", commit.ShortHash)
                     : L.T("Could not check out commit: {0}", result.Message),
-                result.Success ? Severity.Success : Severity.Error);
+                result.Success ? Severity.Success : Severity.Error, result.GitCommand);
             await RefreshAsync();
         }
         finally
@@ -2392,7 +2392,7 @@
             GitActivity.Add(RepositoryPath, result.Success
                     ? L.T("Cherry-pick completed for commit {0}.", commit.ShortHash)
                     : L.T("Cherry-pick failed: {0}", result.Message),
-                result.Success ? Severity.Success : Severity.Error);
+                result.Success ? Severity.Success : Severity.Error, result.GitCommand);
             await RefreshAsync();
         }
         finally
@@ -2424,7 +2424,7 @@
             GitActivity.Add(RepositoryPath, result.Success
                     ? L.T("Revert commit completed for {0}.", commit.ShortHash)
                     : L.T("Revert commit failed: {0}", result.Message),
-                result.Success ? Severity.Success : Severity.Error);
+                result.Success ? Severity.Success : Severity.Error, result.GitCommand);
             await RefreshAsync();
         }
         finally
@@ -2463,7 +2463,7 @@
             GitActivity.Add(RepositoryPath, result.Success
                     ? L.T("Reset {0} completed for commit {1}.", mode, commit.ShortHash)
                     : L.T("Reset failed: {0}", result.Message),
-                result.Success ? Severity.Success : Severity.Error);
+                result.Success ? Severity.Success : Severity.Error, result.GitCommand);
             await RefreshAsync();
         }
         finally
@@ -2772,7 +2772,7 @@
             if (isAuthenticationFailure)
                 await ShowGitAuthenticationHelpAsync(result.Message);
             GitActivity.Add(RepositoryPath, result.Success ? L.T($"{name} completed.") : L.T($"{name} failed: {{0}}", result.Message),
-                    result.Success ? Severity.Success : Severity.Error);
+                    result.Success ? Severity.Success : Severity.Error, result.GitCommand);
             await RefreshAsync(fetch: !isAuthenticationFailure);
         }
         finally
@@ -2859,7 +2859,7 @@
                 : string.IsNullOrWhiteSpace(result.Message)
                     ? remote ? L.T("Branch '{0}' checked out and pulled.", branch) : L.T("Branch '{0}' checked out.", branch)
                 : result.Message,
-                !result.Success ? Severity.Error : string.IsNullOrWhiteSpace(result.Message) ? Severity.Success : Severity.Warning);
+                !result.Success ? Severity.Error : string.IsNullOrWhiteSpace(result.Message) ? Severity.Success : Severity.Warning, result.GitCommand);
             await RefreshAsync();
             if (_view != GitView.History)
             {
@@ -2876,7 +2876,7 @@
     private async Task OpenConflictAsync(string path)
     {
         var result = await GitBranchService.OpenConflictInVsCodeAsync(RepositoryPath, path);
-        GitActivity.Add(RepositoryPath, result.Message, result.Success ? Severity.Success : Severity.Error);
+        GitActivity.Add(RepositoryPath, result.Message, result.Success ? Severity.Success : Severity.Error, result.GitCommand);
     }
 
     private async Task ResolveConflictAsync(string path)

@@ -463,7 +463,7 @@
                 : $"{_commitTitle.Trim()}\n\n{_commitDescription.Trim()}";
             var result = await GitBranchService.CommitAsync(RepositoryPath, message);
             GitActivity.Add(RepositoryPath, result.Success ? L.T("Commit created.") : L.T("Commit failed: {0}", result.Message),
-                result.Success ? Severity.Success : Severity.Error);
+                result.Success ? Severity.Success : Severity.Error, result.GitCommand);
             if (result.Success)
             {
                 _commitTitle = string.Empty;

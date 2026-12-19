@@ -5,7 +5,7 @@ namespace CodeBadger.Services;
 
 public sealed class GitActivityService
 {
-    public sealed record GitActivity(Guid Id, string RepositoryPath, string Message, Severity Severity, DateTimeOffset Timestamp);
+    public sealed record GitActivity(Guid Id, string RepositoryPath, string Message, Severity Severity, DateTimeOffset Timestamp, string? GitCommand);
 
     private const int MaxActivitiesPerRepository = 100;
     private readonly ConcurrentDictionary<string, List<GitActivity>> _activities = new(StringComparer.OrdinalIgnoreCase);
@@ -22,7 +22,7 @@ public sealed class GitActivityService
             return items.ToArray();
     }
 
-    public void Add(string repositoryPath, string message, Severity severity)
+    public void Add(string repositoryPath, string message, Severity severity, string? gitCommand = null)
     {
         var key = NormalizePath(repositoryPath);
         if (key is null || string.IsNullOrWhiteSpace(message))
@@ -31,7 +31,7 @@ public sealed class GitActivityService
         var items = _activities.GetOrAdd(key, _ => []);
         lock (items)
         {
-            items.Add(new GitActivity(Guid.NewGuid(), key, message, severity, DateTimeOffset.Now));
+            items.Add(new GitActivity(Guid.NewGuid(), key, message, severity, DateTimeOffset.Now, gitCommand));
             if (items.Count > MaxActivitiesPerRepository)
                 items.RemoveRange(0, items.Count - MaxActivitiesPerRepository);
         }

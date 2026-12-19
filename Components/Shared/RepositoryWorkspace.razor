@@ -841,15 +841,22 @@
                     {
                         @foreach (var activity in _gitActivities.Reverse())
                         {
-                            @if (activity.Severity == Severity.Warning)
+                            @if (activity.Severity == Severity.Warning || !string.IsNullOrWhiteSpace(activity.GitCommand))
                             {
-                                <details @key="activity.Id" class="repository-git-activity repository-git-activity-warning">
+                                <details @key="activity.Id" class="repository-git-activity repository-git-activity-expandable repository-git-activity-@activity.Severity.ToString().ToLowerInvariant()">
                                     <summary>
                                         <MudIcon Icon="@GitActivityIcon(activity.Severity)" Size="Size.Small" aria-hidden="true" />
                                         <span class="repository-git-activity-message">@activity.Message</span>
                                         <time datetime="@activity.Timestamp.ToString("O")">@activity.Timestamp.ToLocalTime().ToString("g")</time>
                                     </summary>
-                                    <div class="repository-git-activity-details">@activity.Message</div>
+                                    @if (activity.Severity == Severity.Warning)
+                                    {
+                                        <div class="repository-git-activity-details">@activity.Message</div>
+                                    }
+                                    @if (!string.IsNullOrWhiteSpace(activity.GitCommand))
+                                    {
+                                        <div class="repository-git-activity-command"><code>@activity.GitCommand</code></div>
+                                    }
                                 </details>
                             }
                             else

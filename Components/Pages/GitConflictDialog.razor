@@ -634,16 +634,16 @@
             var result = await GitBranchService.SaveResolvedConflictAsync(RepositoryPath, ConflictPath, _result, _fingerprint, _lineEnding, _hasUtf8Bom);
             if (!result.Success)
             {
-                GitActivity.Add(RepositoryPath, result.Message, Severity.Error);
+                GitActivity.Add(RepositoryPath, result.Message, Severity.Error, result.GitCommand);
                 return;
             }
             if (result.AlreadyResolved)
             {
-                GitActivity.Add(RepositoryPath, result.Message, Severity.Info);
+                GitActivity.Add(RepositoryPath, result.Message, Severity.Info, result.GitCommand);
                 MudDialog.Close(DialogResult.Ok(true));
                 return;
             }
-            GitActivity.Add(RepositoryPath, L.T("Conflict resolved and staged."), Severity.Success);
+            GitActivity.Add(RepositoryPath, L.T("Conflict resolved and staged."), Severity.Success, result.GitCommand);
             MudDialog.Close(DialogResult.Ok(true));
         }
         finally { _saving = false; }
@@ -657,16 +657,16 @@
             var result = await GitBranchService.KeepCurrentConflictFileAsync(RepositoryPath, ConflictPath);
             if (!result.Success)
             {
-                GitActivity.Add(RepositoryPath, result.Message, Severity.Error);
+                GitActivity.Add(RepositoryPath, result.Message, Severity.Error, result.GitCommand);
                 return;
             }
             if (result.AlreadyResolved)
             {
-                GitActivity.Add(RepositoryPath, result.Message, Severity.Info);
+                GitActivity.Add(RepositoryPath, result.Message, Severity.Info, result.GitCommand);
                 MudDialog.Close(DialogResult.Ok(true));
                 return;
             }
-            GitActivity.Add(RepositoryPath, L.T("Current file kept and marked resolved."), Severity.Success);
+            GitActivity.Add(RepositoryPath, L.T("Current file kept and marked resolved."), Severity.Success, result.GitCommand);
             MudDialog.Close(DialogResult.Ok(true));
         }
         finally { _saving = false; }

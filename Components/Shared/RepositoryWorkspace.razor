@@ -5067,7 +5067,7 @@
             _gitPanelHeight = size;
         if (_activeTool == "Git" && size <= 0)
             _gitBottomPanelCollapsed = true;
-        _isGitExpanded = _activeTool == "Git" ? size > 0 : _gitPanelHeight > 0;
+        _isGitExpanded = _activeTool == "Git" || _gitPanelHeight > 0;
         if (_isGitExpanded)
             _gitPanelWasOpened = true;
         StateHasChanged();

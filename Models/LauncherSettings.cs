@@ -156,6 +156,7 @@ public sealed class RepositoryGroup
 {
     public Guid Id { get; set; } = Guid.NewGuid();
     public string Name { get; set; } = string.Empty;
+    public Guid SharedAiTargetRepositoryId { get; set; }
     public bool CodeBadgerTerminalEnabled { get; set; }
     public string AgentTool { get; set; } = AgentTools.OpenCode;
 

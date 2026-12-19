@@ -164,9 +164,18 @@
                                     <MudIconButton Size="Size.Small" Icon="@Icons.Material.Filled.DeleteOutline" Color="Color.Error"
                                                    aria-label="@L.T("Remove group")" OnClick="@(() => RemoveRepositoryGroup(group))" />
                                 </MudStack>
-                                <MudStack Spacing="1">
-                                    <MudSwitch T="bool" Value="group.CodeBadgerTerminalEnabled" ValueChanged="@(value => SetGroupTerminalEnabled(group, value))"
-                                               Color="Color.Primary" Label="@L.T("Enable group CodeBadger terminal")" />
+                                 <MudStack Spacing="1">
+                                      <MudSelect T="Guid" Value="@GetGroupAiTargetId(group)"
+                                                ValueChanged="@(value => SetGroupAiTarget(group, value))"
+                                                Label="@L.T("AI target repository")" Variant="Variant.Outlined" Margin="Margin.Dense"
+                                                Disabled="@(!Settings.Repositories.Any(repository => repository.GroupId == group.Id))">
+                                         @foreach (var repository in Settings.Repositories.Where(repository => repository.GroupId == group.Id))
+                                         {
+                                             <MudSelectItem T="Guid" Value="@repository.Id">@(string.IsNullOrWhiteSpace(repository.Name) ? Path.GetFileName(repository.Path) : repository.Name)</MudSelectItem>
+                                         }
+                                     </MudSelect>
+                                     <MudSwitch T="bool" Value="group.CodeBadgerTerminalEnabled" ValueChanged="@(value => SetGroupTerminalEnabled(group, value))"
+                                                Color="Color.Primary" Label="@L.T("Enable group CodeBadger terminal")" />
                                     <MudSelect T="string" Value="@group.AgentTool" ValueChanged="@(value => SetGroupAgent(group, value))" Label="@L.T("Group agent")"
                                                Variant="Variant.Outlined" Margin="Margin.Dense" Disabled="@(!group.CodeBadgerTerminalEnabled)">
                                         <MudSelectItem T="string" Value="@AgentTools.OpenCode">OpenCode</MudSelectItem>
@@ -1158,6 +1167,16 @@
             repository.AgentTool = group.AgentTool;
     }
 
+    private static void SetGroupAiTarget(RepositoryGroup group, Guid repositoryId)
+    {
+        group.SharedAiTargetRepositoryId = repositoryId;
+    }
+
+    private Guid GetGroupAiTargetId(RepositoryGroup group) =>
+        Settings.Repositories.Any(repository => repository.Id == group.SharedAiTargetRepositoryId && repository.GroupId == group.Id)
+            ? group.SharedAiTargetRepositoryId
+            : Settings.Repositories.FirstOrDefault(repository => repository.GroupId == group.Id)?.Id ?? Guid.Empty;
+
     private void SetGroupTerminalEnabled(RepositoryGroup group, bool enabled)
     {
         if (enabled && !Settings.Repositories.Any(repository => repository.GroupId == group.Id))
@@ -1198,8 +1217,13 @@
         {
             var oldGroup = Settings.RepositoryGroups.FirstOrDefault(group => group.Id == repository.GroupId);
             repository.GroupId = null;
-            if (oldGroup is not null && !Settings.Repositories.Any(candidate => candidate.Id != repository.Id && candidate.GroupId == oldGroup.Id))
-                oldGroup.CodeBadgerTerminalEnabled = false;
+            if (oldGroup is not null)
+            {
+                if (oldGroup.SharedAiTargetRepositoryId == repository.Id)
+                    oldGroup.SharedAiTargetRepositoryId = Settings.Repositories.FirstOrDefault(candidate => candidate.GroupId == oldGroup.Id)?.Id ?? Guid.Empty;
+                if (!Settings.Repositories.Any(candidate => candidate.Id != repository.Id && candidate.GroupId == oldGroup.Id))
+                    oldGroup.CodeBadgerTerminalEnabled = false;
+            }
             return;
         }
 
@@ -1254,6 +1278,10 @@
 
         var previousGroup = Settings.RepositoryGroups.FirstOrDefault(group => group.Id == repository.GroupId);
         repository.GroupId = groupId;
+        if (targetGroup.SharedAiTargetRepositoryId == Guid.Empty)
+            targetGroup.SharedAiTargetRepositoryId = repository.Id;
+        if (previousGroup is not null && previousGroup.Id != groupId && previousGroup.SharedAiTargetRepositoryId == repository.Id)
+            previousGroup.SharedAiTargetRepositoryId = Settings.Repositories.FirstOrDefault(candidate => candidate.GroupId == previousGroup.Id)?.Id ?? Guid.Empty;
         if (previousGroup is not null && previousGroup.Id != groupId &&
             !Settings.Repositories.Any(candidate => candidate.Id != repository.Id && candidate.GroupId == previousGroup.Id))
             previousGroup.CodeBadgerTerminalEnabled = false;

@@ -2603,9 +2603,6 @@ html[data-platform="macos"] .repository-activity-spinner-opencode::before {
 .repository-tool-navigation button:hover, .repository-tool-navigation button.is-active { background: var(--mud-palette-action-default-hover); color: var(--mud-palette-primary); }
 .repository-tool-navigation button.repository-tool-shared-ai-target { color: var(--mud-palette-info); box-shadow: inset 0 -2px 0 var(--mud-palette-info); }
 .repository-tool-navigation button:focus-visible { outline: 2px solid var(--mud-palette-primary); outline-offset: -2px; }
-.repository-shared-ai-target-bar { display: flex; align-items: center; flex: 0 0 auto; gap: 0.45rem; min-height: 2rem; padding: 0.15rem 0.65rem; border-bottom: 1px solid var(--mud-palette-divider); color: var(--mud-palette-text-secondary); }
-.repository-shared-ai-target-bar .mud-input-control { width: min(22rem, 60vw); margin-top: 0; }
-.repository-shared-ai-target-bar .mud-input-slot { min-height: 2rem; }
 .repository-editor-terminal-host { background: var(--terminal-background, #0b1220); }
 .repository-editor-terminal-host .xterm .xterm-viewport { background-color: var(--terminal-background, #0b1220) !important; }
 .repository-editor-bottom-panel .repository-terminal { background: var(--terminal-background, #0b1220); }

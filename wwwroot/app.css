@@ -5188,9 +5188,10 @@ body.repository-sql-resizing-y,
 body.repository-sql-resizing-y * { cursor: row-resize !important; }
 
 .repository-sql-explorer-title {
-    min-height: 2.75rem;
-    padding: 0.35rem 0.65rem;
+    min-height: 1.8rem;
+    padding: 0 0.3rem;
 }
+.repository-sql-explorer-title .mud-icon-button { width: 1.35rem; height: 1.35rem; padding: 0.15rem; }
 .repository-sql-explorer-title .mud-typography {
     font-size: 0.72rem;
     font-weight: 600;
@@ -5252,17 +5253,19 @@ body.repository-sql-resizing-y * { cursor: row-resize !important; }
 }
 .repository-sql-connection-dot.connected { background: var(--mud-palette-success); }
 .repository-sql-row-actions {
-    display: none;
+    display: flex;
     flex: 0 0 auto;
     align-items: center;
     padding-right: 0.2rem;
+    opacity: 0;
+    pointer-events: none;
 }
 .repository-sql-connection:hover .repository-sql-row-actions,
-.repository-sql-connection:focus-within .repository-sql-row-actions { display: flex; }
+.repository-sql-connection:focus-within .repository-sql-row-actions { opacity: 1; pointer-events: auto; }
 .repository-sql-row-actions .mud-icon-button { padding: 3px; }
 .repository-sql-row-actions .mud-icon-root { font-size: 0.95rem; }
 @media (hover: none) {
-    .repository-sql-row-actions { display: flex; }
+    .repository-sql-row-actions { opacity: 1; pointer-events: auto; }
 }
 
 .repository-sql-wizard {

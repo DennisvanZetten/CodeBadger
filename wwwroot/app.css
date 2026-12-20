@@ -5127,6 +5127,12 @@ body.repository-terminal-resizing * {
 .repository-sql-mongo-documents::-webkit-scrollbar-thumb:vertical { border: 2px solid var(--mud-palette-background); border-radius: 6px; background: var(--mud-palette-text-secondary); }
 .repository-sql-mongo-documents::-webkit-scrollbar:horizontal { height: 0; }
 .repository-sql-mongo-document { position: relative; box-sizing: border-box; width: 100%; min-width: 0; margin: 0 0 0.3rem; border: 1px solid var(--mud-palette-lines-default); border-radius: 0.25rem; }
+.repository-sql-mongo-actions { position: absolute; z-index: 2; top: 0.2rem; right: 0.3rem; display: flex; align-items: center; gap: 0.1rem; padding: 0.1rem 0.2rem; border: 1px solid var(--mud-palette-lines-default); border-radius: 0.35rem; background: color-mix(in srgb, var(--mud-palette-background) 92%, transparent); }
+.repository-sql-mongo-actions .mud-icon-button { width: 1.8rem; height: 1.8rem; }
+.repository-sql-mongo-edit { padding: 2.5rem 0.5rem 0.5rem; }
+.repository-sql-mongo-edit-input { width: 100%; }
+.repository-sql-mongo-edit-input textarea { font: 0.8rem/1.45 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+.repository-sql-mongo-edit-buttons { justify-content: flex-end; padding-top: 0.4rem; }
 .repository-sql-mongo-expand-all { position: absolute; z-index: 1; top: 0.25rem; left: 0.35rem; display: grid; place-items: center; width: 1.7rem; height: 1.7rem; padding: 0; border: 1px solid var(--mud-palette-lines-default); border-radius: 0.25rem; color: var(--mud-palette-text-secondary); background: var(--mud-palette-background); cursor: pointer; }
 .repository-sql-mongo-expand-all:hover, .repository-sql-mongo-expand-all:focus-visible { color: var(--mud-palette-primary); border-color: var(--mud-palette-primary); }
 .repository-sql-mongo-collapse-icon, .repository-sql-mongo-expand-all[aria-pressed="true"] .repository-sql-mongo-expand-icon { display: none; }

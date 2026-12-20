@@ -155,6 +155,7 @@ public sealed class DatabaseQueryResultSnapshot
     public List<string> Columns { get; set; } = [];
     public List<List<string?>> Rows { get; set; } = [];
     public List<string> MongoDocuments { get; set; } = [];
+    public string MongoCollectionName { get; set; } = string.Empty;
     public string Message { get; set; } = string.Empty;
     public bool IsError { get; set; }
 }

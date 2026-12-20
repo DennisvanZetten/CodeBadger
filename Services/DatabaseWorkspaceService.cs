@@ -768,8 +768,59 @@ public sealed class DatabaseWorkspaceService
             Columns = mongoColumns,
             Rows = mongoRows,
             MongoDocuments = documents.Select(document => document.ToJson(new MongoDB.Bson.IO.JsonWriterSettings { Indent = true })).ToArray(),
+            MongoCollectionName = collectionName,
             Message = $"{documents.Count} document(s)."
         };
+    }
+
+    public async Task<bool> ReplaceMongoDocumentAsync(DatabaseConnectionProfile profile, string password,
+        string database, string collectionName, string originalJson, string replacementJson,
+        CancellationToken cancellationToken = default)
+    {
+        var original = BsonDocument.Parse(originalJson);
+        var replacement = BsonDocument.Parse(replacementJson);
+        if (!original.TryGetValue("_id", out var id))
+            throw new InvalidOperationException("The MongoDB document has no _id and cannot be safely replaced.");
+        if (replacement.TryGetValue("_id", out var replacementId) && !replacementId.Equals(id))
+            throw new InvalidOperationException("The MongoDB document _id cannot be changed.");
+        replacement["_id"] = id;
+
+        var result = await CreateMongoClient(profile, password).GetDatabase(database)
+            .GetCollection<BsonDocument>(collectionName)
+            .ReplaceOneAsync(new BsonDocument("_id", id), replacement, cancellationToken: cancellationToken);
+        return result.MatchedCount > 0;
+    }
+
+    public async Task<bool> DeleteMongoDocumentAsync(DatabaseConnectionProfile profile, string password,
+        string database, string collectionName, string documentJson,
+        CancellationToken cancellationToken = default)
+    {
+        var document = BsonDocument.Parse(documentJson);
+        if (!document.TryGetValue("_id", out var id))
+            throw new InvalidOperationException("The MongoDB document has no _id and cannot be safely deleted.");
+
+        var result = await CreateMongoClient(profile, password).GetDatabase(database)
+            .GetCollection<BsonDocument>(collectionName)
+            .DeleteOneAsync(new BsonDocument("_id", id), cancellationToken);
+        return result.DeletedCount > 0;
+    }
+
+    public async Task InsertMongoDocumentAsync(DatabaseConnectionProfile profile, string password,
+        string database, string collectionName, string documentJson,
+        CancellationToken cancellationToken = default)
+    {
+        var document = BsonDocument.Parse(documentJson);
+        document.Remove("_id");
+        await CreateMongoClient(profile, password).GetDatabase(database)
+            .GetCollection<BsonDocument>(collectionName)
+            .InsertOneAsync(document, cancellationToken: cancellationToken);
+    }
+
+    public static string CloneMongoDocumentJson(string documentJson)
+    {
+        var document = BsonDocument.Parse(documentJson);
+        document.Remove("_id");
+        return document.ToJson(new MongoDB.Bson.IO.JsonWriterSettings { Indent = true });
     }
 
     private static MongoClient CreateMongoClient(DatabaseConnectionProfile profile, string password)

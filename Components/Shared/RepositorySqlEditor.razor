@@ -557,9 +557,29 @@
                     else if (IsMongoResult && _activeTab?.MongoJsonView == true && _result is { MongoDocuments.Count: > 0 } mongoResult)
                     {
                         <div class="repository-sql-mongo-documents" @ref="_mongoDocumentsHost" @key="_resultPage">
-                            @foreach (var document in mongoResult.MongoDocuments.Skip(_resultPage * ActiveResultPageSize).Take(ActiveResultPageSize))
+                            @for (var documentIndex = 0; documentIndex < mongoResult.MongoDocuments.Skip(_resultPage * ActiveResultPageSize).Take(ActiveResultPageSize).Count(); documentIndex++)
                             {
-                                <div class="repository-sql-mongo-document">
+                                var currentDocumentIndex = _resultPage * ActiveResultPageSize + documentIndex;
+                                var document = mongoResult.MongoDocuments[currentDocumentIndex];
+                                <div class="repository-sql-mongo-document" @key="document">
+                                    <div class="repository-sql-mongo-actions">
+                                        <MudTooltip Text="@L.T("Edit document")"><MudIconButton Icon="@Icons.Material.Filled.Edit" Size="Size.Small" aria-label="@L.T("Edit document")" Disabled="@_mongoDocumentBusy" OnClick="@(() => StartMongoDocumentEdit(currentDocumentIndex, document, false))" /></MudTooltip>
+                                        <MudTooltip Text="@L.T("Copy document")"><MudIconButton Icon="@Icons.Material.Filled.ContentCopy" Size="Size.Small" aria-label="@L.T("Copy document")" Disabled="@_mongoDocumentBusy" OnClick="@(() => CopyMongoDocumentAsync(document))" /></MudTooltip>
+                                        <MudTooltip Text="@L.T("Clone document")"><MudIconButton Icon="@Icons.Material.Filled.FileCopy" Size="Size.Small" aria-label="@L.T("Clone document")" Disabled="@_mongoDocumentBusy" OnClick="@(() => StartMongoDocumentEdit(currentDocumentIndex, document, true))" /></MudTooltip>
+                                        <MudTooltip Text="@L.T("Delete document")"><MudIconButton Icon="@Icons.Material.Filled.Delete" Size="Size.Small" Color="Color.Error" aria-label="@L.T("Delete document")" Disabled="@_mongoDocumentBusy" OnClick="@(() => DeleteMongoDocumentAsync(document))" /></MudTooltip>
+                                    </div>
+                                    @if (_editingMongoDocumentIndex == currentDocumentIndex)
+                                    {
+                                        <div class="repository-sql-mongo-edit">
+                                            <MudTextField T="string" Value="@_editingMongoDocumentJson" ValueChanged="value => _editingMongoDocumentJson = value" Label="@L.T("MongoDB document")" Lines="12" Variant="Variant.Outlined" Class="repository-sql-mongo-edit-input" Disabled="@_mongoDocumentBusy" />
+                                            <MudStack Row="true" Spacing="1" Class="repository-sql-mongo-edit-buttons">
+                                                <MudButton Size="Size.Small" Disabled="@_mongoDocumentBusy" OnClick="CancelMongoDocumentEdit">@L.T("Cancel")</MudButton>
+                                                <MudButton Size="Size.Small" Color="Color.Primary" Variant="Variant.Filled" Disabled="@_mongoDocumentBusy" OnClick="SaveMongoDocumentAsync">@(_editingMongoDocumentIsClone ? L.T("Insert clone") : L.T("Save changes"))</MudButton>
+                                            </MudStack>
+                                        </div>
+                                    }
+                                    else
+                                    {
                                     <button type="button" class="repository-sql-mongo-expand-all" title="@L.T("Expand all document fields")"
                                             aria-label="@L.T("Expand all document fields")" aria-pressed="false"
                                             data-expand-label="@L.T("Expand all document fields")" data-collapse-label="@L.T("Collapse all document fields")">
@@ -567,6 +587,7 @@
                                         <span class="repository-sql-mongo-collapse-icon"><MudIcon Icon="@Icons.Material.Filled.UnfoldLess" Size="Size.Small" /></span>
                                     </button>
                                     <pre class="repository-sql-mongo-json" tabindex="0" aria-label="@L.T("MongoDB document")"><code>@document</code></pre>
+                                    }
                                 </div>
                             }
                         </div>
@@ -800,6 +821,11 @@
     private TaskCompletionSource? _renderCompleted;
     private bool _settingsOpen;
     private ElementReference _settingsAnchor;
+    private int? _editingMongoDocumentIndex;
+    private string _editingMongoOriginalJson = string.Empty;
+    private string _editingMongoDocumentJson = string.Empty;
+    private bool _editingMongoDocumentIsClone;
+    private bool _mongoDocumentBusy;
     private string _sqlSyntaxTheme = "app";
     private string _sqlJsonTheme = "syntax";
     private string _applicationTheme = LauncherThemes.DefaultId;
@@ -966,6 +992,7 @@
         Columns = result.Columns.ToList(),
         Rows = result.Rows.Select(row => row.ToList()).ToList(),
         MongoDocuments = result.MongoDocuments.ToList(),
+        MongoCollectionName = result.MongoCollectionName,
         Message = result.Message,
         IsError = result.IsError
     };
@@ -975,6 +1002,7 @@
         Columns = snapshot.Columns,
         Rows = snapshot.Rows.Select(row => (IReadOnlyList<string?>)row).ToList(),
         MongoDocuments = snapshot.MongoDocuments,
+        MongoCollectionName = snapshot.MongoCollectionName,
         Message = snapshot.Message,
         IsError = snapshot.IsError
     };
@@ -1748,6 +1776,103 @@
             await InvokeAsync(StateHasChanged);
             ScheduleQuerySessionSave();
         }
+    }
+
+    private void StartMongoDocumentEdit(int documentIndex, string document, bool clone)
+    {
+        try
+        {
+            _editingMongoDocumentIndex = documentIndex;
+            _editingMongoOriginalJson = document;
+            _editingMongoDocumentJson = clone ? DatabaseWorkspaceService.CloneMongoDocumentJson(document) : document;
+            _editingMongoDocumentIsClone = clone;
+        }
+        catch (Exception exception) { SetStatus(exception.Message, true); }
+    }
+
+    private void CancelMongoDocumentEdit()
+    {
+        _editingMongoDocumentIndex = null;
+        _editingMongoOriginalJson = string.Empty;
+        _editingMongoDocumentJson = string.Empty;
+        _editingMongoDocumentIsClone = false;
+    }
+
+    private async Task CopyMongoDocumentAsync(string document)
+    {
+        try
+        {
+#if MACCATALYST
+            await Microsoft.Maui.ApplicationModel.DataTransfer.Clipboard.Default.SetTextAsync(document);
+#else
+            await JS.InvokeVoidAsync("navigator.clipboard.writeText", document);
+#endif
+            Snackbar.Add(L.T("Document copied."), Severity.Success);
+        }
+        catch (Exception exception) { SetStatus(L.T("Could not copy to clipboard: {0}", exception.Message), true); }
+    }
+
+    private async Task SaveMongoDocumentAsync()
+    {
+        if (_editingMongoDocumentIndex is null || _result is null || _activeTab is null || _mongoDocumentBusy) return;
+        if (_connectedProfile is not { Engine: DatabaseEngine.MongoDb } profile ||
+            string.IsNullOrWhiteSpace(_result.MongoCollectionName) ||
+            !ActiveTabEnvironmentMatches || _activeTab.ConnectionProfileId != profile.Id ||
+            !_activeTab.Database.Equals(_selectedDatabase, StringComparison.OrdinalIgnoreCase))
+        {
+            SetStatus(L.T("Reconnect to the MongoDB environment linked to this result before modifying documents."), true);
+            return;
+        }
+
+        _mongoDocumentBusy = true;
+        try
+        {
+            // Parse before opening the connection so invalid JSON is an inline-edit validation error.
+            _ = MongoDB.Bson.BsonDocument.Parse(_editingMongoDocumentJson);
+            var password = await DatabaseWorkspace.GetPasswordAsync(profile.Id, _lifetime.Token);
+            if (_editingMongoDocumentIsClone)
+                await DatabaseWorkspace.InsertMongoDocumentAsync(profile, password, _selectedDatabase,
+                    _result.MongoCollectionName, _editingMongoDocumentJson, _lifetime.Token);
+            else if (!await DatabaseWorkspace.ReplaceMongoDocumentAsync(profile, password, _selectedDatabase,
+                         _result.MongoCollectionName, _editingMongoOriginalJson, _editingMongoDocumentJson, _lifetime.Token))
+                throw new InvalidOperationException(L.T("The document was not found; it may have been changed or deleted by another user."));
+
+            CancelMongoDocumentEdit();
+            await ExecuteQueryAsync();
+            Snackbar.Add(L.T("MongoDB document saved."), Severity.Success);
+        }
+        catch (Exception exception) { SetStatus(L.T("Could not save MongoDB document: {0}", exception.Message), true); }
+        finally { _mongoDocumentBusy = false; }
+    }
+
+    private async Task DeleteMongoDocumentAsync(string document)
+    {
+        if (_result is null || _activeTab is null || _mongoDocumentBusy) return;
+        if (_connectedProfile is not { Engine: DatabaseEngine.MongoDb } profile ||
+            string.IsNullOrWhiteSpace(_result.MongoCollectionName) ||
+            !ActiveTabEnvironmentMatches || _activeTab.ConnectionProfileId != profile.Id ||
+            !_activeTab.Database.Equals(_selectedDatabase, StringComparison.OrdinalIgnoreCase))
+        {
+            SetStatus(L.T("Reconnect to the MongoDB environment linked to this result before modifying documents."), true);
+            return;
+        }
+        if (await DialogService.ShowMessageBoxAsync(L.T("Delete MongoDB document?"),
+                L.T("This permanently deletes the selected MongoDB document."), yesText: L.T("Delete"), cancelText: L.T("Cancel")) != true)
+            return;
+
+        _mongoDocumentBusy = true;
+        try
+        {
+            var password = await DatabaseWorkspace.GetPasswordAsync(profile.Id, _lifetime.Token);
+            if (!await DatabaseWorkspace.DeleteMongoDocumentAsync(profile, password, _selectedDatabase,
+                    _result.MongoCollectionName, document, _lifetime.Token))
+                throw new InvalidOperationException(L.T("The document was not found; it may have been changed or deleted by another user."));
+            CancelMongoDocumentEdit();
+            await ExecuteQueryAsync();
+            Snackbar.Add(L.T("MongoDB document deleted."), Severity.Success);
+        }
+        catch (Exception exception) { SetStatus(L.T("Could not delete MongoDB document: {0}", exception.Message), true); }
+        finally { _mongoDocumentBusy = false; }
     }
 
     private void QueueQueryHistorySave(DatabaseConnectionProfile profile, string query, DatabaseQueryResult? result,

@@ -5348,9 +5348,12 @@ body.repository-sql-resizing-y * { cursor: row-resize !important; }
 .repository-sql-ai-generated { max-height: 30vh; }
 /* Size to the tabs while they fit; shrink only their scroll area before the connection controls. */
 .repository-sql-query-tabs-group { display: flex; flex: 0 1 auto; min-width: 0; align-items: center; gap: 0.2rem; }
-.repository-sql-query-tabs-scroll { flex: 0 1 auto; min-width: 0; overflow-x: auto; overflow-y: hidden; scrollbar-width: thin; }
-.repository-sql-query-tabs-scroll::-webkit-scrollbar { height: 5px; }
-.repository-sql-query-tabs-scroll::-webkit-scrollbar-thumb { border-radius: 4px; background: var(--mud-palette-text-disabled); }
+.repository-sql-query-tabs-viewport { display: flex; flex: 0 1 auto; min-width: 0; flex-direction: column; }
+.repository-sql-query-tabs-scroll { min-width: 0; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
+.repository-sql-query-tabs-scroll::-webkit-scrollbar { display: none; }
+.repository-sql-tabs-scrollbar { position: relative; height: 8px; flex: 0 0 8px; overflow: hidden; border-radius: 4px; background: var(--mud-palette-background); touch-action: none; }
+.repository-sql-tabs-scrollbar[hidden] { display: none; }
+.repository-sql-tabs-scrollbar .repository-sql-results-scrollbar-thumb { top: 1px; bottom: 1px; }
 .repository-sql-query-tabs {
     display: flex;
     width: max-content;

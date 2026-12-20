@@ -421,6 +421,9 @@ export function attach(layout, queryArea, editor, dotNetReference) {
     attached.delete(layout);
     const cleanup = setupSplitters(layout, queryArea);
     const listeners = [];
+    const tabsScroller = queryArea.querySelector(".repository-sql-query-tabs-scroll");
+    const tabsTrack = queryArea.querySelector(".repository-sql-tabs-scrollbar");
+    if (tabsScroller && tabsTrack) listeners.push(setupHorizontalScrollbar(tabsScroller, tabsTrack, true));
     const editors = typeof editor?.querySelector === "function" && queryArea.contains(editor)
         ? [editor] : queryArea.querySelectorAll(".repository-sql-query-editor");
     for (const currentEditor of editors) {
@@ -482,13 +485,18 @@ export function detachResultsScrollbar(layout) {
 
 export function attachResultsScrollbar(layout, scroller, track) {
     resultScrollbars.get(layout)?.();
+    resultScrollbars.set(layout, setupHorizontalScrollbar(scroller, track));
+}
+
+function setupHorizontalScrollbar(scroller, track, hideWhenUnused = false) {
     const thumb = track?.querySelector(".repository-sql-results-scrollbar-thumb");
-    if (!scroller || !track || !thumb) return;
+    if (!scroller || !track || !thumb) return () => {};
     let dragging = false;
     let pointerOffset = 0;
     const update = () => {
-        const trackWidth = track.clientWidth;
         const maxScroll = Math.max(0, scroller.scrollWidth - scroller.clientWidth);
+        if (hideWhenUnused) track.hidden = maxScroll === 0;
+        const trackWidth = track.clientWidth;
         const thumbWidth = Math.min(trackWidth, Math.max(28, trackWidth * scroller.clientWidth / Math.max(1, scroller.scrollWidth)));
         const travel = Math.max(0, trackWidth - thumbWidth);
         const left = maxScroll ? scroller.scrollLeft / maxScroll * travel : 0;
@@ -540,17 +548,19 @@ export function attachResultsScrollbar(layout, scroller, track) {
     observer.observe(track);
     const table = scroller.querySelector("table");
     if (table) observer.observe(table);
+    const tabs = scroller.querySelector(".repository-sql-query-tabs");
+    if (tabs) observer.observe(tabs);
     scroller.addEventListener("scroll", update);
     track.addEventListener("pointerdown", start);
     track.addEventListener("keydown", keydown);
     update();
-    resultScrollbars.set(layout, () => {
+    return () => {
         finish();
         observer.disconnect();
         scroller.removeEventListener("scroll", update);
         track.removeEventListener("pointerdown", start);
         track.removeEventListener("keydown", keydown);
-    });
+    };
 }
 
 export function attachColumnResizers(layout, tableWrap, dotNetReference) {

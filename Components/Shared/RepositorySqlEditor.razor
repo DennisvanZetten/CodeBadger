@@ -270,6 +270,7 @@
             <main class="repository-sql-query-area" style="@(SqlEditorSyntaxStyle + SqlJsonStyle)" @ref="_queryAreaHost">
                  <div class="repository-sql-query-toolbar">
                     <div class="repository-sql-query-tabs-group">
+                        <div class="repository-sql-query-tabs-viewport">
                         <div class="repository-sql-query-tabs-scroll">
                             <div class="repository-sql-query-tabs" role="tablist" aria-label="@L.T("Query tabs")">
                                 @foreach (var tab in _tabs)
@@ -284,6 +285,11 @@
                                         </button>
                                     </div>
                                 }
+                            </div>
+                        </div>
+                            <div class="repository-sql-tabs-scrollbar" role="scrollbar" aria-orientation="horizontal"
+                                 aria-label="@L.T("Query tabs")" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" tabindex="0" hidden>
+                                <div class="repository-sql-results-scrollbar-thumb"></div>
                             </div>
                         </div>
                         <MudIconButton Class="repository-sql-new-query" Size="Size.Small" Icon="@Icons.Material.Filled.Add"

@@ -661,19 +661,36 @@ public sealed class DatabaseWorkspaceService
         if (profile.Engine != DatabaseEngine.MongoDb)
         {
             await using var connection = CreateSqlConnection(profile, password);
+            // A manually executed query owns its physical connection. On Stop it
+            // must be closed, not returned to the pool with work still pending.
+            var connectionSettings = new SqlConnectionStringBuilder(connection.ConnectionString) { Pooling = false };
+            connection.ConnectionString = connectionSettings.ConnectionString;
             await connection.OpenAsync(cancellationToken);
             await using var command = connection.CreateCommand();
             command.CommandText = query;
             command.CommandTimeout = 60;
-            // Explicitly interrupt the command as well as passing the token to
-            // reader operations. CancelAsync runs this callback off the UI thread.
+            // Closing this dedicated connection is the fallback if the server or
+            // provider does not promptly honor the command's attention request.
+            using var closeRegistration = cancellationToken.Register(() =>
+            {
+                try { connection.Close(); }
+                catch (Exception) { /* The execution path reports provider errors. */ }
+            });
             using var cancellationRegistration = cancellationToken.Register(() =>
             {
-                try { command.Cancel(); }
-                catch (Exception) { /* The command may have completed or been disposed. */ }
+                // Do not let a blocked Cancel callback prevent the connection's
+                // close callback from running.
+                _ = Task.Run(() =>
+                {
+                    try { command.Cancel(); }
+                    catch (Exception) { /* The command may already be disposed. */ }
+                });
             });
+            cancellationToken.ThrowIfCancellationRequested();
             await using var reader = await command.ExecuteReaderAsync(cancellationToken);
-            return await DatabaseResultReader.ReadAsync(reader, cancellationToken);
+            var result = await DatabaseResultReader.ReadAsync(reader, cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
+            return result;
         }
 
         var (collectionName, filter, projection, findOne, limit) = ParseMongoQuery(query);

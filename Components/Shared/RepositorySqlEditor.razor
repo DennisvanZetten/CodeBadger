@@ -2517,7 +2517,14 @@
     {
         CloseContextMenu();
         if (_connectedProfile is null || _busy) return;
+        // The explorer table identifies its database even when the query tab has
+        // no database selected. Preserve that explicit context across AddQuery.
+        var database = !string.IsNullOrWhiteSpace(_expandedDatabase) ? _expandedDatabase : _selectedDatabase;
+        if (string.IsNullOrWhiteSpace(database) || !_databases.Contains(database, StringComparer.OrdinalIgnoreCase)) return;
         await AddQuery();
+        await SelectConnectionDatabaseAsync(database);
+        if (_activeTab?.ConnectionProfileId != _connectedProfile.Id ||
+            !_activeTab.Database.Equals(database, StringComparison.OrdinalIgnoreCase)) return;
         if (_connectedProfile.Engine == DatabaseEngine.MongoDb)
         {
             _activeTab!.Text = $"db.{objectName}.find({{}}){(editRows ? string.Empty : ".limit(1000)")}";

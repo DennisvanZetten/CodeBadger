@@ -80,47 +80,91 @@ function renderEditor(editor) {
 }
 
 function highlightSqlWithDiagnostics(editor, source) {
-    const diagnostics = [];
-    const pattern = /--[^\n]*|\/\*[\s\S]*?\*\/|'(?:''|[^'])*'|"(?:""|[^"])*"|\[[^\]]*\]|[A-Za-z_$#][\w$#]*/g;
-    for (const match of source.matchAll(pattern)) {
-        const value = match[0];
-        if (value.startsWith("--") || value.startsWith("/*") || value.startsWith("'") || value.startsWith('"') || value.startsWith("[")) continue;
-        const index = match.index;
-        const lower = value.toLowerCase();
-        if (!sqlReservedIdentifierKeywords.has(lower) || sqlCompletionKeywords.includes(value.toUpperCase())) continue;
-        const prefix = source.slice(0, index);
-        const selectMatches = [...prefix.matchAll(/\bselect\b/gi)];
-        const select = selectMatches.at(-1);
-        if (!select) continue;
-        const projectionStart = select.index + select[0].length;
-        const projectionPrefix = source.slice(projectionStart, index);
-        if (/\bfrom\b/i.test(projectionPrefix)) continue;
-        const from = source.slice(index + value.length).match(/^\s*from\b/i);
-        const remainder = from ? "" : source.slice(index + value.length, source.indexOf("\n", index + value.length) < 0 ? source.length : source.indexOf("\n", index + value.length));
-        const startsProjectionItem = !projectionPrefix.trim() || /,\s*$/.test(projectionPrefix);
-        const endsProjectionItem = Boolean(from) || /^\s*,/.test(remainder);
-        if (!startsProjectionItem || !endsProjectionItem) continue;
-        const replacement = "[" + value + "]";
-        const messageTemplate = editor.dataset.reservedKeywordWarning || "'{0}' is a reserved keyword. Use '[{1}]' for this column name.";
-        const message = messageTemplate.replace("{0}", value).replace("{1}", value);
-        diagnostics.push({ start: index, end: index + value.length, value, replacement, message });
-    }
-
+    const parserDiagnostics = JSON.parse(editor.querySelector(".repository-sql-diagnostics")?.value || "[]");
+    const diagnostics = [...parserDiagnostics.map(item => ({
+        start: item.start ?? item.Start,
+        end: item.end ?? item.End,
+        message: item.message ?? item.Message
+    })), ...findReservedIdentifierDiagnostics(editor, source)]
+        .filter(item => Number.isInteger(item.start) && Number.isInteger(item.end) && item.start >= 0 && item.end <= source.length)
+        .sort((left, right) => left.start - right.start);
     let code = "";
     let cursor = 0;
     for (const diagnostic of diagnostics) {
+        if (diagnostic.start < cursor) continue;
         code += highlight(source.slice(cursor, diagnostic.start), false);
-        code += `<span class="repository-sql-diagnostic" title="${escapeHtml(diagnostic.message)}">${highlight(source.slice(diagnostic.start, diagnostic.end), false)}</span>`;
+        code += `<span class="repository-sql-diagnostic" title="${escapeHtml(diagnostic.message || "SQL syntax error")}">${highlight(source.slice(diagnostic.start, diagnostic.end), false)}</span>`;
         cursor = diagnostic.end;
     }
     code += highlight(source.slice(cursor), false);
     const message = editor.querySelector(".repository-sql-diagnostic-message");
     if (message) {
-        const first = diagnostics.find(item => item.message);
+        const first = diagnostics.find(item => item.message?.includes("reserved keyword")) || diagnostics[0];
         message.textContent = first?.message || "";
         message.hidden = !first;
     }
     return code;
+}
+
+function findReservedIdentifierDiagnostics(editor, source) {
+    const tokens = [];
+    const pattern = /--[^\n]*|\/\*[\s\S]*?\*\/|'(?:''|[^'])*'|"(?:""|[^"])*"|\[[^\]]*\]|[A-Za-z_$#][\w$#]*/g;
+    for (const match of source.matchAll(pattern)) {
+        const value = match[0];
+        if (value.startsWith("--") || value.startsWith("/*") || value.startsWith("'") || value.startsWith('"') || value.startsWith("[")) continue;
+        const lower = value.toLowerCase();
+        if (sqlKeywords.has(lower)) tokens.push({ value: lower, start: match.index, end: match.index + value.length });
+    }
+
+    const diagnostics = [];
+    const selectIndexes = tokens.map((token, index) => token.value === "select" ? index : -1).filter(index => index >= 0);
+    for (let selectIndex = 0; selectIndex < selectIndexes.length; selectIndex++) {
+        const startTokenIndex = selectIndexes[selectIndex];
+        const select = tokens[startTokenIndex];
+        const nextSelectIndex = selectIndexes[selectIndex + 1] ?? tokens.length;
+        const clauseIndex = tokens.findIndex((token, index) => index > startTokenIndex && index < nextSelectIndex &&
+            ["from", "where", "group", "having", "order", "union", "except", "intersect"].includes(token.value));
+        if (clauseIndex < 0) continue;
+        const clause = tokens[clauseIndex];
+        const projection = source.slice(select.end, clause.start);
+        const commas = [];
+        let quote = "";
+        let bracketDepth = 0;
+        let parenDepth = 0;
+        for (let i = 0; i < projection.length; i++) {
+            const character = projection[i];
+            if (quote) {
+                if (character === quote && projection[i + 1] === quote) { i++; continue; }
+                if (character === quote) quote = "";
+                continue;
+            }
+            if (character === "'" || character === '"') { quote = character; continue; }
+            if (character === "[") bracketDepth++;
+            else if (character === "]" && bracketDepth) bracketDepth--;
+            else if (!bracketDepth && character === "(") parenDepth++;
+            else if (!bracketDepth && character === ")" && parenDepth) parenDepth--;
+            else if (!bracketDepth && !parenDepth && character === ",") commas.push(i);
+        }
+        const boundaries = [-1, ...commas, projection.length];
+        for (let itemIndex = 0; itemIndex < boundaries.length - 1; itemIndex++) {
+            let itemStart = boundaries[itemIndex] + 1;
+            let itemEnd = boundaries[itemIndex + 1];
+            while (/\s/.test(projection[itemStart] || "")) itemStart++;
+            while (itemEnd > itemStart && /\s/.test(projection[itemEnd - 1])) itemEnd--;
+            if (itemStart >= itemEnd) continue;
+            let item = projection.slice(itemStart, itemEnd);
+            const aliasIndex = item.search(/\s+AS\s+/i);
+            if (aliasIndex >= 0) item = item.slice(0, aliasIndex).trimEnd();
+            const identifier = item.match(/^([A-Za-z_$#][\w$#]*)$/);
+            if (!identifier || !sqlReservedIdentifierKeywords.has(identifier[1].toLowerCase())) continue;
+            const start = select.end + itemStart;
+            const value = identifier[1];
+            const template = editor.dataset.reservedKeywordWarning || "'{0}' is a reserved keyword. Use '[{1}]' for this column name.";
+            diagnostics.push({ start, end: start + value.length, value,
+                message: template.replace("{0}", value).replace("{1}", value) });
+        }
+    }
+    return diagnostics;
 }
 
 export function refreshEditor(editor) {

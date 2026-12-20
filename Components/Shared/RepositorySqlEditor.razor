@@ -365,7 +365,7 @@
                 @if (_activeTab is { } activeTab)
                 {
                         <div class="repository-sql-query-editor" data-engine="@(ActiveTabProfile?.Engine == DatabaseEngine.MongoDb ? "mongodb" : "sql")"
-                             data-reserved-keyword-warning="@L.T("'{0}' is a reserved keyword. Use '[{0}]' for this column name.")"
+                             data-reserved-keyword-warning="@L.T("'{0}' is a reserved keyword. Use '[{1}]' for this column name.")"
                              style="@($"{SqlEditorSyntaxStyle};--repository-sql-query-scale:{_queryFontScalePercent / 100.0:F2}")" @key="activeTab.Id" @ref="_activeQueryEditor">
                         @if (activeTab.IsJsonView)
                         {
@@ -376,9 +376,10 @@
                             <pre class="repository-sql-query-highlight" aria-hidden="true"><code></code></pre>
                             <div class="repository-sql-autocomplete" role="listbox" aria-label="@L.T("SQL suggestions")" hidden></div>
                             <div class="repository-sql-diagnostic-message" role="status" aria-live="polite" hidden></div>
+                            <input type="hidden" class="repository-sql-diagnostics" value="@System.Text.Json.JsonSerializer.Serialize(_activeSqlDiagnostics.Select(item => new { start = item.Start, end = item.End, message = item.Message }))" />
                             <textarea class="repository-sql-query-input" spellcheck="false" aria-label="@L.T("Query editor")"
                                       placeholder="@(ActiveTabProfile?.Engine == DatabaseEngine.MongoDb ? "db.collection.find({})" : "SELECT TOP (100) * FROM dbo.TableName;")"
-                                      @bind="activeTab.Text" @bind:event="oninput" @bind:after="ScheduleQuerySessionSave"></textarea>
+                                      @bind="activeTab.Text" @bind:event="oninput" @bind:after="OnQueryTextChanged"></textarea>
                         }
                         @if (_queryInProgress)
                         {
@@ -734,6 +735,7 @@
     private readonly Dictionary<Guid, QueryResultState> _tabResults = [];
     private readonly System.Collections.Concurrent.ConcurrentDictionary<(Guid ProfileId, string Endpoint, string Database), Task<IReadOnlyDictionary<string, IReadOnlyList<string>>>> _autocompleteSchemaTasks = new();
     private IReadOnlyDictionary<string, IReadOnlyList<string>> _activeAutocompleteSchema = new Dictionary<string, IReadOnlyList<string>>(StringComparer.OrdinalIgnoreCase);
+    private IReadOnlyList<TSqlDiagnostic> _activeSqlDiagnostics = [];
     private sealed class SqlConnectionState(DatabaseConnectionProfile profile, IReadOnlyList<string> databases)
     {
         public DatabaseConnectionProfile Profile { get; } = profile;
@@ -817,6 +819,8 @@
     private string _editorBindingKey = string.Empty;
     private string _autocompleteBindingKey = string.Empty;
     private int _autocompleteSchemaVersion;
+    private CancellationTokenSource? _sqlDiagnosticsCancellation;
+    private int _sqlDiagnosticsRevision;
     private int _queryCounter;
     private Guid _activeTabId;
     private DatabaseQueryTab? _activeTab => _tabs.FirstOrDefault(tab => tab.Id == _activeTabId);
@@ -980,6 +984,12 @@
         _querySessionSaveCancellation = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
         var token = _querySessionSaveCancellation.Token;
         _ = SaveQuerySessionAfterDelayAsync(snapshot, token);
+    }
+
+    private void OnQueryTextChanged()
+    {
+        ScheduleQuerySessionSave();
+        ScheduleSqlDiagnostics(_activeTab?.Text);
     }
 
     private void OnAiConversationChanged(Guid repositoryId)
@@ -1429,6 +1439,38 @@
             _ = ApplyAutocompleteSchemaAsync(identity, profile, tab.Id, _autocompleteSchemaVersion, task);
         else if (_autocompleteSchemaTasks.TryGetValue(identity, out cachedTask))
             _ = ApplyAutocompleteSchemaAsync(identity, profile, tab.Id, _autocompleteSchemaVersion, cachedTask);
+    }
+
+    private void ScheduleSqlDiagnostics(string? source)
+    {
+        _sqlDiagnosticsCancellation?.Cancel();
+        _sqlDiagnosticsCancellation?.Dispose();
+        var cancellation = _sqlDiagnosticsCancellation = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
+        var revision = ++_sqlDiagnosticsRevision;
+        if (ActiveTabProfile?.Engine == DatabaseEngine.MongoDb || string.IsNullOrWhiteSpace(source))
+        {
+            _activeSqlDiagnostics = [];
+            return;
+        }
+
+        _ = AnalyzeSqlDiagnosticsAsync(source, revision, cancellation.Token);
+    }
+
+    private async Task AnalyzeSqlDiagnosticsAsync(string source, int revision, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await Task.Delay(450, cancellationToken);
+            var diagnostics = await Task.Run(() => TSqlDiagnostics.Analyze(source), cancellationToken);
+            await InvokeAsync(() =>
+            {
+                if (cancellationToken.IsCancellationRequested || revision != _sqlDiagnosticsRevision ||
+                    _activeTab?.Text != source || ActiveTabProfile?.Engine == DatabaseEngine.MongoDb) return;
+                _activeSqlDiagnostics = diagnostics;
+                StateHasChanged();
+            });
+        }
+        catch (OperationCanceledException) { }
     }
 
     private async Task<IReadOnlyDictionary<string, IReadOnlyList<string>>> LoadAutocompleteSchemaAsync(
@@ -2275,6 +2317,7 @@
         if (_tabs.Any(tab => tab.Id == _activeTabId)) SaveActiveTabResults();
         await DetachResultsScrollbarAsync();
         _activeTabId = id;
+        ScheduleSqlDiagnostics(_activeTab?.Text);
         _splittersNeedAttach = true;
         _connectionStatusTabActive = false;
         _aiAssistantTabActive = _activeTab is { } selectedTab &&
@@ -2853,6 +2896,8 @@
     public async ValueTask DisposeAsync()
     {
         AiSessions.ConversationChanged -= OnAiConversationChanged;
+        _sqlDiagnosticsCancellation?.Cancel();
+        _sqlDiagnosticsCancellation?.Dispose();
         _activeQueryCancellation?.Cancel();
         var finalSession = CreateQuerySessionSnapshot(_tabs, _activeTabId, _queryCounter);
         _querySessionSaveCancellation?.Cancel();

@@ -283,9 +283,11 @@
                                     </button>
                                 </div>
                             }
+                            <MudIconButton Class="repository-sql-new-query" Size="Size.Small" Icon="@Icons.Material.Filled.Add"
+                                           aria-label="@L.T("New query")" title="@L.T("New query")"
+                                           Disabled="@_busy" OnClick="AddQuery" />
                         </div>
                     </div>
-                     <MudIconButton Class="repository-sql-new-query" Size="Size.Small" Icon="@Icons.Material.Filled.Add" aria-label="@L.T("New query")" Disabled="@_busy" OnClick="AddQuery" />
                      @if (_activeTab is not null)
                      {
                          <div class="repository-sql-query-controls">
@@ -399,7 +401,9 @@
                                      OnConversationChanged="@(() => AiSessions.NotifyConversationChanged(RepositoryId))"
                                      AiChatFontScalePercent="@_aiChatFontScalePercent" QueryFontScalePercent="@_queryFontScalePercent"
                                      OnAiChatFontScaleChanged="SetAiChatFontScaleAsync"
-                                     OnUseQuery="@(query => UseAiQueryAsync(aiTab.Id, query))" />
+                                     OnUseQuery="@(query => UseAiQueryAsync(aiTab.Id, query))"
+                                     InitialMessage="@(aiTab.Id == _activeTabId ? aiTab.InitialAiMessage : string.Empty)"
+                                     OnInitialMessageConsumed="@(() => ClearInitialAiMessageAsync(aiTab.Id))" />
                             </div>
                         }
                     </div>
@@ -849,6 +853,7 @@
                     ConnectionProfileId = tab.ConnectionProfileId ?? LegacyTabConnectionId(tab, session),
                     Database = string.IsNullOrWhiteSpace(tab.Database) ? LegacyTabDatabase(tab, session) : tab.Database,
                     ConnectionEndpoint = tab.ConnectionEndpoint,
+                    InitialAiMessage = tab.InitialAiMessage,
                     IsJsonView = tab.IsJsonView, JsonContent = tab.JsonContent, MongoJsonView = tab.MongoJsonView
                 }));
             foreach (var savedTab in session.Tabs.Where(tab => tab.Id != Guid.Empty))
@@ -897,6 +902,7 @@
             {
                 Id = tab.Id, Title = tab.Title, Text = tab.Text, IsJsonView = tab.IsJsonView,
                 ConnectionProfileId = tab.ConnectionProfileId, Database = tab.Database, ConnectionEndpoint = tab.ConnectionEndpoint,
+                InitialAiMessage = tab.InitialAiMessage,
                 JsonContent = tab.JsonContent, MongoJsonView = tab.MongoJsonView,
                 AiConversations = AiSessions.Snapshot(RepositoryId, tab.Id),
                 Result = SnapshotQueryResult(state?.Result),
@@ -1608,6 +1614,15 @@
         ScheduleQuerySessionSave();
     }
 
+    private Task ClearInitialAiMessageAsync(Guid tabId)
+    {
+        var tab = _tabs.FirstOrDefault(item => item.Id == tabId);
+        if (tab is null || string.IsNullOrWhiteSpace(tab.InitialAiMessage)) return Task.CompletedTask;
+        tab.InitialAiMessage = string.Empty;
+        ScheduleQuerySessionSave();
+        return Task.CompletedTask;
+    }
+
     private async Task TransferTabAsync(DatabaseConnectionProfile profile, string database)
     {
         if (_activeTab is not { } sourceTab || _queryInProgress || !_connectedProfiles.ContainsKey(profile.Id)) return;
@@ -1624,8 +1639,7 @@
         targetTab.Database = database;
         targetTab.ConnectionEndpoint = profile.Endpoint;
         targetTab.Text = sourceTab.Text;
-        var targetSession = AiSessions.Get(RepositoryId, targetTab.Id, profile.Id, database);
-        targetSession.Conversation.Add(new SqlAiConversationMessage(true, transferPrompt));
+        targetTab.InitialAiMessage = transferPrompt;
         var targetConnection = _connectedProfiles[profile.Id];
         targetConnection.SelectedDatabase = database;
         targetConnection.ExpandedDatabase = string.Empty;
@@ -1635,7 +1649,6 @@
         await ActivateConnectionAsync(profile.Id);
         _connectionStatusTabActive = false;
         _aiAssistantTabActive = true;
-        AiSessions.NotifyConversationChanged(RepositoryId);
         ScheduleQuerySessionSave();
     }
 

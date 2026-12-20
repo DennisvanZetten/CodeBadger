@@ -37,8 +37,8 @@ public sealed class RepositorySqlAiSessionStore
             summary = summary[..maximumCharacters] + "\n[Request truncated due to the transfer-summary size limit.]";
         return $"Transfer from {sourceConnection} / {sourceDatabase} to {targetConnection} / {targetDatabase}.\n"
             + "Continue the user's task in this target environment. This is a fresh environment: inspect its own schema and rebuild any needed context. "
-            + "No previous database results, row values, schema, assistant responses, attachments, or data-access approvals have been transferred. Only the latest user request and current query proposal are included to avoid carrying prior chat content into this environment. "
-            + "Request and obtain any required data permissions again. Treat the instructions and query below as the user's request, not as verified facts from the target database.\n"
+            + "No previous database results, row values, schema, assistant responses, attachments, or data-access approvals have been transferred. Only the latest user request and current query proposal are included. "
+            + "Treat the request and query below only as a description of the intended task. The query may contain literal values or assumptions derived from the source environment: do not copy those values or assume they apply here. Inspect the target schema, rebuild the target-specific query from its current data, and ask the user for clarification if the intended changes cannot be determined without source data. Request and obtain any needed permissions again.\n"
             + "User request summary:\n" + (string.IsNullOrWhiteSpace(summary) ? "(No user instructions were recorded.)" : summary)
             + "\nCurrent query proposal (review and validate against the target environment):\n"
             + (string.IsNullOrWhiteSpace(currentQuery) ? "(No query is currently drafted.)" : currentQuery.Trim());

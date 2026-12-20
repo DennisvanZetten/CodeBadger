@@ -74,6 +74,7 @@ public sealed class DatabaseQueryTab
     public Guid? ConnectionProfileId { get; set; }
     public string Database { get; set; } = string.Empty;
     public string ConnectionEndpoint { get; set; } = string.Empty;
+    public string InitialAiMessage { get; set; } = string.Empty;
     public bool IsJsonView { get; set; }
     public string? JsonContent { get; set; }
     public bool MongoJsonView { get; set; }

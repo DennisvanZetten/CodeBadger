@@ -5418,6 +5418,7 @@ body.repository-sql-resizing-y * { cursor: row-resize !important; }
     font-size: 0.72rem;
 }
 .repository-sql-query-tabs { gap: 0.2rem; padding: 0; }
+.repository-sql-query-tabs > .repository-sql-new-query.mud-icon-button { width: 1.35rem; height: 1.35rem; padding: 0.15rem; }
 .repository-sql-query-tab { padding: 0.2rem 0.45rem; font-size: 0.72rem; line-height: 1.25; }
 .repository-sql-query-tab-wrap { gap: 0.05rem; padding: 0 0.12rem; }
 .repository-sql-query-tab-close { width: 1rem; height: 1rem; }

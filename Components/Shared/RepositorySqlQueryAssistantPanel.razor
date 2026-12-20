@@ -219,6 +219,8 @@
     [Parameter] public string CurrentQuery { get; set; } = string.Empty;
     [Parameter] public string ResultsContext { get; set; } = string.Empty;
     [Parameter] public bool CanUseDatabase { get; set; }
+    [Parameter] public string InitialMessage { get; set; } = string.Empty;
+    [Parameter] public EventCallback OnInitialMessageConsumed { get; set; }
     [Parameter] public IReadOnlyList<SqlAiAvailableSource> AvailableSources { get; set; } = [];
     [Parameter] public IReadOnlyList<DatabaseConnectionProfile> ConnectionProfiles { get; set; } = [];
     [Parameter] public Func<SqlAiSourceKey, bool> IsSourceConnected { get; set; } = _ => false;
@@ -381,6 +383,12 @@
         }
         catch (JSException) { }
         catch (ObjectDisposedException) { }
+        if (firstRender && !string.IsNullOrWhiteSpace(InitialMessage))
+        {
+            _instruction = InitialMessage;
+            await OnInitialMessageConsumed.InvokeAsync();
+            await SendMessageAsync();
+        }
         if (!_conversation.Any(message => !string.IsNullOrWhiteSpace(message.Query))) return;
         try
         {

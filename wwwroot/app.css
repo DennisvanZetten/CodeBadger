@@ -2629,7 +2629,7 @@ html[data-platform="macos"] .repository-activity-spinner-opencode::before {
 .repository-tool-workspace[hidden], .repository-tool-editor[hidden] { display: none !important; }
 .repository-analysis-host { flex: 1 1 0; min-height: 0; min-width: 0; overflow: hidden; display: flex; }
 .repository-analysis-host[hidden] { display: none !important; }
-.repository-analysis { display: grid; grid-template-columns: minmax(145px, var(--analysis-history-width, 25%)) 14px minmax(0, 1fr); width: 100%; height: 100%; min-height: 0; min-width: 0; overflow: hidden; font-size: calc(1rem * var(--analysis-font-scale, 1)); }
+.repository-analysis { display: grid; grid-template-columns: minmax(125px, var(--analysis-history-width, 16%)) 14px minmax(0, 1fr); width: 100%; height: 100%; min-height: 0; min-width: 0; overflow: hidden; font-size: calc(1rem * var(--analysis-font-scale, 1)); }
 .repository-analysis-history { grid-column: 1; grid-row: 1; display: flex; flex-direction: column; min-height: 0; min-width: 0; overflow: hidden; border: 1px solid var(--mud-palette-divider); border-radius: 6px; }
 .repository-analysis-history[hidden], .repository-analysis-history-reopen[hidden] { display: none !important; }
 .repository-analysis-history-actions { display: flex; align-items: center; }
@@ -2644,7 +2644,7 @@ html[data-platform="macos"] .repository-activity-spinner-opencode::before {
 .repository-analysis-history-row > .mud-icon-button { flex: 0 0 auto; }
 .repository-analysis-history-item { display: flex; flex-direction: column; gap: 0.12rem; width: 100%; padding: 0.35rem 0.5rem; text-align: left; color: inherit; background: transparent; border: 0; border-bottom: 1px solid var(--mud-palette-divider); cursor: pointer; line-height: 1.25; }
 .repository-analysis-history-item:hover, .repository-analysis-history-item.is-active { background: var(--mud-palette-action-default-hover); }
-.repository-analysis-history-areas { font-weight: 600; overflow-wrap: anywhere; }
+.repository-analysis-history-areas { font-weight: 600; font-size: 0.84em; line-height: 1.15; overflow-wrap: anywhere; }
 .repository-analysis-history-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 0.2rem 0.6rem; color: var(--mud-palette-text-secondary); font-size: 0.76em; }
 .repository-analysis-vertical-splitter, .repository-analysis-horizontal-splitter { position: relative; z-index: 2; touch-action: none; user-select: none; -webkit-user-select: none; }
 .repository-analysis-vertical-splitter { grid-column: 2; grid-row: 1; cursor: col-resize; }
@@ -2688,7 +2688,7 @@ body.repository-analysis-resizing-history { cursor: col-resize; }
 body.repository-analysis-resizing-info { cursor: row-resize; }
 body.repository-analysis-resizing, body.repository-analysis-resizing * { user-select: none !important; -webkit-user-select: none !important; }
 @media (max-width: 720px) {
-    .repository-analysis { grid-template-columns: minmax(120px, var(--analysis-history-width, 25%)) 14px minmax(0, 1fr); }
+    .repository-analysis { grid-template-columns: minmax(110px, var(--analysis-history-width, 16%)) 14px minmax(0, 1fr); }
     .repository-analysis.repository-analysis-history-collapsed { grid-template-columns: 28px 0 minmax(0, 1fr); }
     .repository-analysis-toolbar { align-items: stretch; }
     .repository-analysis-toolbar-actions { justify-content: flex-start; }

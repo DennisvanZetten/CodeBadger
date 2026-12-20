@@ -13,6 +13,12 @@ namespace CodeBadger.Services;
 public sealed class DatabaseWorkspaceService
 {
     private const string CredentialsKey = "codebadger.database.credentials.v1";
+    private readonly Microsoft.Extensions.Logging.ILogger<DatabaseWorkspaceService> _logger;
+
+    public DatabaseWorkspaceService(Microsoft.Extensions.Logging.ILogger<DatabaseWorkspaceService> logger)
+    {
+        _logger = logger;
+    }
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
     private readonly SemaphoreSlim _gate = new(1, 1);
     private readonly Dictionary<Guid, string> _volatileCredentials = [];
@@ -227,8 +233,7 @@ public sealed class DatabaseWorkspaceService
         // authority and resource rather than guessing the Azure cloud or tenant.
         var key = (profile.Id, profile.Endpoint.Trim().ToUpperInvariant(), profile.UserName.Trim().ToUpperInvariant());
         var session = _azureSqlSessions.GetOrAdd(key, _ => new AzureSqlTokenSession(profile.UserName,
-            SqlAuthenticationProvider.GetProvider(SqlAuthenticationMethod.ActiveDirectoryInteractive)
-            ?? throw new InvalidOperationException("Microsoft Entra interactive authentication is unavailable.")));
+            new AzureSqlPersistentAuthenticationProvider(profile.Id, profile.Endpoint, profile.UserName, _logger)));
         var builder = new SqlConnectionStringBuilder(BuildConnectionString(profile, password));
         builder.Remove("Authentication");
         return new SqlConnection(builder.ConnectionString) { AccessTokenCallback = session.Callback };

@@ -1245,6 +1245,14 @@
 
     private async Task ConnectAsync(DatabaseConnectionProfile profile)
     {
+        if (_connectedProfiles.TryGetValue(profile.Id, out var existing) &&
+            string.Equals(existing.Profile.Endpoint, profile.Endpoint, StringComparison.OrdinalIgnoreCase) &&
+            string.Equals(existing.Profile.UserName, profile.UserName, StringComparison.OrdinalIgnoreCase) &&
+            existing.Profile.AzureAuthentication == profile.AzureAuthentication)
+        {
+            await ActivateConnectionAsync(profile.Id);
+            return;
+        }
         _busy = true;
         _objectsLoadVersion++;
         _status = string.Empty;

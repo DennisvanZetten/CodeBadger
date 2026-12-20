@@ -269,24 +269,26 @@
             <div class="repository-sql-layout-splitter" role="separator" aria-orientation="vertical" aria-label="@L.T("Resize connections panel")" tabindex="0"></div>
             <main class="repository-sql-query-area" style="@(SqlEditorSyntaxStyle + SqlJsonStyle)" @ref="_queryAreaHost">
                  <div class="repository-sql-query-toolbar">
-                    <div class="repository-sql-query-tabs-scroll">
-                        <div class="repository-sql-query-tabs" role="tablist" aria-label="@L.T("Query tabs")">
-                            @foreach (var tab in _tabs)
-                            {
-                                <div @key="tab.Id" class="repository-sql-query-tab-wrap @(_activeTabId == tab.Id ? "active" : null)"
-                                     @oncontextmenu="args => ShowQueryTabContextMenu(args, tab.Id)" @oncontextmenu:preventDefault="true">
-                                    <button type="button" role="tab" aria-selected="@(_activeTabId == tab.Id)" disabled="@_busy"
-                                            class="repository-sql-query-tab" @onclick="() => SelectQuery(tab.Id)">@tab.Title</button>
-                                    <button type="button" class="repository-sql-query-tab-close" aria-label="@L.T("Close {0}", tab.Title)"
-                                            title="@L.T("Close tab")" @onclick="() => CloseQueryTabAsync(tab.Id)">
-                                        <MudIcon Icon="@Icons.Material.Filled.Close" Size="Size.Small" />
-                                    </button>
-                                </div>
-                            }
-                            <MudIconButton Class="repository-sql-new-query" Size="Size.Small" Icon="@Icons.Material.Filled.Add"
-                                           aria-label="@L.T("New query")" title="@L.T("New query")"
-                                           Disabled="@_busy" OnClick="AddQuery" />
+                    <div class="repository-sql-query-tabs-group">
+                        <div class="repository-sql-query-tabs-scroll">
+                            <div class="repository-sql-query-tabs" role="tablist" aria-label="@L.T("Query tabs")">
+                                @foreach (var tab in _tabs)
+                                {
+                                    <div @key="tab.Id" class="repository-sql-query-tab-wrap @(_activeTabId == tab.Id ? "active" : null)"
+                                         @oncontextmenu="args => ShowQueryTabContextMenu(args, tab.Id)" @oncontextmenu:preventDefault="true">
+                                        <button type="button" role="tab" aria-selected="@(_activeTabId == tab.Id)" disabled="@_busy"
+                                                class="repository-sql-query-tab" @onclick="() => SelectQuery(tab.Id)">@tab.Title</button>
+                                        <button type="button" class="repository-sql-query-tab-close" aria-label="@L.T("Close {0}", tab.Title)"
+                                                title="@L.T("Close tab")" @onclick="() => CloseQueryTabAsync(tab.Id)">
+                                            <MudIcon Icon="@Icons.Material.Filled.Close" Size="Size.Small" />
+                                        </button>
+                                    </div>
+                                }
+                            </div>
                         </div>
+                        <MudIconButton Class="repository-sql-new-query" Size="Size.Small" Icon="@Icons.Material.Filled.Add"
+                                       aria-label="@L.T("New query")" title="@L.T("New query")"
+                                       Disabled="@_busy" OnClick="AddQuery" />
                     </div>
                      @if (_activeTab is not null)
                      {

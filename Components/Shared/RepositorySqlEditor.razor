@@ -571,7 +571,11 @@
                                     @if (_editingMongoDocumentIndex == currentDocumentIndex)
                                     {
                                         <div class="repository-sql-mongo-edit">
-                                            <MudTextField T="string" Value="@_editingMongoDocumentJson" ValueChanged="value => _editingMongoDocumentJson = value" Label="@L.T("MongoDB document")" Lines="12" Variant="Variant.Outlined" Class="repository-sql-mongo-edit-input" Disabled="@_mongoDocumentBusy" />
+                                            <label class="repository-sql-mongo-edit-label">@L.T("MongoDB document")</label>
+                                            <div class="repository-sql-mongo-edit-input">
+                                                <pre class="repository-sql-mongo-edit-highlight" aria-hidden="true"><code>@_editingMongoDocumentJson</code></pre>
+                                                <textarea class="repository-sql-mongo-edit-textarea" aria-label="@L.T("MongoDB document")" spellcheck="false" autocomplete="off" autocapitalize="off" wrap="off" rows="12" value="@_editingMongoDocumentJson" @oninput="OnMongoDocumentJsonInput" disabled="@_mongoDocumentBusy"></textarea>
+                                            </div>
                                             <MudStack Row="true" Spacing="1" Class="repository-sql-mongo-edit-buttons">
                                                 <MudButton Size="Size.Small" Disabled="@_mongoDocumentBusy" OnClick="CancelMongoDocumentEdit">@L.T("Cancel")</MudButton>
                                                 <MudButton Size="Size.Small" Color="Color.Primary" Variant="Variant.Filled" Disabled="@_mongoDocumentBusy" OnClick="SaveMongoDocumentAsync">@(_editingMongoDocumentIsClone ? L.T("Insert clone") : L.T("Save changes"))</MudButton>
@@ -1789,6 +1793,9 @@
         }
         catch (Exception exception) { SetStatus(exception.Message, true); }
     }
+
+    private void OnMongoDocumentJsonInput(ChangeEventArgs args) =>
+        _editingMongoDocumentJson = args.Value?.ToString() ?? string.Empty;
 
     private void CancelMongoDocumentEdit()
     {
@@ -3025,7 +3032,10 @@
                 _autocompleteBindingKey = autocompleteKey;
             }
             if (IsMongoResult && _activeTab?.MongoJsonView == true && _result is { MongoDocuments.Count: > 0 })
+            {
                 await _sqlEditorModule.InvokeVoidAsync("highlightMongoDocuments", _mongoDocumentsHost);
+                await _sqlEditorModule.InvokeVoidAsync("highlightJsonViews", _mongoDocumentsHost);
+            }
             await _sqlEditorModule.InvokeVoidAsync("highlightJsonViews", _queryAreaHost);
             if (_resultsScrollbarNeedsAttach)
             {

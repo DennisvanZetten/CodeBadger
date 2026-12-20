@@ -472,11 +472,9 @@ export function highlightMongoDocuments(host) {
 
 export function highlightJsonViews(host) {
     if (!host) return;
-    const tokenPattern = /"(?:\\.|[^"\\])*"|-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?|true|false|null/g;
-    for (const code of host.querySelectorAll(".repository-sql-json-view code")) {
-        if (code._jsonRendered && code.firstElementChild) continue;
-        const source = code.textContent || "";
-        if (code._jsonHighlightedSource === source) continue;
+    const renderHighlight = (code, source) => {
+        if (code._jsonHighlightedSource === source) return;
+        const tokenPattern = /"(?:\\.|[^"\\])*"|-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?|true|false|null/g;
         const fragment = document.createDocumentFragment();
         let previousIndex = 0;
         for (const match of source.matchAll(tokenPattern)) {
@@ -494,7 +492,36 @@ export function highlightJsonViews(host) {
         if (previousIndex < source.length) fragment.appendChild(document.createTextNode(source.slice(previousIndex)));
         code.replaceChildren(fragment);
         code._jsonHighlightedSource = source;
+    };
+
+    for (const code of host.querySelectorAll(".repository-sql-json-view code")) {
+        if (code._jsonRendered && code.firstElementChild) continue;
+        const source = code.textContent || "";
+        renderHighlight(code, source);
         code._jsonRendered = true;
+    }
+
+    for (const editor of host.querySelectorAll(".repository-sql-mongo-edit-input")) {
+        const input = editor.querySelector(".repository-sql-mongo-edit-textarea");
+        const code = editor.querySelector(".repository-sql-mongo-edit-highlight code");
+        if (!input || !code) continue;
+        const render = () => renderHighlight(code, input.value);
+        if (!input._mongoJsonHighlightAttached) {
+            input.addEventListener("input", render);
+            input.addEventListener("scroll", () => {
+                const highlight = editor.querySelector(".repository-sql-mongo-edit-highlight");
+                if (!highlight) return;
+                highlight.scrollTop = input.scrollTop;
+                highlight.scrollLeft = input.scrollLeft;
+            }, { passive: true });
+            input._mongoJsonHighlightAttached = true;
+        }
+        render();
+        const highlight = editor.querySelector(".repository-sql-mongo-edit-highlight");
+        if (highlight) {
+            highlight.scrollTop = input.scrollTop;
+            highlight.scrollLeft = input.scrollLeft;
+        }
     }
 }
 

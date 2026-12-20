@@ -5130,8 +5130,18 @@ body.repository-terminal-resizing * {
 .repository-sql-mongo-actions { position: absolute; z-index: 2; top: 0.2rem; right: 0.3rem; display: flex; align-items: center; gap: 0.1rem; padding: 0.1rem 0.2rem; border: 1px solid var(--mud-palette-lines-default); border-radius: 0.35rem; background: color-mix(in srgb, var(--mud-palette-background) 92%, transparent); }
 .repository-sql-mongo-actions .mud-icon-button { width: 1.8rem; height: 1.8rem; }
 .repository-sql-mongo-edit { padding: 2.5rem 0.5rem 0.5rem; }
-.repository-sql-mongo-edit-input { width: 100%; }
-.repository-sql-mongo-edit-input textarea { font: 0.8rem/1.45 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+.repository-sql-mongo-edit-label { display: block; margin-bottom: 0.3rem; color: var(--mud-palette-text-secondary); font-size: 0.75rem; }
+.repository-sql-mongo-edit-input { position: relative; width: 100%; height: min(24rem, 45vh); min-height: 12rem; overflow: hidden; border: 1px solid var(--mud-palette-lines-default); border-radius: 0.25rem; background: var(--mud-palette-background); font: 0.8rem/1.45 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+.repository-sql-mongo-edit-highlight, .repository-sql-mongo-edit-textarea { position: absolute; inset: 0; box-sizing: border-box; width: 100%; height: 100%; margin: 0; overflow: auto; padding: 0.55rem; border: 0; font: inherit; line-height: inherit; letter-spacing: inherit; white-space: pre; tab-size: 4; }
+.repository-sql-mongo-edit-highlight { pointer-events: none; background: transparent; }
+.repository-sql-mongo-edit-highlight { color: var(--mud-palette-text-primary); }
+.repository-sql-mongo-edit-highlight .sql-json-key { color: var(--sql-json-key, var(--editor-syntax-tag, #9cdcfe)); }
+.repository-sql-mongo-edit-highlight .sql-json-string { color: var(--sql-json-string, var(--editor-syntax-string, #ce9178)); }
+.repository-sql-mongo-edit-highlight .sql-json-number { color: var(--sql-json-number, var(--editor-syntax-number, #b5cea8)); }
+.repository-sql-mongo-edit-highlight .sql-json-literal { color: var(--sql-json-literal, var(--editor-syntax-keyword, #c586c0)); }
+.repository-sql-mongo-edit-highlight code { display: block; min-height: 100%; font: inherit; }
+.repository-sql-mongo-edit-textarea { resize: none; outline: none; color: transparent; caret-color: var(--mud-palette-text-primary); -webkit-text-fill-color: transparent; background: transparent; }
+.repository-sql-mongo-edit-textarea::selection { background: color-mix(in srgb, var(--mud-palette-primary) 38%, transparent); }
 .repository-sql-mongo-edit-buttons { justify-content: flex-end; padding-top: 0.4rem; }
 .repository-sql-mongo-expand-all { position: absolute; z-index: 1; top: 0.25rem; left: 0.35rem; display: grid; place-items: center; width: 1.7rem; height: 1.7rem; padding: 0; border: 1px solid var(--mud-palette-lines-default); border-radius: 0.25rem; color: var(--mud-palette-text-secondary); background: var(--mud-palette-background); cursor: pointer; }
 .repository-sql-mongo-expand-all:hover, .repository-sql-mongo-expand-all:focus-visible { color: var(--mud-palette-primary); border-color: var(--mud-palette-primary); }

@@ -782,7 +782,7 @@
     private bool _busy;
     private bool _queryInProgress;
     private bool _connectionStatusTabActive;
-    private bool _aiAssistantTabActive = true;
+    private bool _aiAssistantTabActive;
     private CancellationTokenSource? _activeQueryCancellation;
     private long _queryStartedAt;
     private Guid _activeQueryTabId;
@@ -1378,7 +1378,7 @@
     private void SyncActiveConnectionState()
     {
         if (_connectedProfile is null || !_connectedProfiles.TryGetValue(_connectedProfile.Id, out var connection)) return;
-        connection.SelectedDatabase = _selectedDatabase;
+        if (!string.IsNullOrWhiteSpace(_selectedDatabase)) connection.SelectedDatabase = _selectedDatabase;
         connection.ExpandedDatabase = _expandedDatabase;
         connection.ExpandedObject = _expandedObject;
         connection.Objects = _objects;
@@ -1546,6 +1546,8 @@
             return;
         }
         var selectedProfile = _connectedProfile.ForDatabase(_selectedDatabase);
+        _connectionStatusTabActive = false;
+        _aiAssistantTabActive = false;
         var queryStartedAt = System.Diagnostics.Stopwatch.GetTimestamp();
         _activeQueryTabId = _activeTab.Id;
         var cancellation = await BeginQueryProgressAsync();
@@ -2058,7 +2060,9 @@
     {
         SaveActiveTabResults();
         SyncActiveConnectionState();
-        await ClearActiveConnectionAsync();
+        // Keep open servers and their explorer state available; only the new tab's
+        // database choice starts empty. Creating a tab does not disconnect anything.
+        _selectedDatabase = string.Empty;
         await DetachResultsScrollbarAsync();
         var tab = new DatabaseQueryTab
         {
@@ -2067,7 +2071,7 @@
         _tabs.Add(tab);
         _activeTabId = tab.Id;
         _connectionStatusTabActive = false;
-        _aiAssistantTabActive = true;
+        _aiAssistantTabActive = false;
         _splittersNeedAttach = true;
         _result = null;
         _editableResult = null;
@@ -2186,7 +2190,9 @@
         _activeTabId = id;
         _splittersNeedAttach = true;
         _connectionStatusTabActive = false;
-        _aiAssistantTabActive = true;
+        _aiAssistantTabActive = _activeTab is { } selectedTab &&
+            AiSessions.Get(RepositoryId, selectedTab.Id, selectedTab.ConnectionProfileId ?? Guid.Empty, selectedTab.Database)
+                .Conversation.Any(message => message.IsUser);
         if (_activeTab?.ConnectionProfileId is { } profileId && ActiveTabEnvironmentMatches && _connectedProfiles.TryGetValue(profileId, out var connection))
         {
             connection.SelectedDatabase = _activeTab.Database;
@@ -2209,7 +2215,7 @@
         }
         else
         {
-            await ClearActiveConnectionAsync();
+            _selectedDatabase = string.Empty;
         }
         RestoreTabResults(id);
         ScheduleQuerySessionSave();

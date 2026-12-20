@@ -36,6 +36,11 @@ static void ExpectMongoValid(string query, string name)
 
 ExpectMongoValid("db.orders.find({ status: 'open' })", "find filter");
 ExpectMongoValid("db.orders.findOne({ status: 'open' }, { _id: 0 }).limit(10)", "findOne projection and limit");
+ExpectMongoValid("db.orders.find({ $or: [{ status: 'open' }, { meta: { code: 2 } }] })", "nested filter documents");
+var parsedMongo = MongoQueryDiagnostics.ParseSupportedQuery("db.orders.find({ $or: [{ status: 'open' }, { meta: { code: 2 } }] })");
+if (parsedMongo.Collection != "orders" || !parsedMongo.Filter.Contains("$or"))
+    throw new InvalidOperationException("Mongo parser did not produce the nested filter for execution.");
+Console.WriteLine("PASS Mongo nested filter produces execution BSON");
 ExpectMongoValid("db.orders.find({", "incomplete query while typing");
 ExpectMongoErrors("db.orders.find({ status: })", "invalid filter expression");
 ExpectMongoErrors("db.orders.aggregate([])", "unsupported editor command");

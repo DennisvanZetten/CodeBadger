@@ -5,11 +5,12 @@ using Esprima;
 namespace CodeBadger.Services;
 
 public sealed record MongoQueryDiagnostic(int Start, int End, string Message);
+public sealed record ParsedMongoQuery(string Collection, BsonDocument Filter, BsonDocument? Projection, bool FindOne, int Limit);
 
 public static class MongoQueryDiagnostics
 {
-    private static readonly Regex SupportedCommand = new(
-        @"^\s*(?:db\.)?[A-Za-z_][\w.-]*\.(?:find|findOne)\s*\(\s*(?<filter>\{(?:[^{}]|\{[^{}]*\})*\})?\s*(?:,\s*(?<projection>\{(?:[^{}]|\{[^{}]*\})*\})\s*)?\)(?:\s*\.\s*limit\s*\(\s*\d+\s*\))?\s*;?\s*$",
+    private static readonly Regex CommandStart = new(
+        @"^\s*(?:db\.)?(?<collection>[A-Za-z_][\w.-]*)\.(?<method>find|findOne)\s*\(",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
 
     public static IReadOnlyList<MongoQueryDiagnostic> Analyze(string? source)
@@ -27,32 +28,101 @@ public static class MongoQueryDiagnostics
             return [new MongoQueryDiagnostic(position, GetTokenEnd(source, position), exception.Message)];
         }
 
-        if (SupportedCommand.IsMatch(source))
+        try
         {
-            try
-            {
-                var command = SupportedCommand.Match(source);
-                ValidateJsonDocument(command.Groups["filter"].Value);
-                if (command.Groups["projection"].Success)
-                    ValidateJsonDocument(command.Groups["projection"].Value);
-                return [];
-            }
-            catch (FormatException exception)
-            {
-                var start = FindCommandStart(source);
-                return [new MongoQueryDiagnostic(start, GetTokenEnd(source, start), exception.Message)];
-            }
+            _ = ParseSupportedQuery(source);
+            return [];
         }
-        var unsupportedStart = FindCommandStart(source);
-        var end = Math.Max(unsupportedStart + 1, Math.Min(source.Length, unsupportedStart + 2));
-        return [new MongoQueryDiagnostic(unsupportedStart, end,
-            "Use a supported MongoDB query such as db.collection.find({ filter }) or db.collection.findOne({ filter }).")];
+        catch (FormatException exception)
+        {
+            var start = FindCommandStart(source);
+            return [new MongoQueryDiagnostic(start, GetTokenEnd(source, start), exception.Message)];
+        }
+        catch (Exception exception) when (exception is BsonException or ArgumentException)
+        {
+            var start = FindCommandStart(source);
+            return [new MongoQueryDiagnostic(start, GetTokenEnd(source, start), exception.Message)];
+        }
     }
 
-    private static void ValidateJsonDocument(string document)
+    public static ParsedMongoQuery ParseSupportedQuery(string source)
     {
-        if (string.IsNullOrWhiteSpace(document)) return;
-        _ = BsonDocument.Parse(document);
+        var match = CommandStart.Match(source);
+        if (!match.Success) throw new FormatException("Use db.collection.find({ filter }) or db.collection.findOne({ filter }).");
+        var cursor = match.Index + match.Length;
+        SkipWhitespace(source, ref cursor);
+        var filterText = ReadOptionalDocument(source, ref cursor);
+        SkipWhitespace(source, ref cursor);
+        string? projectionText = null;
+        if (cursor < source.Length && source[cursor] == ',')
+        {
+            cursor++;
+            SkipWhitespace(source, ref cursor);
+            projectionText = ReadOptionalDocument(source, ref cursor);
+            if (projectionText is null) throw new FormatException("The projection must be a document, for example { _id: 0 }.");
+        }
+        SkipWhitespace(source, ref cursor);
+        if (cursor >= source.Length || source[cursor++] != ')')
+            throw new FormatException("The MongoDB query needs a closing parenthesis.");
+        SkipWhitespace(source, ref cursor);
+
+        var limit = 0;
+        if (cursor < source.Length && source[cursor] == '.')
+        {
+            var limitMatch = Regex.Match(source[cursor..], @"^\.\s*limit\s*\(\s*(?<limit>\d+)\s*\)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+            if (!limitMatch.Success) throw new FormatException("Only a .limit(number) modifier is supported after find().");
+            limit = int.TryParse(limitMatch.Groups["limit"].Value, out var parsedLimit) ? Math.Clamp(parsedLimit, 1, 10_000) : 0;
+            cursor += limitMatch.Length;
+            SkipWhitespace(source, ref cursor);
+        }
+        if (cursor < source.Length && source[cursor] == ';') cursor++;
+        SkipWhitespace(source, ref cursor);
+        if (cursor != source.Length) throw new FormatException("Unexpected text after the MongoDB query.");
+
+        var filter = string.IsNullOrWhiteSpace(filterText) ? new BsonDocument() : ParseShellDocument(filterText);
+        var projection = string.IsNullOrWhiteSpace(projectionText) ? null : ParseShellDocument(projectionText);
+        return new ParsedMongoQuery(match.Groups["collection"].Value, filter, projection,
+            match.Groups["method"].Value.Equals("findOne", StringComparison.OrdinalIgnoreCase), limit);
+    }
+
+    private static BsonDocument ParseShellDocument(string source)
+    {
+        var jsonLike = Regex.Replace(source,
+            @"(?<prefix>^|\{|,)\s*(?<key>[A-Za-z_$][\w$]*)\s*:", match =>
+                $"{match.Groups["prefix"].Value} \"{match.Groups["key"].Value}\":",
+            RegexOptions.CultureInvariant);
+        jsonLike = Regex.Replace(jsonLike, @"'([^'\\]*(?:\\.[^'\\]*)*)'", match =>
+            System.Text.Json.JsonSerializer.Serialize(match.Groups[1].Value), RegexOptions.CultureInvariant);
+        return BsonDocument.Parse(jsonLike);
+    }
+
+    private static string? ReadOptionalDocument(string source, ref int cursor)
+    {
+        if (cursor >= source.Length || source[cursor] != '{') return null;
+        var start = cursor;
+        var depth = 0;
+        var quote = '\0';
+        var escaped = false;
+        while (cursor < source.Length)
+        {
+            var character = source[cursor++];
+            if (quote != '\0')
+            {
+                if (escaped) escaped = false;
+                else if (character == '\\') escaped = true;
+                else if (character == quote) quote = '\0';
+                continue;
+            }
+            if (character is '\'' or '"') quote = character;
+            else if (character == '{') depth++;
+            else if (character == '}' && --depth == 0) return source[start..cursor];
+        }
+        throw new FormatException("The MongoDB filter or projection has an unclosed document.");
+    }
+
+    private static void SkipWhitespace(string source, ref int cursor)
+    {
+        while (cursor < source.Length && char.IsWhiteSpace(source[cursor])) cursor++;
     }
 
     private static int GetTokenEnd(string source, int start)

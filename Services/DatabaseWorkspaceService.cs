@@ -748,7 +748,10 @@ public sealed class DatabaseWorkspaceService
             return result;
         }
 
-        var (collectionName, filter, projection, findOne, limit) = ParseMongoQuery(query);
+        var parsedQuery = MongoQueryDiagnostics.ParseSupportedQuery(query);
+        var (collectionName, filter, projection, findOne, limit) =
+            (parsedQuery.Collection, (FilterDefinition<BsonDocument>)parsedQuery.Filter,
+                (ProjectionDefinition<BsonDocument, BsonDocument>?)parsedQuery.Projection, parsedQuery.FindOne, parsedQuery.Limit);
         var mongoCollection = CreateMongoClient(profile, password).GetDatabase(profile.Database)
             .GetCollection<BsonDocument>(collectionName);
         var find = mongoCollection.Find(filter);
@@ -782,26 +785,6 @@ public sealed class DatabaseWorkspaceService
             builder.Password = password;
         }
         return new MongoClient(builder.ToMongoUrl());
-    }
-
-    private static (string Collection, FilterDefinition<BsonDocument> Filter, ProjectionDefinition<BsonDocument, BsonDocument>? Projection, bool FindOne, int Limit) ParseMongoQuery(string query)
-    {
-        var text = query.Trim();
-        var match = System.Text.RegularExpressions.Regex.Match(text,
-            @"^(?:db\.)?(?<collection>[A-Za-z_][\w.-]*)\.(?<method>find|findOne)\s*\(\s*(?<filter>\{[^{}]*\})?\s*(?:,\s*(?<projection>\{[^{}]*\})\s*)?\)(?:\.limit\(\s*(?<limit>\d+)\s*\))?\s*;?$",
-            System.Text.RegularExpressions.RegexOptions.Singleline | System.Text.RegularExpressions.RegexOptions.IgnoreCase);
-        if (!match.Success)
-            throw new InvalidOperationException("MongoDB query syntax: db.collection.find({ filter })");
-        var filterText = match.Groups["filter"].Value;
-        var filter = string.IsNullOrWhiteSpace(filterText)
-            ? new BsonDocument()
-            : BsonDocument.Parse(filterText);
-        var projectionText = match.Groups["projection"].Value;
-        ProjectionDefinition<BsonDocument, BsonDocument>? projection = string.IsNullOrWhiteSpace(projectionText)
-            ? null : BsonDocument.Parse(projectionText);
-        var limit = int.TryParse(match.Groups["limit"].Value, out var parsedLimit) ? Math.Clamp(parsedLimit, 1, 10_000) : 0;
-        return (match.Groups["collection"].Value, filter, projection,
-            match.Groups["method"].Value.Equals("findOne", StringComparison.OrdinalIgnoreCase), limit);
     }
 
     private static BsonValue ParseMongoEditableValue(string? value, BsonValue? original)

@@ -5359,6 +5359,8 @@ body.repository-sql-resizing-y * { cursor: row-resize !important; }
 }
 .repository-sql-new-query { flex: 0 0 auto; }
 .repository-sql-query-controls { display: flex; flex: 0 0 auto; min-width: 0; height: 2.5rem; align-items: center; gap: 0.25rem; margin-left: auto; }
+.repository-sql-tab-connection { display: inline-flex; min-width: 0; max-width: 15rem; align-items: center; gap: 0.25rem; overflow: hidden; color: var(--mud-palette-text-secondary); font-size: 0.72rem; white-space: nowrap; text-overflow: ellipsis; }
+.repository-sql-tab-connection .mud-icon-root { flex: 0 0 auto; font-size: 0.95rem; }
 .repository-sql-execution-database { width: clamp(7rem, 16vw, 13rem); min-width: 0; }
 .repository-sql-execution-database .mud-input-control { margin-top: 0; }
 .repository-sql-execution-database .mud-input-control > .mud-input-control-input-container,

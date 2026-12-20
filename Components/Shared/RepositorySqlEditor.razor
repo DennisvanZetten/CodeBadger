@@ -286,13 +286,17 @@
                         </div>
                     </div>
                      <MudIconButton Class="repository-sql-new-query" Size="Size.Small" Icon="@Icons.Material.Filled.Add" aria-label="@L.T("New query")" Disabled="@_busy" OnClick="AddQuery" />
-                    @if (_activeTab is not null)
-                    {
-                        <div class="repository-sql-query-controls">
+                     @if (_activeTab is not null)
+                     {
+                         <div class="repository-sql-query-controls">
+                            <span class="repository-sql-tab-connection" title="@ActiveTabConnectionLabel">
+                                <MudIcon Icon="@(_activeTab.ConnectionProfileId is null ? Icons.Material.Filled.LinkOff : Icons.Material.Filled.Link)" Size="Size.Small" />
+                                @ActiveTabConnectionLabel
+                            </span>
                             <MudSelect T="string" Class="repository-sql-execution-database" Value="_selectedDatabase"
-                                       ValueChanged="SelectExecutionDatabaseAsync" Dense="true" Margin="Margin.Dense"
-                                       Variant="Variant.Outlined" Disabled="@(_connectedProfile is null || _busy)"
-                                       aria-label="@L.T("Execution database")">
+                                        ValueChanged="SelectConnectionDatabaseAsync" Dense="true" Margin="Margin.Dense"
+                                        Variant="Variant.Outlined" Disabled="@(_connectedProfile is null || _busy || !ActiveTabEnvironmentMatches || _activeTab.ConnectionProfileId is not null)"
+                                        aria-label="@L.T("Execution database")">
                                 @foreach (var database in _databases)
                                 {
                                     <MudSelectItem T="string" Value="@database">@database</MudSelectItem>
@@ -302,14 +306,37 @@
                                        Variant="Variant.Filled" Color="@(_queryInProgress ? Color.Error : Color.Primary)"
                                        StartIcon="@(_queryInProgress ? Icons.Material.Filled.Stop : Icons.Material.Filled.PlayArrow)"
                                        aria-label="@L.T(_queryInProgress ? "Stop query" : "Run query")"
-                                       Disabled="@(!_queryInProgress && (_connectedProfile is null || _busy || string.IsNullOrWhiteSpace(_activeTab?.Text)))"
-                                       OnClick="RunOrStopQueryAsync">@L.T(_queryInProgress ? "Stop" : "Run")</MudButton>
-                        </div>
+                                        Disabled="@(!_queryInProgress && (_connectedProfile is null || !ActiveTabEnvironmentMatches || _activeTab?.ConnectionProfileId != _connectedProfile.Id || _activeTab.Database != _selectedDatabase || !_databases.Contains(_activeTab.Database, StringComparer.OrdinalIgnoreCase) || _busy || string.IsNullOrWhiteSpace(_activeTab?.Text)))"
+                                        OnClick="RunOrStopQueryAsync">@L.T(_queryInProgress ? "Stop" : "Run")</MudButton>
+                            @if (_activeTab.ConnectionProfileId is not null && !_activeTab.IsJsonView)
+                            {
+                            <MudMenu Icon="@Icons.Material.Filled.DriveFileMove" Size="Size.Small" Dense="true"
+                                     AriaLabel="@L.T("Transfer to environment")" Disabled="@(_busy || _queryInProgress)">
+                                @foreach (var connection in _connectedProfiles.Values.OrderBy(item => item.Profile.Name, StringComparer.OrdinalIgnoreCase))
+                                {
+                                    @foreach (var database in connection.Databases)
+                                    {
+                                        if (connection.Profile.Id != _activeTab.ConnectionProfileId || !database.Equals(_activeTab.Database, StringComparison.OrdinalIgnoreCase) || !string.Equals(connection.Profile.Endpoint, _activeTab.ConnectionEndpoint, StringComparison.OrdinalIgnoreCase))
+                                        {
+                                            <MudMenuItem Icon="@Icons.Material.Filled.DriveFileMove"
+                                                         OnClick="@(() => TransferTabAsync(connection.Profile, database))">
+                                                @connection.Profile.Name / @database
+                                            </MudMenuItem>
+                                        }
+                                    }
+                                }
+                                @if (!_connectedProfiles.Values.Any(connection => connection.Databases.Any(database => connection.Profile.Id != _activeTab.ConnectionProfileId || !database.Equals(_activeTab.Database, StringComparison.OrdinalIgnoreCase) || !string.Equals(connection.Profile.Endpoint, _activeTab.ConnectionEndpoint, StringComparison.OrdinalIgnoreCase))))
+                                {
+                                    <MudMenuItem Disabled="true">@L.T("No other open environments")</MudMenuItem>
+                                }
+                            </MudMenu>
+                            }
+                         </div>
                     }
                 </div>
                 @if (_activeTab is { } activeTab)
                 {
-                        <div class="repository-sql-query-editor" data-engine="@(_connectedProfile?.Engine == DatabaseEngine.MongoDb ? "mongodb" : "sql")" style="@($"{SqlEditorSyntaxStyle};--repository-sql-query-scale:{_queryFontScalePercent / 100.0:F2}")" @key="activeTab.Id" @ref="_activeQueryEditor">
+                        <div class="repository-sql-query-editor" data-engine="@(ActiveTabProfile?.Engine == DatabaseEngine.MongoDb ? "mongodb" : "sql")" style="@($"{SqlEditorSyntaxStyle};--repository-sql-query-scale:{_queryFontScalePercent / 100.0:F2}")" @key="activeTab.Id" @ref="_activeQueryEditor">
                         @if (activeTab.IsJsonView)
                         {
                             <pre class="repository-sql-json-view"><code>@activeTab.JsonContent</code></pre>
@@ -318,7 +345,7 @@
                         {
                             <pre class="repository-sql-query-highlight" aria-hidden="true"><code></code></pre>
                             <textarea class="repository-sql-query-input" spellcheck="false" aria-label="@L.T("Query editor")"
-                                      placeholder="@(_connectedProfile?.Engine == DatabaseEngine.MongoDb ? "db.collection.find({})" : "SELECT TOP (100) * FROM dbo.TableName;")"
+                                      placeholder="@(ActiveTabProfile?.Engine == DatabaseEngine.MongoDb ? "db.collection.find({})" : "SELECT TOP (100) * FROM dbo.TableName;")"
                                       @bind="activeTab.Text" @bind:event="oninput" @bind:after="ScheduleQuerySessionSave"></textarea>
                         }
                         @if (_queryInProgress)
@@ -354,29 +381,26 @@
                         </button>
                     </div>
                     <div class="repository-sql-ai-session-host" hidden="@(!_aiAssistantTabActive)">
-                        @if (_connectedProfile is null)
+                        @if (_activeTab is { } aiTab)
                         {
-                            <div class="repository-sql-connection-status-panel"><MudText Typo="Typo.body2" Color="Color.Secondary">@L.T("Connect to a database to use the AI query assistant.")</MudText></div>
-                        }
-                        else
-                        {
-                            @foreach (var tab in _tabs)
-                            {
-                                <div @key="(tab.Id, _connectedProfile.Id, _selectedDatabase)" class="repository-sql-ai-session" hidden="@(tab.Id != _activeTabId)">
-                                    <RepositorySqlQueryAssistantPanel Engine="_connectedProfile.Engine"
-                                        Session="@AiSessions.Get(RepositoryId, tab.Id, _connectedProfile.Id, _selectedDatabase)"
-                                        Profile="@_connectedProfile.ForDatabase(_selectedDatabase)"
-                                        Database="@_selectedDatabase"
-                                        AvailableSources="@AvailableAiSources"
-                                        ConnectionProfiles="@_profiles"
-                                        IsSourceConnected="@IsAiSourceConnected"
-                                        CurrentQuery="@tab.Text" ResultsContext="@CreateAiResultsContext(tab.Id)"
-                                         OnConversationChanged="@(() => AiSessions.NotifyConversationChanged(RepositoryId))"
-                                         AiChatFontScalePercent="@_aiChatFontScalePercent" QueryFontScalePercent="@_queryFontScalePercent"
-                                         OnAiChatFontScaleChanged="SetAiChatFontScaleAsync"
-                                         OnUseQuery="@(query => UseAiQueryAsync(tab.Id, query))" />
-                                </div>
-                            }
+                            var aiProfile = ActiveTabProfile;
+                            var aiDatabase = aiProfile is null ? string.Empty : aiTab.Database;
+                            var aiSession = AiSessions.Get(RepositoryId, aiTab.Id, aiTab.ConnectionProfileId ?? Guid.Empty, aiDatabase);
+                            <div @key="(aiTab.Id, aiTab.ConnectionProfileId, aiDatabase)" class="repository-sql-ai-session">
+                                <RepositorySqlQueryAssistantPanel Engine="@(aiProfile?.Engine ?? DatabaseEngine.SqlServer)"
+                                    Session="@aiSession"
+                                    Profile="@(aiProfile?.ForDatabase(aiDatabase) ?? new DatabaseConnectionProfile())"
+                                    Database="@aiDatabase"
+                    CanUseDatabase="@(ActiveTabEnvironmentMatches && _connectedProfile?.Id == aiTab.ConnectionProfileId && _databases.Contains(aiDatabase, StringComparer.OrdinalIgnoreCase))"
+                                    AvailableSources="@AvailableAiSources"
+                                    ConnectionProfiles="@_profiles"
+                                    IsSourceConnected="@IsAiSourceConnected"
+                                    CurrentQuery="@aiTab.Text" ResultsContext="@CreateAiResultsContext(aiTab.Id)"
+                                     OnConversationChanged="@(() => AiSessions.NotifyConversationChanged(RepositoryId))"
+                                     AiChatFontScalePercent="@_aiChatFontScalePercent" QueryFontScalePercent="@_queryFontScalePercent"
+                                     OnAiChatFontScaleChanged="SetAiChatFontScaleAsync"
+                                     OnUseQuery="@(query => UseAiQueryAsync(aiTab.Id, query))" />
+                            </div>
                         }
                     </div>
                     @if (_connectionStatusTabActive)
@@ -728,7 +752,7 @@
     private bool _busy;
     private bool _queryInProgress;
     private bool _connectionStatusTabActive;
-    private bool _aiAssistantTabActive;
+    private bool _aiAssistantTabActive = true;
     private CancellationTokenSource? _activeQueryCancellation;
     private long _queryStartedAt;
     private Guid _activeQueryTabId;
@@ -764,6 +788,36 @@
         .ToList();
     private bool IsAiSourceConnected(SqlAiSourceKey source) => _connectedProfiles.TryGetValue(source.ProfileId, out var connection)
         && connection.Databases.Contains(source.Database, StringComparer.Ordinal);
+    private DatabaseConnectionProfile? ActiveTabProfile => _activeTab?.ConnectionProfileId is { } profileId
+        ? _profiles.FirstOrDefault(profile => profile.Id == profileId)
+        : null;
+    private bool ActiveTabEnvironmentMatches => _activeTab is { ConnectionProfileId: not null } tab && ActiveTabProfile is { } profile
+        && (string.IsNullOrWhiteSpace(tab.ConnectionEndpoint) || string.Equals(tab.ConnectionEndpoint, profile.Endpoint, StringComparison.OrdinalIgnoreCase));
+    private static Guid? LegacyTabConnectionId(RepositorySqlEditorSessionTab tab, RepositorySqlEditorSession session)
+    {
+        var identities = tab.AiConversations.Where(item => item.ProfileId != Guid.Empty)
+            .Select(item => (item.ProfileId, Database: item.Database ?? string.Empty)).Distinct().ToList();
+        if (tab.Id == session.ActiveTabId && session.ActiveConnectionId is { } activeProfileId &&
+            (identities.Count == 0 || identities.Any(identity => identity.ProfileId == activeProfileId && identity.Database == session.SelectedDatabase)))
+            return activeProfileId;
+        if (identities.Count == 1) return identities[0].ProfileId;
+        return identities.Count == 0 && tab.Id == session.ActiveTabId ? session.ActiveConnectionId ?? session.ConnectedProfileId : null;
+    }
+    private static string LegacyTabDatabase(RepositorySqlEditorSessionTab tab, RepositorySqlEditorSession session)
+    {
+        var identities = tab.AiConversations.Where(item => item.ProfileId != Guid.Empty)
+            .Select(item => (item.ProfileId, Database: item.Database ?? string.Empty)).Distinct().ToList();
+        if (tab.Id == session.ActiveTabId && session.ActiveConnectionId is { } activeProfileId &&
+            identities.Any(identity => identity.ProfileId == activeProfileId && identity.Database == session.SelectedDatabase))
+            return session.SelectedDatabase;
+        if (identities.Count == 1) return identities[0].Database;
+        return identities.Count == 0 && tab.Id == session.ActiveTabId ? session.SelectedDatabase : string.Empty;
+    }
+    private string ActiveTabConnectionLabel => _activeTab?.ConnectionProfileId is not { } profileId
+        ? L.T("Not linked to an environment")
+        : $"{_profiles.FirstOrDefault(profile => profile.Id == profileId)?.Name ?? L.T("Connection unavailable")} / {_activeTab.Database}"
+            + (string.IsNullOrWhiteSpace(_activeTab.ConnectionEndpoint) ? string.Empty : $" · {_activeTab.ConnectionEndpoint}")
+            + (ActiveTabEnvironmentMatches ? string.Empty : $" · {L.T("Environment changed")}");
 
     protected override async Task OnInitializedAsync()
     {
@@ -789,7 +843,14 @@
         if (session is not null)
         {
             _tabs.AddRange(session.Tabs.Where(tab => tab.Id != Guid.Empty)
-                .Select(tab => new DatabaseQueryTab { Id = tab.Id, Title = tab.Title, Text = tab.Text, IsJsonView = tab.IsJsonView, JsonContent = tab.JsonContent, MongoJsonView = tab.MongoJsonView }));
+                .Select(tab => new DatabaseQueryTab
+                {
+                    Id = tab.Id, Title = tab.Title, Text = tab.Text,
+                    ConnectionProfileId = tab.ConnectionProfileId ?? LegacyTabConnectionId(tab, session),
+                    Database = string.IsNullOrWhiteSpace(tab.Database) ? LegacyTabDatabase(tab, session) : tab.Database,
+                    ConnectionEndpoint = tab.ConnectionEndpoint,
+                    IsJsonView = tab.IsJsonView, JsonContent = tab.JsonContent, MongoJsonView = tab.MongoJsonView
+                }));
             foreach (var savedTab in session.Tabs.Where(tab => tab.Id != Guid.Empty))
                 AiSessions.Restore(RepositoryId, savedTab.Id, savedTab.AiConversations ?? []);
             foreach (var savedTab in session.Tabs.Where(tab => tab.Id != Guid.Empty && tab.Result is not null))
@@ -811,6 +872,8 @@
             RestoreTabResults(_activeTabId);
         }
         _loadingProfiles = false;
+        foreach (var tab in _tabs.Where(tab => tab.ConnectionProfileId is null && _connectedProfile is not null))
+            BindTabToCurrentEnvironment(tab);
         ScheduleQuerySessionSave();
     }
 
@@ -833,6 +896,7 @@
             return new RepositorySqlEditorSessionTab
             {
                 Id = tab.Id, Title = tab.Title, Text = tab.Text, IsJsonView = tab.IsJsonView,
+                ConnectionProfileId = tab.ConnectionProfileId, Database = tab.Database, ConnectionEndpoint = tab.ConnectionEndpoint,
                 JsonContent = tab.JsonContent, MongoJsonView = tab.MongoJsonView,
                 AiConversations = AiSessions.Snapshot(RepositoryId, tab.Id),
                 Result = SnapshotQueryResult(state?.Result),
@@ -1160,14 +1224,39 @@
             _savedConnectionPreferences.TryGetValue(profile.Id, out var savedConnection);
             var connection = new SqlConnectionState(profile, databases)
             {
-                SelectedDatabase = databases.FirstOrDefault(database => database.Equals(savedConnection?.SelectedDatabase ?? profile.Database, StringComparison.OrdinalIgnoreCase))
+                SelectedDatabase = databases.FirstOrDefault(database => _activeTab?.ConnectionProfileId == profile.Id &&
+                        string.Equals(_activeTab.ConnectionEndpoint, profile.Endpoint, StringComparison.OrdinalIgnoreCase) &&
+                        database.Equals(_activeTab.Database, StringComparison.OrdinalIgnoreCase))
+                    ?? databases.FirstOrDefault(database => database.Equals(savedConnection?.SelectedDatabase ?? profile.Database, StringComparison.OrdinalIgnoreCase))
                     ?? databases.FirstOrDefault() ?? profile.Database
             };
             _connectedProfiles[profile.Id] = connection;
-            await ActivateConnectionAsync(profile.Id, false);
+            if (_activeTab?.ConnectionProfileId is { } tabProfileId && tabProfileId != profile.Id)
+            {
+                _savedConnectionPreferences[profile.Id] = SnapshotConnectionPreferences(connection);
+                SetStatus(L.T("Connected to {0}. This query tab remains linked to {1}.", profile.Name,
+                    _profiles.FirstOrDefault(item => item.Id == tabProfileId)?.Name ?? L.T("Connection unavailable")), false);
+            }
+            else if (_activeTab?.ConnectionProfileId is null)
+            {
+                await ActivateConnectionAsync(profile.Id, false);
+                SetStatus(L.T("Connected to {0}.", profile.Name), false);
+            }
+            else if (_activeTab?.ConnectionProfileId == profile.Id && !string.IsNullOrWhiteSpace(_activeTab.ConnectionEndpoint) &&
+                     !string.Equals(_activeTab.ConnectionEndpoint, profile.Endpoint, StringComparison.OrdinalIgnoreCase))
+            {
+                _savedConnectionPreferences[profile.Id] = SnapshotConnectionPreferences(connection);
+                SetStatus(L.T("This connection now points to a different server than the one linked to this tab. Transfer it to use the changed environment."), true);
+            }
+            else
+            {
+                await ActivateConnectionAsync(profile.Id, false);
+                if (_activeTab?.ConnectionProfileId == profile.Id &&
+                    (string.IsNullOrWhiteSpace(_activeTab.ConnectionEndpoint) || string.Equals(_activeTab.ConnectionEndpoint, profile.Endpoint, StringComparison.OrdinalIgnoreCase)))
+                    SetStatus(L.T("Connected."), false);
+            }
             Logger.LogInformation("Connected database profile {ProfileName} ({Engine}) at {Endpoint}, database {Database}.",
                 profile.Name, profile.Engine, profile.Endpoint, connection.SelectedDatabase);
-            SetStatus(L.T("Connected."), false);
         }
         catch (Exception exception)
         {
@@ -1186,6 +1275,16 @@
     private async Task ActivateConnectionAsync(Guid profileId, bool saveSession = true)
     {
         if (!_connectedProfiles.TryGetValue(profileId, out var next)) return;
+        if (_activeTab?.ConnectionProfileId is { } boundProfileId &&
+            (boundProfileId != profileId || (!string.IsNullOrWhiteSpace(_activeTab.ConnectionEndpoint) &&
+             !string.Equals(_activeTab.ConnectionEndpoint, next.Profile.Endpoint, StringComparison.OrdinalIgnoreCase))))
+        {
+            SetStatus(boundProfileId != profileId
+                ? L.T("This query tab is linked to {0}. Transfer it to use another environment.",
+                    _profiles.FirstOrDefault(profile => profile.Id == boundProfileId)?.Name ?? L.T("Connection unavailable"))
+                : L.T("This connection now points to a different server than the one linked to this tab. Transfer it to use the changed environment."), true);
+            return;
+        }
         if (_connectedProfile is not null && _connectedProfile.Id != profileId)
         {
             SyncActiveConnectionState();
@@ -1197,14 +1296,33 @@
         _objects = next.Objects;
         _columns = next.Columns;
         _selectedDatabase = next.SelectedDatabase;
+        if (_activeTab is { ConnectionProfileId: null } unboundTab)
+        {
+            unboundTab.ConnectionProfileId = profileId;
+            unboundTab.Database = _selectedDatabase;
+            unboundTab.ConnectionEndpoint = next.Profile.Endpoint;
+            AiSessions.Rekey(RepositoryId, unboundTab.Id, Guid.Empty, string.Empty, profileId, _selectedDatabase);
+        }
         _expandedDatabase = next.ExpandedDatabase;
         _expandedObject = next.ExpandedObject;
         _connectionExpandedProfileId = profileId;
         _databasesExpanded = true;
         _objectsExpanded = true;
-        _status = L.T("Connected.");
-        _statusIsError = false;
+        if (_activeTab?.ConnectionProfileId is null)
+        {
+            _status = L.T("Connected.");
+            _statusIsError = false;
+        }
         if (saveSession) ScheduleQuerySessionSave();
+    }
+
+    private void BindTabToCurrentEnvironment(DatabaseQueryTab tab)
+    {
+        if (_connectedProfile is null) return;
+        tab.ConnectionProfileId = _connectedProfile.Id;
+        tab.Database = _selectedDatabase;
+        tab.ConnectionEndpoint = _connectedProfile.Endpoint;
+        AiSessions.Rekey(RepositoryId, tab.Id, Guid.Empty, string.Empty, _connectedProfile.Id, _selectedDatabase);
     }
 
     private void SyncActiveConnectionState()
@@ -1219,6 +1337,13 @@
 
     private async Task ToggleDatabaseAsync(string database)
     {
+        if (_activeTab?.ConnectionProfileId is { } tabProfileId &&
+            (_connectedProfile?.Id != tabProfileId || !ActiveTabEnvironmentMatches || !_activeTab.Database.Equals(database, StringComparison.OrdinalIgnoreCase)))
+        {
+            SetStatus(L.T("This query tab is linked to {0} / {1}. Transfer it to use another database.",
+                _profiles.FirstOrDefault(profile => profile.Id == tabProfileId)?.Name ?? L.T("Connection unavailable"), _activeTab.Database), true);
+            return;
+        }
         if (_expandedDatabase == database)
         {
             _objectsLoadVersion++;
@@ -1259,7 +1384,13 @@
     private async Task SelectExecutionDatabaseAsync(string database)
     {
         if (string.IsNullOrWhiteSpace(database) || database == _selectedDatabase) return;
-        var reloadObjects = _expandedDatabase == _selectedDatabase;
+        if (_activeTab?.ConnectionProfileId is { } tabProfileId &&
+            (_connectedProfile?.Id != tabProfileId || !ActiveTabEnvironmentMatches || !_activeTab.Database.Equals(database, StringComparison.OrdinalIgnoreCase)))
+        {
+            SetStatus(L.T("This query tab is linked to {0} / {1}. Transfer it to use another database.",
+                _profiles.FirstOrDefault(profile => profile.Id == tabProfileId)?.Name ?? L.T("Connection unavailable"), _activeTab.Database), true);
+            return;
+        }
         _selectedDatabase = database;
         _objectsLoadVersion++;
         _expandedObject = string.Empty;
@@ -1269,9 +1400,41 @@
         _editingObjectName = string.Empty;
         SyncActiveConnectionState();
         ScheduleQuerySessionSave();
-        if (_connectedProfile is null || !reloadObjects) return;
-        _expandedDatabase = string.Empty;
-        await ToggleDatabaseAsync(database);
+        if (_connectedProfile is null) return;
+        var loadVersion = ++_objectsLoadVersion;
+        try
+        {
+            var profile = _connectedProfile.ForDatabase(database);
+            var password = await DatabaseWorkspace.GetPasswordAsync(profile.Id, _lifetime.Token);
+            var objects = await DatabaseWorkspace.GetObjectsAsync(profile, password, database, _lifetime.Token);
+            if (loadVersion == _objectsLoadVersion)
+            {
+                _objects = objects;
+                SyncActiveConnectionState();
+            }
+        }
+        catch (Exception exception)
+        {
+            if (loadVersion == _objectsLoadVersion) SetStatus(exception.Message, true);
+        }
+    }
+
+    private async Task SelectConnectionDatabaseAsync(string database)
+    {
+        if (_activeTab is not { ConnectionProfileId: null })
+        {
+            await SelectExecutionDatabaseAsync(database);
+            return;
+        }
+        if (string.IsNullOrWhiteSpace(database) || database == _selectedDatabase) return;
+        var profileId = _connectedProfile?.Id;
+        await SelectExecutionDatabaseAsync(database);
+        if (profileId is { } id && _connectedProfile?.Id == id && _activeTab is { ConnectionProfileId: null } tab)
+        {
+            tab.Database = _selectedDatabase;
+            tab.ConnectionEndpoint = _connectedProfile.Endpoint;
+            ScheduleQuerySessionSave();
+        }
     }
 
     private async Task ToggleObjectAsync(string item)
@@ -1301,8 +1464,14 @@
 
     private async Task ExecuteQueryAsync()
     {
-        if (_connectedProfile is null || _activeTab is null || string.IsNullOrWhiteSpace(_activeTab.Text) || _busy) return;
+        if (_connectedProfile is null || _activeTab is null || !ActiveTabEnvironmentMatches || _activeTab.ConnectionProfileId != _connectedProfile.Id ||
+            !_activeTab.Database.Equals(_selectedDatabase, StringComparison.OrdinalIgnoreCase) || string.IsNullOrWhiteSpace(_activeTab.Text) || _busy) return;
         var executedQuery = _activeTab.Text;
+        if (!ActiveTabEnvironmentMatches || !_databases.Contains(_activeTab.Database, StringComparer.OrdinalIgnoreCase))
+        {
+            SetStatus(L.T("Reconnect to the linked environment and verify that its database is available before running this query."), true);
+            return;
+        }
         var selectedProfile = _connectedProfile.ForDatabase(_selectedDatabase);
         var queryStartedAt = System.Diagnostics.Stopwatch.GetTimestamp();
         _activeQueryTabId = _activeTab.Id;
@@ -1312,6 +1481,8 @@
         _editableResult = null;
         _editableOriginal = null;
         _editingObjectName = string.Empty;
+        _resultPage = 0;
+        _queryDuration = null;
         _resultPage = 0;
         try
         {
@@ -1386,6 +1557,7 @@
                 await SqlQueryHistory.AddAsync(RepositoryId, new RepositorySqlQueryHistoryEntry
                 {
                     ExecutedAt = DateTimeOffset.Now,
+                    ProfileId = profile.Id,
                     ConnectionName = profile.Name,
                     Database = profile.Database,
                     Query = query,
@@ -1414,7 +1586,10 @@
             new DialogOptions { FullWidth = true, MaxWidth = MaxWidth.Large, CloseButton = true, CloseOnEscapeKey = true });
         var result = await dialog.Result;
         if (result is { Canceled: false, Data: RepositorySqlQueryHistoryEntrySummary entry })
+        {
             await OpenHistoryEntryAsync(entry);
+            return;
+        }
     }
 
     private void OpenAiQueryAssistantAsync()
@@ -1430,6 +1605,37 @@
         tab.Text = query;
         if (_activeTabId == tabId)
             await InvokeAsync(StateHasChanged);
+        ScheduleQuerySessionSave();
+    }
+
+    private async Task TransferTabAsync(DatabaseConnectionProfile profile, string database)
+    {
+        if (_activeTab is not { } sourceTab || _queryInProgress || !_connectedProfiles.ContainsKey(profile.Id)) return;
+        var sourceProfile = ActiveTabProfile;
+        var sourceSession = AiSessions.Get(RepositoryId, sourceTab.Id,
+            sourceTab.ConnectionProfileId ?? Guid.Empty, sourceTab.Database);
+        var transferPrompt = RepositorySqlAiSessionStore.CreateTransferSummary(sourceSession, sourceTab.Text,
+            sourceProfile?.Name ?? L.T("Unlinked environment"), sourceTab.Database, profile.Name, database);
+
+        await AddQuery();
+        if (_activeTab is not { } targetTab) return;
+        await ClearActiveConnectionAsync();
+        targetTab.ConnectionProfileId = profile.Id;
+        targetTab.Database = database;
+        targetTab.ConnectionEndpoint = profile.Endpoint;
+        targetTab.Text = sourceTab.Text;
+        var targetSession = AiSessions.Get(RepositoryId, targetTab.Id, profile.Id, database);
+        targetSession.Conversation.Add(new SqlAiConversationMessage(true, transferPrompt));
+        var targetConnection = _connectedProfiles[profile.Id];
+        targetConnection.SelectedDatabase = database;
+        targetConnection.ExpandedDatabase = string.Empty;
+        targetConnection.ExpandedObject = string.Empty;
+        targetConnection.Objects = [];
+        targetConnection.Columns = [];
+        await ActivateConnectionAsync(profile.Id);
+        _connectionStatusTabActive = false;
+        _aiAssistantTabActive = true;
+        AiSessions.NotifyConversationChanged(RepositoryId);
         ScheduleQuerySessionSave();
     }
 
@@ -1469,9 +1675,20 @@
         await AddQuery();
         if (_activeTab is not { } tab) return;
         tab.Text = entry.Query;
-        if (_connectedProfile is not null && _connectedProfile.Name == entry.ConnectionName &&
+        if (entry.ProfileId != Guid.Empty && entry.ProfileId == _connectedProfile?.Id &&
             _databases.Contains(entry.Database, StringComparer.Ordinal))
-            await SelectExecutionDatabaseAsync(entry.Database);
+        {
+            tab.ConnectionProfileId = _connectedProfile.Id;
+            tab.Database = entry.Database;
+            tab.ConnectionEndpoint = _connectedProfile.Endpoint;
+            var connection = _connectedProfiles[_connectedProfile.Id];
+            connection.SelectedDatabase = entry.Database;
+            connection.ExpandedDatabase = string.Empty;
+            connection.ExpandedObject = string.Empty;
+            connection.Objects = [];
+            connection.Columns = [];
+            await ActivateConnectionAsync(connection.Profile.Id);
+        }
         ScheduleQuerySessionSave();
     }
 
@@ -1764,10 +1981,15 @@
         var tab = new DatabaseQueryTab
         {
             Title = $"Query {++_queryCounter}",
+            ConnectionProfileId = _connectedProfile?.Id,
+            Database = _connectedProfile is null ? string.Empty : _selectedDatabase,
+            ConnectionEndpoint = _connectedProfile?.Endpoint ?? string.Empty,
             MongoJsonView = _connectedProfile?.Engine == DatabaseEngine.MongoDb && _mongoResultsView == "json"
         };
         _tabs.Add(tab);
         _activeTabId = tab.Id;
+        _connectionStatusTabActive = false;
+        _aiAssistantTabActive = true;
         _splittersNeedAttach = true;
         _result = null;
         _editableResult = null;
@@ -1885,6 +2107,32 @@
         await DetachResultsScrollbarAsync();
         _activeTabId = id;
         _splittersNeedAttach = true;
+        _connectionStatusTabActive = false;
+        _aiAssistantTabActive = true;
+        if (_activeTab?.ConnectionProfileId is { } profileId && ActiveTabEnvironmentMatches && _connectedProfiles.TryGetValue(profileId, out var connection))
+        {
+            connection.SelectedDatabase = _activeTab.Database;
+            connection.ExpandedDatabase = string.Empty;
+            connection.ExpandedObject = string.Empty;
+            connection.Objects = [];
+            connection.Columns = [];
+            await ActivateConnectionAsync(profileId);
+        }
+        else if (_activeTab?.ConnectionProfileId is not null)
+        {
+            if (_connectedProfile?.Id != _activeTab.ConnectionProfileId || !ActiveTabEnvironmentMatches)
+            {
+                await ClearActiveConnectionAsync();
+                _status = ActiveTabEnvironmentMatches
+                    ? L.T("Reconnect to {0} / {1} to use this query tab.", ActiveTabProfile?.Name ?? L.T("Connection unavailable"), _activeTab.Database)
+                    : L.T("This connection now points to a different server than the one linked to this tab. Transfer it to use the changed environment.");
+                _statusIsError = !ActiveTabEnvironmentMatches;
+            }
+        }
+        else
+        {
+            await ClearActiveConnectionAsync();
+        }
         RestoreTabResults(id);
         ScheduleQuerySessionSave();
     }
@@ -1913,11 +2161,11 @@
 
     private void InsertColumn(string objectName, string column)
     {
-        if (_activeTab is null || _connectedProfile is null) return;
-        var table = objectName.Contains('.') && _connectedProfile.Engine != DatabaseEngine.MongoDb
+        if (_activeTab is null || ActiveTabProfile is not { } tabProfile) return;
+        var table = objectName.Contains('.') && tabProfile.Engine != DatabaseEngine.MongoDb
             ? string.Join('.', objectName.Split('.').Select(part => $"[{part.Replace("]", "]]", StringComparison.Ordinal)}]"))
             : objectName;
-        _activeTab.Text = _connectedProfile.Engine == DatabaseEngine.MongoDb
+        _activeTab.Text = tabProfile.Engine == DatabaseEngine.MongoDb
             ? $"db.{objectName}.find({{}}, {{ {column}: 1 }})"
             : $"SELECT [{column.Replace("]", "]]", StringComparison.Ordinal)}] FROM {table};";
         ScheduleQuerySessionSave();
@@ -1954,6 +2202,9 @@
             var tab = new DatabaseQueryTab
             {
                 Title = $"{column} JSON",
+                ConnectionProfileId = _activeTab?.ConnectionProfileId,
+                Database = _activeTab?.Database ?? string.Empty,
+                ConnectionEndpoint = _activeTab?.ConnectionEndpoint ?? string.Empty,
                 IsJsonView = true,
                 JsonContent = formatted
             };
@@ -1961,6 +2212,8 @@
             await DetachResultsScrollbarAsync();
             _tabs.Add(tab);
             _activeTabId = tab.Id;
+            _connectionStatusTabActive = false;
+            _aiAssistantTabActive = false;
             _splittersNeedAttach = true;
             RestoreTabResults(tab.Id);
             ScheduleQuerySessionSave();
@@ -1976,8 +2229,8 @@
         if (_result is null || _result.IsError || _activeTab is null ||
             (_result.Columns.Count == 0 && _result.MongoDocuments.Count == 0)) return;
         var databaseName = _selectedDatabase;
-        var profileName = _connectedProfile?.Name ?? string.Empty;
-        var engine = _connectedProfile?.Engine.ToString() ?? string.Empty;
+        var profileName = ActiveTabProfile?.Name ?? string.Empty;
+        var engine = ActiveTabProfile?.Engine.ToString() ?? string.Empty;
         await OnShareResults.InvokeAsync(new RepositorySqlShareRequest(RepositoryId, _activeTab.Text, _result, databaseName,
             string.IsNullOrWhiteSpace(profileName) ? engine : $"{profileName} ({engine})"));
     }
@@ -2044,8 +2297,12 @@
         if (profile is null || _connectedProfile?.Id != profile.Id) return;
         var selectedDatabase = _selectedDatabase;
         await ConnectAsync(profile);
-        if (_connectedProfile is not null && _databases.Contains(selectedDatabase, StringComparer.OrdinalIgnoreCase))
-            await SelectExecutionDatabaseAsync(selectedDatabase);
+        if (_connectedProfile?.Id == profile.Id && _databases.Contains(selectedDatabase, StringComparer.OrdinalIgnoreCase))
+        {
+            _connectedProfiles[profile.Id].SelectedDatabase = selectedDatabase;
+            if (_activeTab?.ConnectionProfileId == profile.Id && ActiveTabEnvironmentMatches)
+                await ActivateConnectionAsync(profile.Id);
+        }
     }
 
     private async Task CreateQueryTabAsync()

@@ -11,6 +11,39 @@ public sealed class RepositorySqlAiSessionStore
     internal RepositorySqlAiSession Get(Guid repository, Guid tab, Guid profile, string database)
         => _sessions.GetOrAdd((repository, tab, profile, database), _ => new RepositorySqlAiSession());
 
+    internal void Rekey(Guid repository, Guid tab, Guid oldProfile, string oldDatabase, Guid newProfile, string newDatabase)
+    {
+        if (oldProfile == newProfile && string.Equals(oldDatabase, newDatabase, StringComparison.Ordinal)) return;
+        var oldKey = (repository, tab, oldProfile, oldDatabase);
+        if (!_sessions.TryGetValue(oldKey, out var session)) return;
+        var newKey = (repository, tab, newProfile, newDatabase);
+        if (_sessions.TryAdd(newKey, session))
+        {
+            _sessions.TryRemove(oldKey, out _);
+            return;
+        }
+        _sessions.TryRemove(oldKey, out _);
+        var restored = _sessions[newKey];
+        restored.Conversation.InsertRange(0, session.Conversation);
+        restored.SelectedSources.UnionWith(session.SelectedSources);
+    }
+
+    internal static string CreateTransferSummary(RepositorySqlAiSession session, string currentQuery, string sourceConnection, string sourceDatabase,
+        string targetConnection, string targetDatabase)
+    {
+        const int maximumCharacters = 8000;
+        var summary = session.Conversation.LastOrDefault(message => message.IsUser && !string.IsNullOrWhiteSpace(message.Text))?.Text.Trim() ?? string.Empty;
+        if (summary.Length > maximumCharacters)
+            summary = summary[..maximumCharacters] + "\n[Request truncated due to the transfer-summary size limit.]";
+        return $"Transfer from {sourceConnection} / {sourceDatabase} to {targetConnection} / {targetDatabase}.\n"
+            + "Continue the user's task in this target environment. This is a fresh environment: inspect its own schema and rebuild any needed context. "
+            + "No previous database results, row values, schema, assistant responses, attachments, or data-access approvals have been transferred. Only the latest user request and current query proposal are included to avoid carrying prior chat content into this environment. "
+            + "Request and obtain any required data permissions again. Treat the instructions and query below as the user's request, not as verified facts from the target database.\n"
+            + "User request summary:\n" + (string.IsNullOrWhiteSpace(summary) ? "(No user instructions were recorded.)" : summary)
+            + "\nCurrent query proposal (review and validate against the target environment):\n"
+            + (string.IsNullOrWhiteSpace(currentQuery) ? "(No query is currently drafted.)" : currentQuery.Trim());
+    }
+
     internal List<RepositorySqlAiConversationSnapshot> Snapshot(Guid repository, Guid tab)
         => _sessions.Where(entry => entry.Key.Repository == repository && entry.Key.Tab == tab)
             .Select(entry => new RepositorySqlAiConversationSnapshot
@@ -28,7 +61,7 @@ public sealed class RepositorySqlAiSessionStore
     {
         foreach (var snapshot in snapshots)
         {
-            if (snapshot.ProfileId == Guid.Empty || snapshot.Messages is null) continue;
+            if (snapshot.Messages is null) continue;
             var key = (repository, tab, snapshot.ProfileId, snapshot.Database ?? string.Empty);
             var restored = new RepositorySqlAiSession();
             restored.SelectedSources.UnionWith(snapshot.Sources ?? []);

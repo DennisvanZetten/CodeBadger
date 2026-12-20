@@ -138,6 +138,9 @@ public sealed class RepositorySqlEditorSessionTab
     public Guid Id { get; set; }
     public string Title { get; set; } = string.Empty;
     public string Text { get; set; } = string.Empty;
+    public Guid? ConnectionProfileId { get; set; }
+    public string Database { get; set; } = string.Empty;
+    public string ConnectionEndpoint { get; set; } = string.Empty;
     public bool IsJsonView { get; set; }
     public string? JsonContent { get; set; }
     public bool MongoJsonView { get; set; }
@@ -238,8 +241,16 @@ public sealed class RepositorySqlQueryHistoryService
             // complete version without waiting for a potentially large result-set save.
             await using var stream = new FileStream(path, FileMode.Open, FileAccess.Read,
                 FileShare.ReadWrite | FileShare.Delete, 64 * 1024, FileOptions.Asynchronous | FileOptions.SequentialScan);
-            return await JsonSerializer.DeserializeAsync<List<RepositorySqlQueryHistoryEntrySummary>>(stream,
-                cancellationToken: cancellationToken) ?? [];
+            using var memory = new MemoryStream();
+            await stream.CopyToAsync(memory, cancellationToken);
+            var bytes = memory.ToArray();
+            var summaries = JsonSerializer.Deserialize<List<RepositorySqlQueryHistoryEntrySummary>>(bytes) ?? [];
+            if (summaries.All(entry => entry.ProfileId != Guid.Empty)) return summaries;
+            var details = JsonSerializer.Deserialize<List<RepositorySqlQueryHistoryEntry>>(bytes) ?? [];
+            var profileIds = details.ToDictionary(entry => entry.Id, entry => entry.ProfileId);
+            foreach (var entry in summaries)
+                if (profileIds.TryGetValue(entry.Id, out var profileId)) entry.ProfileId = profileId;
+            return summaries;
         }
         catch (JsonException) { return []; }
         catch (FileNotFoundException) { return []; }
@@ -330,6 +341,7 @@ public sealed class RepositorySqlQueryHistoryService
 public sealed class RepositorySqlQueryHistoryEntrySummary
 {
     public Guid Id { get; set; }
+    public Guid ProfileId { get; set; }
     public DateTimeOffset ExecutedAt { get; set; }
     public string ConnectionName { get; set; } = string.Empty;
     public string Database { get; set; } = string.Empty;
@@ -342,6 +354,7 @@ public sealed class RepositorySqlQueryHistoryEntrySummary
 public sealed class RepositorySqlQueryHistoryEntry
 {
     public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid ProfileId { get; set; }
     public DateTimeOffset ExecutedAt { get; set; }
     public string ConnectionName { get; set; } = string.Empty;
     public string Database { get; set; } = string.Empty;

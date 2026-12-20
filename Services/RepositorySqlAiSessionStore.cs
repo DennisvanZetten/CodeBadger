@@ -35,10 +35,16 @@ public sealed class RepositorySqlAiSessionStore
         var summary = session.Conversation.LastOrDefault(message => message.IsUser && !string.IsNullOrWhiteSpace(message.Text))?.Text.Trim() ?? string.Empty;
         if (summary.Length > maximumCharacters)
             summary = summary[..maximumCharacters] + "\n[Request truncated due to the transfer-summary size limit.]";
-        return $"Transfer from {sourceConnection} / {sourceDatabase} to {targetConnection} / {targetDatabase}.\n"
-            + "Continue the user's task in this target environment. This is a fresh environment: inspect its own schema and rebuild any needed context. "
+        return $"Perform the user's task on {targetConnection} / {targetDatabase}.\n"
+            + "The user has moved this task to a new server/database and wants the requested work carried out there. "
+            + "Focus on fulfilling the user's request in this target environment, not on comparing environments or explaining differences. "
+            + "Do not start a comparison, request access to the source environment, or retrieve source data unless the user explicitly asks for a cross-environment comparison. "
+            + $"The previous environment ({sourceConnection} / {sourceDatabase}) is provenance only, not an additional data source or part of the task. "
+            + "This is a fresh environment: inspect its own schema and rebuild any needed context. "
             + "No previous database results, row values, schema, assistant responses, attachments, or data-access approvals have been transferred. Only the latest user request and current query proposal are included. "
-            + "Treat the request and query below only as a description of the intended task. The query may contain literal values or assumptions derived from the source environment: do not copy those values or assume they apply here. Inspect the target schema, rebuild the target-specific query from its current data, and ask the user for clarification if the intended changes cannot be determined without source data. Request and obtain any needed permissions again.\n"
+            + "Treat the request and query below only as a description of the intended task, applied to the target server/database. Any references to the previous environment should refer to the target environment for this task unless the user explicitly requested a comparison. "
+            + "The query may contain literal values or assumptions derived from the source environment: do not copy those values or assume they apply here. Inspect the target schema and rebuild the target-specific query from its current data. "
+            + "Provide a query that fulfills the request on the target, using the normal execution and approval workflow. If essential task details are missing, ask a focused clarification rather than turning the task into a comparison. Request and obtain any needed permissions again.\n"
             + "User request summary:\n" + (string.IsNullOrWhiteSpace(summary) ? "(No user instructions were recorded.)" : summary)
             + "\nCurrent query proposal (review and validate against the target environment):\n"
             + (string.IsNullOrWhiteSpace(currentQuery) ? "(No query is currently drafted.)" : currentQuery.Trim());
@@ -49,6 +55,7 @@ public sealed class RepositorySqlAiSessionStore
             .Select(entry => new RepositorySqlAiConversationSnapshot
             {
                 ProfileId = entry.Key.Profile,
+                HasEnvironmentConclusions = entry.Value.HasEnvironmentConclusions,
                 Database = entry.Key.Database,
                 Sources = entry.Value.SelectedSources.ToList(),
                 Messages = entry.Value.Conversation.Select(message => new RepositorySqlAiMessageSnapshot
@@ -63,7 +70,7 @@ public sealed class RepositorySqlAiSessionStore
         {
             if (snapshot.Messages is null) continue;
             var key = (repository, tab, snapshot.ProfileId, snapshot.Database ?? string.Empty);
-            var restored = new RepositorySqlAiSession();
+            var restored = new RepositorySqlAiSession { HasEnvironmentConclusions = snapshot.HasEnvironmentConclusions };
             restored.SelectedSources.UnionWith(snapshot.Sources ?? []);
             restored.Conversation.AddRange(snapshot.Messages.Select(message =>
                 new SqlAiConversationMessage(message.IsUser, message.Text ?? string.Empty, message.Query ?? string.Empty)));
@@ -86,6 +93,7 @@ public sealed class RepositorySqlAiSessionStore
 
 public sealed class RepositorySqlAiSession
 {
+    public bool HasEnvironmentConclusions { get; set; }
     public string Instruction { get; set; } = string.Empty;
     public string Error { get; set; } = string.Empty;
     public bool Generating => _activityDepth > 0;
@@ -161,6 +169,7 @@ internal sealed record SqlAiComparisonDetails(AiSqlComparisonPlan Plan, SqlAiLoc
 
 public sealed class RepositorySqlAiConversationSnapshot
 {
+    public bool HasEnvironmentConclusions { get; set; }
     public Guid ProfileId { get; set; }
     public string Database { get; set; } = string.Empty;
     public List<SqlAiSourceKey> Sources { get; set; } = [];

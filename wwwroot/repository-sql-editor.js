@@ -408,7 +408,7 @@ function setupSplitters(layout, queryArea) {
         });
     };
 
-    install(layout.querySelector(".repository-sql-layout-splitter"), "x", layout, "--repository-sql-explorer-width", 16, 45, 25);
+    install(layout.querySelector(".repository-sql-layout-splitter"), "x", layout, "--repository-sql-explorer-width", 12, 45, 18);
     install(queryArea.querySelector(".repository-sql-results-splitter"), "y", queryArea, "--repository-sql-query-height", 0, 90, 55);
     return () => cleanups.forEach(cleanup => cleanup());
 }

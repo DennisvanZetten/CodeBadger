@@ -670,7 +670,10 @@
         if (plan.Comparison is not null && (plan.DataRequests.Count == 0 || plan.SchemaRequests.Count > 0 || plan.Questions.Count > 0))
             throw new InvalidOperationException("A local comparison must include exactly two data requests and no other actions.");
         if (!string.IsNullOrWhiteSpace(explanation) || !string.IsNullOrWhiteSpace(query))
+        {
+            if (!string.IsNullOrWhiteSpace(_approvedDataContext)) Session.HasEnvironmentConclusions = true;
             _conversation.Add(new SqlAiConversationMessage(false, explanation, query));
+        }
         if (plan.SchemaRequests.Count > 0)
         {
             if (plan.DataRequests.Count > 0 || plan.Questions.Count > 0)
@@ -864,6 +867,7 @@
                     collected.AppendLine(System.Text.Json.JsonSerializer.Serialize(comparisonResult));
                     Session.LastComparison = new SqlAiComparisonDetails(comparison, comparisonResult, accessVersion, settings.AiProvider,
                         leftSelection.SourceIdentity, rightSelection.SourceIdentity, fields is null ? null : leftSelection.Columns, fields is null ? null : rightSelection.Columns);
+                    Session.HasEnvironmentConclusions = true;
                     _conversation.Add(new SqlAiConversationMessage(false, L.T("Complete local comparison: left {0} rows, {1} matched, {2} unmatched; right {3} rows, {4} matched, {5} unmatched. Null keys: {6} / {7}; distinct duplicate keys: {8} / {9}. Matching is case-sensitive; databases were read sequentially, not from one shared snapshot.", comparisonResult.LeftRows, comparisonResult.LeftMatched, comparisonResult.LeftUnmatched, comparisonResult.RightRows, comparisonResult.RightMatched, comparisonResult.RightUnmatched, comparisonResult.LeftNullKeys, comparisonResult.RightNullKeys, comparisonResult.LeftDuplicateKeys, comparisonResult.RightDuplicateKeys)));
                     if (comparisonResult.LeftDuplicateKeys > 0 || comparisonResult.RightDuplicateKeys > 0)
                     {

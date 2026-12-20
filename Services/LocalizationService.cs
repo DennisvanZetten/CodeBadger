@@ -9,6 +9,8 @@ public sealed class LocalizationService
 
     private static readonly Dictionary<string, string[]> Texts = new(StringComparer.Ordinal)
     {
+        ["Select server"] = ["Select server", "Selecteer server", "Server auswählen", "Sélectionner un serveur"],
+        ["Select database"] = ["Select database", "Selecteer database", "Datenbank auswählen", "Sélectionner une base de données"],
         ["Go to Definition (F12)"] = ["Go to Definition (F12)", "Naar definitie (F12)", "Zur Definition (F12)", "Aller à la définition (F12)"],
         ["Peek Definition (Alt+F12)"] = ["Peek Definition (Alt+F12)", "Definitie bekijken (Alt+F12)", "Definition anzeigen (Alt+F12)", "Afficher la définition (Alt+F12)"],
         ["Find All References (Shift+F12)"] = ["Find All References (Shift+F12)", "Alle verwijzingen zoeken (Shift+F12)", "Alle Verweise suchen (Umschalt+F12)", "Rechercher toutes les références (Maj+F12)"],

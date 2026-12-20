@@ -24,6 +24,11 @@ public sealed class LauncherSettings
     public Dictionary<string, string> RepositoryEditorRunCommands { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     public string RepositoryEditorSyntaxTheme { get; set; } = "app";
     public string RepositorySqlJsonTheme { get; set; } = "syntax";
+#if DEBUG
+    public bool RememberAzureSqlSignIn { get; set; } = false;
+#else
+    public bool RememberAzureSqlSignIn { get; set; } = true;
+#endif
     public int RepositoryEditorFontSize { get; set; } = 13;
     public int LogRetentionDays { get; set; } = 30;
     public string GeneralLogLevel { get; set; } = "Warning";

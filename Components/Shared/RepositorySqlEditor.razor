@@ -364,7 +364,9 @@
                 </div>
                 @if (_activeTab is { } activeTab)
                 {
-                        <div class="repository-sql-query-editor" data-engine="@(ActiveTabProfile?.Engine == DatabaseEngine.MongoDb ? "mongodb" : "sql")" style="@($"{SqlEditorSyntaxStyle};--repository-sql-query-scale:{_queryFontScalePercent / 100.0:F2}")" @key="activeTab.Id" @ref="_activeQueryEditor">
+                        <div class="repository-sql-query-editor" data-engine="@(ActiveTabProfile?.Engine == DatabaseEngine.MongoDb ? "mongodb" : "sql")"
+                             data-reserved-keyword-warning="@L.T("'{0}' is a reserved keyword. Use '[{0}]' for this column name.")"
+                             style="@($"{SqlEditorSyntaxStyle};--repository-sql-query-scale:{_queryFontScalePercent / 100.0:F2}")" @key="activeTab.Id" @ref="_activeQueryEditor">
                         @if (activeTab.IsJsonView)
                         {
                             <pre class="repository-sql-json-view"><code>@activeTab.JsonContent</code></pre>
@@ -373,6 +375,7 @@
                         {
                             <pre class="repository-sql-query-highlight" aria-hidden="true"><code></code></pre>
                             <div class="repository-sql-autocomplete" role="listbox" aria-label="@L.T("SQL suggestions")" hidden></div>
+                            <div class="repository-sql-diagnostic-message" role="status" aria-live="polite" hidden></div>
                             <textarea class="repository-sql-query-input" spellcheck="false" aria-label="@L.T("Query editor")"
                                       placeholder="@(ActiveTabProfile?.Engine == DatabaseEngine.MongoDb ? "db.collection.find({})" : "SELECT TOP (100) * FROM dbo.TableName;")"
                                       @bind="activeTab.Text" @bind:event="oninput" @bind:after="ScheduleQuerySessionSave"></textarea>

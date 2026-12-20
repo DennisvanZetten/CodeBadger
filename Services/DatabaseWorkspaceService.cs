@@ -14,10 +14,13 @@ public sealed class DatabaseWorkspaceService
 {
     private const string CredentialsKey = "codebadger.database.credentials.v1";
     private readonly Microsoft.Extensions.Logging.ILogger<DatabaseWorkspaceService> _logger;
+    private readonly LauncherSettingsService _settingsService;
+    private bool _rememberAzureSqlSignIn;
 
-    public DatabaseWorkspaceService(Microsoft.Extensions.Logging.ILogger<DatabaseWorkspaceService> logger)
+    public DatabaseWorkspaceService(Microsoft.Extensions.Logging.ILogger<DatabaseWorkspaceService> logger, LauncherSettingsService settingsService)
     {
         _logger = logger;
+        _settingsService = settingsService;
     }
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
     private readonly SemaphoreSlim _gate = new(1, 1);
@@ -125,6 +128,12 @@ public sealed class DatabaseWorkspaceService
 
     public async Task<string> GetPasswordAsync(Guid profileId, CancellationToken cancellationToken = default)
     {
+        var settings = await _settingsService.LoadAsync();
+        if (_rememberAzureSqlSignIn != settings.RememberAzureSqlSignIn)
+        {
+            _azureSqlSessions.Clear();
+            _rememberAzureSqlSignIn = settings.RememberAzureSqlSignIn;
+        }
         await _gate.WaitAsync(cancellationToken);
         try
         {
@@ -233,7 +242,10 @@ public sealed class DatabaseWorkspaceService
         // authority and resource rather than guessing the Azure cloud or tenant.
         var key = (profile.Id, profile.Endpoint.Trim().ToUpperInvariant(), profile.UserName.Trim().ToUpperInvariant());
         var session = _azureSqlSessions.GetOrAdd(key, _ => new AzureSqlTokenSession(profile.UserName,
-            new AzureSqlPersistentAuthenticationProvider(profile.Id, profile.Endpoint, profile.UserName, _logger)));
+            _rememberAzureSqlSignIn
+                ? new AzureSqlPersistentAuthenticationProvider(profile.Id, profile.Endpoint, profile.UserName, _logger)
+                : SqlAuthenticationProvider.GetProvider(SqlAuthenticationMethod.ActiveDirectoryInteractive)
+                    ?? throw new InvalidOperationException("Microsoft Entra interactive authentication is unavailable.")));
         var builder = new SqlConnectionStringBuilder(BuildConnectionString(profile, password));
         builder.Remove("Authentication");
         return new SqlConnection(builder.ConnectionString) { AccessTokenCallback = session.Callback };

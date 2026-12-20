@@ -8,6 +8,9 @@ const autocompleteIndexes = new WeakMap();
 
 const sqlKeywords = new Set(`add all alter and any as asc authorization backup begin between break browse bulk by cascade case cast check checkpoint close clustered coalesce collate column commit compute constraint contains containstable continue convert create cross current current_date current_time current_timestamp current_user cursor database dbcc deallocate declare default delete deny desc disk distinct distributed drop dump else end errlvl escape except exec execute exists exit external fetch file fillfactor for foreign freetext freetexttable from full function goto grant group having holdlock identity identity_insert if in index inner insert intersect into is join key kill left like lineno load national no nocheck nonclustered not null nullif of off offsets on open option or order outer over percent pivot plan precision primary print proc procedure public raiserror read readtext reconfigure references replication restore restrict return revoke right rollback rowcount rowguidcol rule save schema select session_user set setuser shutdown some statistics system_user table tablesample textsize then to top tran transaction trigger truncate try_convert try_parse union unique unpivot update updlock use user values varying view waitfor when where while with work writetext true false null`.toLowerCase().split(/\s+/));
 const sqlCompletionKeywords = `SELECT FROM WHERE JOIN INNER LEFT RIGHT FULL OUTER CROSS ON AND OR NOT IN EXISTS BETWEEN LIKE IS NULL DISTINCT TOP AS GROUP HAVING ORDER BY ASC DESC UNION ALL INSERT INTO VALUES UPDATE SET DELETE CASE WHEN THEN ELSE END WITH OFFSET FETCH NEXT ROWS ONLY` .split(/\s+/);
+const sqlReservedIdentifierKeywords = new Set(`key user password order table column index primary unique check references constraint group select insert update delete from where join having top percent identity default null current_user public authorization grant revoke open close read write exec execute procedure trigger view schema database backup restore cursor rowcount`.split(/\s+/));
+const mongoShellCompletions = `find findOne aggregate countDocuments estimatedDocumentCount distinct insertOne insertMany updateOne updateMany replaceOne deleteOne deleteMany findOneAndUpdate findOneAndDelete findOneAndReplace drop createIndex createIndexes indexes renameCollection stats`.split(/\s+/);
+const mongoOperatorCompletions = `$and $or $nor $not $in $nin $gt $gte $lt $lte $eq $ne $exists $regex $options $elemMatch $all $size $type $mod $text $where $set $unset $inc $mul $min $max $rename $push $pull $addToSet $pop $each $currentDate`.split(/\s+/);
 
 const escapeHtml = value => value.replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 
@@ -69,10 +72,55 @@ function renderEditor(editor) {
     const code = editor.querySelector(".repository-sql-query-highlight code");
     if (!input || !code) return;
     const source = input.value || "";
-    code.innerHTML = highlight(source, editor.dataset.engine === "mongodb");
+    const isMongo = editor.dataset.engine === "mongodb";
+    code.innerHTML = isMongo ? highlight(source, true) : highlightSqlWithDiagnostics(editor, source);
     const pre = code.parentElement;
     pre.scrollTop = input.scrollTop;
     pre.scrollLeft = input.scrollLeft;
+}
+
+function highlightSqlWithDiagnostics(editor, source) {
+    const diagnostics = [];
+    const pattern = /--[^\n]*|\/\*[\s\S]*?\*\/|'(?:''|[^'])*'|"(?:""|[^"])*"|\[[^\]]*\]|[A-Za-z_$#][\w$#]*/g;
+    for (const match of source.matchAll(pattern)) {
+        const value = match[0];
+        if (value.startsWith("--") || value.startsWith("/*") || value.startsWith("'") || value.startsWith('"') || value.startsWith("[")) continue;
+        const index = match.index;
+        const lower = value.toLowerCase();
+        if (!sqlReservedIdentifierKeywords.has(lower) || sqlCompletionKeywords.includes(value.toUpperCase())) continue;
+        const prefix = source.slice(0, index);
+        const selectMatches = [...prefix.matchAll(/\bselect\b/gi)];
+        const select = selectMatches.at(-1);
+        if (!select) continue;
+        const projectionStart = select.index + select[0].length;
+        const projectionPrefix = source.slice(projectionStart, index);
+        if (/\bfrom\b/i.test(projectionPrefix)) continue;
+        const from = source.slice(index + value.length).match(/^\s*from\b/i);
+        const remainder = from ? "" : source.slice(index + value.length, source.indexOf("\n", index + value.length) < 0 ? source.length : source.indexOf("\n", index + value.length));
+        const startsProjectionItem = !projectionPrefix.trim() || /,\s*$/.test(projectionPrefix);
+        const endsProjectionItem = Boolean(from) || /^\s*,/.test(remainder);
+        if (!startsProjectionItem || !endsProjectionItem) continue;
+        const replacement = "[" + value + "]";
+        const messageTemplate = editor.dataset.reservedKeywordWarning || "'{0}' is a reserved keyword. Use '[{1}]' for this column name.";
+        const message = messageTemplate.replace("{0}", value).replace("{1}", value);
+        diagnostics.push({ start: index, end: index + value.length, value, replacement, message });
+    }
+
+    let code = "";
+    let cursor = 0;
+    for (const diagnostic of diagnostics) {
+        code += highlight(source.slice(cursor, diagnostic.start), false);
+        code += `<span class="repository-sql-diagnostic" title="${escapeHtml(diagnostic.message)}">${highlight(source.slice(diagnostic.start, diagnostic.end), false)}</span>`;
+        cursor = diagnostic.end;
+    }
+    code += highlight(source.slice(cursor), false);
+    const message = editor.querySelector(".repository-sql-diagnostic-message");
+    if (message) {
+        const first = diagnostics.find(item => item.message);
+        message.textContent = first?.message || "";
+        message.hidden = !first;
+    }
+    return code;
 }
 
 export function refreshEditor(editor) {
@@ -86,7 +134,8 @@ function autocompleteContext(input, schema, indexes, engine, force) {
     const tokenMatch = before.match(/[\w$#]*$/);
     const token = tokenMatch?.[0] || "";
     const left = before.slice(0, before.length - token.length);
-    if (!force && token.length < 1 && !/(?:\bdb|(?:\[[^\]]+\]|[\w$#]+))\s*\.\s*$/i.test(left)) return null;
+    const mongoObjectContext = engine === "mongodb" && /\{[^}]*$/.test(left);
+    if (!force && token.length < 1 && !mongoObjectContext && !/(?:\bdb|(?:\[[^\]]+\]|[\w$#]+))\s*\.\s*$/i.test(left)) return null;
     if (/--[^\n]*$/.test(left) || /\/\*[^]*\*\/$/.test(left)) return null;
     const lower = left.toLowerCase();
     let candidates = [];
@@ -95,9 +144,19 @@ function autocompleteContext(input, schema, indexes, engine, force) {
     let isTableContext = false;
     let isQualifiedContext = false;
     if (engine === "mongodb") {
-        if (/\bdb\.$/i.test(left)) candidates = indexes.tables;
-        else if (/\.\s*(?:find|findone|aggregate|updateone|updatemany|deleteone|deletemany)\s*\(\s*\{[^}]*[,]?\s*$/i.test(left) || /\{\s*[\w$]*$/.test(left) || /,\s*[\w$]*$/.test(left))
-            candidates = indexes.columns;
+        const collectionPrefix = before.match(/\bdb\.([\w$]*)$/i);
+        const methodPrefix = before.match(/\bdb\.([\w$]+)\.([\w$]*)$/i);
+        if (methodPrefix) {
+            candidates = mongoShellCompletions;
+            isTableContext = true;
+        } else if (collectionPrefix) {
+            candidates = indexes.tables;
+            isTableContext = true;
+        } else if (mongoObjectContext || /,\s*[\w$]*$/.test(left)) {
+            candidates = [...mongoOperatorCompletions, ...indexes.columns];
+        } else if (/\bdb\.([\w$]+)\.(?:find|findone|aggregate|updateone|updatemany|deleteone|deletemany)\s*\(\s*$/i.test(before)) {
+            candidates = mongoShellCompletions;
+        }
     } else {
         const tableContext = before.match(/\b(?:from|join|update|into|table)\s+(?:\[?([\w$#]+)\]?\s*\.\s*)?\[?([\w$#]*)\]?$/i);
         if (tableContext) {

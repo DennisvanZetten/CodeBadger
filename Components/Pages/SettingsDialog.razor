@@ -73,6 +73,12 @@
                                          Min="0" Max="100000" Margin="Margin.Dense" Variant="Variant.Outlined" />
                     </fieldset>
 
+                    <fieldset class="repository-dialog-section general-settings-section">
+                        <legend>@L.T("Database")</legend>
+                        <MudSwitch @bind-Value="Settings.RememberAzureSqlSignIn" Color="Color.Primary" Label="@L.T("Remember Azure SQL sign-in between app starts")" />
+                        <MudText Typo="Typo.caption">@L.T("Uses secure system storage and may request Keychain access on macOS. Disable to use browser sign-in without a persistent cache.")</MudText>
+                    </fieldset>
+
                     <fieldset class="repository-dialog-section general-settings-section general-settings-sounds">
                         <legend>@L.T("Sound")</legend>
                         <div class="general-settings-sound-row">

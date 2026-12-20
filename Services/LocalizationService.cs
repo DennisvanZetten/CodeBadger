@@ -9,6 +9,8 @@ public sealed class LocalizationService
 
     private static readonly Dictionary<string, string[]> Texts = new(StringComparer.Ordinal)
     {
+        ["Remember Azure SQL sign-in between app starts"] = ["Remember Azure SQL sign-in between app starts", "Azure SQL-aanmelding onthouden tussen appstarts", "Azure-SQL-Anmeldung zwischen App-Starts speichern", "Mémoriser la connexion Azure SQL entre les démarrages"],
+        ["Uses secure system storage and may request Keychain access on macOS. Disable to use browser sign-in without a persistent cache."] = ["Uses secure system storage and may request Keychain access on macOS. Disable to use browser sign-in without a persistent cache.", "Gebruikt beveiligde systeemopslag en kan op macOS om Keychain-toegang vragen. Schakel uit voor browseraanmelding zonder blijvende cache.", "Verwendet sicheren Systemspeicher und kann unter macOS Schlüsselbundzugriff anfordern. Für Browseranmeldung ohne dauerhaften Cache deaktivieren.", "Utilise le stockage sécurisé du système et peut demander l’accès au trousseau sur macOS. Désactivez pour une connexion via navigateur sans cache persistant."],
         ["Select server"] = ["Select server", "Selecteer server", "Server auswählen", "Sélectionner un serveur"],
         ["Select database"] = ["Select database", "Selecteer database", "Datenbank auswählen", "Sélectionner une base de données"],
         ["Go to Definition (F12)"] = ["Go to Definition (F12)", "Naar definitie (F12)", "Zur Definition (F12)", "Aller à la définition (F12)"],

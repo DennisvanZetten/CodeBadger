@@ -665,6 +665,13 @@ public sealed class DatabaseWorkspaceService
             await using var command = connection.CreateCommand();
             command.CommandText = query;
             command.CommandTimeout = 60;
+            // Explicitly interrupt the command as well as passing the token to
+            // reader operations. CancelAsync runs this callback off the UI thread.
+            using var cancellationRegistration = cancellationToken.Register(() =>
+            {
+                try { command.Cancel(); }
+                catch (Exception) { /* The command may have completed or been disposed. */ }
+            });
             await using var reader = await command.ExecuteReaderAsync(cancellationToken);
             return await DatabaseResultReader.ReadAsync(reader, cancellationToken);
         }

@@ -1562,7 +1562,9 @@
         try
         {
             var password = await DatabaseWorkspace.GetPasswordAsync(selectedProfile.Id, cancellation.Token);
-            _result = await DatabaseWorkspace.ExecuteAsync(selectedProfile, password, executedQuery, cancellation.Token);
+            // Providers and result conversion may do synchronous work despite their
+            // async API. Keep it off the UI thread so Stop remains responsive.
+            _result = await Task.Run(() => DatabaseWorkspace.ExecuteAsync(selectedProfile, password, executedQuery, cancellation.Token), cancellation.Token);
             _resultsScrollbarNeedsAttach = _result.Columns.Count > 0;
             if (_result.IsError)
                 Logger.LogWarning("Database query failed on profile {ProfileName}, database {Database} after {DurationMs} ms.",
@@ -1573,7 +1575,7 @@
                     selectedProfile.Name, selectedProfile.Database,
                     System.Diagnostics.Stopwatch.GetElapsedTime(queryStartedAt).TotalMilliseconds, _result.Rows.Count);
         }
-        catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
+        catch (Exception) when (cancellation.IsCancellationRequested)
         {
             _result = new DatabaseQueryResult { Message = L.T("Query canceled."), IsError = true };
             Logger.LogInformation("Database query canceled on profile {ProfileName}, database {Database} after {DurationMs} ms.",
@@ -1794,7 +1796,13 @@
         await rendered.Task;
     }
 
-    private void CancelRunningQuery() => _activeQueryCancellation?.Cancel();
+    private async Task CancelRunningQueryAsync()
+    {
+        var cancellation = _activeQueryCancellation;
+        if (cancellation is null) return;
+        try { await cancellation.CancelAsync(); }
+        catch (ObjectDisposedException) { }
+    }
 
     private Task EndQueryProgressAsync(CancellationTokenSource cancellation)
     {
@@ -2551,6 +2559,8 @@
     private async Task LoadEditableRowsAsync(string objectName)
     {
         if (_connectedProfile is null) return;
+        var profile = _connectedProfile.ForDatabase(_selectedDatabase);
+        var database = _selectedDatabase;
         var cancellation = await BeginQueryProgressAsync();
         _result = null;
         _editableResult = null;
@@ -2558,9 +2568,9 @@
         await DetachResultsScrollbarAsync();
         try
         {
-            var password = await DatabaseWorkspace.GetPasswordAsync(_connectedProfile.Id, cancellation.Token);
-            _editableResult = await DatabaseWorkspace.GetEditableRowsAsync(_connectedProfile.ForDatabase(_selectedDatabase), password,
-                _selectedDatabase, objectName, 200, cancellation.Token);
+            var password = await DatabaseWorkspace.GetPasswordAsync(profile.Id, cancellation.Token);
+            _editableResult = await Task.Run(() => DatabaseWorkspace.GetEditableRowsAsync(profile, password,
+                database, objectName, 200, cancellation.Token), cancellation.Token);
             _editableOriginal = CloneEditableResult(_editableResult);
             _resultsScrollbarNeedsAttach = _editableResult.Columns.Count > 0;
             SetStatus(L.T("Loaded {0} editable rows. Only changed values will be saved.", _editableResult.Rows.Count), false);
@@ -2682,7 +2692,7 @@
     {
         if (_queryInProgress)
         {
-            CancelRunningQuery();
+            await CancelRunningQueryAsync();
             return;
         }
         await RunEditedQueryAsync();

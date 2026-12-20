@@ -7,6 +7,7 @@ const autocompleteSchemas = new WeakMap();
 const autocompleteIndexes = new WeakMap();
 
 const sqlKeywords = new Set(`add all alter and any as asc authorization backup begin between break browse bulk by cascade case cast check checkpoint close clustered coalesce collate column commit compute constraint contains containstable continue convert create cross current current_date current_time current_timestamp current_user cursor database dbcc deallocate declare default delete deny desc disk distinct distributed drop dump else end errlvl escape except exec execute exists exit external fetch file fillfactor for foreign freetext freetexttable from full function goto grant group having holdlock identity identity_insert if in index inner insert intersect into is join key kill left like lineno load national no nocheck nonclustered not null nullif of off offsets on open option or order outer over percent pivot plan precision primary print proc procedure public raiserror read readtext reconfigure references replication restore restrict return revoke right rollback rowcount rowguidcol rule save schema select session_user set setuser shutdown some statistics system_user table tablesample textsize then to top tran transaction trigger truncate try_convert try_parse union unique unpivot update updlock use user values varying view waitfor when where while with work writetext true false null`.toLowerCase().split(/\s+/));
+const sqlCompletionKeywords = `SELECT FROM WHERE JOIN INNER LEFT RIGHT FULL OUTER CROSS ON AND OR NOT IN EXISTS BETWEEN LIKE IS NULL DISTINCT TOP AS GROUP HAVING ORDER BY ASC DESC UNION ALL INSERT INTO VALUES UPDATE SET DELETE CASE WHEN THEN ELSE END WITH OFFSET FETCH NEXT ROWS ONLY` .split(/\s+/);
 
 const escapeHtml = value => value.replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 
@@ -92,6 +93,7 @@ function autocompleteContext(input, schema, indexes, engine, force) {
     let completions = null;
     let completeTableNameOnly = false;
     let isTableContext = false;
+    let isQualifiedContext = false;
     if (engine === "mongodb") {
         if (/\bdb\.$/i.test(left)) candidates = indexes.tables;
         else if (/\.\s*(?:find|findone|aggregate|updateone|updatemany|deleteone|deletemany)\s*\(\s*\{[^}]*[,]?\s*$/i.test(left) || /\{\s*[\w$]*$/.test(left) || /,\s*[\w$]*$/.test(left))
@@ -116,6 +118,7 @@ function autocompleteContext(input, schema, indexes, engine, force) {
         } else {
             const qualifier = left.match(/(?:\[([^\]]+)\]|([\w$#]+))\s*\.\s*$/);
             if (qualifier) {
+                isQualifiedContext = true;
                 const name = qualifier[1] || qualifier[2];
                 const references = [...lower.matchAll(/\b(?:from|join)\s+((?:\[[^\]]+\]|[\w$#]+)(?:\s*\.\s*(?:\[[^\]]+\]|[\w$#]+))?)(?:\s+(?:as\s+)?([\w$#]+))?/g)];
                 const alias = references.find(match => match[2] === name.toLowerCase() && !sqlKeywords.has(match[2]));
@@ -135,6 +138,8 @@ function autocompleteContext(input, schema, indexes, engine, force) {
             }
         }
     }
+    if (engine !== "mongodb" && !isTableContext && !isQualifiedContext)
+        candidates = [...sqlCompletionKeywords, ...candidates];
     if (force && !token) candidates = indexes.items;
     const normalizedToken = (tableContextToken(before) ?? token).toLowerCase();
     const matches = [];

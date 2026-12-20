@@ -73,33 +73,36 @@ function renderEditor(editor) {
     if (!input || !code) return;
     const source = input.value || "";
     const isMongo = editor.dataset.engine === "mongodb";
-    code.innerHTML = isMongo ? highlight(source, true) : highlightSqlWithDiagnostics(editor, source);
+    try { code.innerHTML = highlightWithDiagnostics(editor, source, isMongo); }
+    catch { code.innerHTML = highlight(source, isMongo); }
     const pre = code.parentElement;
     pre.scrollTop = input.scrollTop;
     pre.scrollLeft = input.scrollLeft;
 }
 
-function highlightSqlWithDiagnostics(editor, source) {
+function highlightWithDiagnostics(editor, source, isMongo) {
     const parserDiagnostics = JSON.parse(editor.querySelector(".repository-sql-diagnostics")?.value || "[]");
-    const diagnostics = [...parserDiagnostics.map(item => ({
+    const diagnostics = parserDiagnostics.map(item => ({
         start: item.start ?? item.Start,
         end: item.end ?? item.End,
         message: item.message ?? item.Message
-    })), ...findReservedIdentifierDiagnostics(editor, source)]
+    }));
+    if (!isMongo) diagnostics.push(...findReservedIdentifierDiagnostics(editor, source));
+    const visibleDiagnostics = diagnostics
         .filter(item => Number.isInteger(item.start) && Number.isInteger(item.end) && item.start >= 0 && item.end <= source.length)
         .sort((left, right) => left.start - right.start);
     let code = "";
     let cursor = 0;
-    for (const diagnostic of diagnostics) {
+    for (const diagnostic of visibleDiagnostics) {
         if (diagnostic.start < cursor) continue;
-        code += highlight(source.slice(cursor, diagnostic.start), false);
-        code += `<span class="repository-sql-diagnostic" title="${escapeHtml(diagnostic.message || "SQL syntax error")}">${highlight(source.slice(diagnostic.start, diagnostic.end), false)}</span>`;
+        code += highlight(source.slice(cursor, diagnostic.start), isMongo);
+        code += `<span class="repository-sql-diagnostic" title="${escapeHtml(diagnostic.message || "Syntax error")}">${highlight(source.slice(diagnostic.start, diagnostic.end), isMongo)}</span>`;
         cursor = diagnostic.end;
     }
-    code += highlight(source.slice(cursor), false);
+    code += highlight(source.slice(cursor), isMongo);
     const message = editor.querySelector(".repository-sql-diagnostic-message");
     if (message) {
-        const first = diagnostics.find(item => item.message?.includes("reserved keyword")) || diagnostics[0];
+        const first = visibleDiagnostics.find(item => item.message?.includes("reserved keyword")) || visibleDiagnostics[0];
         message.textContent = first?.message || "";
         message.hidden = !first;
     }

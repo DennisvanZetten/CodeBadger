@@ -376,7 +376,9 @@
                             <pre class="repository-sql-query-highlight" aria-hidden="true"><code></code></pre>
                             <div class="repository-sql-autocomplete" role="listbox" aria-label="@L.T("SQL suggestions")" hidden></div>
                             <div class="repository-sql-diagnostic-message" role="status" aria-live="polite" hidden></div>
-                            <input type="hidden" class="repository-sql-diagnostics" value="@System.Text.Json.JsonSerializer.Serialize(_activeSqlDiagnostics.Select(item => new { start = item.Start, end = item.End, message = item.Message }))" />
+                            <input type="hidden" class="repository-sql-diagnostics" value="@System.Text.Json.JsonSerializer.Serialize(ActiveTabProfile?.Engine == DatabaseEngine.MongoDb
+                                ? _activeMongoDiagnostics.Select(item => new { start = item.Start, end = item.End, message = item.Message })
+                                : _activeSqlDiagnostics.Select(item => new { start = item.Start, end = item.End, message = item.Message }))" />
                             <textarea class="repository-sql-query-input" spellcheck="false" aria-label="@L.T("Query editor")"
                                       placeholder="@(ActiveTabProfile?.Engine == DatabaseEngine.MongoDb ? "db.collection.find({})" : "SELECT TOP (100) * FROM dbo.TableName;")"
                                       @bind="activeTab.Text" @bind:event="oninput" @bind:after="OnQueryTextChanged"></textarea>
@@ -736,6 +738,7 @@
     private readonly System.Collections.Concurrent.ConcurrentDictionary<(Guid ProfileId, string Endpoint, string Database), Task<IReadOnlyDictionary<string, IReadOnlyList<string>>>> _autocompleteSchemaTasks = new();
     private IReadOnlyDictionary<string, IReadOnlyList<string>> _activeAutocompleteSchema = new Dictionary<string, IReadOnlyList<string>>(StringComparer.OrdinalIgnoreCase);
     private IReadOnlyList<TSqlDiagnostic> _activeSqlDiagnostics = [];
+    private IReadOnlyList<MongoQueryDiagnostic> _activeMongoDiagnostics = [];
     private sealed class SqlConnectionState(DatabaseConnectionProfile profile, IReadOnlyList<string> databases)
     {
         public DatabaseConnectionProfile Profile { get; } = profile;
@@ -1447,13 +1450,16 @@
         _sqlDiagnosticsCancellation?.Dispose();
         var cancellation = _sqlDiagnosticsCancellation = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
         var revision = ++_sqlDiagnosticsRevision;
-        if (ActiveTabProfile?.Engine == DatabaseEngine.MongoDb || string.IsNullOrWhiteSpace(source))
+        if (string.IsNullOrWhiteSpace(source))
         {
             _activeSqlDiagnostics = [];
+            _activeMongoDiagnostics = [];
             return;
         }
 
-        _ = AnalyzeSqlDiagnosticsAsync(source, revision, cancellation.Token);
+        _ = ActiveTabProfile?.Engine == DatabaseEngine.MongoDb
+            ? AnalyzeMongoDiagnosticsAsync(source, revision, cancellation.Token)
+            : AnalyzeSqlDiagnosticsAsync(source, revision, cancellation.Token);
     }
 
     private async Task AnalyzeSqlDiagnosticsAsync(string source, int revision, CancellationToken cancellationToken)
@@ -1467,6 +1473,25 @@
                 if (cancellationToken.IsCancellationRequested || revision != _sqlDiagnosticsRevision ||
                     _activeTab?.Text != source || ActiveTabProfile?.Engine == DatabaseEngine.MongoDb) return;
                 _activeSqlDiagnostics = diagnostics;
+                _activeMongoDiagnostics = [];
+                StateHasChanged();
+            });
+        }
+        catch (OperationCanceledException) { }
+    }
+
+    private async Task AnalyzeMongoDiagnosticsAsync(string source, int revision, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await Task.Delay(450, cancellationToken);
+            var diagnostics = await Task.Run(() => MongoQueryDiagnostics.Analyze(source), cancellationToken);
+            await InvokeAsync(() =>
+            {
+                if (cancellationToken.IsCancellationRequested || revision != _sqlDiagnosticsRevision ||
+                    _activeTab?.Text != source || ActiveTabProfile?.Engine != DatabaseEngine.MongoDb) return;
+                _activeMongoDiagnostics = diagnostics;
+                _activeSqlDiagnostics = [];
                 StateHasChanged();
             });
         }

@@ -137,25 +137,14 @@ function autocompleteContext(input, schema, indexes, engine, force) {
     }
     if (force && !token) candidates = indexes.items;
     const normalizedToken = (tableContextToken(before) ?? token).toLowerCase();
-    let low = 0;
-    let high = candidates.length;
-    if (normalizedToken) {
-        while (low < high) {
-            const middle = (low + high) >>> 1;
-            const candidate = candidates[middle];
-            const sortText = isTableContext ? candidate.split(".").at(-1).toLowerCase() : candidate.toLowerCase();
-            if (sortText < normalizedToken) low = middle + 1;
-            else high = middle;
-        }
-    }
     const matches = [];
-    for (let i = low; i < candidates.length && matches.length < 40; i++) {
-        const candidate = candidates[i];
+    for (const candidate of candidates) {
         const matchText = isTableContext ? candidate.split(".").at(-1).toLowerCase() : candidate.toLowerCase();
-        if (normalizedToken && !matchText.startsWith(normalizedToken)) break;
+        if (normalizedToken && !matchText.includes(normalizedToken)) continue;
         matches.push({ label: candidate, insertText: completions
             ? (completeTableNameOnly ? candidate.split(".").at(-1) : candidate)
             : candidate });
+        if (matches.length >= 40) break;
     }
     return matches.length ? { token, start: cursor - token.length, end: cursor, items: matches } : null;
 }
@@ -215,11 +204,19 @@ function acceptAutocomplete(editor, index = 0) {
     } else {
         input.setRangeText(item.insertText, context.start, context.end, "end");
     }
+    const popup = editor.querySelector(".repository-sql-autocomplete");
+    if (popup) popup.hidden = true;
+    editor._autocompleteContext = null;
+    editor._autocompleteSuppressNextInput = true;
     input.dispatchEvent(new Event("input", { bubbles: true }));
     input.focus();
 }
 
 function autocompleteKeydown(editor, event) {
+    if (editor?._autocompleteUpdateFrame) {
+        window.cancelAnimationFrame(editor._autocompleteUpdateFrame);
+        editor._autocompleteUpdateFrame = 0;
+    }
     const popup = editor.querySelector(".repository-sql-autocomplete");
     const visible = popup && !popup.hidden;
     if ((event.ctrlKey || event.metaKey) && event.code === "Space") {
@@ -626,7 +623,20 @@ export function attach(layout, queryArea, editor, dotNetReference) {
         const input = currentEditor.querySelector(".repository-sql-query-input");
         if (!input) continue;
         const onInput = () => renderEditor(currentEditor);
-        const onAutocompleteInput = () => window.requestAnimationFrame(() => updateAutocomplete(currentEditor));
+        const onAutocompleteInput = () => {
+            if (currentEditor._autocompleteSuppressNextInput) {
+                currentEditor._autocompleteSuppressNextInput = false;
+                const popup = currentEditor.querySelector(".repository-sql-autocomplete");
+                if (popup) popup.hidden = true;
+                return;
+            }
+            if (currentEditor._autocompleteUpdateFrame)
+                window.cancelAnimationFrame(currentEditor._autocompleteUpdateFrame);
+            currentEditor._autocompleteUpdateFrame = window.requestAnimationFrame(() => {
+                currentEditor._autocompleteUpdateFrame = 0;
+                updateAutocomplete(currentEditor);
+            });
+        };
         const onAutocompleteKeydown = event => autocompleteKeydown(currentEditor, event);
         const onAutocompleteClick = () => updateAutocomplete(currentEditor);
         const onContextMenu = event => {
@@ -646,15 +656,15 @@ export function attach(layout, queryArea, editor, dotNetReference) {
         input.addEventListener("input", onAutocompleteInput);
         input.addEventListener("keydown", onAutocompleteKeydown);
         input.addEventListener("click", onAutocompleteClick);
-        input.addEventListener("keyup", onAutocompleteClick);
         input.addEventListener("contextmenu", onContextMenu);
         input.addEventListener("scroll", onScroll);
         listeners.push(() => {
+            if (currentEditor._autocompleteUpdateFrame)
+                window.cancelAnimationFrame(currentEditor._autocompleteUpdateFrame);
             input.removeEventListener("input", onInput);
             input.removeEventListener("input", onAutocompleteInput);
             input.removeEventListener("keydown", onAutocompleteKeydown);
             input.removeEventListener("click", onAutocompleteClick);
-            input.removeEventListener("keyup", onAutocompleteClick);
             input.removeEventListener("contextmenu", onContextMenu);
             input.removeEventListener("scroll", onScroll);
         });

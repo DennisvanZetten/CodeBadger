@@ -39,6 +39,7 @@
                 <RepositoryEditorSearch @key="_searchInstanceKey" @ref="_searchComponent" Overlay="@(_settings?.ShowRepositoryEditorSearchBar != true)" Query="@_searchQuery" QueryChanged="SearchQueryChanged"
                                         SearchAll="@_searchAll" SearchAllChanged="SearchScopeChanged"
                                         EditorHost="@ActiveEditorHost" Closed="CloseSearch"
+                                        SearchPreview="@ActiveMarkdownPreview" PreviewHost="@ActiveMarkdownPreviewHost"
                                         SearchRequested="ExecuteSearchAsync" ReplaceAllRequested="ReplaceAllFilesAsync" />
                 </div>
             }
@@ -344,7 +345,7 @@
                          </div>
                          @if (IsMarkdownFile(_selectedPath) && !IsMarkdownEditing(_selectedPath))
                          {
-                             <div class="repository-editor-markdown-preview"><MarkdownContent Content="@_content" /></div>
+                             <div class="repository-editor-markdown-preview" @ref="_markdownPreviewHost"><MarkdownContent Content="@_content" /></div>
                          }
                 }
                 </div>
@@ -398,7 +399,7 @@
                         </div>
                         @if (IsMarkdownFile(splitTab.Path) && !splitTab.IsMarkdownEditing)
                         {
-                            <div class="repository-editor-markdown-preview"><MarkdownContent Content="@splitTab.Content" /></div>
+                            <div class="repository-editor-markdown-preview" @ref="_splitMarkdownPreviewHost"><MarkdownContent Content="@splitTab.Content" /></div>
                         }
                     </div>
                 }
@@ -862,9 +863,11 @@
     private string? _splitOrientation;
     private bool _isSplitEditorRendered;
     private ElementReference _splitEditorHost;
+    private ElementReference _splitMarkdownPreviewHost;
     private ElementReference _editorPaneSplitter;
     private int _editorSplitRatio = 50;
     private ElementReference _editorHost;
+    private ElementReference _markdownPreviewHost;
     private ElementReference _referenceTable;
     private ElementReference _referenceResizer;
     private ElementReference _peekSourceHost;
@@ -1710,6 +1713,8 @@
     }
 
     private ElementReference ActiveEditorHost => _splitPath == _selectedPath && _isSplitEditorRendered ? _splitEditorHost : _editorHost;
+    private bool ActiveMarkdownPreview => _selectedPath is not null && IsMarkdownFile(_selectedPath) && !IsMarkdownEditing(_selectedPath);
+    private ElementReference ActiveMarkdownPreviewHost => _splitPath == _selectedPath && _isSplitEditorRendered ? _splitMarkdownPreviewHost : _markdownPreviewHost;
     private bool ActiveEditorRendered => _splitPath == _selectedPath ? _isSplitEditorRendered : _isEditorRendered;
 
     private async Task<bool> ConfirmWebProjectTrustAsync()

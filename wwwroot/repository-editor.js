@@ -76,6 +76,72 @@ window.codeBadgerEditor = {
     getContent: function (host) {
         return host?.querySelector(".repository-code-input")?.value ?? "";
     },
+    getMarkdownPreviewText: function (host) {
+        const preview = host?.querySelector(".markdown-content") ?? host;
+        return preview?.textContent ?? "";
+    },
+    setMarkdownSearchHighlights: function (host, matches, activeIndex, length) {
+        const preview = host?.querySelector(".markdown-content") ?? host;
+        if (!preview) return;
+        preview.querySelectorAll("mark.repository-search-match").forEach(mark => mark.replaceWith(...mark.childNodes));
+        preview.normalize();
+        if (!length || !matches?.length) return;
+
+        const nodes = [];
+        const walker = document.createTreeWalker(preview, NodeFilter.SHOW_TEXT);
+        let node;
+        let fullText = "";
+        let position = 0;
+        while ((node = walker.nextNode())) {
+            const value = node.nodeValue ?? "";
+            if (!value.length) continue;
+            nodes.push({ node, start: position, end: position + value.length });
+            fullText += value;
+            position += value.length;
+        }
+
+        for (let matchIndex = matches.length - 1; matchIndex >= 0; matchIndex--) {
+            const start = matches[matchIndex];
+            const end = start + length;
+            if (start < 0 || end > fullText.length) continue;
+            const first = nodes.find(item => start >= item.start && start < item.end);
+            const last = nodes.find(item => end > item.start && end <= item.end);
+            if (!first || !last) continue;
+            const range = document.createRange();
+            range.setStart(first.node, start - first.start);
+            range.setEnd(last.node, end - last.start);
+            const mark = document.createElement("mark");
+            mark.className = `repository-search-match${matchIndex === activeIndex ? " is-active" : ""}`;
+            mark.append(range.extractContents());
+            range.insertNode(mark);
+        }
+    },
+    goToMarkdownSearchResult: function (host, index, length) {
+        const preview = host?.querySelector(".markdown-content") ?? host;
+        if (!preview) return;
+        const activeMark = preview.querySelector("mark.repository-search-match.is-active");
+        if (activeMark) {
+            activeMark.scrollIntoView({ block: "center", inline: "nearest" });
+            return;
+        }
+        const walker = document.createTreeWalker(preview, NodeFilter.SHOW_TEXT);
+        let node;
+        let position = 0;
+        while ((node = walker.nextNode())) {
+            const value = node.nodeValue ?? "";
+            if (index >= position && index < position + value.length) {
+                const range = document.createRange();
+                range.setStart(node, index - position);
+                range.setEnd(node, Math.min(value.length, index - position + length));
+                const rect = range.getBoundingClientRect();
+                const container = preview.closest(".repository-editor-markdown-preview");
+                if (container && rect.height)
+                    container.scrollTop += rect.top - container.getBoundingClientRect().top - container.clientHeight / 2;
+                return;
+            }
+            position += value.length;
+        }
+    },
     setContent: function (host, content) {
         const input = host?.querySelector(".repository-code-input");
         if (!input) return;

@@ -4,7 +4,7 @@
 <div class="repository-editor-search-panel @(_searchAll ? "is-search-all" : "is-find-current") @(_replaceExpanded ? "has-replace" : null) @(Overlay ? "is-overlay" : null)" role="search">
     <div class="repository-editor-search-input-row">
         <button type="button" class="repository-editor-search-collapse" aria-label="@L.T(_replaceExpanded ? "Collapse Replace" : "Expand Replace")"
-                title="@L.T(_replaceExpanded ? "Collapse Replace" : "Expand Replace")" aria-expanded="@_replaceExpanded" @onclick="ToggleReplaceAsync">
+                title="@L.T(_replaceExpanded ? "Collapse Replace" : "Expand Replace")" aria-expanded="@_replaceExpanded" disabled="@SearchPreview" @onclick="ToggleReplaceAsync">
             <MudIcon Icon="@(_replaceExpanded ? Icons.Material.Filled.ExpandMore : Icons.Material.Filled.ChevronRight)" Size="Size.Small" />
         </button>
         <input @ref="_input" class="repository-editor-search-input" type="text" @bind="_query" @bind:event="oninput" @bind:after="QueryChangedAsync"
@@ -34,7 +34,7 @@
                 title="@(string.IsNullOrEmpty(_query) ? L.T("Close search") : L.T("Clear search"))" @onclick="ClearOrCloseAsync">×</button>
     </div>
 
-    @if (_replaceExpanded)
+    @if (_replaceExpanded && !SearchPreview)
     {
         <div class="repository-editor-replace-row">
             <input class="repository-editor-search-input" type="text" @bind="_replacement" @bind:event="oninput"
@@ -59,6 +59,8 @@
     [Parameter] public EventCallback Closed { get; set; }
     [Parameter] public EventCallback SearchRequested { get; set; }
     [Parameter] public EventCallback<string> ReplaceAllRequested { get; set; }
+    [Parameter] public ElementReference PreviewHost { get; set; }
+    [Parameter] public bool SearchPreview { get; set; }
 
     private ElementReference _input;
     private string _query = string.Empty;
@@ -68,12 +70,20 @@
     private bool _searchAll;
     private bool _scopeMenuOpen;
     private bool _replaceExpanded;
+    private int _refreshVersion;
+    private bool _lastSearchPreview;
+    private bool _refreshAfterRender;
     private string _replacement = string.Empty;
     private string Placeholder => L.T(_searchAll ? "Search in repository" : "Search in current file");
     private string SearchModeTitle => L.T(_searchAll ? "Search in current file (⌘F)" : "Search in repository (⌘⇧F)");
 
     protected override void OnParametersSet()
     {
+        if (_lastSearchPreview != SearchPreview)
+        {
+            _lastSearchPreview = SearchPreview;
+            _refreshAfterRender = true;
+        }
         if (_lastParameterQuery != Query)
         {
             _query = Query;
@@ -84,6 +94,11 @@
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
+        if (_refreshAfterRender)
+        {
+            _refreshAfterRender = false;
+            if (!string.IsNullOrWhiteSpace(_query)) await RefreshMatchesAsync();
+        }
         if (firstRender)
         {
             if (!string.IsNullOrWhiteSpace(_query)) await RefreshMatchesAsync();
@@ -95,10 +110,9 @@
     {
         await QueryChanged.InvokeAsync(_query);
         _currentMatch = -2;
-        if (_searchAll)
-            _findMatches = [];
-        else
-            await RefreshMatchesAsync();
+        if (_searchAll) _findMatches = [];
+        await RefreshMatchesAsync();
+        await InvokeAsync(StateHasChanged);
     }
 
     private Task ToggleReplaceAsync()
@@ -201,11 +215,7 @@
             _findMatches = [];
             _currentMatch = -2;
             await QueryChanged.InvokeAsync(string.Empty);
-            if (!_searchAll)
-            {
-                try { await JS.InvokeVoidAsync("codeBadgerEditor.setSearchHighlights", EditorHost, Array.Empty<int>(), -1, 0); }
-                catch (JSException) { }
-            }
+            await RefreshMatchesAsync();
             try { await _input.FocusAsync(); }
             catch (JSException) { }
             return;
@@ -232,17 +242,25 @@
 
     private async Task RefreshMatchesAsync(int? nextMatchPosition = null)
     {
+        var refreshVersion = ++_refreshVersion;
+        var query = _query;
         if (_searchAll || string.IsNullOrEmpty(_query))
         {
             _findMatches = [];
             _currentMatch = -2;
-            await JS.InvokeVoidAsync("codeBadgerEditor.setSearchHighlights", EditorHost, Array.Empty<int>(), -1, 0);
+            if (SearchPreview)
+                await JS.InvokeVoidAsync("codeBadgerEditor.setMarkdownSearchHighlights", PreviewHost, Array.Empty<int>(), -1, 0);
+            else
+                await JS.InvokeVoidAsync("codeBadgerEditor.setSearchHighlights", EditorHost, Array.Empty<int>(), -1, 0);
             return;
         }
         try
         {
-            var content = await JS.InvokeAsync<string>("codeBadgerEditor.getContent", EditorHost);
-            _findMatches = FindMatches(content, _query);
+            var content = SearchPreview
+                ? await JS.InvokeAsync<string>("codeBadgerEditor.getMarkdownPreviewText", PreviewHost)
+                : await JS.InvokeAsync<string>("codeBadgerEditor.getContent", EditorHost);
+            if (refreshVersion != _refreshVersion || query != _query) return;
+            _findMatches = FindMatches(content, query);
             if (_findMatches.Count == 0) _currentMatch = -2;
             else if (nextMatchPosition is int nextPosition)
             {
@@ -250,11 +268,27 @@
                 if (_currentMatch < 0) _currentMatch = 0;
             }
             else _currentMatch = 0;
+            if (refreshVersion != _refreshVersion || query != _query) return;
+            if (SearchPreview)
+                await JS.InvokeVoidAsync("codeBadgerEditor.setMarkdownSearchHighlights", PreviewHost, _findMatches, _currentMatch, query.Length);
+            else
+                await JS.InvokeVoidAsync("codeBadgerEditor.setSearchHighlights", EditorHost, _findMatches, _currentMatch, query.Length);
             if (_currentMatch >= 0)
-                await JS.InvokeVoidAsync("codeBadgerEditor.goToSearchResult", EditorHost, _findMatches[_currentMatch], _query.Length, false, false);
-            await JS.InvokeVoidAsync("codeBadgerEditor.setSearchHighlights", EditorHost, _findMatches, _currentMatch, _query.Length);
+            {
+                if (SearchPreview)
+                    await JS.InvokeVoidAsync("codeBadgerEditor.goToMarkdownSearchResult", PreviewHost, _findMatches[_currentMatch], query.Length);
+                else
+                    await JS.InvokeVoidAsync("codeBadgerEditor.goToSearchResult", EditorHost, _findMatches[_currentMatch], query.Length, false, false);
+            }
         }
-        catch (JSException) { _findMatches = []; _currentMatch = -2; }
+        catch (JSException)
+        {
+            if (refreshVersion == _refreshVersion)
+            {
+                _findMatches = [];
+                _currentMatch = -2;
+            }
+        }
     }
 
     private async Task MoveMatchAsync(int direction)
@@ -262,8 +296,16 @@
         if (_findMatches.Count == 0) return;
         if (_currentMatch == -2) _currentMatch = direction > 0 ? -1 : 0;
         _currentMatch = (_currentMatch + direction + _findMatches.Count) % _findMatches.Count;
-        await JS.InvokeVoidAsync("codeBadgerEditor.goToSearchResult", EditorHost, _findMatches[_currentMatch], _query.Length, false, false);
-        await JS.InvokeVoidAsync("codeBadgerEditor.setSearchHighlights", EditorHost, _findMatches, _currentMatch, _query.Length);
+        if (SearchPreview)
+        {
+            await JS.InvokeVoidAsync("codeBadgerEditor.setMarkdownSearchHighlights", PreviewHost, _findMatches, _currentMatch, _query.Length);
+            await JS.InvokeVoidAsync("codeBadgerEditor.goToMarkdownSearchResult", PreviewHost, _findMatches[_currentMatch], _query.Length);
+        }
+        else
+        {
+            await JS.InvokeVoidAsync("codeBadgerEditor.setSearchHighlights", EditorHost, _findMatches, _currentMatch, _query.Length);
+            await JS.InvokeVoidAsync("codeBadgerEditor.goToSearchResult", EditorHost, _findMatches[_currentMatch], _query.Length, false, false);
+        }
         await InvokeAsync(StateHasChanged);
     }
 

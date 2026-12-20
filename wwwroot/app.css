@@ -5433,6 +5433,12 @@ body.repository-sql-resizing-y * { cursor: row-resize !important; }
 .repository-sql-execution-database .mud-input-control .mud-input,
 .repository-sql-execution-database .mud-input-slot { height: 1.5rem; min-height: 1.5rem; font-size: 0.72rem; }
 .repository-sql-execution-database .mud-input-slot { padding-top: 0; padding-bottom: 0; }
+.repository-sql-execution-database.mud-input-control { flex: 0 0 auto; margin: 0; align-self: center; }
+.repository-sql-execution-database > .mud-input-control-input-container,
+.repository-sql-execution-database .mud-input { height: 1.35rem; min-height: 1.35rem; }
+.repository-sql-execution-database .mud-input-slot { height: 1.35rem; min-height: 1.35rem; padding: 0 0.35rem; font-size: 0.72rem; line-height: 1.35rem; }
+.repository-sql-execution-database .mud-input-adornment { margin: 0 0.2rem; }
+.repository-sql-execution-database .mud-input-adornment .mud-icon-root { font-size: 1rem; }
 .repository-sql-run-stop.mud-button-root { height: 1.5rem; min-height: 1.5rem; min-width: 3.5rem; padding: 0.1rem 0.45rem; font-size: 0.7rem; line-height: 1.2; }
 
 .repository-sql-bottom-tabs { gap: 0.2rem; padding: 0.08rem 0.5rem 0; font-size: 0.72rem; }

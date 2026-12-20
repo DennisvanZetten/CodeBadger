@@ -479,6 +479,44 @@ public sealed class DatabaseWorkspaceService
         return columns;
     }
 
+    public async Task<IReadOnlyDictionary<string, IReadOnlyList<string>>> GetAutocompleteSchemaAsync(
+        DatabaseConnectionProfile profile, string password, string database, CancellationToken cancellationToken = default)
+    {
+        if (profile.Engine == DatabaseEngine.MongoDb)
+        {
+            var collections = await GetObjectsAsync(profile, password, database, cancellationToken);
+            var schema = new ConcurrentDictionary<string, IReadOnlyList<string>>(StringComparer.OrdinalIgnoreCase);
+            foreach (var collection in collections)
+                schema[collection] = [];
+            await Parallel.ForEachAsync(collections.Take(30), new ParallelOptions
+            {
+                CancellationToken = cancellationToken,
+                MaxDegreeOfParallelism = 4
+            }, async (collection, token) =>
+            {
+                var fields = await GetColumnsAsync(profile, password, database, collection, token);
+                schema[collection] = fields;
+            });
+            return schema;
+        }
+
+        await using var connection = CreateSqlConnection(profile.ForDatabase(database), password);
+        await connection.OpenAsync(cancellationToken);
+        await using var command = connection.CreateCommand();
+        command.CommandText = "SELECT c.TABLE_SCHEMA, c.TABLE_NAME, c.COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS c JOIN INFORMATION_SCHEMA.TABLES t ON t.TABLE_SCHEMA = c.TABLE_SCHEMA AND t.TABLE_NAME = c.TABLE_NAME WHERE t.TABLE_TYPE = 'BASE TABLE' ORDER BY c.TABLE_SCHEMA, c.TABLE_NAME, c.ORDINAL_POSITION";
+        var columnsByTable = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        while (await reader.ReadAsync(cancellationToken))
+        {
+            var table = $"{reader.GetString(0)}.{reader.GetString(1)}";
+            if (!columnsByTable.TryGetValue(table, out var columns))
+                columnsByTable[table] = columns = [];
+            columns.Add(reader.GetString(2));
+        }
+        return columnsByTable.ToDictionary(pair => pair.Key,
+            pair => (IReadOnlyList<string>)pair.Value, StringComparer.OrdinalIgnoreCase);
+    }
+
     public async Task<IReadOnlyList<string>> GetObjectPropertiesAsync(DatabaseConnectionProfile profile, string password,
         string database, string objectName, CancellationToken cancellationToken = default)
     {

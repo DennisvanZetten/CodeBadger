@@ -3,6 +3,8 @@ const resultScrollbars = new WeakMap();
 const columnResizers = new WeakMap();
 const settingsClickAwayListeners = new WeakMap();
 const queryTimers = new WeakMap();
+const autocompleteSchemas = new WeakMap();
+const autocompleteIndexes = new WeakMap();
 
 const sqlKeywords = new Set(`add all alter and any as asc authorization backup begin between break browse bulk by cascade case cast check checkpoint close clustered coalesce collate column commit compute constraint contains containstable continue convert create cross current current_date current_time current_timestamp current_user cursor database dbcc deallocate declare default delete deny desc disk distinct distributed drop dump else end errlvl escape except exec execute exists exit external fetch file fillfactor for foreign freetext freetexttable from full function goto grant group having holdlock identity identity_insert if in index inner insert intersect into is join key kill left like lineno load national no nocheck nonclustered not null nullif of off offsets on open option or order outer over percent pivot plan precision primary print proc procedure public raiserror read readtext reconfigure references replication restore restrict return revoke right rollback rowcount rowguidcol rule save schema select session_user set setuser shutdown some statistics system_user table tablesample textsize then to top tran transaction trigger truncate try_convert try_parse union unique unpivot update updlock use user values varying view waitfor when where while with work writetext true false null`.toLowerCase().split(/\s+/));
 
@@ -74,6 +76,200 @@ function renderEditor(editor) {
 
 export function refreshEditor(editor) {
     if (editor) renderEditor(editor);
+}
+
+function autocompleteContext(input, schema, indexes, engine, force) {
+    const source = input.value;
+    const cursor = input.selectionStart;
+    const before = source.slice(0, cursor);
+    const tokenMatch = before.match(/[\w$#]*$/);
+    const token = tokenMatch?.[0] || "";
+    const left = before.slice(0, before.length - token.length);
+    if (!force && token.length < 1 && !/(?:\bdb|(?:\[[^\]]+\]|[\w$#]+))\s*\.\s*$/i.test(left)) return null;
+    if (/--[^\n]*$/.test(left) || /\/\*[^]*\*\/$/.test(left)) return null;
+    const lower = left.toLowerCase();
+    let candidates = [];
+    let completions = null;
+    let completeTableNameOnly = false;
+    let isTableContext = false;
+    if (engine === "mongodb") {
+        if (/\bdb\.$/i.test(left)) candidates = indexes.tables;
+        else if (/\.\s*(?:find|findone|aggregate|updateone|updatemany|deleteone|deletemany)\s*\(\s*\{[^}]*[,]?\s*$/i.test(left) || /\{\s*[\w$]*$/.test(left) || /,\s*[\w$]*$/.test(left))
+            candidates = indexes.columns;
+    } else {
+        const tableContext = before.match(/\b(?:from|join|update|into|table)\s+(?:\[?([\w$#]+)\]?\s*\.\s*)?\[?([\w$#]*)\]?$/i);
+        if (tableContext) {
+            isTableContext = true;
+            const schemaName = tableContext[1]?.toLowerCase();
+            completeTableNameOnly = Boolean(schemaName);
+            const typedTable = tableContext[2] || "";
+            const tableToken = typedTable.toLowerCase();
+            candidates = schemaName ? indexes.tablesBySchema[schemaName] || [] : indexes.tablesByName;
+            completions = candidates
+                .filter(table => {
+                    const parts = table.split(".");
+                    const name = parts.at(-1);
+                    const tableSchema = parts.length > 1 ? parts.at(-2) : "";
+                    return (!schemaName || tableSchema.toLowerCase() === schemaName) &&
+                        (!tableToken || name.toLowerCase().startsWith(tableToken));
+                });
+        } else {
+            const qualifier = left.match(/(?:\[([^\]]+)\]|([\w$#]+))\s*\.\s*$/);
+            if (qualifier) {
+                const name = qualifier[1] || qualifier[2];
+                const references = [...lower.matchAll(/\b(?:from|join)\s+((?:\[[^\]]+\]|[\w$#]+)(?:\s*\.\s*(?:\[[^\]]+\]|[\w$#]+))?)(?:\s+(?:as\s+)?([\w$#]+))?/g)];
+                const alias = references.find(match => match[2] === name.toLowerCase() && !sqlKeywords.has(match[2]));
+                const physicalName = alias?.[1].replace(/\[|\]/g, "").replace(/\s/g, "").toLowerCase() || name.toLowerCase();
+                const table = Object.keys(schema).find(key => key.toLowerCase() === physicalName || key.split(".").at(-1).toLowerCase() === physicalName);
+                if (table) candidates = schema[table];
+                else if (!alias) candidates = indexes.tables
+                    .filter(key => key.split(".").length > 1 && key.split(".").at(-2).toLowerCase() === physicalName)
+                    .flatMap(key => schema[key]);
+            } else {
+                const refs = [...lower.matchAll(/\b(?:from|join)\s+((?:\[[^\]]+\]|[\w$#]+)(?:\s*\.\s*(?:\[[^\]]+\]|[\w$#]+))?)(?:\s+(?:as\s+)?([\w$#]+))?/g)];
+                const tables = refs.map(match => {
+                    const full = match[1].replace(/\[|\]/g, "").replace(/\s/g, "");
+                    return Object.keys(schema).find(key => key.toLowerCase() === full || key.split(".").at(-1).toLowerCase() === full.split(".").at(-1));
+                }).filter(Boolean);
+                candidates = tables.length ? tables.flatMap(table => schema[table]) : indexes.columns;
+            }
+        }
+    }
+    if (force && !token) candidates = indexes.items;
+    const normalizedToken = (tableContextToken(before) ?? token).toLowerCase();
+    let low = 0;
+    let high = candidates.length;
+    if (normalizedToken) {
+        while (low < high) {
+            const middle = (low + high) >>> 1;
+            const candidate = candidates[middle];
+            const sortText = isTableContext ? candidate.split(".").at(-1).toLowerCase() : candidate.toLowerCase();
+            if (sortText < normalizedToken) low = middle + 1;
+            else high = middle;
+        }
+    }
+    const matches = [];
+    for (let i = low; i < candidates.length && matches.length < 40; i++) {
+        const candidate = candidates[i];
+        const matchText = isTableContext ? candidate.split(".").at(-1).toLowerCase() : candidate.toLowerCase();
+        if (normalizedToken && !matchText.startsWith(normalizedToken)) break;
+        matches.push({ label: candidate, insertText: completions
+            ? (completeTableNameOnly ? candidate.split(".").at(-1) : candidate)
+            : candidate });
+    }
+    return matches.length ? { token, start: cursor - token.length, end: cursor, items: matches } : null;
+}
+
+function tableContextToken(before) {
+    const match = before.match(/\b(?:from|join|update|into|table)\s+(?:\[?[\w$#]+\]?\s*\.\s*)?\[?([\w$#]*)\]?$/i);
+    return match?.[1] ?? null;
+}
+
+function positionAutocomplete(editor, input, popup) {
+    const style = getComputedStyle(input);
+    const line = input.value.slice(0, input.selectionStart).split("\n").at(-1);
+    const canvas = positionAutocomplete.canvas ||= document.createElement("canvas");
+    const context = canvas.getContext("2d");
+    context.font = style.font;
+    const x = input.offsetLeft + parseFloat(style.paddingLeft) + context.measureText(line).width - input.scrollLeft;
+    const lineNumber = input.value.slice(0, input.selectionStart).split("\n").length - 1;
+    const y = input.offsetTop + parseFloat(style.paddingTop) + lineNumber * parseFloat(style.lineHeight) - input.scrollTop;
+    const maxLeft = Math.max(0, editor.clientWidth - popup.offsetWidth - 8);
+    popup.style.left = `${Math.min(Math.max(4, x), maxLeft)}px`;
+    popup.style.top = `${Math.min(Math.max(4, y + parseFloat(style.lineHeight)), Math.max(4, editor.clientHeight - popup.offsetHeight - 4))}px`;
+}
+
+function updateAutocomplete(editor, forced = false) {
+    const input = editor?.querySelector(".repository-sql-query-input");
+    const popup = editor?.querySelector(".repository-sql-autocomplete");
+    if (!input || !popup) return;
+    if (document.activeElement !== input && document.activeElement !== popup) { popup.hidden = true; return; }
+    const schema = autocompleteSchemas.get(editor) || {};
+    const context = autocompleteContext(input, schema, autocompleteIndexes.get(editor) || { tables: [], columns: [], items: [] }, editor.dataset.engine, forced);
+    popup.replaceChildren();
+    if (!context) { popup.hidden = true; editor._autocompleteContext = null; return; }
+    editor._autocompleteContext = context;
+    for (const [index, item] of context.items.entries()) {
+        const option = document.createElement("button");
+        option.type = "button";
+        option.className = `repository-sql-autocomplete-item${index === 0 ? " active" : ""}`;
+        option.setAttribute("role", "option");
+        option.setAttribute("aria-selected", index === 0 ? "true" : "false");
+        option.textContent = item.label;
+        option.addEventListener("mousedown", event => event.preventDefault());
+        option.addEventListener("click", () => acceptAutocomplete(editor, index));
+        popup.append(option);
+    }
+    popup.hidden = false;
+    positionAutocomplete(editor, input, popup);
+}
+
+function acceptAutocomplete(editor, index = 0) {
+    const input = editor?.querySelector(".repository-sql-query-input");
+    const context = editor?._autocompleteContext;
+    if (!input || !context || !context.items[index]) return;
+    const item = context.items[index];
+    const typed = input.value.slice(context.start, context.end);
+    if (item.insertText.toLowerCase().startsWith(typed.toLowerCase())) {
+        input.setRangeText(item.insertText.slice(typed.length), context.end, context.end, "end");
+    } else {
+        input.setRangeText(item.insertText, context.start, context.end, "end");
+    }
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    input.focus();
+}
+
+function autocompleteKeydown(editor, event) {
+    const popup = editor.querySelector(".repository-sql-autocomplete");
+    const visible = popup && !popup.hidden;
+    if ((event.ctrlKey || event.metaKey) && event.code === "Space") {
+        event.preventDefault();
+        updateAutocomplete(editor, true);
+        return;
+    }
+    if (!visible) return;
+    const options = [...popup.querySelectorAll("[role=option]")];
+    let selected = Math.max(0, options.findIndex(option => option.getAttribute("aria-selected") === "true"));
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+        event.preventDefault();
+        selected = (selected + (event.key === "ArrowDown" ? 1 : options.length - 1)) % options.length;
+        options.forEach((option, index) => option.setAttribute("aria-selected", index === selected ? "true" : "false"));
+        options[selected]?.scrollIntoView({ block: "nearest" });
+    } else if (event.key === "Enter" || event.key === "Tab") {
+        event.preventDefault();
+        acceptAutocomplete(editor, selected);
+    } else if (event.key === "Escape") {
+        popup.hidden = true;
+    }
+}
+
+export function setAutocompleteSchema(editor, schema) {
+    if (!editor) return;
+    const normalized = {};
+    const uniqueSorted = values => [...new Map(values.map(value => [value.toLowerCase(), value])).values()]
+        .sort((a, b) => a.toLowerCase() < b.toLowerCase() ? -1 : a.toLowerCase() > b.toLowerCase() ? 1 : 0);
+    for (const [table, columns] of Object.entries(schema && typeof schema === "object" ? schema : {}))
+        normalized[table] = uniqueSorted(Array.isArray(columns) ? columns : []);
+    const tables = uniqueSorted(Object.keys(normalized));
+    const tablesByName = [...tables].sort((a, b) => {
+        const left = a.split(".").at(-1).toLowerCase();
+        const right = b.split(".").at(-1).toLowerCase();
+        return left < right ? -1 : left > right ? 1 : a.toLowerCase().localeCompare(b.toLowerCase());
+    });
+    const tablesBySchema = {};
+    for (const table of tables) {
+        const parts = table.split(".");
+        if (parts.length < 2) continue;
+        const schemaName = parts.at(-2).toLowerCase();
+        (tablesBySchema[schemaName] ||= []).push(table);
+    }
+    for (const schemaTables of Object.values(tablesBySchema))
+        schemaTables.sort((a, b) => a.split(".").at(-1).toLowerCase().localeCompare(b.split(".").at(-1).toLowerCase()));
+    const columns = uniqueSorted(Object.values(normalized).flat());
+    const items = uniqueSorted([...tables, ...columns]);
+    autocompleteSchemas.set(editor, normalized);
+    autocompleteIndexes.set(editor, { tables, tablesByName, tablesBySchema, columns, items });
+    updateAutocomplete(editor);
 }
 
 export function highlightAiQueries(host) {
@@ -430,6 +626,9 @@ export function attach(layout, queryArea, editor, dotNetReference) {
         const input = currentEditor.querySelector(".repository-sql-query-input");
         if (!input) continue;
         const onInput = () => renderEditor(currentEditor);
+        const onAutocompleteInput = () => window.requestAnimationFrame(() => updateAutocomplete(currentEditor));
+        const onAutocompleteKeydown = event => autocompleteKeydown(currentEditor, event);
+        const onAutocompleteClick = () => updateAutocomplete(currentEditor);
         const onContextMenu = event => {
             const start = input.selectionStart;
             const end = input.selectionEnd;
@@ -444,10 +643,18 @@ export function attach(layout, queryArea, editor, dotNetReference) {
             if (pre) { pre.scrollTop = input.scrollTop; pre.scrollLeft = input.scrollLeft; }
         };
         input.addEventListener("input", onInput);
+        input.addEventListener("input", onAutocompleteInput);
+        input.addEventListener("keydown", onAutocompleteKeydown);
+        input.addEventListener("click", onAutocompleteClick);
+        input.addEventListener("keyup", onAutocompleteClick);
         input.addEventListener("contextmenu", onContextMenu);
         input.addEventListener("scroll", onScroll);
         listeners.push(() => {
             input.removeEventListener("input", onInput);
+            input.removeEventListener("input", onAutocompleteInput);
+            input.removeEventListener("keydown", onAutocompleteKeydown);
+            input.removeEventListener("click", onAutocompleteClick);
+            input.removeEventListener("keyup", onAutocompleteClick);
             input.removeEventListener("contextmenu", onContextMenu);
             input.removeEventListener("scroll", onScroll);
         });

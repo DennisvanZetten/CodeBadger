@@ -372,6 +372,7 @@
                         else
                         {
                             <pre class="repository-sql-query-highlight" aria-hidden="true"><code></code></pre>
+                            <div class="repository-sql-autocomplete" role="listbox" aria-label="@L.T("SQL suggestions")" hidden></div>
                             <textarea class="repository-sql-query-input" spellcheck="false" aria-label="@L.T("Query editor")"
                                       placeholder="@(ActiveTabProfile?.Engine == DatabaseEngine.MongoDb ? "db.collection.find({})" : "SELECT TOP (100) * FROM dbo.TableName;")"
                                       @bind="activeTab.Text" @bind:event="oninput" @bind:after="ScheduleQuerySessionSave"></textarea>
@@ -728,6 +729,8 @@
 
     private readonly List<DatabaseQueryTab> _tabs = [];
     private readonly Dictionary<Guid, QueryResultState> _tabResults = [];
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<(Guid ProfileId, string Endpoint, string Database), Task<IReadOnlyDictionary<string, IReadOnlyList<string>>>> _autocompleteSchemaTasks = new();
+    private IReadOnlyDictionary<string, IReadOnlyList<string>> _activeAutocompleteSchema = new Dictionary<string, IReadOnlyList<string>>(StringComparer.OrdinalIgnoreCase);
     private sealed class SqlConnectionState(DatabaseConnectionProfile profile, IReadOnlyList<string> databases)
     {
         public DatabaseConnectionProfile Profile { get; } = profile;
@@ -809,6 +812,8 @@
     private ElementReference _resultsScrollbar;
     private ElementReference _mongoDocumentsHost;
     private string _editorBindingKey = string.Empty;
+    private string _autocompleteBindingKey = string.Empty;
+    private int _autocompleteSchemaVersion;
     private int _queryCounter;
     private Guid _activeTabId;
     private DatabaseQueryTab? _activeTab => _tabs.FirstOrDefault(tab => tab.Id == _activeTabId);
@@ -1355,6 +1360,7 @@
             _statusIsError = false;
         }
         if (saveSession) ScheduleQuerySessionSave();
+        StartAutocompleteSchemaLoad();
     }
 
     private void BindTabToCurrentEnvironment(DatabaseQueryTab tab)
@@ -1391,6 +1397,66 @@
         connection.ExpandedObject = _expandedObject;
         connection.Objects = _objects;
         connection.Columns = _columns;
+    }
+
+    private void StartAutocompleteSchemaLoad()
+    {
+        _autocompleteSchemaVersion++;
+        _activeAutocompleteSchema = new Dictionary<string, IReadOnlyList<string>>(StringComparer.OrdinalIgnoreCase);
+        _autocompleteBindingKey = string.Empty;
+        if (_activeTab is not { ConnectionProfileId: { } profileId } tab || !ActiveTabEnvironmentMatches ||
+            !_connectedProfiles.ContainsKey(profileId) || string.IsNullOrWhiteSpace(tab.Database)) return;
+
+        var profile = ActiveTabProfile;
+        if (profile is null) return;
+        var identity = (profile.Id, profile.Endpoint, tab.Database);
+        if (_autocompleteSchemaTasks.TryGetValue(identity, out var cachedTask))
+        {
+            if (cachedTask.IsCompletedSuccessfully)
+            {
+                _activeAutocompleteSchema = cachedTask.Result;
+                return;
+            }
+            _ = ApplyAutocompleteSchemaAsync(identity, profile, tab.Id, _autocompleteSchemaVersion, cachedTask);
+            return;
+        }
+
+        var task = LoadAutocompleteSchemaAsync(profile, tab.Database);
+        if (_autocompleteSchemaTasks.TryAdd(identity, task))
+            _ = ApplyAutocompleteSchemaAsync(identity, profile, tab.Id, _autocompleteSchemaVersion, task);
+        else if (_autocompleteSchemaTasks.TryGetValue(identity, out cachedTask))
+            _ = ApplyAutocompleteSchemaAsync(identity, profile, tab.Id, _autocompleteSchemaVersion, cachedTask);
+    }
+
+    private async Task<IReadOnlyDictionary<string, IReadOnlyList<string>>> LoadAutocompleteSchemaAsync(
+        DatabaseConnectionProfile profile, string database)
+    {
+        var password = await DatabaseWorkspace.GetPasswordAsync(profile.Id, _lifetime.Token);
+        return await DatabaseWorkspace.GetAutocompleteSchemaAsync(profile.ForDatabase(database), password, database, _lifetime.Token);
+    }
+
+    private async Task ApplyAutocompleteSchemaAsync(
+        (Guid ProfileId, string Endpoint, string Database) identity, DatabaseConnectionProfile profile,
+        Guid tabId, int version, Task<IReadOnlyDictionary<string, IReadOnlyList<string>>> schemaTask)
+    {
+        try
+        {
+            var schema = await schemaTask;
+            await InvokeAsync(() =>
+            {
+                if (_activeTabId != tabId || _autocompleteSchemaVersion != version || ActiveTabProfile?.Id != identity.ProfileId ||
+                    !string.Equals(ActiveTabProfile.Endpoint, identity.Endpoint, StringComparison.OrdinalIgnoreCase) ||
+                    !string.Equals(_activeTab?.Database, identity.Database, StringComparison.OrdinalIgnoreCase)) return;
+                _activeAutocompleteSchema = schema;
+                StateHasChanged();
+            });
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception exception)
+        {
+            _autocompleteSchemaTasks.TryRemove(identity, out _);
+            Logger.LogDebug(exception, "Could not load SQL editor autocomplete metadata for {Database}.", identity.Database);
+        }
     }
 
     private async Task ToggleDatabaseAsync(string database)
@@ -1504,6 +1570,7 @@
         SyncActiveConnectionState();
         _splittersNeedAttach = true;
         ScheduleQuerySessionSave();
+        StartAutocompleteSchemaLoad();
     }
 
     private async Task SelectTabServerAsync(string? value)
@@ -2086,6 +2153,7 @@
         };
         _tabs.Add(tab);
         _activeTabId = tab.Id;
+        StartAutocompleteSchemaLoad();
         _connectionStatusTabActive = false;
         _aiAssistantTabActive = false;
         _splittersNeedAttach = true;
@@ -2233,6 +2301,7 @@
         {
             _selectedDatabase = string.Empty;
         }
+        StartAutocompleteSchemaLoad();
         RestoreTabResults(id);
         ScheduleQuerySessionSave();
     }
@@ -2312,6 +2381,7 @@
             await DetachResultsScrollbarAsync();
             _tabs.Add(tab);
             _activeTabId = tab.Id;
+            StartAutocompleteSchemaLoad();
             _connectionStatusTabActive = false;
             _aiAssistantTabActive = false;
             _splittersNeedAttach = true;
@@ -2746,6 +2816,15 @@
                 // The textarea can also be updated by Blazor, without an input event.
                 if (_activeTab is not null)
                     await _sqlEditorModule.InvokeVoidAsync("refreshEditor", _activeQueryEditor);
+            }
+            var autocompleteKey = _activeTab is { ConnectionProfileId: { } autocompleteProfileId } autocompleteTab &&
+                                  _activeAutocompleteSchema.Count > 0
+                ? $"{autocompleteTab.Id}:{autocompleteProfileId}:{autocompleteTab.Database}:{_activeAutocompleteSchema.Count}"
+                : $"{_activeTabId}:empty";
+            if (_autocompleteBindingKey != autocompleteKey)
+            {
+                await _sqlEditorModule.InvokeVoidAsync("setAutocompleteSchema", _activeQueryEditor, _activeAutocompleteSchema);
+                _autocompleteBindingKey = autocompleteKey;
             }
             if (IsMongoResult && _activeTab?.MongoJsonView == true && _result is { MongoDocuments.Count: > 0 })
                 await _sqlEditorModule.InvokeVoidAsync("highlightMongoDocuments", _mongoDocumentsHost);

@@ -436,7 +436,13 @@
                           <MudButton Size="Size.Small" Variant="Variant.Outlined" Disabled="@AgentUpdates.IsChecking"
                                      OnClick="RefreshAgentUpdatesAsync">@L.T("Check for agent updates")</MudButton>
                       }
-                       <MudText Typo="Typo.caption" Color="Color.Secondary">@_agentConfigPath</MudText>
+                        <MudStack Row="true" AlignItems="AlignItems.Center" Justify="Justify.SpaceBetween" Spacing="2">
+                            <MudText Typo="Typo.caption" Color="Color.Secondary" Style="overflow-wrap:anywhere">@_agentConfigPath</MudText>
+                            <MudButton Size="Size.Small" Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.FolderOpen"
+                                       OnClick="OpenAgentConfigInFileManager" Disabled="@string.IsNullOrWhiteSpace(_agentConfigPath)">
+                                @L.T("Show in file manager")
+                            </MudButton>
+                        </MudStack>
                      @if (!StartupDetection.IsAgentAvailable(_selectedAgent))
                      {
                          <MudAlert Severity="Severity.Warning" Variant="Variant.Outlined">@L.T("{0} was not detected. Its settings are read-only until it is available.", _selectedAgent)</MudAlert>
@@ -1105,6 +1111,58 @@
         {
             _isLoadingAgentConfig = false;
             await InvokeAsync(StateHasChanged);
+        }
+    }
+
+    private void OpenAgentConfigInFileManager()
+    {
+        if (string.IsNullOrWhiteSpace(_agentConfigPath))
+            return;
+
+        try
+        {
+            var configPath = Path.GetFullPath(_agentConfigPath);
+            var pathToOpen = configPath;
+            var selectFile = File.Exists(configPath);
+            if (!selectFile && !Directory.Exists(pathToOpen))
+            {
+                pathToOpen = Path.GetDirectoryName(configPath) ?? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+                while (!Directory.Exists(pathToOpen))
+                {
+                    var parent = Path.GetDirectoryName(pathToOpen);
+                    if (string.IsNullOrEmpty(parent) || parent == pathToOpen)
+                        throw new DirectoryNotFoundException("No existing directory was found for the agent configuration.");
+                    pathToOpen = parent;
+                }
+            }
+
+            var startInfo = new System.Diagnostics.ProcessStartInfo
+            {
+                UseShellExecute = false,
+                CreateNoWindow = true
+            };
+            if (OperatingSystem.IsWindows())
+            {
+                startInfo.FileName = "explorer.exe";
+                startInfo.ArgumentList.Add(selectFile ? $"/select,{configPath}" : pathToOpen);
+            }
+            else if (OperatingSystem.IsMacCatalyst() || OperatingSystem.IsMacOS())
+            {
+                startInfo.FileName = "/usr/bin/open";
+                if (selectFile) startInfo.ArgumentList.Add("-R");
+                startInfo.ArgumentList.Add(selectFile ? configPath : pathToOpen);
+            }
+            else
+            {
+                startInfo.FileName = "xdg-open";
+                startInfo.ArgumentList.Add(selectFile ? Path.GetDirectoryName(configPath)! : pathToOpen);
+            }
+
+            System.Diagnostics.Process.Start(startInfo);
+        }
+        catch (Exception exception)
+        {
+            Snackbar.Add(L.T("Could not open agent config location: {0}", exception.Message), Severity.Error);
         }
     }
 

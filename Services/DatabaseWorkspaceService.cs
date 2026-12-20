@@ -773,7 +773,7 @@ public sealed class DatabaseWorkspaceService
         };
     }
 
-    public async Task<bool> ReplaceMongoDocumentAsync(DatabaseConnectionProfile profile, string password,
+    public async Task<string?> ReplaceMongoDocumentAsync(DatabaseConnectionProfile profile, string password,
         string database, string collectionName, string originalJson, string replacementJson,
         CancellationToken cancellationToken = default)
     {
@@ -783,12 +783,29 @@ public sealed class DatabaseWorkspaceService
             throw new InvalidOperationException("The MongoDB document has no _id and cannot be safely replaced.");
         if (replacement.TryGetValue("_id", out var replacementId) && !replacementId.Equals(id))
             throw new InvalidOperationException("The MongoDB document _id cannot be changed.");
-        replacement["_id"] = id;
+        var collection = CreateMongoClient(profile, password).GetDatabase(database)
+            .GetCollection<BsonDocument>(collectionName);
+        var existing = await collection.Find(new BsonDocument("_id", id)).FirstOrDefaultAsync(cancellationToken);
+        if (existing is null) return null;
 
-        var result = await CreateMongoClient(profile, password).GetDatabase(database)
-            .GetCollection<BsonDocument>(collectionName)
-            .ReplaceOneAsync(new BsonDocument("_id", id), replacement, cancellationToken: cancellationToken);
-        return result.MatchedCount > 0;
+        // Results may have been generated from a projection. Apply only changes
+        // made to fields visible in the result so hidden fields are not discarded.
+        foreach (var element in original)
+        {
+            if (element.Name == "_id") continue;
+            if (!replacement.TryGetValue(element.Name, out var updatedValue))
+                existing.Remove(element.Name);
+            else if (!element.Value.Equals(updatedValue))
+                existing[element.Name] = updatedValue;
+        }
+        foreach (var element in replacement)
+        {
+            if (element.Name != "_id" && !original.Contains(element.Name))
+                existing[element.Name] = element.Value;
+        }
+
+        await collection.ReplaceOneAsync(new BsonDocument("_id", id), existing, cancellationToken: cancellationToken);
+        return existing.ToJson(new MongoDB.Bson.IO.JsonWriterSettings { Indent = true });
     }
 
     public async Task<bool> DeleteMongoDocumentAsync(DatabaseConnectionProfile profile, string password,
@@ -805,7 +822,7 @@ public sealed class DatabaseWorkspaceService
         return result.DeletedCount > 0;
     }
 
-    public async Task InsertMongoDocumentAsync(DatabaseConnectionProfile profile, string password,
+    public async Task<string> InsertMongoDocumentAsync(DatabaseConnectionProfile profile, string password,
         string database, string collectionName, string documentJson,
         CancellationToken cancellationToken = default)
     {
@@ -814,6 +831,7 @@ public sealed class DatabaseWorkspaceService
         await CreateMongoClient(profile, password).GetDatabase(database)
             .GetCollection<BsonDocument>(collectionName)
             .InsertOneAsync(document, cancellationToken: cancellationToken);
+        return document.ToJson(new MongoDB.Bson.IO.JsonWriterSettings { Indent = true });
     }
 
     public static string CloneMongoDocumentJson(string documentJson)

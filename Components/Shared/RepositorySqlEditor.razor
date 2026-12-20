@@ -1,4 +1,5 @@
 @implements IAsyncDisposable
+@using MongoDB.Bson
 @inject DatabaseWorkspaceService DatabaseWorkspace
 @inject RepositorySqlAiSessionStore AiSessions
 @inject RepositorySqlEditorSessionService SqlEditorSessions
@@ -1837,16 +1838,45 @@
             // Parse before opening the connection so invalid JSON is an inline-edit validation error.
             _ = MongoDB.Bson.BsonDocument.Parse(_editingMongoDocumentJson);
             var password = await DatabaseWorkspace.GetPasswordAsync(profile.Id, _lifetime.Token);
+            string savedDocument;
             if (_editingMongoDocumentIsClone)
-                await DatabaseWorkspace.InsertMongoDocumentAsync(profile, password, _selectedDatabase,
+                savedDocument = await DatabaseWorkspace.InsertMongoDocumentAsync(profile, password, _selectedDatabase,
                     _result.MongoCollectionName, _editingMongoDocumentJson, _lifetime.Token);
-            else if (!await DatabaseWorkspace.ReplaceMongoDocumentAsync(profile, password, _selectedDatabase,
-                         _result.MongoCollectionName, _editingMongoOriginalJson, _editingMongoDocumentJson, _lifetime.Token))
-                throw new InvalidOperationException(L.T("The document was not found; it may have been changed or deleted by another user."));
+            else
+                savedDocument = await DatabaseWorkspace.ReplaceMongoDocumentAsync(profile, password, _selectedDatabase,
+                    _result.MongoCollectionName, _editingMongoOriginalJson, _editingMongoDocumentJson, _lifetime.Token)
+                    ?? throw new InvalidOperationException(L.T("The document was not found; it may have been changed or deleted by another user."));
 
+            var editedIndex = _editingMongoDocumentIndex.Value;
+            var updatedDocuments = _result.MongoDocuments.ToList();
+            if (_editingMongoDocumentIsClone)
+            {
+                updatedDocuments.Insert(Math.Min(editedIndex + 1, updatedDocuments.Count), savedDocument);
+            }
+            else
+            {
+                updatedDocuments[editedIndex] = savedDocument;
+            }
+            var mongoColumns = updatedDocuments.SelectMany(json => MongoDB.Bson.BsonDocument.Parse(json).Names)
+                .Distinct(StringComparer.Ordinal).ToArray();
+            var mongoRows = updatedDocuments.Select(json =>
+            {
+                var bson = MongoDB.Bson.BsonDocument.Parse(json);
+                return (IReadOnlyList<string?>)mongoColumns.Select(column =>
+                    bson.TryGetValue(column, out var value) ? value.ToJson() : null).ToArray();
+            }).ToArray();
+            _result = new DatabaseQueryResult
+            {
+                Columns = mongoColumns,
+                Rows = mongoRows,
+                MongoDocuments = updatedDocuments,
+                MongoCollectionName = _result.MongoCollectionName,
+                Message = L.T("{0} document(s).", updatedDocuments.Count)
+            };
             CancelMongoDocumentEdit();
-            await ExecuteQueryAsync();
             Snackbar.Add(L.T("MongoDB document saved."), Severity.Success);
+            await InvokeAsync(StateHasChanged);
+            ScheduleQuerySessionSave();
         }
         catch (Exception exception) { SetStatus(L.T("Could not save MongoDB document: {0}", exception.Message), true); }
         finally { _mongoDocumentBusy = false; }

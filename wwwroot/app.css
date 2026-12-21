@@ -5648,7 +5648,7 @@ body.repository-sql-resizing-y * { cursor: row-resize !important; }
 .repository-sql-autocomplete { position: absolute; z-index: 8; min-width: 12rem; max-width: min(32rem, calc(100% - 0.5rem)); max-height: 16rem; overflow: auto; padding: 0.2rem; border: 1px solid var(--mud-palette-divider); border-radius: 0.35rem; background: var(--mud-palette-surface); box-shadow: 0 0.3rem 1rem #0005; font: 0.78rem/1.35 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
 .repository-sql-autocomplete[hidden] { display: none; }
 .repository-sql-autocomplete-item { display: block; width: 100%; overflow: hidden; padding: 0.25rem 0.45rem; border: 0; border-radius: 0.2rem; background: transparent; color: var(--mud-palette-text-primary); text-align: left; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
-.repository-sql-autocomplete-item:hover, .repository-sql-autocomplete-item.active, .repository-sql-autocomplete-item[aria-selected="true"] { background: color-mix(in srgb, var(--mud-palette-primary) 18%, transparent); }
+.repository-sql-autocomplete-item[aria-selected="true"] { background: color-mix(in srgb, var(--mud-palette-primary) 18%, transparent); }
 .repository-sql-query-input {
     resize: none;
     outline: none;

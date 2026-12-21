@@ -383,8 +383,7 @@
                                 : _activeSqlDiagnostics.Select(item => new { start = item.Start, end = item.End, message = item.Message }))" />
                             <textarea class="repository-sql-query-input" spellcheck="false" aria-label="@L.T("Query editor")"
                                       data-query-text="@activeTab.Text"
-                                      placeholder="@(ActiveTabProfile?.Engine == DatabaseEngine.MongoDb ? "db.collection.find({})" : "SELECT TOP (100) * FROM dbo.TableName;")"
-                                      ></textarea>
+                                      placeholder="@(ActiveTabProfile?.Engine == DatabaseEngine.MongoDb ? "db.collection.find({})" : "SELECT TOP (100) * FROM dbo.TableName;")"></textarea>
                         }
                         @if (_queryInProgress)
                         {
@@ -1030,13 +1029,11 @@
     [JSInvokable]
     public Task SetQueryTextAsync(string tabId, string source)
     {
-        if (!Guid.TryParse(tabId, out var id) || _tabs.FirstOrDefault(tab => tab.Id == id) is not { } tab)
+        if (!Guid.TryParse(tabId, out var id) || _tabs.FirstOrDefault(tab => tab.Id == id) is not { } tab || tab.Text == source)
             return Task.CompletedTask;
 
         tab.Text = source;
-        if (_activeTabId != id) return Task.CompletedTask;
-
-        ScheduleSqlDiagnostics(source);
+        if (_activeTabId == id) ScheduleSqlDiagnostics(source);
         ScheduleQuerySessionSave();
         return Task.CompletedTask;
     }
@@ -3078,7 +3075,7 @@
             {
                 // The textarea can also be updated by Blazor, without an input event.
                 if (_activeTab is not null)
-                    await _sqlEditorModule.InvokeVoidAsync("refreshEditor", _activeQueryEditor, _activeTab.Text);
+                    await _sqlEditorModule.InvokeVoidAsync("refreshEditor", _activeQueryEditor);
             }
             var autocompleteKey = _activeTab is { ConnectionProfileId: { } autocompleteProfileId } autocompleteTab &&
                                   _activeAutocompleteSchema.Count > 0

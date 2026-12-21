@@ -1,4 +1,5 @@
 const attached = new WeakMap();
+const queryTextByInput = new WeakMap();
 const resultScrollbars = new WeakMap();
 const columnResizers = new WeakMap();
 const settingsClickAwayListeners = new WeakMap();
@@ -170,12 +171,15 @@ function findReservedIdentifierDiagnostics(editor, source) {
     return diagnostics;
 }
 
-export function refreshEditor(editor, queryText) {
-    if (!editor) return;
+export function refreshEditor(editor) {
+    if (typeof editor?.querySelector !== "function") return;
     const input = editor.querySelector(".repository-sql-query-input");
-    if (input && document.activeElement !== input && !input._queryEditorFocused &&
-        typeof queryText === "string" && input.value !== queryText) {
-        input.value = queryText;
+    if (input) {
+        const queryText = input.dataset.queryText ?? "";
+        if (queryTextByInput.get(input) !== queryText) {
+            queryTextByInput.set(input, queryText);
+            if (!editor._queryTextSyncTimer && input.value !== queryText) input.value = queryText;
+        }
     }
     renderEditor(editor);
 }
@@ -298,7 +302,7 @@ function updateAutocomplete(editor, forced = false) {
     for (const [index, item] of context.items.entries()) {
         const option = document.createElement("button");
         option.type = "button";
-        option.className = `repository-sql-autocomplete-item${index === 0 ? " active" : ""}`;
+        option.className = "repository-sql-autocomplete-item";
         option.setAttribute("role", "option");
         option.setAttribute("aria-selected", index === 0 ? "true" : "false");
         option.textContent = item.label;
@@ -347,11 +351,7 @@ function autocompleteKeydown(editor, event) {
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
         event.preventDefault();
         selected = (selected + (event.key === "ArrowDown" ? 1 : options.length - 1)) % options.length;
-        options.forEach((option, index) => {
-            const isSelected = index === selected;
-            option.setAttribute("aria-selected", isSelected ? "true" : "false");
-            option.classList.toggle("active", isSelected);
-        });
+        options.forEach((option, index) => option.setAttribute("aria-selected", String(index === selected)));
         options[selected]?.scrollIntoView({ block: "nearest" });
     } else if (event.key === "Enter" || event.key === "Tab") {
         event.preventDefault();
@@ -785,14 +785,10 @@ export function attach(layout, queryArea, editor, dotNetReference, tabId, queryA
     for (const currentEditor of editors) {
         const input = currentEditor.querySelector(".repository-sql-query-input");
         if (!input) continue;
-        const initialQuery = currentEditor.dataset.queryText;
-        if (document.activeElement !== input && !input._queryEditorFocused &&
-            typeof initialQuery === "string" && input.value !== initialQuery) input.value = initialQuery;
         const syncQueryText = () => {
-            if (currentEditor._queryTextSyncTimer) {
-                window.clearTimeout(currentEditor._queryTextSyncTimer);
-                currentEditor._queryTextSyncTimer = 0;
-            }
+            if (!currentEditor._queryTextSyncTimer) return;
+            window.clearTimeout(currentEditor._queryTextSyncTimer);
+            currentEditor._queryTextSyncTimer = 0;
             if (dotNetReference && tabId) {
                 dotNetReference.invokeMethodAsync("SetQueryTextAsync", tabId, input.value)
                     .catch(() => { });
@@ -824,11 +820,6 @@ export function attach(layout, queryArea, editor, dotNetReference, tabId, queryA
         };
         const onAutocompleteKeydown = event => autocompleteKeydown(currentEditor, event);
         const onAutocompleteClick = () => updateAutocomplete(currentEditor);
-        const onFocus = () => { input._queryEditorFocused = true; };
-        const onBlur = () => {
-            input._queryEditorFocused = false;
-            syncQueryText();
-        };
         const onContextMenu = event => {
             const start = input.selectionStart;
             const end = input.selectionEnd;
@@ -844,32 +835,28 @@ export function attach(layout, queryArea, editor, dotNetReference, tabId, queryA
         };
         input.addEventListener("input", onInput);
         input.addEventListener("input", onAutocompleteInput);
-        input.addEventListener("focus", onFocus);
-        input.addEventListener("blur", onBlur);
+        input.addEventListener("blur", syncQueryText);
         input.addEventListener("keydown", onAutocompleteKeydown);
         input.addEventListener("click", onAutocompleteClick);
         input.addEventListener("contextmenu", onContextMenu);
         input.addEventListener("scroll", onScroll);
         listeners.push(() => {
             syncQueryText();
-            if (currentEditor._queryTextSyncTimer) {
-                window.clearTimeout(currentEditor._queryTextSyncTimer);
-                currentEditor._queryTextSyncTimer = 0;
-            }
             if (currentEditor._editorUpdateFrame)
                 window.cancelAnimationFrame(currentEditor._editorUpdateFrame);
+            currentEditor._editorUpdateFrame = 0;
             if (currentEditor._autocompleteUpdateFrame)
                 window.cancelAnimationFrame(currentEditor._autocompleteUpdateFrame);
+            currentEditor._autocompleteUpdateFrame = 0;
             input.removeEventListener("input", onInput);
             input.removeEventListener("input", onAutocompleteInput);
-            input.removeEventListener("focus", onFocus);
-            input.removeEventListener("blur", onBlur);
+            input.removeEventListener("blur", syncQueryText);
             input.removeEventListener("keydown", onAutocompleteKeydown);
             input.removeEventListener("click", onAutocompleteClick);
             input.removeEventListener("contextmenu", onContextMenu);
             input.removeEventListener("scroll", onScroll);
         });
-        renderEditor(currentEditor);
+        refreshEditor(currentEditor);
     }
     attached.set(layout, () => {
         cleanup?.();

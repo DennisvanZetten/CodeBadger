@@ -928,10 +928,11 @@
                     Id = tab.Id, Title = tab.Title, Text = tab.Text,
                     ConnectionProfileId = tab.ConnectionProfileId ?? LegacyTabConnectionId(tab, session),
                     Database = string.IsNullOrWhiteSpace(tab.Database) ? LegacyTabDatabase(tab, session) : tab.Database,
-                    ConnectionEndpoint = tab.ConnectionEndpoint,
-                    InitialAiMessage = tab.InitialAiMessage,
-                    IsJsonView = tab.IsJsonView, JsonContent = tab.JsonContent, MongoJsonView = tab.MongoJsonView
-                }));
+                     ConnectionEndpoint = tab.ConnectionEndpoint,
+                     InitialAiMessage = tab.InitialAiMessage,
+                     IsJsonView = tab.IsJsonView, JsonContent = tab.JsonContent, MongoJsonView = tab.MongoJsonView,
+                     QueryAreaHeightPercent = Math.Clamp(tab.QueryAreaHeightPercent, 0, 90)
+                 }));
             foreach (var savedTab in session.Tabs.Where(tab => tab.Id != Guid.Empty))
                 AiSessions.Restore(RepositoryId, savedTab.Id, savedTab.AiConversations ?? []);
             foreach (var savedTab in session.Tabs.Where(tab => tab.Id != Guid.Empty && tab.Result is not null))
@@ -978,6 +979,7 @@
                 ConnectionProfileId = tab.ConnectionProfileId, Database = tab.Database, ConnectionEndpoint = tab.ConnectionEndpoint,
                 InitialAiMessage = tab.InitialAiMessage,
                 JsonContent = tab.JsonContent, MongoJsonView = tab.MongoJsonView,
+                QueryAreaHeightPercent = Math.Clamp(tab.QueryAreaHeightPercent, 0, 90),
                 AiConversations = AiSessions.Snapshot(RepositoryId, tab.Id),
                 Result = SnapshotQueryResult(state?.Result),
                 DurationMilliseconds = state?.Duration?.TotalMilliseconds
@@ -1065,6 +1067,18 @@
         if (!_settingsOpen) return Task.CompletedTask;
         _settingsOpen = false;
         return InvokeAsync(StateHasChanged);
+    }
+
+    [JSInvokable]
+    public Task SetQueryAreaHeightAsync(string tabId, double heightPercent)
+    {
+        if (Guid.TryParse(tabId, out var id) && double.IsFinite(heightPercent) &&
+            _tabs.FirstOrDefault(tab => tab.Id == id) is { } tab)
+        {
+            tab.QueryAreaHeightPercent = Math.Clamp(heightPercent, 0, 90);
+            ScheduleQuerySessionSave();
+        }
+        return Task.CompletedTask;
     }
 
     private async Task SetSqlSyntaxThemeAsync(string syntaxTheme)
@@ -3042,7 +3056,8 @@
             {
                 // Resolve the editor from the current query-area DOM. During loading
                 // or after closing the last tab, _activeQueryEditor may be unset or stale.
-                await _sqlEditorModule.InvokeVoidAsync("attach", _layoutHost, _queryAreaHost, null, _dotNetReference);
+                await _sqlEditorModule.InvokeVoidAsync("attach", _layoutHost, _queryAreaHost, null, _dotNetReference,
+                    _activeTabId.ToString(), _activeTab?.QueryAreaHeightPercent ?? 55);
                 _editorBindingKey = editorBindingKey;
                 _splittersNeedAttach = false;
             }

@@ -78,6 +78,7 @@ public sealed class DatabaseQueryTab
     public bool IsJsonView { get; set; }
     public string? JsonContent { get; set; }
     public bool MongoJsonView { get; set; }
+    public double QueryAreaHeightPercent { get; set; } = 55;
 }
 
 public sealed class DatabaseQueryResult

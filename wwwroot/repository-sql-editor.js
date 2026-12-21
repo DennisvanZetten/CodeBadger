@@ -663,9 +663,9 @@ export function exportResults(format, fileName, columns, rows) {
     URL.revokeObjectURL(url);
 }
 
-function setupSplitters(layout, queryArea) {
+function setupSplitters(layout, queryArea, tabId, queryAreaHeightPercent, dotNetReference) {
     const cleanups = [];
-    const install = (splitter, axis, styleElement, property, min, max, startValue, invert = false) => {
+    const install = (splitter, axis, styleElement, property, min, max, startValue, invert = false, onCommit = null) => {
         if (!splitter || !styleElement) return;
         let dragging = false;
         let pointerOffset = 0;
@@ -697,6 +697,9 @@ function setupSplitters(layout, queryArea) {
                 styleElement.style.setProperty("--repository-sql-results-height", `${100 - percent}fr`);
             }
         };
+        const commit = () => {
+            if (axis === "y" && onCommit) onCommit(current());
+        };
         const finish = () => {
             if (!dragging) return;
             dragging = false;
@@ -705,6 +708,7 @@ function setupSplitters(layout, queryArea) {
             window.removeEventListener("pointermove", move);
             window.removeEventListener("pointerup", finish);
             window.removeEventListener("pointercancel", finish);
+            commit();
         };
         const start = event => {
             if (event.button !== 0) return;
@@ -729,6 +733,7 @@ function setupSplitters(layout, queryArea) {
             const next = current() + (increase ? 4 : -4) * (invert ? -1 : 1);
             const adjusted = Math.max(min, Math.min(max, next));
             setSize(adjusted);
+            commit();
         };
         splitter.addEventListener("pointerdown", start);
         splitter.addEventListener("keydown", keydown);
@@ -740,17 +745,27 @@ function setupSplitters(layout, queryArea) {
     };
 
     install(layout.querySelector(".repository-sql-layout-splitter"), "x", layout, "--repository-sql-explorer-width", 12, 45, 18);
-    install(queryArea.querySelector(".repository-sql-results-splitter"), "y", queryArea, "--repository-sql-query-height", 0, 90, 55);
+    const saveHeight = value => {
+        if (dotNetReference && tabId) {
+            dotNetReference.invokeMethodAsync("SetQueryAreaHeightAsync", tabId, value).catch(() => { });
+        }
+    };
+    const parsedHeight = Number(queryAreaHeightPercent);
+    const initialHeight = Math.max(0, Math.min(90, Number.isFinite(parsedHeight) ? parsedHeight : 55));
+    queryArea.style.setProperty("--repository-sql-query-height", `${initialHeight}fr`);
+    queryArea.style.setProperty("--repository-sql-results-height", `${100 - initialHeight}fr`);
+    install(queryArea.querySelector(".repository-sql-results-splitter"), "y", queryArea,
+        "--repository-sql-query-height", 0, 90, initialHeight, false, saveHeight);
     return () => cleanups.forEach(cleanup => cleanup());
 }
 
-export function attach(layout, queryArea, editor, dotNetReference) {
+export function attach(layout, queryArea, editor, dotNetReference, tabId, queryAreaHeightPercent = 55) {
     // An ElementReference whose conditional Razor element has not rendered yet
     // arrives as a plain object, not null. Do not treat it as a DOM element.
     if (typeof layout?.querySelector !== "function" || typeof queryArea?.querySelector !== "function") return;
     attached.get(layout)?.();
     attached.delete(layout);
-    const cleanup = setupSplitters(layout, queryArea);
+    const cleanup = setupSplitters(layout, queryArea, tabId, queryAreaHeightPercent, dotNetReference);
     const listeners = [];
     const tabsScroller = queryArea.querySelector(".repository-sql-query-tabs-scroll");
     const tabsTrack = queryArea.querySelector(".repository-sql-tabs-scrollbar");

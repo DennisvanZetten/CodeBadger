@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.Diagnostics;
+using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -141,6 +142,94 @@ public sealed class GitBranchService
             warning,
             fetchCommand);
     }
+
+    public async Task<GitHistorySearchResult> SearchHistoryAsync(
+        string path,
+        string searchTerm,
+        string author,
+        string fromDate,
+        string throughDate,
+        bool fetchRemote)
+    {
+        GitOperationResult? fetchResult = null;
+        if (fetchRemote)
+        {
+            fetchResult = await RunGitAsync(path, "fetch", "--all");
+            if (!fetchResult.Success)
+                return new GitHistorySearchResult([], [], fetchResult.Message, fetchResult.GitCommand);
+        }
+
+        var branchesResult = await RunGitAsync(path, "for-each-ref", "--format=%(refname)%09%(HEAD)%09%(objectname)", "refs/heads", "refs/remotes");
+        if (!branchesResult.Success)
+            return new GitHistorySearchResult([], [], GitFailureDetail(branchesResult), fetchResult?.GitCommand);
+
+        var branches = branchesResult.Output.Split('\n', StringSplitOptions.RemoveEmptyEntries)
+            .Select(line => line.TrimEnd('\r').Split('\t'))
+            .Where(parts => parts.Length == 3 && !parts[0].EndsWith("/HEAD", StringComparison.Ordinal))
+            .Select(parts => new GitBranchEntry(
+                parts[0].StartsWith("refs/heads/", StringComparison.Ordinal) ? parts[0][11..] : parts[0][13..],
+                parts[1] == "*",
+                parts[0].StartsWith("refs/remotes/", StringComparison.Ordinal),
+                parts[2]))
+            .Where(branch => string.IsNullOrWhiteSpace(searchTerm) || branch.Name.Contains(searchTerm.Trim(), StringComparison.OrdinalIgnoreCase))
+            .OrderByDescending(branch => branch.IsCurrent)
+            .ThenBy(branch => branch.Name, StringComparer.OrdinalIgnoreCase)
+            .Take(100)
+            .ToList();
+
+        var arguments = new List<string> { "log", "--exclude=refs/stash", "--all", "--date-order", "-n", "100", "--date=iso-strict", "--format=%H%x1f%h%x1f%an%x1f%ad%x1f%B%x1e" };
+        if (DateOnly.TryParseExact(fromDate, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var from))
+            arguments.Add($"--since={from:yyyy-MM-dd}");
+        if (DateOnly.TryParseExact(throughDate, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var through))
+            arguments.Add($"--until={through:yyyy-MM-dd} 23:59:59");
+        var term = searchTerm.Trim();
+        var authorTerm = author.Trim();
+        if (!string.IsNullOrWhiteSpace(authorTerm))
+            arguments.Add($"--author={System.Text.RegularExpressions.Regex.Escape(authorTerm)}");
+
+        var historyResult = await RunGitAsync(path, arguments.Concat(string.IsNullOrWhiteSpace(term)
+            ? Array.Empty<string>()
+            : ["--grep", term, "--fixed-strings", "--regexp-ignore-case"]).ToArray());
+        if (!historyResult.Success)
+            return new GitHistorySearchResult(branches, [], GitFailureDetail(historyResult), fetchResult?.GitCommand);
+
+        var commits = ParseHistorySearchCommits(historyResult.Output).ToList();
+        if (!string.IsNullOrWhiteSpace(term))
+        {
+            var authorSearchArguments = arguments
+                .Where(argument => !argument.StartsWith("--author=", StringComparison.Ordinal))
+                .Concat(["--author=" + System.Text.RegularExpressions.Regex.Escape(term)]);
+            var authorHistoryResult = await RunGitAsync(path, authorSearchArguments.ToArray());
+            if (!authorHistoryResult.Success)
+                return new GitHistorySearchResult(branches, [], GitFailureDetail(authorHistoryResult), fetchResult?.GitCommand);
+            commits.AddRange(ParseHistorySearchCommits(authorHistoryResult.Output));
+        }
+
+        commits = commits
+            .DistinctBy(commit => commit.Commit.Hash, StringComparer.Ordinal)
+            .Where(commit => string.IsNullOrWhiteSpace(term) ||
+                commit.Message.Contains(term, StringComparison.OrdinalIgnoreCase) ||
+                commit.Commit.Author.Contains(term, StringComparison.OrdinalIgnoreCase))
+            .Where(commit => string.IsNullOrWhiteSpace(authorTerm) || commit.Commit.Author.Contains(authorTerm, StringComparison.OrdinalIgnoreCase))
+            .OrderByDescending(commit => commit.Commit.Date, StringComparer.Ordinal)
+            .Take(100)
+            .ToList();
+
+        return new GitHistorySearchResult(branches, commits, null, fetchResult?.GitCommand);
+    }
+
+    private static IEnumerable<GitHistorySearchCommit> ParseHistorySearchCommits(string output) => output.Split('\u001e', StringSplitOptions.RemoveEmptyEntries)
+            .Select(record => record.TrimStart('\r', '\n'))
+            .Select(record => record.Split('\u001f', 5))
+            .Where(parts => parts.Length == 5)
+            .Select(parts =>
+            {
+                var message = parts[4].TrimEnd('\r', '\n');
+                var subject = message.Split('\n', 2)[0].TrimEnd('\r');
+                return new GitHistorySearchCommit(
+                    new GitCommitEntry(parts[0], string.Empty, parts[1], subject, parts[2], parts[3], []),
+                    message);
+            });
 
     private static Task ReportProgressAsync(Func<GitSnapshotProgress, Task>? progress, string stage, int? branchCount = null) =>
         progress?.Invoke(new GitSnapshotProgress(stage, branchCount)) ?? Task.CompletedTask;
@@ -1342,7 +1431,11 @@ public sealed class GitBranchService
         return update.Success ? operation : new GitOperationResult(true, _localization.T("Branch switched, but submodules were not fully updated: {0}", update.Message), update.Output, update.ExitCode);
     }
 
-    public async Task<GitOperationResult> CheckoutRemoteBranchAndPullAsync(string path, string remoteBranch, bool autoSyncSubmodules = false)
+    public async Task<GitOperationResult> CheckoutRemoteBranchAndPullAsync(
+        string path,
+        string remoteBranch,
+        bool autoSyncSubmodules = false,
+        bool pullRemoteChanges = true)
     {
         if (remoteBranch.StartsWith("refs/remotes/", StringComparison.Ordinal))
             remoteBranch = remoteBranch[13..];
@@ -1385,7 +1478,9 @@ public sealed class GitBranchService
                 _localization.T("Could not switch to branch '{0}'. Current branch is '{1}'.", localBranch, currentBranch.Output.Trim()),
                 checkout.Output);
 
-        var pull = await RunGitAsync(path, "-c", "submodule.recurse=false", "pull", "--no-rebase", remoteBranch[..separator], remoteBranch[(separator + 1)..]);
+        var pull = pullRemoteChanges
+            ? await RunGitAsync(path, "-c", "submodule.recurse=false", "pull", "--no-rebase", remoteBranch[..separator], remoteBranch[(separator + 1)..])
+            : checkout;
         if (!pull.Success)
             return new GitOperationResult(false, _localization.T("Branch '{0}' was checked out, but pulling failed: {1}", localBranch, pull.Message), pull.Output, pull.ExitCode);
         if (!autoSyncSubmodules)
@@ -2279,6 +2374,12 @@ public sealed record GitSubmoduleEntry(
     string? Error);
 public sealed record GitBranchMergeCheck(bool CanMerge, string? Error);
 public sealed record GitBranchEntry(string Name, bool IsCurrent, bool IsRemote, string TipHash);
+public sealed record GitHistorySearchCommit(GitCommitEntry Commit, string Message);
+public sealed record GitHistorySearchResult(
+    IReadOnlyList<GitBranchEntry> Branches,
+    IReadOnlyList<GitHistorySearchCommit> Commits,
+    string? Error,
+    string? GitCommand);
 public sealed record GitCommitEntry(
     string Hash,
     string ParentHashes,

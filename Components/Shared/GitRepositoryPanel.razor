@@ -76,7 +76,10 @@
                  <MudButtonGroup Color="Color.Primary" Variant="Variant.Outlined" Class="git-view-switch" Disabled="@_isLoading">
                     <MudButton Class="@(_view == GitView.History ? "git-view-active" : "git-view-inactive")"
                                StartIcon="@Icons.Material.Filled.AccountTree" Color="@(_view == GitView.History ? Color.Primary : Color.Default)" Variant="@(_view == GitView.History ? Variant.Filled : Variant.Outlined)"
-                                 OnClick="@(() => _view = GitView.History)">@L.T("Branches & commits")</MudButton>
+                                  OnClick="@(() => _view = GitView.History)">@L.T("Branches & commits")</MudButton>
+                    <MudButton Class="@(_view == GitView.Search ? "git-view-active" : "git-view-inactive")"
+                               StartIcon="@Icons.Material.Filled.ManageSearch" Color="@(_view == GitView.Search ? Color.Primary : Color.Default)" Variant="@(_view == GitView.Search ? Variant.Filled : Variant.Outlined)"
+                               OnClick="@(() => _view = GitView.Search)">@L.T("Advanced search")</MudButton>
                     <MudButton Class="@(_view == GitView.Commit ? "git-view-active" : "git-view-inactive")"
                                StartIcon="@Icons.Material.Filled.EditNote" Color="@(_view == GitView.Commit ? Color.Primary : Color.Default)" Variant="@(_view == GitView.Commit ? Variant.Filled : Variant.Outlined)"
                                OnClick="@(() => _view = GitView.Commit)">@L.T("Create commit")</MudButton>
@@ -428,8 +431,109 @@
                         </MudAlert>
                     </div>
                 }
-                else if (_view == GitView.History)
-                {
+                 else if (_view is GitView.History or GitView.Search)
+                 {
+                    @if (_view == GitView.Search)
+                    {
+                        <MudPaper Class="pa-3 git-dialog-panel git-history-search-panel" Outlined="true" Elevation="0">
+                            <MudStack Spacing="2">
+                                <MudStack Row="true" AlignItems="AlignItems.Center" Justify="Justify.SpaceBetween" Class="flex-wrap">
+                                    <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="1">
+                                        <MudIcon Icon="@Icons.Material.Filled.ManageSearch" />
+                                        <MudText Typo="Typo.subtitle1">@L.T("Advanced history search")</MudText>
+                                    </MudStack>
+                                    <MudSwitch T="bool" Value="@_historySearchRemote" ValueChanged="SetHistorySearchRemote"
+                                               Color="Color.Primary" Label="@L.T("Fetch remote branches first")" Disabled="@_isSearchingHistory" />
+                                </MudStack>
+                                <MudGrid Spacing="2" AlignItems="AlignItems.Center">
+                                    <MudItem xs="12" md="4">
+                                        <MudTextField T="string" @bind-Value="_historySearchTerm" Label="@L.T("Branch name or commit message")"
+                                                      Variant="Variant.Outlined" Margin="Margin.Dense" Clearable="true" />
+                                    </MudItem>
+                                    <MudItem xs="12" sm="6" md="2">
+                                        <MudTextField T="string" @bind-Value="_historySearchAuthor" Label="@L.T("Author")"
+                                                      Variant="Variant.Outlined" Margin="Margin.Dense" Clearable="true" />
+                                    </MudItem>
+                                    <MudItem xs="12" sm="6" md="2">
+                                        <MudTextField T="string" @bind-Value="_historySearchFrom" Label="@L.T("From date")" InputType="InputType.Date"
+                                                      Variant="Variant.Outlined" Margin="Margin.Dense" />
+                                    </MudItem>
+                                    <MudItem xs="12" sm="6" md="2">
+                                        <MudTextField T="string" @bind-Value="_historySearchThrough" Label="@L.T("Through date")" InputType="InputType.Date"
+                                                      Variant="Variant.Outlined" Margin="Margin.Dense" />
+                                    </MudItem>
+                                    <MudItem xs="12" sm="6" md="2">
+                                        <MudButton FullWidth="true" Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Search"
+                                                   Disabled="@_isSearchingHistory" OnClick="SearchHistoryAsync">
+                                            @(_isSearchingHistory ? L.T("Searching...") : L.T("Search"))
+                                        </MudButton>
+                                    </MudItem>
+                                </MudGrid>
+                                @if (_historySearchError is not null)
+                                {
+                                    <MudAlert Severity="Severity.Warning" Variant="Variant.Outlined">@_historySearchError</MudAlert>
+                                }
+                                @if (_historySearchResults is not null)
+                                {
+                                    <MudText Typo="Typo.caption" Color="Color.Secondary">@L.T("Showing {0} branches and {1} commits (up to 100 of each).", _historySearchResults.Branches.Count, _historySearchResults.Commits.Count)</MudText>
+                                    @if (_historySearchResults.Branches.Count == 0 && _historySearchResults.Commits.Count == 0)
+                                    {
+                                        <MudText Typo="Typo.body2" Color="Color.Secondary">@L.T("No matching branches or commits.")</MudText>
+                                    }
+                                    @if (_historySearchResults.Branches.Count > 0)
+                                    {
+                                        <MudText Typo="Typo.subtitle2">@L.T("Branches")</MudText>
+                                        <MudStack Spacing="1">
+                                            @foreach (var branch in _historySearchResults.Branches)
+                                            {
+                                                <MudStack @key="branch.Name" Row="true" AlignItems="AlignItems.Center" Justify="Justify.SpaceBetween" Class="flex-wrap">
+                                                    <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="1">
+                                                        <MudIcon Icon="@(branch.IsRemote ? Icons.Material.Filled.Cloud : Icons.Material.Filled.CallSplit)" Size="Size.Small" />
+                                                        <MudText Typo="Typo.body2">@branch.Name</MudText>
+                                                        @if (branch.IsCurrent) { <MudChip T="string" Size="Size.Small">@L.T("Current")</MudChip> }
+                                                        @if (branch.IsRemote) { <MudChip T="string" Size="Size.Small" Color="Color.Info">@L.T("Remote")</MudChip> }
+                                                    </MudStack>
+                                                    @if (branch.IsRemote)
+                                                    {
+                                                        <MudButton Size="Size.Small" Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.CallSplit"
+                                                                   Disabled="@_isOperating" OnClick="@(() => CheckoutBranchAsync(branch.Name, true, pullRemoteChanges: false))">
+                                                            @L.T("Fetch and check out locally")
+                                                        </MudButton>
+                                                    }
+                                                    else if (!branch.IsCurrent)
+                                                    {
+                                                        <MudButton Size="Size.Small" Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.CallSplit"
+                                                                   Disabled="@_isOperating" OnClick="@(() => CheckoutBranchAsync(branch.Name, false))">
+                                                            @L.T("Check out")
+                                                        </MudButton>
+                                                    }
+                                                </MudStack>
+                                            }
+                                        </MudStack>
+                                    }
+                                    @if (_historySearchResults.Commits.Count > 0)
+                                    {
+                                        <MudText Typo="Typo.subtitle2" Class="mt-2">@L.T("Commits")</MudText>
+                                        <MudStack Spacing="0" Class="git-dialog-list">
+                                            @foreach (var result in _historySearchResults.Commits)
+                                            {
+                                                <div @key="result.Commit.Hash" class="git-commit-row" role="button" tabindex="0" title="@result.Message"
+                                                     @onclick="@(() => SelectHistorySearchCommitAsync(result.Commit))"
+                                                     @onkeydown="@(args => args.Key is "Enter" or " " ? SelectHistorySearchCommitAsync(result.Commit) : Task.CompletedTask)">
+                                                    <div class="git-commit-content">
+                                                        <MudText Typo="Typo.body2" Class="git-commit-subject">@result.Commit.Subject</MudText>
+                                                        <MudText Typo="Typo.caption" Color="Color.Secondary">@result.Commit.ShortHash · @result.Commit.Author · @FormatDate(result.Commit.Date)</MudText>
+                                                    </div>
+                                                </div>
+                                            }
+                                        </MudStack>
+                                    }
+                                }
+                            </MudStack>
+                        </MudPaper>
+                    }
+                    @if (_view == GitView.History)
+                    {
                     <div class="git-history-workspace @(_isBranchPanelCollapsed ? "git-history-workspace-collapsed" : "") @(_isCommitFilesPanelCollapsed ? "git-history-commit-files-collapsed" : "")" inert="@(_isLoading ? "" : null)">
                         <MudPaper Class="pa-3 git-dialog-panel git-branch-panel" Outlined="true" Elevation="0">
                             <div class="git-branch-header">
@@ -860,6 +964,7 @@
                             }
                         </MudPaper>
                     </div>
+                    }
                 }
                 else if (_view == GitView.Commit)
                 {
@@ -975,6 +1080,14 @@
     private double _stashContextMenuY;
     private bool _stashContextMenuNeedsPosition;
     private readonly HashSet<string> _hiddenStashCommitHashes = new(StringComparer.Ordinal);
+    private string _historySearchTerm = string.Empty;
+    private string _historySearchAuthor = string.Empty;
+    private string _historySearchFrom = string.Empty;
+    private string _historySearchThrough = string.Empty;
+    private bool _historySearchRemote = true;
+    private bool _isSearchingHistory;
+    private string? _historySearchError;
+    private GitHistorySearchResult? _historySearchResults;
     private IReadOnlyList<GitBranchEntry> LocalBranches => _snapshot?.Branches.Where(branch => !branch.IsRemote).ToList() ?? [];
     private IReadOnlyList<GitBranchEntry> RemoteBranches => _snapshot?.Branches.Where(branch => branch.IsRemote).ToList() ?? [];
     private IReadOnlyList<GitBranchEntry> FilteredLocalBranches => FilterBranches(LocalBranches, _localBranchSearch);
@@ -1720,6 +1833,49 @@
     private void LoadMoreLocalBranches() => _localBranchLimit += 100;
 
     private void LoadMoreRemoteBranches() => _remoteBranchLimit += 100;
+
+    private void SetHistorySearchRemote(bool enabled) => _historySearchRemote = enabled;
+
+    private async Task SearchHistoryAsync()
+    {
+        if (_isSearchingHistory || _isOperating)
+            return;
+
+        if (DateOnly.TryParseExact(_historySearchFrom, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var from) &&
+            DateOnly.TryParseExact(_historySearchThrough, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var through) && from > through)
+        {
+            _historySearchError = L.T("The start date must be on or before the end date.");
+            _historySearchResults = null;
+            return;
+        }
+
+        using var commandCapture = GitActivity.CaptureCommands(RepositoryPath);
+        _isSearchingHistory = true;
+        _historySearchError = null;
+        try
+        {
+            _historySearchResults = await GitBranchService.SearchHistoryAsync(
+                RepositoryPath, _historySearchTerm, _historySearchAuthor, _historySearchFrom, _historySearchThrough, _historySearchRemote);
+            if (_historySearchResults.Error is not null)
+            {
+                _historySearchError = L.T("History search failed: {0}", _historySearchResults.Error);
+                GitActivity.Add(RepositoryPath, _historySearchError, Severity.Warning, _historySearchResults.GitCommand);
+            }
+            else if (_historySearchRemote)
+            {
+                GitActivity.Add(RepositoryPath, L.T("Remote history fetched for search."), Severity.Success, _historySearchResults.GitCommand);
+            }
+        }
+        finally
+        {
+            _isSearchingHistory = false;
+        }
+    }
+
+    private async Task SelectHistorySearchCommitAsync(GitCommitEntry commit)
+    {
+        await SelectCommit(commit);
+    }
 
     private async Task StashChangesAsync()
     {
@@ -2707,7 +2863,7 @@
 
     private sealed record BranchFolder(string? Name, IReadOnlyList<GitBranchEntry> Branches);
     private sealed record GitCommitFile(string Path, string Status);
-    private enum GitView { History, Commit, Submodules, Maintenance }
+    private enum GitView { History, Search, Commit, Submodules, Maintenance }
     private enum CommitDisplayOption { BranchLabels, Graph, Author, Date, Sha }
 
     private async Task PullAsync()
@@ -2858,7 +3014,7 @@
         return isSecondClick ? CheckoutBranchAsync(branch.Name, remote) : Task.CompletedTask;
     }
 
-    private async Task CheckoutBranchAsync(string branch, bool remote)
+    private async Task CheckoutBranchAsync(string branch, bool remote, bool pullRemoteChanges = true)
     {
         using var commandCapture = GitActivity.CaptureCommands(RepositoryPath);
         _isOperating = true;
@@ -2866,11 +3022,14 @@
         {
             var result = remote
                 ? await GitBranchService.CheckoutRemoteBranchAndPullAsync(RepositoryPath, branch,
-                    autoSyncSubmodules: _repositorySettings?.AutoSyncSubmodules == true)
+                    autoSyncSubmodules: _repositorySettings?.AutoSyncSubmodules == true,
+                    pullRemoteChanges: pullRemoteChanges)
                 : await CheckoutBranchWithSafetyAsync(branch);
             GitActivity.Add(RepositoryPath, !result.Success ? result.Message
                 : string.IsNullOrWhiteSpace(result.Message)
-                    ? remote ? L.T("Branch '{0}' checked out and pulled.", branch) : L.T("Branch '{0}' checked out.", branch)
+                    ? remote
+                        ? pullRemoteChanges ? L.T("Branch '{0}' checked out and pulled.", branch) : L.T("Branch '{0}' checked out.", branch)
+                        : L.T("Branch '{0}' checked out.", branch)
                 : result.Message,
                 !result.Success ? Severity.Error : string.IsNullOrWhiteSpace(result.Message) ? Severity.Success : Severity.Warning, result.GitCommand);
             await RefreshAsync();

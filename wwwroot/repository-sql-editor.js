@@ -775,7 +775,26 @@ export function attach(layout, queryArea, editor, dotNetReference, tabId, queryA
     for (const currentEditor of editors) {
         const input = currentEditor.querySelector(".repository-sql-query-input");
         if (!input) continue;
-        const onInput = () => renderEditor(currentEditor);
+        const syncQueryText = () => {
+            if (currentEditor._queryTextSyncTimer) {
+                window.clearTimeout(currentEditor._queryTextSyncTimer);
+                currentEditor._queryTextSyncTimer = 0;
+            }
+            if (dotNetReference && tabId) {
+                dotNetReference.invokeMethodAsync("SetQueryTextAsync", tabId, input.value)
+                    .catch(() => { });
+            }
+        };
+        const onInput = () => {
+            if (!currentEditor._editorUpdateFrame) {
+                currentEditor._editorUpdateFrame = window.requestAnimationFrame(() => {
+                    currentEditor._editorUpdateFrame = 0;
+                    renderEditor(currentEditor);
+                });
+            }
+            if (currentEditor._queryTextSyncTimer) window.clearTimeout(currentEditor._queryTextSyncTimer);
+            currentEditor._queryTextSyncTimer = window.setTimeout(syncQueryText, 120);
+        };
         const onAutocompleteInput = () => {
             if (currentEditor._autocompleteSuppressNextInput) {
                 currentEditor._autocompleteSuppressNextInput = false;
@@ -792,6 +811,7 @@ export function attach(layout, queryArea, editor, dotNetReference, tabId, queryA
         };
         const onAutocompleteKeydown = event => autocompleteKeydown(currentEditor, event);
         const onAutocompleteClick = () => updateAutocomplete(currentEditor);
+        const onBlur = () => syncQueryText();
         const onContextMenu = event => {
             const start = input.selectionStart;
             const end = input.selectionEnd;
@@ -807,15 +827,24 @@ export function attach(layout, queryArea, editor, dotNetReference, tabId, queryA
         };
         input.addEventListener("input", onInput);
         input.addEventListener("input", onAutocompleteInput);
+        input.addEventListener("blur", onBlur);
         input.addEventListener("keydown", onAutocompleteKeydown);
         input.addEventListener("click", onAutocompleteClick);
         input.addEventListener("contextmenu", onContextMenu);
         input.addEventListener("scroll", onScroll);
         listeners.push(() => {
+            syncQueryText();
+            if (currentEditor._queryTextSyncTimer) {
+                window.clearTimeout(currentEditor._queryTextSyncTimer);
+                currentEditor._queryTextSyncTimer = 0;
+            }
+            if (currentEditor._editorUpdateFrame)
+                window.cancelAnimationFrame(currentEditor._editorUpdateFrame);
             if (currentEditor._autocompleteUpdateFrame)
                 window.cancelAnimationFrame(currentEditor._autocompleteUpdateFrame);
             input.removeEventListener("input", onInput);
             input.removeEventListener("input", onAutocompleteInput);
+            input.removeEventListener("blur", onBlur);
             input.removeEventListener("keydown", onAutocompleteKeydown);
             input.removeEventListener("click", onAutocompleteClick);
             input.removeEventListener("contextmenu", onContextMenu);

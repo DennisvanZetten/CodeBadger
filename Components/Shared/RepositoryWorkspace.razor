@@ -448,7 +448,16 @@
                                                          }
                                                         else
                                                         {
-                                                            <div class="repository-codebadger-user-text">@RenderUserMessageText(message)</div>
+                                                             <div class="repository-codebadger-user-text">@RenderUserMessageText(message)</div>
+                                                             @if (message.Attachments is { Count: > 0 })
+                                                             {
+                                                                 <div class="repository-codebadger-message-attachments">
+                                                                     @foreach (var attachment in message.Attachments)
+                                                                     {
+                                                                         <span><MudIcon Icon="@GetAttachmentIcon(attachment)" Size="Size.Small" aria-hidden="true" /> @attachment</span>
+                                                                     }
+                                                                 </div>
+                                                             }
                                                             @if (message.Images.Count > 0)
                                                             {
                                                                 <div class="repository-codebadger-message-images">
@@ -586,7 +595,7 @@
                                 </div>
                                 <div class="repository-codebadger-composer">
                                     <div class="repository-codebadger-composer-body">
-                                        @if (session.InputImages.Count > 0)
+                                        @if (session.InputImages.Count > 0 || session.InputAttachments.Count > 0)
                                         {
                                             <div class="repository-codebadger-image-drafts">
                                                 @for (var imageIndex = 0; imageIndex < session.InputImages.Count; imageIndex++)
@@ -597,6 +606,16 @@
                                                         <MudIconButton Size="Size.Small" Icon="@Icons.Material.Filled.Close"
                                                                        aria-label="@L.T("Remove image")"
                                                                        OnClick="() => RemoveDraftImage(session, capturedIndex)" />
+                                                    </div>
+                                                }
+                                                @foreach (var attachment in session.InputAttachments)
+                                                {
+                                                    <div class="repository-codebadger-file-draft" title="@attachment.Name">
+                                                        <MudIcon Icon="@GetAttachmentIcon(attachment.Name)" Size="Size.Small" aria-hidden="true" />
+                                                        <span>@attachment.Name</span>
+                                                        <MudIconButton Size="Size.Small" Icon="@Icons.Material.Filled.Close"
+                                                                       aria-label="@L.T("Remove attached file")"
+                                                                       OnClick="() => RemoveDraftAttachment(session, attachment)" />
                                                     </div>
                                                 }
                                             </div>
@@ -618,6 +637,15 @@
                                                 <textarea class="repository-codebadger-input-model" tabindex="-1" aria-hidden="true" hidden="hidden"
                                                           data-session-id="@session.Id" @bind="session.Input" @bind:event="oninput"></textarea>
                                             </div>
+                                            <MudTooltip Text="@L.T("Attach files")">
+                                                <span class="repository-codebadger-attach-button">
+                                                    <MudIcon Icon="@Icons.Material.Filled.AttachFile" Size="Size.Small" aria-hidden="true" />
+                                                    <InputFile id="@($"terminal-files-{session.Id}")" class="repository-codebadger-file-input"
+                                                               aria-label="@L.T("Attach files")"
+                                                               OnChange="args => AddTerminalAttachmentsAsync(session, args)" multiple="true"
+                                                               accept="*/*" />
+                                                </span>
+                                            </MudTooltip>
                                             <MudTooltip Text="@L.T("Show terminal commands")">
                                                 <MudIconButton Size="Size.Small" Icon="@Icons.Material.Filled.HelpOutline"
                                                                 Color="Color.Default"
@@ -3263,7 +3291,7 @@
         if (inputText is not null)
             session.Input = inputText;
         session.InputParts = inputParts ?? [];
-        if (string.IsNullOrWhiteSpace(session.Input) && session.InputImages.Count == 0)
+        if (string.IsNullOrWhiteSpace(session.Input) && session.InputImages.Count == 0 && session.InputAttachments.Count == 0)
             return;
 
         session.MeasureRequestId = Guid.NewGuid().ToString("N");
@@ -3271,6 +3299,7 @@
         TraceTerminalRequest(session, "submit.received");
         var prompt = session.Input.Trim();
         var images = session.InputImages.ToArray();
+        var attachments = session.InputAttachments.ToArray();
         var forceBuildRequest = false;
 
         if (session.PendingCommitMessage)
@@ -3280,6 +3309,9 @@
             session.Messages.Add(new CodeBadgerTerminalMessage { Role = "user", Text = commitReply, InputParts = session.InputParts });
             session.Input = string.Empty;
             session.InputImages.Clear();
+            foreach (var attachment in attachments)
+                TryDeleteTemporaryAttachment(attachment.Path);
+            session.InputAttachments.Clear();
             await PersistTerminalStateAsync();
             await InvokeAsync(StateHasChanged);
             _ = CompleteTerminalCommitAsync(session, commitReply);
@@ -3288,7 +3320,7 @@
             return;
         }
 
-        if (images.Length == 0 && AgentTools.Normalize(AgentRepository.AgentTool) != AgentTools.OpenCode &&
+        if (images.Length == 0 && attachments.Length == 0 && AgentTools.Normalize(AgentRepository.AgentTool) != AgentTools.OpenCode &&
             CodeBadgerOrchestrationModes.Normalize(AgentRepository.CodeBadgerOrchestrationMode) != CodeBadgerOrchestrationModes.Full)
         {
             if (prompt.Equals("/plan", StringComparison.OrdinalIgnoreCase))
@@ -3328,7 +3360,7 @@
             }
         }
 
-        if (string.IsNullOrWhiteSpace(prompt) && images.Length == 0)
+        if (string.IsNullOrWhiteSpace(prompt) && images.Length == 0 && attachments.Length == 0)
         {
             session.Input = string.Empty;
             await InvokeAsync(StateHasChanged);
@@ -3338,7 +3370,7 @@
         }
 
         string? forcedRole = null;
-        if (images.Length == 0)
+        if (images.Length == 0 && attachments.Length == 0)
         {
             if (prompt.Equals("/help", StringComparison.OrdinalIgnoreCase))
             {
@@ -3443,19 +3475,26 @@
         session.IsSubmitting = true;
         if (string.IsNullOrWhiteSpace(prompt))
         {
-            prompt = L.T("Please inspect the attached image and help me with it.");
+            prompt = images.Length > 0
+                ? L.T("Please inspect the attached image and help me with it.")
+                : L.T("Please inspect the attached file(s) and help me with them.");
         }
         session.State.Mode = session.Mode == TerminalMode.Plan ? "Plan" : "Build";
-        session.State.Messages.Add(new CodeBadgerTerminalMessage { Role = "user", Text = session.Input.Trim(), Images = images.ToList(), InputParts = session.InputParts });
+        session.State.Messages.Add(new CodeBadgerTerminalMessage
+        {
+            Role = "user", Text = session.Input.Trim(), Images = images.ToList(),
+            Attachments = attachments.Select(file => file.Name).ToList(), InputParts = session.InputParts
+        });
         session.Input = string.Empty;
         session.InputImages.Clear();
+        session.InputAttachments.Clear();
         try
         {
             await PersistTerminalStateAsync();
             await InvokeAsync(StateHasChanged);
             // RunPromptAsync sets IsBusy before its first await. Keep the
             // submission guard held until ownership has passed to that run.
-            _ = RunPromptAsync(session, prompt, images, forceBuildRequest, forcedRole);
+            _ = RunPromptAsync(session, prompt, images, attachments, forceBuildRequest, forcedRole);
         }
         finally
         {
@@ -3857,6 +3896,80 @@
         await InvokeAsync(StateHasChanged);
     }
 
+    private async Task AddTerminalAttachmentsAsync(CodeBadgerTerminalSession session, InputFileChangeEventArgs args)
+    {
+        const long maxFileSize = 25 * 1024 * 1024;
+        const long maxTotalSize = 50 * 1024 * 1024;
+        const int maxFiles = 5;
+        if (session.InputAttachments.Count + args.FileCount > maxFiles)
+        {
+            Snackbar.Add(L.T("You can attach up to {0} files per message.", maxFiles), Severity.Warning);
+            return;
+        }
+
+        var pendingFiles = new List<CodeBadgerTerminalAttachment>();
+        try
+        {
+            var files = args.GetMultipleFiles(maxFiles);
+            var totalSize = session.InputAttachments.Sum(file => file.Size);
+            foreach (var file in files)
+            {
+                if (file.Size <= 0 || file.Size > maxFileSize || totalSize + file.Size > maxTotalSize)
+                    throw new InvalidOperationException(L.T("Attached files must be no larger than {0} MB each and {1} MB in total.", 25, 50));
+
+                var directory = Path.Combine(Path.GetTempPath(), "CodeBadger", "terminal-attachments");
+                Directory.CreateDirectory(directory);
+                var safeName = new string(Path.GetFileName(file.Name.Replace('\\', '/'))
+                    .Where(character => !char.IsControl(character)).ToArray()).Trim();
+                if (string.IsNullOrWhiteSpace(safeName))
+                    safeName = "attachment";
+                var path = Path.Combine(directory, $"{Guid.NewGuid():N}-{safeName}");
+                try
+                {
+                    await using var destination = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+                    await file.OpenReadStream(maxFileSize).CopyToAsync(destination);
+                }
+                catch
+                {
+                    TryDeleteTemporaryAttachment(path);
+                    throw;
+                }
+                var attachment = new CodeBadgerTerminalAttachment(path, safeName, file.Size);
+                pendingFiles.Add(attachment);
+                totalSize += file.Size;
+            }
+            session.InputAttachments.AddRange(pendingFiles);
+            await InvokeAsync(StateHasChanged);
+        }
+        catch (Exception exception)
+        {
+            foreach (var file in pendingFiles)
+                TryDeleteTemporaryAttachment(file.Path);
+            Snackbar.Add(L.T("Could not attach file: {0}", exception.Message), Severity.Warning);
+        }
+    }
+
+    private void RemoveDraftAttachment(CodeBadgerTerminalSession session, CodeBadgerTerminalAttachment attachment)
+    {
+        if (session.InputAttachments.Remove(attachment))
+            TryDeleteTemporaryAttachment(attachment.Path);
+    }
+
+    private static void TryDeleteTemporaryAttachment(string path)
+    {
+        try { File.Delete(path); }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
+    }
+
+    private static string GetAttachmentIcon(string name) => Path.GetExtension(name).ToLowerInvariant() switch
+    {
+        ".pdf" => Icons.Material.Filled.PictureAsPdf,
+        ".xls" or ".xlsx" or ".csv" or ".tsv" => Icons.Material.Filled.TableChart,
+        ".zip" => Icons.Material.Filled.FolderZip,
+        _ => Icons.Material.Filled.Description
+    };
+
     private void RemoveDraftImage(CodeBadgerTerminalSession session, int index)
     {
         if (index >= 0 && index < session.InputImages.Count)
@@ -4173,7 +4286,7 @@
     }
 
     private async Task RunPromptAsync(CodeBadgerTerminalSession session, string prompt, IReadOnlyList<string> images,
-        bool forceBuildRequest = false, string? forcedRole = null)
+        IReadOnlyList<CodeBadgerTerminalAttachment> attachments, bool forceBuildRequest = false, string? forcedRole = null)
     {
         TraceTerminalRequest(session, "run.begin");
         // Set a role before asynchronous setup so cancellation during that phase is
@@ -4205,13 +4318,13 @@
             var preferences = agentPreferences.RolePreferences;
             if (forcedRole is not null)
             {
-                await RunRoleAsync(session, forcedRole, prompt, parentRole: null, preferences, cancellationToken, images);
+                await RunRoleAsync(session, forcedRole, prompt, parentRole: null, preferences, cancellationToken, images, attachments);
                 return;
             }
             switch (CodeBadgerOrchestrationModes.Normalize(Repository.CodeBadgerOrchestrationMode))
             {
                 case CodeBadgerOrchestrationModes.SingleAgent:
-                    await RunSingleAgentPromptAsync(session, prompt, preferences, cancellationToken, images);
+                    await RunSingleAgentPromptAsync(session, prompt, preferences, cancellationToken, images, attachments);
                     break;
                 case CodeBadgerOrchestrationModes.PlanBuild:
                     var requestedMode = session.Mode;
@@ -4226,7 +4339,7 @@
                         ? priorPlan
                         : await RunRoleAsync(session, CodeBadgerRoles.Planner,
                             session.Mode == TerminalMode.Plan ? prompt : "First produce an actionable plan for this implementation request. Do not edit files yet.\n\n" + prompt,
-                            parentRole: null, preferences, cancellationToken, images);
+                            parentRole: null, preferences, cancellationToken, images, attachments);
                     if (session.State.Messages.LastOrDefault(message =>
                         message.Role == "assistant" && message.AgentRole == CodeBadgerRoles.Planner) is { } planMessage)
                     {
@@ -4237,12 +4350,12 @@
                         break;
                     await RunRoleAsync(session, CodeBadgerRoles.Worker,
                         PlanBuildHandoff.CreateWorkerPrompt(prompt, plan),
-                        CodeBadgerRoles.Planner, preferences, cancellationToken, images);
+                        CodeBadgerRoles.Planner, preferences, cancellationToken, images, attachments);
                     session.Mode = TerminalMode.Build;
                     session.State.Mode = "Build";
                     break;
                 case CodeBadgerOrchestrationModes.Full:
-                    await RunFullOrchestrationAsync(session, prompt, preferences, cancellationToken, images);
+                    await RunFullOrchestrationAsync(session, prompt, preferences, cancellationToken, images, attachments);
                     break;
             }
             if (forcedRole is null && CodeBadgerOrchestrationModes.Normalize(Repository.CodeBadgerOrchestrationMode) == CodeBadgerOrchestrationModes.Full)
@@ -4278,6 +4391,8 @@
         }
         finally
         {
+            foreach (var attachment in attachments)
+                TryDeleteTemporaryAttachment(attachment.Path);
             session.IsBusy = false;
             TraceTerminalRequest(session, "busy.false");
             session.MeasureCompletionRender = true;
@@ -4340,16 +4455,17 @@
     }
 
     private async Task RunSingleAgentPromptAsync(CodeBadgerTerminalSession session, string prompt,
-        IReadOnlyList<CodeBadgerRolePreference> preferences, CancellationToken cancellationToken, IReadOnlyList<string> images)
+        IReadOnlyList<CodeBadgerRolePreference> preferences, CancellationToken cancellationToken, IReadOnlyList<string> images,
+        IReadOnlyList<CodeBadgerTerminalAttachment> attachments)
     {
         var role = session.Mode == TerminalMode.Plan ? CodeBadgerRoles.Planner : CodeBadgerRoles.Worker;
         var handoff = TakeAgentSessionHandoff(session, role);
-        await RunRoleAsync(session, role, AddAgentSessionHandoff(handoff, prompt), parentRole: null, preferences, cancellationToken, images);
+        await RunRoleAsync(session, role, AddAgentSessionHandoff(handoff, prompt), parentRole: null, preferences, cancellationToken, images, attachments);
     }
 
     private async Task<string> RunRoleAsync(CodeBadgerTerminalSession session, string role, string prompt,
         string? parentRole, IReadOnlyList<CodeBadgerRolePreference> preferences, CancellationToken cancellationToken,
-        IReadOnlyList<string>? images = null)
+        IReadOnlyList<string>? images = null, IReadOnlyList<CodeBadgerTerminalAttachment>? attachments = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
         EnsureSessionBudgetAvailable(session);
@@ -4363,7 +4479,7 @@
             var handoff = TakeAgentSessionHandoff(session, role);
             var workspacePrompt = string.IsNullOrWhiteSpace(AgentWorkspaceInstructions)
                 ? prompt : AgentWorkspaceInstructions + "\n\n" + prompt;
-            await RunCliAgentRoleAsync(session, role, AddAgentSessionHandoff(handoff, workspacePrompt), cancellationToken, images ?? []);
+            await RunCliAgentRoleAsync(session, role, AddAgentSessionHandoff(handoff, workspacePrompt), cancellationToken, images ?? [], attachments ?? []);
             return session.State.Messages.LastOrDefault(message =>
                 message.Role == "assistant" && message.AgentRole == role)?.Text ?? string.Empty;
         }
@@ -4416,20 +4532,22 @@
         session.State.Messages.Add(pendingMessage);
         await PersistTerminalStateAsync();
         await InvokeAsync(StateHasChanged);
+        var interimMessages = new Dictionary<string, CodeBadgerTerminalMessage>(StringComparer.Ordinal);
+        string? promptMessageId = null;
+        IReadOnlySet<string> previousMessageIds = new HashSet<string>(StringComparer.Ordinal);
         string response;
         try
         {
-            var previousMessageIds = await OpenCodeActivity.GetSessionMessageIdsAsync(agentSessionId, AgentWorkingDirectory, cancellationToken)
+            previousMessageIds = await OpenCodeActivity.GetSessionMessageIdsAsync(agentSessionId, AgentWorkingDirectory, cancellationToken)
                 ?? throw new InvalidOperationException(L.T("Could not read the existing OpenCode session messages before sending the request."));
             TraceTerminalRequest(session, "send.begin", agentSessionId);
             var groupPrompt = string.IsNullOrWhiteSpace(AgentWorkspaceInstructions)
                 ? prompt : AgentWorkspaceInstructions + "\n\n" + prompt;
-            var promptMessageId = await OpenCodeActivity.SendPromptAsync(agentSessionId, AgentWorkingDirectory, groupPrompt,
-                cancellationToken, preferenceAgent, images);
+            promptMessageId = await OpenCodeActivity.SendPromptAsync(agentSessionId, AgentWorkingDirectory, groupPrompt,
+                cancellationToken, preferenceAgent, images, attachments?.Select(file => (file.Path, file.Name)).ToArray());
             if (string.IsNullOrWhiteSpace(promptMessageId))
                 throw new InvalidOperationException(L.T("OpenCode accepted the request but did not return a message ID, so its reply cannot be matched safely."));
             TraceTerminalRequest(session, "send.end", agentSessionId, promptMessageId);
-            var interimMessages = new Dictionary<string, CodeBadgerTerminalMessage>(StringComparer.Ordinal);
             async Task RefreshPromptMessagesAsync()
             {
                 var messages = await OpenCodeActivity.GetPromptTextMessagesAsync(agentSessionId, AgentWorkingDirectory,
@@ -4441,10 +4559,10 @@
                     {
                         if (message.IsFinal)
                         {
-                            if (interimMessages.Remove(message.Id, out var interimMessage))
+                            if (interimMessages.TryGetValue(message.Id, out var interimMessage) && interimMessage.Text != message.Text)
                             {
-                                TraceTerminalRequest(session, "message.interim-removed-final", agentSessionId, message.Id);
-                                session.State.Messages.Remove(interimMessage);
+                                TraceTerminalRequest(session, "message.finalized", agentSessionId, message.Id);
+                                interimMessage.Text = message.Text;
                                 changed = true;
                             }
                             continue;
@@ -4490,6 +4608,8 @@
             response = completedResponse
                 ?? throw new InvalidOperationException(L.T("The AI session finished without a completed text response for this request."));
             await RefreshPromptMessagesAsync();
+            foreach (var interimMessage in interimMessages.Values)
+                session.State.Messages.Remove(interimMessage);
             TraceTerminalRequest(session, "context.begin", agentSessionId);
             await RefreshAgentContextAsync(session, role, sessionKey, agentSessionId, cancellationToken);
             TraceTerminalRequest(session, "context.end", agentSessionId);
@@ -4522,7 +4642,40 @@
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
-            pendingMessage.Text = L.T("The agent request was stopped.");
+            try
+            {
+                if (!string.IsNullOrWhiteSpace(promptMessageId))
+                {
+                    var cancelledMessages = await OpenCodeActivity.GetPromptTextMessagesAsync(agentSessionId,
+                        AgentWorkingDirectory, promptMessageId, previousMessageIds, CancellationToken.None);
+                    var finalText = string.Join("\n\n", cancelledMessages.Where(message => message.IsFinal)
+                        .Select(message => message.Text).Where(value => !string.IsNullOrWhiteSpace(value)));
+                    if (!string.IsNullOrWhiteSpace(finalText))
+                    {
+                        pendingMessage.Text = finalText;
+                        foreach (var visibleMessage in interimMessages.Values)
+                            session.State.Messages.Remove(visibleMessage);
+                    }
+                    else
+                    {
+                        foreach (var message in cancelledMessages)
+                        {
+                            if (!interimMessages.TryGetValue(message.Id, out var visibleMessage) || string.IsNullOrWhiteSpace(message.Text))
+                                continue;
+                            visibleMessage.Text = message.Text;
+                        }
+                        if (pendingMessage.Text.StartsWith(L.T("Sending to {0}...", RoleDisplayName(role)), StringComparison.Ordinal))
+                            pendingMessage.Text = L.T("The agent request was stopped.");
+                    }
+                    await InvokeAsync(StateHasChanged);
+                }
+            }
+            catch (Exception exception)
+            {
+                Logger.LogDebug(exception, "Could not refresh OpenCode response for stopped prompt {PromptId}.", promptMessageId);
+                if (pendingMessage.Text.StartsWith(L.T("Sending to {0}...", RoleDisplayName(role)), StringComparison.Ordinal))
+                    pendingMessage.Text = L.T("The agent request was stopped.");
+            }
             session.RoleProgress[role] = AgentRoleProgress.Stopped;
             if (session.Id != _selectedTerminalSessionId &&
                 !session.State.UnreviewedStoppedRoles.Contains(role, StringComparer.Ordinal))
@@ -4548,7 +4701,7 @@
     }
 
     private async Task RunCliAgentRoleAsync(CodeBadgerTerminalSession session, string role, string prompt,
-        CancellationToken cancellationToken, IReadOnlyList<string> images)
+        CancellationToken cancellationToken, IReadOnlyList<string> images, IReadOnlyList<CodeBadgerTerminalAttachment> attachments)
     {
         var connector = AgentConnectors.FirstOrDefault(candidate => candidate.Supports(AgentRepository.AgentTool));
         if (connector is null)
@@ -4598,7 +4751,8 @@
         await InvokeAsync(StateHasChanged);
         try
         {
-            var reply = await connector.SendPromptAsync(AgentWorkingDirectory, agentSessionId, role, prompt, images, model,
+            var reply = await connector.SendPromptAsync(AgentWorkingDirectory, agentSessionId, role, prompt, images,
+                attachments.Select(file => (file.Path, file.Name)).ToArray(), model,
                 async delta =>
                 {
                     pending.Text = pending.Text == L.T("Sending to {0}...", RoleDisplayName(role))
@@ -4743,42 +4897,43 @@
     }
 
     private async Task RunFullOrchestrationAsync(CodeBadgerTerminalSession session, string prompt,
-        IReadOnlyList<CodeBadgerRolePreference> preferences, CancellationToken cancellationToken, IReadOnlyList<string> images)
+        IReadOnlyList<CodeBadgerRolePreference> preferences, CancellationToken cancellationToken, IReadOnlyList<string> images,
+        IReadOnlyList<CodeBadgerTerminalAttachment> attachments)
     {
         var route = await RunRoleAsync(session, CodeBadgerRoles.Router,
             "Classify this user request. Reply with concise JSON containing task_type, needs_research (boolean), needs_implementation (boolean), and summary. Do not perform the task yet.\n\nRequest:\n" + prompt,
-            null, preferences, cancellationToken, images);
+            null, preferences, cancellationToken, images, attachments);
         var assignments = await RunRoleAsync(session, CodeBadgerRoles.Orchestrator,
             $"Act as manager. Break the task into subtasks for planning, research, implementation, and review. Return concise JSON listing subtasks and dependencies. Do not inspect or modify files; CodeBadger dispatches roles. Routing analysis: {route}\n\nRequest:\n{prompt}",
-            null, preferences, cancellationToken, images);
+            null, preferences, cancellationToken, images, attachments);
         var needsResearch = ReadBooleanField(route, "needs_research");
         var needsImplementation = ReadBooleanField(route, "needs_implementation");
         if (needsResearch)
             await RunRoleAsync(session, CodeBadgerRoles.Rag,
                 "Research relevant repository context, files, and available knowledge sources. Report evidence and paths.\n\n" + prompt,
-                CodeBadgerRoles.Orchestrator, preferences, cancellationToken, images);
+                CodeBadgerRoles.Orchestrator, preferences, cancellationToken, images, attachments);
 
         var plan = await RunRoleAsync(session, CodeBadgerRoles.Planner,
             $"Develop an actionable plan based on the manager's task breakdown. Manager breakdown: {assignments}\nRouting analysis: {route}\n\nRequest:\n{prompt}",
-            CodeBadgerRoles.Orchestrator, preferences, cancellationToken, images);
+            CodeBadgerRoles.Orchestrator, preferences, cancellationToken, images, attachments);
         var context = new StringBuilder().AppendLine("Request:").AppendLine(prompt).AppendLine().AppendLine("Plan:").AppendLine(plan);
         if (session.State.Messages.LastOrDefault(message => message.AgentRole == CodeBadgerRoles.Rag) is { } research)
             context.AppendLine().AppendLine("Research findings:").AppendLine(research.Text);
         var build = needsImplementation
             ? await RunRoleAsync(session, CodeBadgerRoles.Worker,
                 $"Execute this plan in the repository, update files, run relevant checks, then summarize changed files and test results.\n\n{context}",
-                CodeBadgerRoles.Orchestrator, preferences, cancellationToken, images)
+                CodeBadgerRoles.Orchestrator, preferences, cancellationToken, images, attachments)
             : L.T("No implementation was requested by the triage agent.");
         var review = await RunRoleAsync(session, CodeBadgerRoles.Critic,
             $"Review the plan and any implementation/test report. Reply only with JSON {{\"needs_changes\": boolean, \"findings\": [strings]}}. Do not edit files.\n\nRequest:\n{prompt}\n\nPlan:\n{plan}\n\nImplementation report:\n{build}",
-            CodeBadgerRoles.Orchestrator, preferences, cancellationToken, images);
+            CodeBadgerRoles.Orchestrator, preferences, cancellationToken, images, attachments);
         if (needsImplementation && ReadBooleanField(review, "needs_changes"))
             await RunRoleAsync(session, CodeBadgerRoles.Worker,
                 "Address these review findings, run relevant checks, and report what changed:\n\n" + ReadStringField(review, "findings"),
-                CodeBadgerRoles.Orchestrator, preferences, cancellationToken, images);
+                CodeBadgerRoles.Orchestrator, preferences, cancellationToken, images, attachments);
         await RunRoleAsync(session, CodeBadgerRoles.Orchestrator,
             "Provide a concise final user-facing summary based on the completed plan, implementation, and review.\n\nRequest:\n" + prompt,
-            null, preferences, cancellationToken, images);
+            null, preferences, cancellationToken, images, attachments);
     }
 
     private static bool ReadBooleanField(string json, string field)
@@ -5101,6 +5256,8 @@
         _isDisposed = true;
         _agentStatusRotationTimer?.Dispose();
         _agentStatusRotationTimer = null;
+        foreach (var attachment in _terminalSessions.SelectMany(session => session.InputAttachments))
+            TryDeleteTemporaryAttachment(attachment.Path);
 
         if (_gitWorkspaceSplitterModule is not null)
         {
@@ -5158,6 +5315,7 @@
         public string ModelPickerInput { get; set; } = string.Empty;
         public string ModelPickerSearch { get; set; } = string.Empty;
         public List<string> InputImages { get; } = [];
+        public List<CodeBadgerTerminalAttachment> InputAttachments { get; } = [];
         public Dictionary<string, string?> InteractionAnswers { get; } = new(StringComparer.Ordinal);
         public TerminalMode Mode { get; set; } = TerminalMode.Plan;
         public List<CodeBadgerTerminalMessage> Messages => State.Messages;
@@ -5175,5 +5333,7 @@
         public string ActiveAgentTool { get; set; } = string.Empty;
         public Process? ActiveCliProcess { get; set; }
     }
+
+    private sealed record CodeBadgerTerminalAttachment(string Path, string Name, long Size);
 
 }

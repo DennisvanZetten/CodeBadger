@@ -265,7 +265,7 @@ public sealed class CodeBadgerSlackSessionService(
                 : $"CodeBadger role: {role}. Complete the task using the repository and report the result.\n\n";
             var request = (string.IsNullOrWhiteSpace(handoff) ? string.Empty : handoff + "\nLatest user request:\n") + instruction + prompt;
             var reply = await connector.SendPromptAsync(repository.Path, oldSessionId, role, request,
-                [], cliModel, null, cancellationToken, null);
+                [], [], cliModel, null, cancellationToken, null);
             if (!string.IsNullOrWhiteSpace(handoff)) terminal.AgentSessionHandoffContext.Remove(sessionKey);
             terminal.AgentSessionIds[sessionKey] = reply.SessionId;
             if (!string.IsNullOrWhiteSpace(cliModel))

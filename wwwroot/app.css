@@ -4517,6 +4517,58 @@ body.repository-terminal-resizing * {
     height: 1.45rem;
     background: var(--mud-palette-surface);
 }
+.repository-codebadger-file-draft,
+.repository-codebadger-message-attachments > span {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    max-width: min(18rem, 100%);
+    min-width: 0;
+    padding: 0.3rem 0.45rem;
+    border: 1px solid var(--mud-palette-divider);
+    border-radius: 0.45rem;
+    color: var(--mud-palette-text-primary);
+    background: var(--mud-palette-background);
+    font-size: 0.75rem;
+}
+.repository-codebadger-file-draft > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.repository-codebadger-file-draft .mud-icon-button { width: 1.4rem; height: 1.4rem; margin: -0.2rem; }
+.repository-codebadger-file-input { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; }
+.repository-codebadger-attach-button {
+    position: relative;
+    display: inline-flex;
+    flex: 0 0 auto;
+    align-items: center;
+    justify-content: center;
+    width: 2rem;
+    height: 2rem;
+    margin-top: 0;
+    border-radius: 50%;
+    color: var(--mud-palette-text-secondary);
+    cursor: pointer;
+}
+.repository-codebadger-attach-button:hover { background: var(--mud-palette-action-default-hover); color: var(--mud-palette-text-primary); }
+.repository-codebadger-attach-button:focus-within { outline: 2px solid var(--mud-palette-primary); }
+.repository-codebadger-attach-button .repository-codebadger-file-input { inset: 0; width: 100%; height: 100%; clip: auto; opacity: 0; cursor: pointer; }
+.repository-codebadger-input-row > .mud-tooltip-root,
+.repository-codebadger-input-row > .mud-icon-button {
+    flex: 0 0 2rem;
+    width: 2rem;
+    height: 2rem;
+    margin: 0;
+    align-self: center;
+}
+.repository-codebadger-input-row > .mud-tooltip-root {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+}
+.repository-codebadger-input-row > .mud-tooltip-root .mud-icon-button {
+    width: 2rem;
+    height: 2rem;
+}
+.repository-codebadger-input-row > .repository-codebadger-editor { align-self: center; }
+.repository-codebadger-message-attachments { display: flex; flex-wrap: wrap; gap: 0.4rem; margin-top: 0.55rem; }
 
 .markdown-content.markdown-content-terminal {
     max-width: none;
@@ -4641,7 +4693,7 @@ body.repository-terminal-resizing * {
     z-index: 3;
     display: flex;
     flex: 0 0 auto;
-    align-items: flex-start;
+    align-items: center;
     gap: 0.65rem;
     min-height: 3.5rem;
     margin: 0.5rem 0.75rem;
@@ -4656,11 +4708,16 @@ body.repository-terminal-resizing * {
     position: relative;
     flex: 1 1 auto;
     min-width: 0;
+    align-self: stretch;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    align-items: stretch;
 }
 
 .repository-codebadger-input-row {
     display: flex;
-    align-items: flex-start;
+    align-items: center;
     gap: 0.65rem;
 }
 
@@ -4673,7 +4730,7 @@ body.repository-terminal-resizing * {
 
 .repository-codebadger-input-row > .mud-icon-button {
     flex: 0 0 auto;
-    margin-top: 0.25rem;
+    margin-top: 0;
 }
 
 .repository-command-autocomplete {

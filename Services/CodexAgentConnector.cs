@@ -15,8 +15,8 @@ public sealed class CodexAgentConnector(CodeBadgerCliAgentRunner runner) : ICode
         runner.GetDefaultModelAsync(AgentTools.Codex, repositoryPath, cancellationToken);
 
     public Task<CodeBadgerCliAgentRunner.AgentReply> SendPromptAsync(string repositoryPath, string? sessionId,
-        string role, string prompt, IReadOnlyList<string> images, string? model,
+        string role, string prompt, IReadOnlyList<string> images, IReadOnlyList<(string Path, string Name)> attachments, string? model,
         Func<string, Task>? onText, CancellationToken cancellationToken, Action<Process>? onProcessStarted) =>
-        runner.SendPromptAsync(AgentTools.Codex, repositoryPath, sessionId, role, prompt, images,
+        runner.SendPromptAsync(AgentTools.Codex, repositoryPath, sessionId, role, prompt, images, attachments,
             cancellationToken, onText, model, onProcessStarted);
 }

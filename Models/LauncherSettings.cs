@@ -351,6 +351,7 @@ public sealed class CodeBadgerTerminalMessage
     public string SourceRequest { get; set; } = string.Empty;
     public List<CodeBadgerMessageInputPart> InputParts { get; set; } = [];
     public List<string> Images { get; set; } = [];
+    public List<string> Attachments { get; set; } = [];
     public string AgentRole { get; set; } = string.Empty;
     public string ModelReference { get; set; } = string.Empty;
     public bool IsCodeBadgerMessage { get; set; }

@@ -5681,6 +5681,10 @@ body.repository-sql-resizing-y * { cursor: row-resize !important; }
 .repository-sql-autocomplete-item { display: block; width: 100%; overflow: hidden; padding: 0.25rem 0.45rem; border: 0; border-radius: 0.2rem; background: transparent; color: var(--mud-palette-text-primary); text-align: left; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
 .repository-sql-autocomplete-item[aria-selected="true"] { background: color-mix(in srgb, var(--mud-palette-primary) 18%, transparent); }
 .repository-sql-query-input {
+    z-index: 1;
+    pointer-events: auto;
+    user-select: text;
+    -webkit-user-select: text;
     resize: none;
     outline: none;
     color: transparent;
@@ -5711,7 +5715,13 @@ body.repository-sql-resizing-y * { cursor: row-resize !important; }
 .repository-sql-results-action .mud-button-start-icon { margin-inline-end: 0.3rem; }
 .repository-sql-export-actions .mud-button-root { min-width: 0; }
 .repository-sql-results-table-wrap { flex: 1; min-width: 0; min-height: 0; overflow: auto; overscroll-behavior: contain; }
-html[data-platform="macos"] .repository-sql-results-table-wrap::-webkit-scrollbar:horizontal { height: 0; }
+/* The separate draggable results bar is the horizontal scrollbar. Explicit
+   WebKit sizing also avoids macOS drawing its native overlay on top of it.
+   Keep vertical scrolling visible and leave the scroll container functional. */
+.repository-sql-results-table-wrap::-webkit-scrollbar { width: 10px; height: 0; }
+.repository-sql-results-table-wrap::-webkit-scrollbar:horizontal { display: none; height: 0; }
+.repository-sql-results-table-wrap::-webkit-scrollbar-track:vertical { background: var(--mud-palette-background); }
+.repository-sql-results-table-wrap::-webkit-scrollbar-thumb:vertical { border: 2px solid var(--mud-palette-background); border-radius: 5px; background: var(--mud-palette-text-secondary); }
 .repository-sql-results-table { width: max-content; table-layout: fixed; border-collapse: separate; border-spacing: 0; font-size: 0.82rem; }
 .repository-sql-results-table th,
 .repository-sql-results-table td { box-sizing: border-box; height: 2rem; max-height: 2rem; padding: 0.3rem 0.55rem; border-right: 1px solid var(--mud-palette-lines-default); border-bottom: 1px solid var(--mud-palette-lines-default); text-align: left; vertical-align: middle; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

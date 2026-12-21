@@ -177,8 +177,14 @@ export function refreshEditor(editor) {
     if (input) {
         const queryText = input.dataset.queryText ?? "";
         if (queryTextByInput.get(input) !== queryText) {
-            queryTextByInput.set(input, queryText);
-            if (!editor._queryTextSyncTimer && input.value !== queryText) input.value = queryText;
+            // A render may carry an older server value while a local edit is
+            // being synchronized. Do not erase that edit or reset its selection.
+            const localEditPending = editor._queryTextDirty && input.value !== queryText;
+            if (!localEditPending) {
+                queryTextByInput.set(input, queryText);
+                if (input.value !== queryText) input.value = queryText;
+                editor._queryTextDirty = false;
+            }
         }
     }
     renderEditor(editor);
@@ -795,6 +801,7 @@ export function attach(layout, queryArea, editor, dotNetReference, tabId, queryA
             }
         };
         const onInput = () => {
+            currentEditor._queryTextDirty = true;
             if (!currentEditor._editorUpdateFrame) {
                 currentEditor._editorUpdateFrame = window.requestAnimationFrame(() => {
                     currentEditor._editorUpdateFrame = 0;

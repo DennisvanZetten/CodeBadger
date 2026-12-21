@@ -897,7 +897,23 @@ export function detachResultsScrollbar(layout) {
 
 export function attachResultsScrollbar(layout, scroller, track) {
     resultScrollbars.get(layout)?.();
-    resultScrollbars.set(layout, setupHorizontalScrollbar(scroller, track));
+    const cleanup = setupHorizontalScrollbar(scroller, track);
+    if (!scroller || typeof scroller.addEventListener !== "function") return;
+    // Native horizontal overflow is hidden to avoid WKWebView's duplicate
+    // overlay indicator; preserve trackpad and Shift-wheel navigation.
+    const wheel = event => {
+        const delta = event.deltaX || (event.shiftKey ? event.deltaY : 0);
+        if (!delta || scroller.scrollWidth <= scroller.clientWidth) return;
+        const scale = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? scroller.clientWidth : 1;
+        event.preventDefault();
+        scroller.scrollLeft += delta * scale;
+        if (!event.shiftKey && event.deltaY) scroller.scrollTop += event.deltaY * scale;
+    };
+    scroller.addEventListener("wheel", wheel, { passive: false });
+    resultScrollbars.set(layout, () => {
+        cleanup();
+        scroller.removeEventListener("wheel", wheel);
+    });
 }
 
 function setupHorizontalScrollbar(scroller, track, hideWhenUnused = false) {

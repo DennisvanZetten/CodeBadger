@@ -1277,6 +1277,7 @@ public sealed class LocalizationService
         ["Attach data file"] = ["Attach data file", "Gegevensbestand toevoegen", "Datendatei anhängen", "Joindre un fichier de données"],
         ["Remove attached file"] = ["Remove attached file", "Bijgevoegd bestand verwijderen", "Angehängte Datei entfernen", "Supprimer le fichier joint"],
         ["Attach files"] = ["Attach files", "Bestanden toevoegen", "Dateien anhängen", "Joindre des fichiers"],
+        ["Drop files to attach"] = ["Drop files to attach", "Sleep bestanden hierheen om ze toe te voegen", "Dateien hier ablegen, um sie anzuhängen", "Déposez les fichiers ici pour les joindre"],
         ["You can attach up to {0} files per message."] = ["You can attach up to {0} files per message.", "Je kunt maximaal {0} bestanden per bericht toevoegen.", "Sie können bis zu {0} Dateien pro Nachricht anhängen.", "Vous pouvez joindre jusqu’à {0} fichiers par message."],
         ["Attached files must be no larger than {0} MB each and {1} MB in total."] = ["Attached files must be no larger than {0} MB each and {1} MB in total.", "Bestanden mogen maximaal {0} MB per bestand en {1} MB in totaal zijn.", "Dateien dürfen höchstens {0} MB pro Datei und insgesamt {1} MB groß sein.", "Les fichiers ne doivent pas dépasser {0} Mo chacun et {1} Mo au total."],
         ["Could not attach file: {0}"] = ["Could not attach file: {0}", "Bestand kon niet worden toegevoegd: {0}", "Datei konnte nicht angehängt werden: {0}", "Impossible de joindre le fichier : {0}"],

@@ -600,6 +600,36 @@ export function attach(root, dotNetReference) {
             }
         }
     };
+    const onDragEnter = event => {
+        if (!Array.from(event.dataTransfer?.types ?? []).includes("Files")) return;
+        event.preventDefault();
+        root.classList.add("repository-codebadger-file-dragover");
+    };
+    const onDragOver = event => {
+        if (!Array.from(event.dataTransfer?.types ?? []).includes("Files")) return;
+        event.preventDefault();
+        if (event.dataTransfer) event.dataTransfer.dropEffect = "copy";
+    };
+    const onDragLeave = event => {
+        if (event.relatedTarget && root.contains(event.relatedTarget)) return;
+        root.classList.remove("repository-codebadger-file-dragover");
+    };
+    const onDrop = async event => {
+        if (!Array.from(event.dataTransfer?.types ?? []).includes("Files")) return;
+        event.preventDefault();
+        root.classList.remove("repository-codebadger-file-dragover");
+        const editor = getEditor(event.target) ?? root.querySelector(".repository-codebadger-input");
+        const input = editor?.closest(".repository-codebadger-composer")?.querySelector(".repository-codebadger-file-input");
+        if (!input || !event.dataTransfer?.files?.length) return;
+        try {
+            const transfer = new DataTransfer();
+            for (const file of Array.from(event.dataTransfer.files)) transfer.items.add(file);
+            input.files = transfer.files;
+            input.dispatchEvent(new Event("change", { bubbles: true }));
+        } catch (error) {
+            console.warn("Could not attach dropped CodeBadger files.", error);
+        }
+    };
     const scan = (editorChanged = false) => root.querySelectorAll(".repository-codebadger-input").forEach(editor => {
         const model = getModel(editor);
         if (pendingModelUpdates.has(editor)) {
@@ -664,6 +694,10 @@ export function attach(root, dotNetReference) {
     root.addEventListener("click", onClick);
     root.addEventListener("keydown", onKeyDown);
     root.addEventListener("paste", onPaste);
+    root.addEventListener("dragenter", onDragEnter);
+    root.addEventListener("dragover", onDragOver);
+    root.addEventListener("dragleave", onDragLeave);
+    root.addEventListener("drop", onDrop);
     const observer = new MutationObserver(records => {
         for (const record of records) {
             for (const node of record.addedNodes) {
@@ -675,7 +709,7 @@ export function attach(root, dotNetReference) {
     });
     observer.observe(root, { childList: true, subtree: true });
     scan();
-    Object.assign(observers.get(root), { observer, onInput, onPointerDown, onClick, onKeyDown, onPaste, onPreviewScroll, onAnyPreviewClick, onDocumentKeyDown });
+    Object.assign(observers.get(root), { observer, onInput, onPointerDown, onClick, onKeyDown, onPaste, onDragEnter, onDragOver, onDragLeave, onDrop, onPreviewScroll, onAnyPreviewClick, onDocumentKeyDown });
 }
 
 export function clear(root, sessionId) {
@@ -758,5 +792,10 @@ export function detach(root) {
     root.removeEventListener("click", state.onClick);
     root.removeEventListener("keydown", state.onKeyDown);
     root.removeEventListener("paste", state.onPaste);
+    root.removeEventListener("dragenter", state.onDragEnter);
+    root.removeEventListener("dragover", state.onDragOver);
+    root.removeEventListener("dragleave", state.onDragLeave);
+    root.removeEventListener("drop", state.onDrop);
+    root.classList.remove("repository-codebadger-file-dragover");
     observers.delete(root);
 }

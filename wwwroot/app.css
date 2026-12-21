@@ -4703,6 +4703,26 @@ body.repository-terminal-resizing * {
     background: var(--mud-palette-background);
     box-shadow: 0 1px 4px color-mix(in srgb, var(--mud-palette-text-primary) 8%, transparent);
 }
+.repository-codebadger-composer { transition: border-color 120ms ease, background-color 120ms ease; }
+.repository-codebadger-file-dragover .repository-codebadger-composer {
+    border-color: var(--mud-palette-primary);
+    background: color-mix(in srgb, var(--mud-palette-primary) 7%, var(--mud-palette-background));
+}
+.repository-codebadger-file-dragover .repository-codebadger-composer::after {
+    content: attr(data-drop-files-label);
+    position: absolute;
+    inset: 0.3rem;
+    z-index: 5;
+    display: grid;
+    place-items: center;
+    border: 1px dashed var(--mud-palette-primary);
+    border-radius: 0.45rem;
+    background: color-mix(in srgb, var(--mud-palette-background) 92%, transparent);
+    color: var(--mud-palette-primary);
+    font-size: 0.85rem;
+    font-weight: 600;
+    pointer-events: none;
+}
 
 .repository-codebadger-composer-body {
     position: relative;

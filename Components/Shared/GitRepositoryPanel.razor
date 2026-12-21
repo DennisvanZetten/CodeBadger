@@ -435,6 +435,7 @@
                  {
                     @if (_view == GitView.Search)
                     {
+                        <div class="git-history-search-view">
                         <MudPaper Class="pa-3 git-dialog-panel git-history-search-panel" Outlined="true" Elevation="0">
                             <MudStack Spacing="2">
                                 <MudStack Row="true" AlignItems="AlignItems.Center" Justify="Justify.SpaceBetween" Class="flex-wrap">
@@ -475,6 +476,7 @@
                                 }
                                 @if (_historySearchResults is not null)
                                 {
+                                    <div class="git-search-results-scroll">
                                     <MudText Typo="Typo.caption" Color="Color.Secondary">@L.T("Showing {0} branches and {1} commits (up to 100 of each).", _historySearchResults.Branches.Count, _historySearchResults.Commits.Count)</MudText>
                                     @if (_historySearchResults.Branches.Count == 0 && _historySearchResults.Commits.Count == 0)
                                     {
@@ -521,7 +523,7 @@
                                     @if (_historySearchResults.Commits.Count > 0)
                                     {
                                         <MudText Typo="Typo.subtitle2" Class="mt-2">@L.T("Commits")</MudText>
-                                        <MudStack Spacing="0" Class="git-dialog-list">
+                                        <MudStack Spacing="0" Class="git-search-commit-results">
                                             @foreach (var result in _historySearchResults.Commits)
                                             {
                                                 <div @key="result.Commit.Hash" class="git-commit-row" role="button" tabindex="0" title="@result.Message"
@@ -535,9 +537,11 @@
                                             }
                                         </MudStack>
                                     }
+                                    </div>
                                 }
                             </MudStack>
                         </MudPaper>
+                        </div>
                     }
                     @if (_view == GitView.History)
                     {

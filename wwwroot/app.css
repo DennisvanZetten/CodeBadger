@@ -1481,6 +1481,30 @@ html[data-platform="macos"] .mud-tooltip {
     border-top: 1px solid var(--mud-palette-table-lines);
 }
 
+.git-history-search-view {
+    flex: 1 1 0;
+    height: 0;
+    min-height: 0;
+    overflow-x: hidden;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-gutter: stable;
+}
+
+.git-history-search-panel {
+    height: auto !important;
+    min-height: 0;
+}
+
+.git-history-search-panel .git-search-results-scroll {
+    overflow: visible;
+}
+
+.git-history-search-panel .git-search-commit-results {
+    max-height: none;
+    overflow: visible;
+}
+
 .git-search-branch-result {
     display: flex;
     align-items: center;

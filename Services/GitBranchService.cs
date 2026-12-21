@@ -159,18 +159,36 @@ public sealed class GitBranchService
                 return new GitHistorySearchResult([], [], fetchResult.Message, fetchResult.GitCommand);
         }
 
-        var branchesResult = await RunGitAsync(path, "for-each-ref", "--format=%(refname)%09%(HEAD)%09%(objectname)", "refs/heads", "refs/remotes");
+        var branchesResult = await RunGitAsync(path, "for-each-ref", "--format=%(refname)%09%(HEAD)%09%(objectname)%09%(committerdate:iso-strict)", "refs/heads", "refs/remotes");
         if (!branchesResult.Success)
             return new GitHistorySearchResult([], [], GitFailureDetail(branchesResult), fetchResult?.GitCommand);
 
+        var creationDates = new Dictionary<string, string>(StringComparer.Ordinal);
+        var reflogResult = await RunGitAsync(path, "reflog", "show", "--all", "--date=iso-strict", "--format=%gD%x1f%gs%x1f%gci");
+        if (reflogResult.Success)
+        {
+            foreach (var line in reflogResult.Output.Split('\n', StringSplitOptions.RemoveEmptyEntries))
+            {
+                var parts = line.TrimEnd('\r').Split('\u001f', 3);
+                if (parts.Length != 3 || !parts[1].StartsWith("branch: Created", StringComparison.Ordinal))
+                    continue;
+                var selector = parts[0];
+                var selectorIndex = selector.LastIndexOf("@{", StringComparison.Ordinal);
+                if (selectorIndex > 0)
+                    creationDates.TryAdd(selector[..selectorIndex], parts[2]);
+            }
+        }
+
         var branches = branchesResult.Output.Split('\n', StringSplitOptions.RemoveEmptyEntries)
             .Select(line => line.TrimEnd('\r').Split('\t'))
-            .Where(parts => parts.Length == 3 && !parts[0].EndsWith("/HEAD", StringComparison.Ordinal))
+            .Where(parts => parts.Length == 4 && !parts[0].EndsWith("/HEAD", StringComparison.Ordinal))
             .Select(parts => new GitBranchEntry(
                 parts[0].StartsWith("refs/heads/", StringComparison.Ordinal) ? parts[0][11..] : parts[0][13..],
                 parts[1] == "*",
                 parts[0].StartsWith("refs/remotes/", StringComparison.Ordinal),
-                parts[2]))
+                parts[2],
+                creationDates.GetValueOrDefault(parts[0]),
+                parts[3]))
             .Where(branch => string.IsNullOrWhiteSpace(searchTerm) || branch.Name.Contains(searchTerm.Trim(), StringComparison.OrdinalIgnoreCase))
             .OrderByDescending(branch => branch.IsCurrent)
             .ThenBy(branch => branch.Name, StringComparer.OrdinalIgnoreCase)
@@ -2373,7 +2391,13 @@ public sealed record GitSubmoduleEntry(
     bool HasConflicts,
     string? Error);
 public sealed record GitBranchMergeCheck(bool CanMerge, string? Error);
-public sealed record GitBranchEntry(string Name, bool IsCurrent, bool IsRemote, string TipHash);
+public sealed record GitBranchEntry(
+    string Name,
+    bool IsCurrent,
+    bool IsRemote,
+    string TipHash,
+    string? CreatedDate = null,
+    string? LastCommitDate = null);
 public sealed record GitHistorySearchCommit(GitCommitEntry Commit, string Message);
 public sealed record GitHistorySearchResult(
     IReadOnlyList<GitBranchEntry> Branches,

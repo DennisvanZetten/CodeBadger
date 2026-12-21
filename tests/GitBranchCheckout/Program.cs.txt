@@ -52,6 +52,9 @@ namespace GitBranchCheckout
                 var branchSearch = await service.SearchHistoryAsync(work, "remote-only", "", "", "", true);
                 if (branchSearch.Error is not null || !branchSearch.Branches.Any(branch => branch.Name == "origin/feature/remote-only"))
                     throw new InvalidOperationException($"Remote history search did not find the remote-only branch: {branchSearch.Error}");
+                var remoteBranchSearch = branchSearch.Branches.Single(branch => branch.Name == "origin/feature/remote-only");
+                if (string.IsNullOrWhiteSpace(remoteBranchSearch.LastCommitDate))
+                    throw new InvalidOperationException("Remote branch search should include the last commit date.");
                 var commitSearch = await service.SearchHistoryAsync(work, "search phrase", "Test", "", "", false);
                 if (commitSearch.Error is not null || !commitSearch.Commits.Any(commit => commit.Message.Contains("Detailed matching body", StringComparison.Ordinal)))
                     throw new InvalidOperationException($"Commit history search did not find the full matching message: {commitSearch.Error}");

@@ -483,16 +483,23 @@
                                     @if (_historySearchResults.Branches.Count > 0)
                                     {
                                         <MudText Typo="Typo.subtitle2">@L.T("Branches")</MudText>
-                                        <MudStack Spacing="1">
+                                        <MudStack Spacing="0" Class="git-search-branch-results">
                                             @foreach (var branch in _historySearchResults.Branches)
                                             {
-                                                <MudStack @key="branch.Name" Row="true" AlignItems="AlignItems.Center" Justify="Justify.SpaceBetween" Class="flex-wrap">
-                                                    <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="1">
-                                                        <MudIcon Icon="@(branch.IsRemote ? Icons.Material.Filled.Cloud : Icons.Material.Filled.CallSplit)" Size="Size.Small" />
-                                                        <MudText Typo="Typo.body2">@branch.Name</MudText>
-                                                        @if (branch.IsCurrent) { <MudChip T="string" Size="Size.Small">@L.T("Current")</MudChip> }
-                                                        @if (branch.IsRemote) { <MudChip T="string" Size="Size.Small" Color="Color.Info">@L.T("Remote")</MudChip> }
-                                                    </MudStack>
+                                                <div @key="branch.Name" class="git-search-branch-result">
+                                                    <div class="git-search-branch-details">
+                                                        <div class="git-search-branch-heading">
+                                                            <MudIcon Icon="@(branch.IsRemote ? Icons.Material.Filled.Cloud : Icons.Material.Filled.CallSplit)" Size="Size.Small" />
+                                                            <MudText Typo="Typo.body2">@branch.Name</MudText>
+                                                            @if (branch.IsCurrent) { <MudChip T="string" Size="Size.Small">@L.T("Current")</MudChip> }
+                                                            @if (branch.IsRemote) { <MudChip T="string" Size="Size.Small" Color="Color.Info">@L.T("Remote")</MudChip> }
+                                                        </div>
+                                                        <MudText Typo="Typo.caption" Color="Color.Secondary" Class="git-search-branch-dates">
+                                                            @L.T("Created: {0}", FormatSearchBranchDate(branch.CreatedDate))
+                                                            <span class="git-search-date-separator">·</span>
+                                                            @L.T("Last commit: {0}", FormatSearchBranchDate(branch.LastCommitDate))
+                                                        </MudText>
+                                                    </div>
                                                     @if (branch.IsRemote)
                                                     {
                                                         <MudButton Size="Size.Small" Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.CallSplit"
@@ -507,7 +514,7 @@
                                                             @L.T("Check out")
                                                         </MudButton>
                                                     }
-                                                </MudStack>
+                                                </div>
                                             }
                                         </MudStack>
                                     }
@@ -3068,6 +3075,9 @@
     private static string FormatDate(string date) => DateTimeOffset.TryParse(date, CultureInfo.InvariantCulture, out var parsed)
         ? parsed.ToLocalTime().ToString("g", CultureInfo.CurrentCulture)
         : date;
+    private string FormatSearchBranchDate(string? date) => string.IsNullOrWhiteSpace(date)
+        ? L.T("Unknown")
+        : FormatDate(date);
     private int GraphX(int column) => 10 + column * 24;
 
     private static readonly int[] GraphPalette = [0xB38CFF, 0x55A6FF, 0xFFB454, 0x42D6B5, 0xFF6B81, 0xD6D95A, 0x53C7D9, 0xF080D0];

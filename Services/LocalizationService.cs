@@ -1373,6 +1373,8 @@ public sealed class LocalizationService
         ["Push ({0})"] = ["Push ({0})", "Push ({0})", "Push ({0})", "Push ({0})"],
         ["Local"] = ["Local", "Lokaal", "Lokal", "Locale"],
         ["Remote"] = ["Remote", "Remote", "Remote", "Distante"],
+        ["Created: {0}"] = ["Created: {0}", "Aangemaakt: {0}", "Erstellt: {0}", "Créée : {0}"],
+        ["Last commit: {0}"] = ["Last commit: {0}", "Laatste commit: {0}", "Letzter Commit: {0}", "Dernier commit : {0}"],
         ["Staged changes"] = ["Staged changes", "Gestagede wijzigingen", "Vorgemerkte Änderungen", "Modifications indexées"],
         ["Unstaged changes"] = ["Unstaged changes", "Niet-gestagede wijzigingen", "Nicht vorgemerkte Änderungen", "Modifications non indexées"],
         ["Ahead"] = ["Ahead", "Vooruit", "Voraus", "En avance"],

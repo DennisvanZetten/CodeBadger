@@ -1477,6 +1477,63 @@ html[data-platform="macos"] .mud-tooltip {
     overflow: hidden;
 }
 
+.git-search-branch-results {
+    border-top: 1px solid var(--mud-palette-table-lines);
+}
+
+.git-search-branch-result {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+    padding: 0.75rem 0.5rem;
+    border-bottom: 1px solid var(--mud-palette-table-lines);
+}
+
+.git-search-branch-details {
+    display: flex;
+    flex: 1 1 auto;
+    flex-direction: column;
+    gap: 0.2rem;
+    min-width: 0;
+}
+
+.git-search-branch-heading {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    min-width: 0;
+}
+
+.git-search-branch-heading .mud-typography {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.git-search-branch-dates {
+    padding-left: 1.75rem;
+}
+
+.git-search-date-separator {
+    margin: 0 0.5rem;
+}
+
+@media (max-width: 700px) {
+    .git-search-branch-result {
+        align-items: flex-start;
+        flex-direction: column;
+    }
+
+    .git-search-branch-result > .mud-button-root {
+        align-self: flex-end;
+    }
+
+    .git-search-branch-dates {
+        padding-left: 0;
+    }
+}
+
 .git-history-workspace > .mud-grid-item,
 .git-history-workspace .git-dialog-panel {
     height: 100%;

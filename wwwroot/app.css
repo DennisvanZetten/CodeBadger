@@ -2768,6 +2768,11 @@ html[data-platform="macos"] .repository-activity-spinner-opencode::before {
 body.repository-analysis-resizing-history { cursor: col-resize; }
 body.repository-analysis-resizing-info { cursor: row-resize; }
 body.repository-analysis-resizing, body.repository-analysis-resizing * { user-select: none !important; -webkit-user-select: none !important; }
+body.app-splitter-resizing,
+body.app-splitter-resizing * {
+    -webkit-user-select: none !important;
+    user-select: none !important;
+}
 @media (max-width: 720px) {
     .repository-analysis { grid-template-columns: minmax(110px, var(--analysis-history-width, 16%)) 14px minmax(0, 1fr); }
     .repository-analysis.repository-analysis-history-collapsed { grid-template-columns: 28px 0 minmax(0, 1fr); }

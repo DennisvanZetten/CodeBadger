@@ -1,5 +1,6 @@
 @implements IAsyncDisposable
 @using MongoDB.Bson
+@using System.Text.RegularExpressions
 @inject DatabaseWorkspaceService DatabaseWorkspace
 @inject RepositorySqlAiSessionStore AiSessions
 @inject RepositorySqlEditorSessionService SqlEditorSessions
@@ -365,7 +366,7 @@
                 </div>
                 @if (_activeTab is { } activeTab)
                 {
-                        <div class="repository-sql-query-editor" data-engine="@(ActiveTabProfile?.Engine == DatabaseEngine.MongoDb ? "mongodb" : "sql")"
+                        <div class="repository-sql-query-editor" data-engine="@(IsMongoQueryEditor ? "mongodb" : "sql")"
                              data-reserved-keyword-warning="@L.T("'{0}' is a reserved keyword. Use '[{1}]' for this column name.")"
                              style="@($"{SqlEditorSyntaxStyle};--repository-sql-query-scale:{_queryFontScalePercent / 100.0:F2}")" @key="activeTab.Id" @ref="_activeQueryEditor">
                         @if (activeTab.IsJsonView)
@@ -377,7 +378,7 @@
                             <pre class="repository-sql-query-highlight" aria-hidden="true"><code></code></pre>
                             <div class="repository-sql-autocomplete" role="listbox" aria-label="@L.T("SQL suggestions")" hidden></div>
                             <div class="repository-sql-diagnostic-message" role="status" aria-live="polite" hidden></div>
-                            <input type="hidden" class="repository-sql-diagnostics" value="@System.Text.Json.JsonSerializer.Serialize(ActiveTabProfile?.Engine == DatabaseEngine.MongoDb
+                            <input type="hidden" class="repository-sql-diagnostics" value="@System.Text.Json.JsonSerializer.Serialize(IsMongoQueryEditor
                                 ? _activeMongoDiagnostics.Select(item => new { start = item.Start, end = item.End, message = item.Message })
                                 : _activeSqlDiagnostics.Select(item => new { start = item.Start, end = item.End, message = item.Message }))" />
                             <textarea class="repository-sql-query-input" spellcheck="false" aria-label="@L.T("Query editor")"
@@ -859,6 +860,8 @@
     private int _queryCounter;
     private Guid _activeTabId;
     private DatabaseQueryTab? _activeTab => _tabs.FirstOrDefault(tab => tab.Id == _activeTabId);
+    private bool IsMongoQueryEditor => ActiveTabProfile?.Engine == DatabaseEngine.MongoDb ||
+        Regex.IsMatch(_activeTab?.Text ?? string.Empty, @"^\s*db\.[A-Za-z_][\w.-]*\.(?:find|findOne)\s*\(", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
     private string ResultsKey => $"results:{_activeTabId}";
     private IReadOnlyList<SqlAiAvailableSource> AvailableAiSources => _connectedProfiles.Values
         .SelectMany(connection => connection.Databases.Select(database => new SqlAiAvailableSource(connection.Profile, database)))
@@ -1529,7 +1532,7 @@
             return;
         }
 
-        _ = ActiveTabProfile?.Engine == DatabaseEngine.MongoDb
+        _ = IsMongoQueryEditor
             ? AnalyzeMongoDiagnosticsAsync(source, revision, cancellation.Token)
             : AnalyzeSqlDiagnosticsAsync(source, revision, cancellation.Token);
     }
@@ -1543,7 +1546,7 @@
             await InvokeAsync(() =>
             {
                 if (cancellationToken.IsCancellationRequested || revision != _sqlDiagnosticsRevision ||
-                    _activeTab?.Text != source || ActiveTabProfile?.Engine == DatabaseEngine.MongoDb) return;
+                    _activeTab?.Text != source || IsMongoQueryEditor) return;
                 _activeSqlDiagnostics = diagnostics;
                 _activeMongoDiagnostics = [];
                 StateHasChanged();
@@ -1562,7 +1565,7 @@
             await InvokeAsync(() =>
             {
                 if (cancellationToken.IsCancellationRequested || revision != _sqlDiagnosticsRevision ||
-                    _activeTab?.Text != source || ActiveTabProfile?.Engine != DatabaseEngine.MongoDb) return;
+                    _activeTab?.Text != source || !IsMongoQueryEditor) return;
                 _activeMongoDiagnostics = diagnostics;
                 _activeSqlDiagnostics = [];
                 StateHasChanged();

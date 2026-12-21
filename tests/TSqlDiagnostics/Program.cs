@@ -35,6 +35,7 @@ static void ExpectMongoValid(string query, string name)
 }
 
 ExpectMongoValid("db.orders.find({ status: 'open' })", "find filter");
+ExpectMongoValid("db.BatchedAlerts.find({}).limit(1000)", "empty filter with limit");
 ExpectMongoValid("db.orders.findOne({ status: 'open' }, { _id: 0 }).limit(10)", "findOne projection and limit");
 ExpectMongoValid("db.orders.find({ $or: [{ status: 'open' }, { meta: { code: 2 } }] })", "nested filter documents");
 var parsedMongo = MongoQueryDiagnostics.ParseSupportedQuery("db.orders.find({ $or: [{ status: 'open' }, { meta: { code: 2 } }] })");

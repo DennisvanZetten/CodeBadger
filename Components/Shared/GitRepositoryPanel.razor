@@ -77,12 +77,12 @@
                     <MudButton Class="@(_view == GitView.History ? "git-view-active" : "git-view-inactive")"
                                StartIcon="@Icons.Material.Filled.AccountTree" Color="@(_view == GitView.History ? Color.Primary : Color.Default)" Variant="@(_view == GitView.History ? Variant.Filled : Variant.Outlined)"
                                   OnClick="@(() => _view = GitView.History)">@L.T("Branches & commits")</MudButton>
-                    <MudButton Class="@(_view == GitView.Search ? "git-view-active" : "git-view-inactive")"
-                               StartIcon="@Icons.Material.Filled.ManageSearch" Color="@(_view == GitView.Search ? Color.Primary : Color.Default)" Variant="@(_view == GitView.Search ? Variant.Filled : Variant.Outlined)"
-                               OnClick="@(() => _view = GitView.Search)">@L.T("Advanced search")</MudButton>
                     <MudButton Class="@(_view == GitView.Commit ? "git-view-active" : "git-view-inactive")"
                                StartIcon="@Icons.Material.Filled.EditNote" Color="@(_view == GitView.Commit ? Color.Primary : Color.Default)" Variant="@(_view == GitView.Commit ? Variant.Filled : Variant.Outlined)"
                                OnClick="@(() => _view = GitView.Commit)">@L.T("Create commit")</MudButton>
+                    <MudButton Class="@(_view == GitView.Search ? "git-view-active" : "git-view-inactive")"
+                               StartIcon="@Icons.Material.Filled.ManageSearch" Color="@(_view == GitView.Search ? Color.Primary : Color.Default)" Variant="@(_view == GitView.Search ? Variant.Filled : Variant.Outlined)"
+                               OnClick="@(() => _view = GitView.Search)">@L.T("Advanced search")</MudButton>
                     <MudButton Class="@(_view == GitView.Submodules ? "git-view-active" : "git-view-inactive")"
                                StartIcon="@Icons.Material.Filled.AccountTree" Color="@(_view == GitView.Submodules ? Color.Primary : Color.Default)" Variant="@(_view == GitView.Submodules ? Variant.Filled : Variant.Outlined)"
                                  OnClick="@(() => SwitchToSubmodulesViewAsync())">@L.T("Submodules")@(!_isLoadingSubmodules ? $" ({_submodules.Entries.Count})" : "")</MudButton>
@@ -445,7 +445,7 @@
                                     <MudSwitch T="bool" Value="@_historySearchRemote" ValueChanged="SetHistorySearchRemote"
                                                Color="Color.Primary" Label="@L.T("Fetch remote branches first")" Disabled="@_isSearchingHistory" />
                                 </MudStack>
-                                <MudGrid Spacing="2" AlignItems="AlignItems.Center">
+                                <MudGrid Spacing="2" Class="git-history-search-fields">
                                     <MudItem xs="12" md="4">
                                         <MudTextField T="string" @bind-Value="_historySearchTerm" Label="@L.T("Branch name or commit message")"
                                                       Variant="Variant.Outlined" Margin="Margin.Dense" Clearable="true" />
@@ -462,13 +462,13 @@
                                         <MudTextField T="string" @bind-Value="_historySearchThrough" Label="@L.T("Through date")" InputType="InputType.Date"
                                                       Variant="Variant.Outlined" Margin="Margin.Dense" />
                                     </MudItem>
-                                    <MudItem xs="12" sm="6" md="2">
-                                        <MudButton FullWidth="true" Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Search"
-                                                   Disabled="@_isSearchingHistory" OnClick="SearchHistoryAsync">
-                                            @(_isSearchingHistory ? L.T("Searching...") : L.T("Search"))
-                                        </MudButton>
-                                    </MudItem>
                                 </MudGrid>
+                                <MudStack Row="true" Justify="Justify.FlexEnd">
+                                    <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Search"
+                                               Disabled="@_isSearchingHistory" OnClick="SearchHistoryAsync">
+                                        @(_isSearchingHistory ? L.T("Searching...") : L.T("Search"))
+                                    </MudButton>
+                                </MudStack>
                                 @if (_historySearchError is not null)
                                 {
                                     <MudAlert Severity="Severity.Warning" Variant="Variant.Outlined">@_historySearchError</MudAlert>

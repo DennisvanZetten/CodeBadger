@@ -4532,6 +4532,17 @@ body.repository-terminal-resizing * {
     font-size: 0.75rem;
 }
 .repository-codebadger-file-draft > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.repository-codebadger-upload-progress {
+    display: grid;
+    grid-template-columns: auto minmax(5rem, 12rem);
+    align-items: center;
+    justify-content: end;
+    gap: 0.55rem;
+    padding: 0.2rem 0.3rem 0.45rem;
+    color: var(--mud-palette-text-secondary);
+    font-size: 0.75rem;
+}
+.repository-codebadger-upload-progress .mud-progress-linear { width: 100%; }
 .repository-codebadger-file-draft .mud-icon-button { width: 1.4rem; height: 1.4rem; margin: -0.2rem; }
 .repository-codebadger-file-input { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; }
 .repository-codebadger-attach-button {

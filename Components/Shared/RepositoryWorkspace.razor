@@ -595,6 +595,13 @@
                                 </div>
                                 <div class="repository-codebadger-composer" data-drop-files-label="@L.T("Drop files to attach")">
                                     <div class="repository-codebadger-composer-body">
+                                        @if (session.IsUploadingAttachments)
+                                        {
+                                            <div class="repository-codebadger-upload-progress" role="status" aria-live="polite">
+                                                <span>@L.T("Uploading files… {0}%", Math.Round(GetAttachmentUploadPercent(session)))</span>
+                                                <MudProgressLinear Value="@GetAttachmentUploadPercent(session)" Color="Color.Primary" />
+                                            </div>
+                                        }
                                         @if (session.InputImages.Count > 0 || session.InputAttachments.Count > 0)
                                         {
                                             <div class="repository-codebadger-image-drafts">
@@ -3291,6 +3298,11 @@
         if (inputText is not null)
             session.Input = inputText;
         session.InputParts = inputParts ?? [];
+        if (session.IsUploadingAttachments)
+        {
+            Snackbar.Add(L.T("Wait for the files to finish uploading before sending."), Severity.Info);
+            return;
+        }
         if (string.IsNullOrWhiteSpace(session.Input) && session.InputImages.Count == 0 && session.InputAttachments.Count == 0)
             return;
 
@@ -3907,12 +3919,23 @@
             return;
         }
 
+        if (session.IsUploadingAttachments)
+        {
+            Snackbar.Add(L.T("Files are already being uploaded."), Severity.Info);
+            return;
+        }
+
         var pendingFiles = new List<CodeBadgerTerminalAttachment>();
+        var selectedFiles = args.GetMultipleFiles(maxFiles);
+        session.IsUploadingAttachments = true;
+        session.UploadingAttachmentCount = selectedFiles.Count;
+        session.UploadingAttachmentTotalBytes = selectedFiles.Sum(file => file.Size);
+        session.UploadedAttachmentBytes = 0;
+        await InvokeAsync(StateHasChanged);
         try
         {
-            var files = args.GetMultipleFiles(maxFiles);
             var totalSize = session.InputAttachments.Sum(file => file.Size);
-            foreach (var file in files)
+            foreach (var file in selectedFiles)
             {
                 if (file.Size <= 0 || file.Size > maxFileSize || totalSize + file.Size > maxTotalSize)
                     throw new InvalidOperationException(L.T("Attached files must be no larger than {0} MB each and {1} MB in total.", 25, 50));
@@ -3927,7 +3950,21 @@
                 try
                 {
                     await using var destination = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None);
-                    await file.OpenReadStream(maxFileSize).CopyToAsync(destination);
+                    await using var source = file.OpenReadStream(maxFileSize);
+                    var buffer = new byte[128 * 1024];
+                    long sinceLastRender = 0;
+                    int read;
+                    while ((read = await source.ReadAsync(buffer)) > 0)
+                    {
+                        await destination.WriteAsync(buffer.AsMemory(0, read));
+                        session.UploadedAttachmentBytes += read;
+                        sinceLastRender += read;
+                        if (sinceLastRender >= 512 * 1024)
+                        {
+                            sinceLastRender = 0;
+                            await InvokeAsync(StateHasChanged);
+                        }
+                    }
                 }
                 catch
                 {
@@ -3937,6 +3974,7 @@
                 var attachment = new CodeBadgerTerminalAttachment(path, safeName, file.Size);
                 pendingFiles.Add(attachment);
                 totalSize += file.Size;
+                await InvokeAsync(StateHasChanged);
             }
             session.InputAttachments.AddRange(pendingFiles);
             await InvokeAsync(StateHasChanged);
@@ -3947,7 +3985,19 @@
                 TryDeleteTemporaryAttachment(file.Path);
             Snackbar.Add(L.T("Could not attach file: {0}", exception.Message), Severity.Warning);
         }
+        finally
+        {
+            session.IsUploadingAttachments = false;
+            session.UploadingAttachmentCount = 0;
+            session.UploadingAttachmentTotalBytes = 0;
+            session.UploadedAttachmentBytes = 0;
+            await InvokeAsync(StateHasChanged);
+        }
     }
+
+    private static double GetAttachmentUploadPercent(CodeBadgerTerminalSession session) =>
+        session.UploadingAttachmentTotalBytes <= 0 ? 0 :
+            Math.Clamp(session.UploadedAttachmentBytes * 100d / session.UploadingAttachmentTotalBytes, 0, 100);
 
     private void RemoveDraftAttachment(CodeBadgerTerminalSession session, CodeBadgerTerminalAttachment attachment)
     {
@@ -5316,6 +5366,10 @@
         public string ModelPickerSearch { get; set; } = string.Empty;
         public List<string> InputImages { get; } = [];
         public List<CodeBadgerTerminalAttachment> InputAttachments { get; } = [];
+        public bool IsUploadingAttachments { get; set; }
+        public int UploadingAttachmentCount { get; set; }
+        public long UploadingAttachmentTotalBytes { get; set; }
+        public long UploadedAttachmentBytes { get; set; }
         public Dictionary<string, string?> InteractionAnswers { get; } = new(StringComparer.Ordinal);
         public TerminalMode Mode { get; set; } = TerminalMode.Plan;
         public List<CodeBadgerTerminalMessage> Messages => State.Messages;

@@ -382,8 +382,9 @@
                                 ? _activeMongoDiagnostics.Select(item => new { start = item.Start, end = item.End, message = item.Message })
                                 : _activeSqlDiagnostics.Select(item => new { start = item.Start, end = item.End, message = item.Message }))" />
                             <textarea class="repository-sql-query-input" spellcheck="false" aria-label="@L.T("Query editor")"
+                                      data-query-text="@activeTab.Text"
                                       placeholder="@(ActiveTabProfile?.Engine == DatabaseEngine.MongoDb ? "db.collection.find({})" : "SELECT TOP (100) * FROM dbo.TableName;")"
-                                      >@activeTab.Text</textarea>
+                                      ></textarea>
                         }
                         @if (_queryInProgress)
                         {
@@ -785,7 +786,6 @@
     private Guid? _connectionExpandedProfileId;
     private readonly CancellationTokenSource _lifetime = new();
     private CancellationTokenSource? _querySessionSaveCancellation;
-    private CancellationTokenSource? _queryTextSaveCancellation;
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<Guid, Task> QueryHistorySaveTasks = new();
     private DatabaseConnectionProfile _draft = NewProfile();
     private DatabaseConnectionProfile? _editingProfile;
@@ -1020,12 +1020,11 @@
 
     private void ScheduleQuerySessionSave()
     {
-        var snapshot = CreateQuerySessionSnapshot(_tabs, _activeTabId, _queryCounter);
         _querySessionSaveCancellation?.Cancel();
         _querySessionSaveCancellation?.Dispose();
         _querySessionSaveCancellation = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
         var token = _querySessionSaveCancellation.Token;
-        _ = SaveQuerySessionAfterDelayAsync(snapshot, token);
+        _ = SaveQuerySessionAfterDelayAsync(token);
     }
 
     [JSInvokable]
@@ -1038,24 +1037,8 @@
         if (_activeTabId != id) return Task.CompletedTask;
 
         ScheduleSqlDiagnostics(source);
-        _queryTextSaveCancellation?.Cancel();
-        _queryTextSaveCancellation?.Dispose();
-        _queryTextSaveCancellation = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
-        _ = SaveQueryTextAfterDelayAsync(_queryTextSaveCancellation.Token);
+        ScheduleQuerySessionSave();
         return Task.CompletedTask;
-    }
-
-    private async Task SaveQueryTextAfterDelayAsync(CancellationToken cancellationToken)
-    {
-        try
-        {
-            await Task.Delay(300, cancellationToken);
-            RepositorySqlEditorSession? snapshot = null;
-            await InvokeAsync(() => snapshot = CreateQuerySessionSnapshot(_tabs, _activeTabId, _queryCounter));
-            await Task.Run(() => SqlEditorSessions.SaveAsync(RepositoryId, snapshot, cancellationToken), cancellationToken);
-        }
-        catch (OperationCanceledException) { }
-        catch (Exception exception) { Logger.LogWarning(exception, "Could not save SQL editor query text for repository {RepositoryId}.", RepositoryId); }
     }
 
     private void OnAiConversationChanged(Guid repositoryId)
@@ -1064,11 +1047,13 @@
             _ = InvokeAsync(() => { ScheduleQuerySessionSave(); });
     }
 
-    private async Task SaveQuerySessionAfterDelayAsync(RepositorySqlEditorSession snapshot, CancellationToken cancellationToken)
+    private async Task SaveQuerySessionAfterDelayAsync(CancellationToken cancellationToken)
     {
         try
         {
             await Task.Delay(300, cancellationToken);
+            RepositorySqlEditorSession? snapshot = null;
+            await InvokeAsync(() => snapshot = CreateQuerySessionSnapshot(_tabs, _activeTabId, _queryCounter));
             await Task.Run(() => SqlEditorSessions.SaveAsync(RepositoryId, snapshot, cancellationToken), cancellationToken);
         }
         catch (OperationCanceledException) { }
@@ -3093,7 +3078,7 @@
             {
                 // The textarea can also be updated by Blazor, without an input event.
                 if (_activeTab is not null)
-                    await _sqlEditorModule.InvokeVoidAsync("refreshEditor", _activeQueryEditor);
+                    await _sqlEditorModule.InvokeVoidAsync("refreshEditor", _activeQueryEditor, _activeTab.Text);
             }
             var autocompleteKey = _activeTab is { ConnectionProfileId: { } autocompleteProfileId } autocompleteTab &&
                                   _activeAutocompleteSchema.Count > 0
@@ -3133,8 +3118,6 @@
         AiSessions.ConversationChanged -= OnAiConversationChanged;
         _sqlDiagnosticsCancellation?.Cancel();
         _sqlDiagnosticsCancellation?.Dispose();
-        _queryTextSaveCancellation?.Cancel();
-        _queryTextSaveCancellation?.Dispose();
         _activeQueryCancellation?.Cancel();
         var finalSession = CreateQuerySessionSnapshot(_tabs, _activeTabId, _queryCounter);
         _querySessionSaveCancellation?.Cancel();

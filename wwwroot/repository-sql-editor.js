@@ -170,8 +170,14 @@ function findReservedIdentifierDiagnostics(editor, source) {
     return diagnostics;
 }
 
-export function refreshEditor(editor) {
-    if (editor) renderEditor(editor);
+export function refreshEditor(editor, queryText) {
+    if (!editor) return;
+    const input = editor.querySelector(".repository-sql-query-input");
+    if (input && document.activeElement !== input && !input._queryEditorFocused &&
+        typeof queryText === "string" && input.value !== queryText) {
+        input.value = queryText;
+    }
+    renderEditor(editor);
 }
 
 function autocompleteContext(input, schema, indexes, engine, force) {
@@ -779,6 +785,9 @@ export function attach(layout, queryArea, editor, dotNetReference, tabId, queryA
     for (const currentEditor of editors) {
         const input = currentEditor.querySelector(".repository-sql-query-input");
         if (!input) continue;
+        const initialQuery = currentEditor.dataset.queryText;
+        if (document.activeElement !== input && !input._queryEditorFocused &&
+            typeof initialQuery === "string" && input.value !== initialQuery) input.value = initialQuery;
         const syncQueryText = () => {
             if (currentEditor._queryTextSyncTimer) {
                 window.clearTimeout(currentEditor._queryTextSyncTimer);
@@ -815,7 +824,11 @@ export function attach(layout, queryArea, editor, dotNetReference, tabId, queryA
         };
         const onAutocompleteKeydown = event => autocompleteKeydown(currentEditor, event);
         const onAutocompleteClick = () => updateAutocomplete(currentEditor);
-        const onBlur = () => syncQueryText();
+        const onFocus = () => { input._queryEditorFocused = true; };
+        const onBlur = () => {
+            input._queryEditorFocused = false;
+            syncQueryText();
+        };
         const onContextMenu = event => {
             const start = input.selectionStart;
             const end = input.selectionEnd;
@@ -831,6 +844,7 @@ export function attach(layout, queryArea, editor, dotNetReference, tabId, queryA
         };
         input.addEventListener("input", onInput);
         input.addEventListener("input", onAutocompleteInput);
+        input.addEventListener("focus", onFocus);
         input.addEventListener("blur", onBlur);
         input.addEventListener("keydown", onAutocompleteKeydown);
         input.addEventListener("click", onAutocompleteClick);
@@ -848,6 +862,7 @@ export function attach(layout, queryArea, editor, dotNetReference, tabId, queryA
                 window.cancelAnimationFrame(currentEditor._autocompleteUpdateFrame);
             input.removeEventListener("input", onInput);
             input.removeEventListener("input", onAutocompleteInput);
+            input.removeEventListener("focus", onFocus);
             input.removeEventListener("blur", onBlur);
             input.removeEventListener("keydown", onAutocompleteKeydown);
             input.removeEventListener("click", onAutocompleteClick);

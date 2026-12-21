@@ -23,6 +23,7 @@
 @inject IJSRuntime JS
 @inject NavigationManager Navigation
 @inject RepositorySqlResultsShareBridge SqlResultsShareBridge
+@inject RepositoryDatabaseHandoffBridge DatabaseHandoffBridge
 @inject RepositorySqlResultsExportService SqlResultsExport
 
 <MudPaper Outlined="true" Elevation="0" Class="repository-tool-shell"
@@ -2586,6 +2587,7 @@
         ("/test", "Identify and run relevant tests"),
         ("/commit", "Review changes and suggest a commit message"),
         ("/search-session", "Find and open a previous CodeBadger session"),
+        ("/handoff-database", "Send a conversation summary to the database AI assistant"),
         ("/pull", "Pull changes using the Git view settings"),
         ("/push", "Push changes using the Git view safe check"),
         ("/clear", "Clear this CodeBadger session")
@@ -3434,6 +3436,11 @@
                     await StartTerminalGitOperationAsync(session, externalCommand, session.Input.Trim(), sessionId);
                     return;
                 }
+                if (externalCommand == TerminalCommandResult.DatabaseHandoff)
+                {
+                    await SendDatabaseHandoffAsync(session, session.Input.Trim());
+                    return;
+                }
                 if (externalCommand == TerminalCommandResult.Handled)
                 {
                     session.Input = string.Empty;
@@ -3480,6 +3487,11 @@
             if (commandResult is TerminalCommandResult.Pull or TerminalCommandResult.Push)
             {
                 await StartTerminalGitOperationAsync(session, commandResult, session.Input.Trim(), sessionId);
+                return;
+            }
+            if (commandResult == TerminalCommandResult.DatabaseHandoff)
+            {
+                await SendDatabaseHandoffAsync(session, session.Input.Trim());
                 return;
             }
         }
@@ -3572,6 +3584,58 @@
         return context.ToString();
     }
 
+    private static string BuildDatabaseHandoff(CodeBadgerTerminalSession session, string focus)
+    {
+        const int maxCharacters = 12_000;
+        var context = new StringBuilder();
+        context.AppendLine("This is an explicit handoff from the CodeBadger terminal to the Database editor's AI assistant.");
+        context.AppendLine("Use the conversation summary as background for the user's database task. Do not assume terminal work was performed against a database.");
+        context.AppendLine("Use only the database environment bound to the destination query tab. If none is connected, ask the user to connect it; do not use another open connection.");
+        if (!string.IsNullOrWhiteSpace(focus))
+            context.AppendLine($"User's handoff focus: {focus.Trim()}");
+        context.AppendLine();
+        context.AppendLine("CodeBadger conversation summary:");
+        context.AppendLine($"Terminal session: {session.Title}");
+        context.AppendLine($"Mode: {session.Mode}");
+
+        var history = session.Messages
+            .Where(message => !message.IsCodeBadgerMessage && !message.IsCommandHelp && !message.IsModelPicker &&
+                message.Role is "user" or "assistant")
+            .TakeLast(20)
+            .ToArray();
+        foreach (var message in history)
+        {
+            var author = message.Role == "user" ? "User" : "Assistant";
+            var text = message.Text ?? string.Empty;
+            if (message.Images.Count > 0)
+                text += $"\n[Attached {message.Images.Count} image(s) in the original CodeBadger message.]";
+            var entry = $"{author}: {text.Trim()}\n\n";
+            if (context.Length + entry.Length > maxCharacters)
+            {
+                context.AppendLine("[Earlier conversation omitted to keep the database handoff concise.]");
+                break;
+            }
+            context.Append(entry);
+        }
+
+        return context.Length > maxCharacters ? context.ToString()[..maxCharacters] : context.ToString();
+    }
+
+    private async Task SendDatabaseHandoffAsync(CodeBadgerTerminalSession session, string input)
+    {
+        var separator = input.IndexOf(' ');
+        var focus = separator < 0 ? string.Empty : input[(separator + 1)..].Trim();
+        session.Input = string.Empty;
+        await PersistTerminalStateAsync();
+        if (_composerModule is not null)
+            await _composerModule.InvokeVoidAsync("clear", _terminalStack, session.Id);
+
+        await DatabaseHandoffBridge.PublishAsync(Repository.Id, BuildDatabaseHandoff(session, focus));
+        SelectTool("Database");
+        await InvokeAsync(StateHasChanged);
+        Snackbar.Add(L.T("Handoff sent to the database AI assistant."), Severity.Success);
+    }
+
     private static string? TakeAgentSessionHandoff(CodeBadgerTerminalSession session, string role)
     {
         var orchestrationMode = CodeBadgerOrchestrationModes.Normalize(session.State.Mode);
@@ -3617,6 +3681,9 @@
             case "/search-session":
                 _ = SearchTerminalSessionsAsync(argument);
                 return TerminalCommandResult.Handled;
+
+            case "/handoff-database":
+                return TerminalCommandResult.DatabaseHandoff;
 
             case "/plan":
                 session.Mode = TerminalMode.Plan;
@@ -5346,7 +5413,7 @@
 
     private enum AiPanelMode { Split, Collapsed, Expanded }
     private enum TerminalMode { Plan, Build }
-    private enum TerminalCommandResult { NotACommand, Handled, SubmitPrompt, Commit, Pull, Push }
+    private enum TerminalCommandResult { NotACommand, Handled, SubmitPrompt, Commit, Pull, Push, DatabaseHandoff }
     private enum AgentRoleProgress { NotStarted, Working, Waiting, Completed, Stopped, StoppedUnreviewed, Failed }
 
     private sealed class SessionCostLimitReachedException(string message) : InvalidOperationException(message);

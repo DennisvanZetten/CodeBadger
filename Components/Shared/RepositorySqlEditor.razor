@@ -3,6 +3,7 @@
 @using System.Text.RegularExpressions
 @inject DatabaseWorkspaceService DatabaseWorkspace
 @inject RepositorySqlAiSessionStore AiSessions
+@inject RepositoryDatabaseHandoffBridge DatabaseHandoffBridge
 @inject RepositorySqlEditorSessionService SqlEditorSessions
 @inject RepositorySqlEditorPreferencesService SqlEditorPreferences
 @inject RepositorySqlQueryHistoryService SqlQueryHistory
@@ -958,6 +959,33 @@
         }
         _loadingProfiles = false;
         ScheduleQuerySessionSave();
+        DatabaseHandoffBridge.HandoffRequested += HandleDatabaseHandoffRequestedAsync;
+        if (DatabaseHandoffBridge.TryTakePending(RepositoryId, out var pendingHandoff))
+            await HandleDatabaseHandoffRequestedAsync(RepositoryId, pendingHandoff);
+    }
+
+    private async Task HandleDatabaseHandoffRequestedAsync(Guid repositoryId, string context)
+    {
+        if (repositoryId != RepositoryId || _lifetime.IsCancellationRequested)
+            return;
+
+        var source = _activeTab;
+        await AddQuery();
+        if (_activeTab is not { } tab)
+            return;
+
+        tab.Title = L.T("Database handoff");
+        if (source is not null)
+        {
+            tab.ConnectionProfileId = source.ConnectionProfileId;
+            tab.Database = source.Database;
+            tab.ConnectionEndpoint = source.ConnectionEndpoint;
+        }
+        tab.InitialAiMessage = context;
+        _connectionStatusTabActive = false;
+        _aiAssistantTabActive = true;
+        ScheduleQuerySessionSave();
+        await InvokeAsync(StateHasChanged);
     }
 
     private RepositorySqlEditorSession CreateQuerySessionSnapshot(List<DatabaseQueryTab> tabs, Guid activeTabId, int queryCounter)
@@ -3112,6 +3140,7 @@
 
     public async ValueTask DisposeAsync()
     {
+        DatabaseHandoffBridge.HandoffRequested -= HandleDatabaseHandoffRequestedAsync;
         AiSessions.ConversationChanged -= OnAiConversationChanged;
         _sqlDiagnosticsCancellation?.Cancel();
         _sqlDiagnosticsCancellation?.Dispose();

@@ -341,7 +341,11 @@ function autocompleteKeydown(editor, event) {
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
         event.preventDefault();
         selected = (selected + (event.key === "ArrowDown" ? 1 : options.length - 1)) % options.length;
-        options.forEach((option, index) => option.setAttribute("aria-selected", index === selected ? "true" : "false"));
+        options.forEach((option, index) => {
+            const isSelected = index === selected;
+            option.setAttribute("aria-selected", isSelected ? "true" : "false");
+            option.classList.toggle("active", isSelected);
+        });
         options[selected]?.scrollIntoView({ block: "nearest" });
     } else if (event.key === "Enter" || event.key === "Tab") {
         event.preventDefault();

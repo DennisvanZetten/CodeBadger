@@ -79,6 +79,12 @@
                 <MudIconButton Class="repository-sql-query-history" Icon="@Icons.Material.Filled.History" Size="Size.Medium"
                                aria-label="@L.T("Query history")" title="@L.T("Query history")"
                                Disabled="@_busy" OnClick="OpenQueryHistoryAsync" />
+                <MudIconButton Icon="@Icons.Material.Filled.FolderOpen" Size="Size.Medium"
+                               aria-label="@L.T("Open query file")" title="@L.T("Open query file")"
+                               Disabled="@_busy" OnClick="OpenQueryFileAsync" />
+                <MudIconButton Icon="@Icons.Material.Filled.SaveAlt" Size="Size.Medium"
+                               aria-label="@L.T("Save query to file")" title="@L.T("Save query to file")"
+                               Disabled="@(_busy || _activeTab is null)" OnClick="SaveQueryFileAsync" />
             </MudStack>
         </header>
         <div class="repository-sql-editor-layout" @ref="_layoutHost">
@@ -2282,6 +2288,84 @@
         var invalid = Path.GetInvalidFileNameChars();
         var safe = new string(value.Select(character => invalid.Contains(character) ? '-' : character).ToArray()).Trim();
         return string.IsNullOrWhiteSpace(safe) ? "query" : safe;
+    }
+
+    private async Task SaveQueryFileAsync()
+    {
+        if (_activeTab is not { } tab) return;
+        var fileName = SanitizeFileName(tab.Title);
+        if (fileName.EndsWith(".sql", StringComparison.OrdinalIgnoreCase))
+            fileName = Path.GetFileNameWithoutExtension(fileName);
+        var temporaryDirectory = Path.Combine(FileSystem.CacheDirectory, "sql-query-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(temporaryDirectory);
+        var temporaryPath = Path.Combine(temporaryDirectory, fileName + ".sql");
+        try
+        {
+            var query = _sqlEditorModule is null
+                ? tab.Text
+                : await _sqlEditorModule.InvokeAsync<string>("getQueryText", _activeQueryEditor);
+            tab.Text = query;
+            ScheduleQuerySessionSave();
+            await File.WriteAllTextAsync(temporaryPath, query, new System.Text.UTF8Encoding(true));
+#if MACCATALYST
+            if (await MacCatalystExportPicker.SaveAsync(temporaryPath))
+                SetStatus(L.T("Query saved."), false);
+#elif WINDOWS
+            var nativeWindow = Application.Current?.Windows.FirstOrDefault()?.Handler?.PlatformView as Microsoft.UI.Xaml.Window
+                ?? throw new InvalidOperationException("The native save dialog is unavailable.");
+            var picker = new Windows.Storage.Pickers.FileSavePicker
+            {
+                SuggestedStartLocation = Windows.Storage.Pickers.PickerLocationId.DocumentsLibrary,
+                SuggestedFileName = fileName
+            };
+            picker.FileTypeChoices.Add("SQL", [".sql"]);
+            WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(nativeWindow));
+            var file = await picker.PickSaveFileAsync();
+            if (file is not null)
+            {
+                await using var output = await file.OpenStreamForWriteAsync();
+                output.SetLength(0);
+                await using var input = File.OpenRead(temporaryPath);
+                await input.CopyToAsync(output);
+                SetStatus(L.T("Query saved."), false);
+            }
+#else
+            throw new PlatformNotSupportedException("A native save dialog is not available on this platform.");
+#endif
+        }
+        catch (Exception exception) { SetStatus(L.T("Could not save query: {0}", exception.Message), true); }
+        finally
+        {
+            if (File.Exists(temporaryPath)) File.Delete(temporaryPath);
+            if (Directory.Exists(temporaryDirectory)) Directory.Delete(temporaryDirectory);
+        }
+    }
+
+    private async Task OpenQueryFileAsync()
+    {
+        try
+        {
+            var file = await FilePicker.Default.PickAsync(new PickOptions
+            {
+                PickerTitle = L.T("Open query file")
+            });
+            if (file is null) return;
+            await using var stream = await file.OpenReadAsync();
+            using var reader = new StreamReader(stream);
+            var query = await reader.ReadToEndAsync(_lifetime.Token);
+
+            await AddQuery();
+            if (_activeTab is not { } tab) return;
+            tab.Title = Path.GetFileNameWithoutExtension(file.FileName);
+            if (string.IsNullOrWhiteSpace(tab.Title)) tab.Title = $"Query {_queryCounter}";
+            tab.Text = query;
+            await WaitForRenderAsync();
+            if (_sqlEditorModule is not null)
+                await _sqlEditorModule.InvokeVoidAsync("refreshEditor", _activeQueryEditor);
+            ScheduleQuerySessionSave();
+        }
+        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
+        catch (Exception exception) { SetStatus(L.T("Could not open query: {0}", exception.Message), true); }
     }
 
     private void PreviousResultPage()

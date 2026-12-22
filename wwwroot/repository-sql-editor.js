@@ -883,6 +883,10 @@ export function replaceQuerySelection(editor, start, end, text) {
     input.dispatchEvent(new Event("input", { bubbles: true }));
 }
 
+export function getQueryText(editor) {
+    return editor?.querySelector(".repository-sql-query-input")?.value ?? "";
+}
+
 export function detach(layout) {
     attached.get(layout)?.();
     attached.delete(layout);

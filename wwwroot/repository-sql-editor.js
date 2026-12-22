@@ -685,6 +685,9 @@ function setupSplitters(layout, queryArea, tabId, queryAreaHeightPercent, dotNet
         if (!splitter || !styleElement) return;
         let dragging = false;
         let pointerOffset = 0;
+        const minimum = () => axis === "x"
+            ? Math.min(max, 160 * 100 / Math.max(1, layout.getBoundingClientRect().width))
+            : min;
         const current = () => {
             const value = styleElement.style.getPropertyValue(property);
             if (value.endsWith("fr") || value.endsWith("%")) {
@@ -703,7 +706,7 @@ function setupSplitters(layout, queryArea, tabId, queryAreaHeightPercent, dotNet
                 position -= toolbar?.getBoundingClientRect().height || 0;
                 extent -= (toolbar?.getBoundingClientRect().height || 0) + splitter.offsetHeight;
             }
-            const percent = Math.max(min, Math.min(max, position * 100 / Math.max(1, extent)));
+            const percent = Math.max(minimum(), Math.min(max, position * 100 / Math.max(1, extent)));
             setSize(axis === "y" && percent < 2 ? 0 : percent);
         };
         const setSize = percent => {
@@ -747,7 +750,7 @@ function setupSplitters(layout, queryArea, tabId, queryAreaHeightPercent, dotNet
             if (!increase && !decrease) return;
             event.preventDefault();
             const next = current() + (increase ? 4 : -4) * (invert ? -1 : 1);
-            const adjusted = Math.max(min, Math.min(max, next));
+            const adjusted = Math.max(minimum(), Math.min(max, next));
             setSize(adjusted);
             commit();
         };
@@ -760,7 +763,7 @@ function setupSplitters(layout, queryArea, tabId, queryAreaHeightPercent, dotNet
         });
     };
 
-    install(layout.querySelector(".repository-sql-layout-splitter"), "x", layout, "--repository-sql-explorer-width", 12, 45, 18);
+    install(layout.querySelector(".repository-sql-layout-splitter"), "x", layout, "--repository-sql-explorer-width", 0, 45, 18);
     const saveHeight = value => {
         if (dotNetReference && tabId) {
             dotNetReference.invokeMethodAsync("SetQueryAreaHeightAsync", tabId, value).catch(() => { });

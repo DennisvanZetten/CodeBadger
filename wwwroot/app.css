@@ -2732,6 +2732,9 @@ html[data-platform="macos"] .repository-activity-spinner-opencode::before {
 .repository-task-trigger-note { flex: 1 1 100%; }
 .global-automations-page { display: flex; flex-direction: column; gap: 0.65rem; height: calc(100dvh - 64px); min-height: 0; box-sizing: border-box; overflow: hidden; padding-top: 0.65rem; padding-bottom: 0.65rem; }
 .native-titlebar-content .global-automations-page { height: 100dvh; }
+.global-automations-overlay { position: fixed; z-index: 1200; inset: 64px 0 0; background: var(--mud-palette-background); }
+.native-titlebar-content .global-automations-overlay { inset: 0; }
+.global-automations-overlay .global-automations-page { height: 100%; }
 .global-automations-header, .global-automation-detail-header { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
 .global-automations-layout { display: grid; grid-template-columns: minmax(220px, 280px) minmax(0, 1fr); flex: 1 1 0; min-height: 0; gap: 0.75rem; }
 .global-automation-sidebar, .repository-automation-sidebar { display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; border: 1px solid var(--mud-palette-divider); border-radius: 6px; }

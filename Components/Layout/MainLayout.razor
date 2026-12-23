@@ -136,6 +136,12 @@ else
             <CascadingValue Value="_startupSettings" IsFixed="true">
                 @Body
             </CascadingValue>
+            @if (_automationsOpen)
+            {
+                <div class="global-automations-overlay">
+                    <AutomationsPage OnClose="CloseAutomations" />
+                </div>
+            }
         </MudMainContent>
     </MudLayout>
 }
@@ -167,6 +173,7 @@ else
     private bool _disposed;
     private int _pendingAutomationApprovals;
     private int _approvalRefreshVersion;
+    private bool _automationsOpen;
 
     private enum AppDialog
     {
@@ -196,7 +203,8 @@ else
     private void HandleSettingsRequested() => _ = InvokeAsync(OpenSettingsAsync);
     private void HandleHelpRequested() => _ = InvokeAsync(() => OpenHelpMenuAsync());
     private void HandleIdeasRequested() => _ = InvokeAsync(OpenIdeasAsync);
-    private void OpenAutomations() => Navigation.NavigateTo("/automations");
+    private void OpenAutomations() => _automationsOpen = true;
+    private void CloseAutomations() => _automationsOpen = false;
     private void HandleGlobalAutomationsChanged() => _ = InvokeAsync(RefreshAutomationApprovalsAsync);
     private void HandleAutomationWarning(string name) => _ = InvokeAsync(() => Snackbar.Add(L.T("Automation failed: {0}", name), Severity.Warning));
     private void HandleRepositoryAutomationsChanged(Guid repositoryId) => _ = InvokeAsync(RefreshAutomationApprovalsAsync);

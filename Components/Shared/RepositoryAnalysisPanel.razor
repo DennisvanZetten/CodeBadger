@@ -46,7 +46,7 @@
     <button type="button" class="repository-analysis-history-reopen" hidden="@(!_historyCollapsed)" title="@L.T("Open analysis history")" aria-label="@L.T("Open analysis history")" aria-expanded="false" aria-controls="@_historyPanelId" @onclick="ToggleHistoryPanel">
         <MudIcon Icon="@Icons.Material.Filled.ChevronRight" Size="Size.Small" />
     </button>
-    <div class="repository-analysis-vertical-splitter" role="separator" aria-orientation="vertical" aria-label="@L.T("Resize analysis history")" aria-valuemin="15" aria-valuemax="45" aria-valuenow="@_historyWidth" tabindex="0" @ref="_historySplitter"></div>
+    <div class="repository-analysis-vertical-splitter" role="separator" aria-orientation="vertical" aria-label="@L.T("Resize analysis history")" aria-valuemin="0" aria-valuemax="45" aria-valuenow="@_historyWidth" tabindex="0" @ref="_historySplitter"></div>
     <main class="repository-analysis-main" aria-label="@L.T("Repository analysis")">
         <div class="repository-analysis-main-content">
             <header class="repository-analysis-toolbar">
@@ -550,7 +550,7 @@
     [JSInvokable]
     public Task SetAnalysisPaneSize(string axis, double percent) => InvokeAsync(() =>
     {
-        if (axis == "history") _historyWidth = Math.Clamp(percent, 15, 45);
+        if (axis == "history") _historyWidth = Math.Clamp(percent, 0, 45);
         else
         {
             _infoCollapsed = percent <= 0;

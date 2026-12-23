@@ -27,7 +27,11 @@ export function attach(splitter, dotnet, axis) {
         const value = parseFloat(panel.style.getPropertyValue(property));
         return Number.isFinite(value) ? value : (isHistory ? 25 : 24);
     };
-    const clamp = value => isHistory ? Math.max(15, Math.min(45, value)) : Math.max(12, Math.min(75, value));
+    const minimum = () => isHistory
+        ? Math.min(45, 160 * 100 / Math.max(1, container.getBoundingClientRect().width))
+        : 12;
+    const clamp = value => isHistory ? Math.max(minimum(), Math.min(45, value)) : Math.max(12, Math.min(75, value));
+    if (isHistory) splitter.setAttribute('aria-valuemin', String(Math.round(minimum())));
     const preview = value => {
         pendingPercent = !isHistory && value < 8 ? 0 : clamp(value);
         if (!isHistory) panel.classList.toggle(collapsedClass, pendingPercent === 0);
@@ -99,7 +103,7 @@ export function attach(splitter, dotnet, axis) {
         if (![...axisKeys, 'Home', 'End'].includes(event.key)) return;
         event.preventDefault();
         const increase = isHistory ? event.key === 'ArrowRight' : event.key === 'ArrowUp';
-        const next = event.key === 'Home' ? (isHistory ? 15 : 0)
+        const next = event.key === 'Home' ? (isHistory ? minimum() : 0)
             : event.key === 'End' ? (isHistory ? 45 : 75)
                 : clamp(current() + (increase ? 4 : -4));
         dotnet.invokeMethodAsync('SetAnalysisPaneSize', axis, next);

@@ -867,7 +867,7 @@
     private Guid _activeTabId;
     private DatabaseQueryTab? _activeTab => _tabs.FirstOrDefault(tab => tab.Id == _activeTabId);
     private bool IsMongoQueryEditor => ActiveTabProfile?.Engine == DatabaseEngine.MongoDb ||
-        Regex.IsMatch(_activeTab?.Text ?? string.Empty, @"^\s*db\.[A-Za-z_][\w.-]*\.(?:find|findOne)\s*\(", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+        Regex.IsMatch(_activeTab?.Text ?? string.Empty, @"^\s*db\.[A-Za-z_][\w.-]*\.", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
     private string ResultsKey => $"results:{_activeTabId}";
     private IReadOnlyList<SqlAiAvailableSource> AvailableAiSources => _connectedProfiles.Values
         .SelectMany(connection => connection.Databases.Select(database => new SqlAiAvailableSource(connection.Profile, database)))
@@ -2298,7 +2298,8 @@
             fileName = Path.GetFileNameWithoutExtension(fileName);
         var temporaryDirectory = Path.Combine(FileSystem.CacheDirectory, "sql-query-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(temporaryDirectory);
-        var temporaryPath = Path.Combine(temporaryDirectory, fileName + ".sql");
+        var extension = IsMongoQueryEditor ? ".js" : ".sql";
+        var temporaryPath = Path.Combine(temporaryDirectory, fileName + extension);
         try
         {
             var query = _sqlEditorModule is null
@@ -2318,7 +2319,7 @@
                 SuggestedStartLocation = Windows.Storage.Pickers.PickerLocationId.DocumentsLibrary,
                 SuggestedFileName = fileName
             };
-            picker.FileTypeChoices.Add("SQL", [".sql"]);
+            picker.FileTypeChoices.Add(IsMongoQueryEditor ? "MongoDB JavaScript" : "SQL", [extension]);
             WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(nativeWindow));
             var file = await picker.PickSaveFileAsync();
             if (file is not null)
@@ -2359,6 +2360,19 @@
             tab.Title = Path.GetFileNameWithoutExtension(file.FileName);
             if (string.IsNullOrWhiteSpace(tab.Title)) tab.Title = $"Query {_queryCounter}";
             tab.Text = query;
+            // A Mongo shell query can be run only from a tab associated with a
+            // MongoDB connection. Prefer the active connection, then any assigned
+            // MongoDB profile, so opening a saved Mongo query selects the right editor.
+            var mongoConnection = _connectedProfile is { Engine: DatabaseEngine.MongoDb } connectedMongo
+                ? _connectedProfiles.GetValueOrDefault(connectedMongo.Id)
+                : null;
+            if (mongoConnection is not null && Regex.IsMatch(query,
+                    @"^\s*db\.[A-Za-z_][\w.-]*\.", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant))
+            {
+                tab.ConnectionProfileId = mongoConnection.Profile.Id;
+                tab.ConnectionEndpoint = mongoConnection.Profile.Endpoint;
+                tab.Database = mongoConnection.SelectedDatabase;
+            }
             await WaitForRenderAsync();
             if (_sqlEditorModule is not null)
                 await _sqlEditorModule.InvokeVoidAsync("refreshEditor", _activeQueryEditor);

@@ -53,9 +53,9 @@ public sealed class GlobalAutomationService(
         var automation = settings.GlobalAutomations.FirstOrDefault(item => item.Id == id);
         if (automation is null) return;
         automation.Enabled = enabled;
-        if (enabled && (automation.Kind is "Checklist" or "Reminder" or "Routine") && automation.NextRunAt is null)
-            automation.NextRunAt = automation.ScheduledAt > DateTimeOffset.Now ? automation.ScheduledAt :
-                AutomationSchedule.NextAfter(automation.Schedule, automation.ScheduledAt, automation.IntervalMinutes, DateTimeOffset.Now) ?? DateTimeOffset.Now.AddMinutes(1);
+        if (enabled && (automation.Kind is "Checklist" or "Reminder" or "Routine"))
+            automation.NextRunAt = AutomationSchedule.NextOnResume(automation.Schedule, automation.ScheduledAt,
+                automation.IntervalMinutes, automation.NextRunAt, DateTimeOffset.Now);
         await settingsService.SaveAsync(settings);
         AutomationsChanged?.Invoke();
     }
@@ -89,6 +89,7 @@ public sealed class GlobalAutomationService(
     {
         try
         {
+            await RecordMissedRunsAsync(DateTimeOffset.Now, startup: true, cancellationToken);
             using var timer = new PeriodicTimer(TimeSpan.FromSeconds(30));
             while (await timer.WaitForNextTickAsync(cancellationToken))
             {
@@ -96,6 +97,7 @@ public sealed class GlobalAutomationService(
                 if (!await _gate.WaitAsync(0, cancellationToken)) continue;
                 try
                 {
+                    await RecordMissedRunsAsync(DateTimeOffset.Now, startup: false, cancellationToken);
                     var settings = await settingsService.LoadAsync();
                     var due = settings.GlobalAutomations.Where(item => item.Enabled &&
                         (item.Kind is "Checklist" or "Reminder" or "Routine") && AutomationSchedule.IsSupported(item.Schedule) &&
@@ -107,6 +109,30 @@ public sealed class GlobalAutomationService(
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { }
         catch (Exception exception) { logger.LogError(exception, "Global automation scheduler failed."); }
+    }
+
+    private async Task RecordMissedRunsAsync(DateTimeOffset now, bool startup, CancellationToken cancellationToken)
+    {
+        var settings = await settingsService.LoadAsync();
+        var changed = false;
+        foreach (var automation in settings.GlobalAutomations.Where(item => item.Enabled &&
+                     (item.Kind is "Checklist" or "Reminder" or "Routine") && AutomationSchedule.IsSupported(item.Schedule) &&
+                     item.NextRunAt is { } due && AutomationSchedule.IsMissed(due, now, startup)))
+        {
+            automation.Runs.Insert(0, new GlobalAutomationRun
+            {
+                StartedAt = automation.NextRunAt!.Value,
+                Status = "Missed",
+                Result = "The scheduled run was missed while CodeBadger or the computer was unavailable."
+            });
+            TrimRuns(automation.Runs);
+            automation.NextRunAt = AutomationSchedule.NextAfter(automation.Schedule, automation.ScheduledAt, automation.IntervalMinutes, now);
+            if (automation.NextRunAt is null) automation.Enabled = false;
+            changed = true;
+        }
+        if (!changed) return;
+        await settingsService.SaveAsync(settings);
+        AutomationsChanged?.Invoke();
     }
 
     private async Task CheckFolderTriggersAsync(CancellationToken cancellationToken)

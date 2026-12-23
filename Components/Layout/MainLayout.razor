@@ -101,8 +101,10 @@ else
                 @if (IsMainWindowRoute())
                 {
                     <MudTooltip Text="@L.T("Automations")">
-                        <MudIconButton Class="appbar-action-button" Icon="@Icons.Material.Filled.PlayCircle" Color="Color.Default" Size="Size.Small"
-                                       aria-label="@L.T("Automations")" OnClick="OpenAutomations" />
+                        <MudBadge Dot="true" Visible="@(_pendingAutomationApprovals > 0)" Color="Color.Warning" Overlap="true" Origin="Origin.TopRight">
+                            <MudIconButton Class="appbar-action-button" Icon="@Icons.Material.Filled.PlayCircle" Color="Color.Default" Size="Size.Small"
+                                           aria-label="@L.T("Automations")" OnClick="OpenAutomations" />
+                        </MudBadge>
                     </MudTooltip>
                 }
                 <MudTooltip Text="@L.T("Help menu")">
@@ -163,6 +165,8 @@ else
     private readonly Queue<Guid> _checklistReminders = new();
     private bool _showingChecklistReminder;
     private bool _disposed;
+    private int _pendingAutomationApprovals;
+    private int _approvalRefreshVersion;
 
     private enum AppDialog
     {
@@ -177,7 +181,13 @@ else
         SettingsService.SettingsSaved += HandleSettingsSaved;
         AgentUpdates.UpdatesChanged += HandleAgentUpdatesChanged;
         StartupDetection.OpenCodeStartupHealthChanged += HandleOpenCodeStartupHealthChanged;
-        if (IsMainWindowRoute()) GlobalAutomations.ChecklistDue += HandleChecklistDue;
+        if (IsMainWindowRoute())
+        {
+            GlobalAutomations.ChecklistDue += HandleChecklistDue;
+            GlobalAutomations.AutomationsChanged += HandleGlobalAutomationsChanged;
+            LocalRepositoryTasks.TasksChanged += HandleRepositoryAutomationsChanged;
+            await RefreshAutomationApprovalsAsync();
+        }
         if (IsMainWindowRoute())
             WindowTitleBar.SetSettingsState(false, L.T("Open settings"));
     }
@@ -186,6 +196,29 @@ else
     private void HandleHelpRequested() => _ = InvokeAsync(() => OpenHelpMenuAsync());
     private void HandleIdeasRequested() => _ = InvokeAsync(OpenIdeasAsync);
     private void OpenAutomations() => Navigation.NavigateTo("/automations");
+    private void HandleGlobalAutomationsChanged() => _ = InvokeAsync(RefreshAutomationApprovalsAsync);
+    private void HandleRepositoryAutomationsChanged(Guid repositoryId) => _ = InvokeAsync(RefreshAutomationApprovalsAsync);
+    private bool _approvalCountLoaded;
+    private async Task RefreshAutomationApprovalsAsync()
+    {
+        var version = ++_approvalRefreshVersion;
+        try
+        {
+            var settings = await SettingsService.LoadAsync();
+            var global = settings.GlobalAutomations.Sum(item => item.Runs.Count(run => run.Status == "Awaiting approval"));
+            var repositoryApprovals = 0;
+            foreach (var repository in settings.Repositories)
+                repositoryApprovals += (await LocalRepositoryTasks.LoadAsync(repository.Id)).Sum(item => item.Runs.Count(run => run.Status == "Awaiting approval"));
+            if (_disposed || version != _approvalRefreshVersion) return;
+            var newlyPending = _approvalCountLoaded && global + repositoryApprovals > _pendingAutomationApprovals;
+            _pendingAutomationApprovals = global + repositoryApprovals;
+            _approvalCountLoaded = true;
+            if (newlyPending)
+                Snackbar.Add(L.T("An automation is waiting for approval."), Severity.Warning);
+            await InvokeAsync(StateHasChanged);
+        }
+        catch (Exception exception) { Logger.LogWarning(exception, "Could not load automation approvals."); }
+    }
     private void HandleChecklistDue(Guid automationId) => _ = InvokeAsync(async () =>
     {
         _checklistReminders.Enqueue(automationId);
@@ -679,6 +712,8 @@ else
     {
         _disposed = true;
         GlobalAutomations.ChecklistDue -= HandleChecklistDue;
+        GlobalAutomations.AutomationsChanged -= HandleGlobalAutomationsChanged;
+        LocalRepositoryTasks.TasksChanged -= HandleRepositoryAutomationsChanged;
         L.LanguageChanged -= HandleLanguageChanged;
         SettingsService.SettingsSaved -= HandleSettingsSaved;
         AgentUpdates.UpdatesChanged -= HandleAgentUpdatesChanged;

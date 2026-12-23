@@ -168,7 +168,7 @@
                     {
                         <MudPaper @key="run.Id" Outlined="true" Elevation="0" Class="pa-3 global-automation-run">
                             <div class="repository-task-run-meta"><strong>@L.T(run.Status)</strong><time>@run.StartedAt.ToLocalTime().ToString("g")</time></div>
-                            <pre>@run.Result</pre>
+                            <pre>@L.T(run.Result)</pre>
                             @if (run.PendingPaths.Count > 0) { <ul class="global-automation-pending-paths">@foreach (var path in run.PendingPaths) { <li><code>@path</code></li> }</ul> }
                             @if (run.Status == "Awaiting approval") { <MudButton Size="Size.Small" Variant="Variant.Filled" Color="Color.Warning" OnClick="() => ApproveAsync(selected, run)">@L.T("Approve and continue")</MudButton> }
                         </MudPaper>

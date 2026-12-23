@@ -134,7 +134,7 @@
                             {
                                 <MudPaper @key="run.Id" Outlined="true" Elevation="0" Class="pa-3 repository-task-run">
                                     <div class="repository-task-run-meta"><strong>@L.T(run.Status)</strong><time>@run.StartedAt.ToLocalTime().ToString("g")</time></div>
-                                    <pre>@run.Result</pre>
+                                    <pre>@L.T(run.Result)</pre>
                                     @if (run.Status == "Awaiting approval")
                                     {
                                         <MudButton Size="Size.Small" Variant="Variant.Filled" Color="Color.Warning" OnClick="() => ApproveRunAsync(task, run)">@L.T("Approve and continue")</MudButton>

@@ -3,7 +3,18 @@ namespace CodeBadger.Services;
 /// <summary>Calculates scheduled occurrences using local wall time for calendar schedules.</summary>
 public static class AutomationSchedule
 {
+    public static readonly TimeSpan MaximumStartDelay = TimeSpan.FromMinutes(2);
+
     public static bool IsSupported(string? schedule) => schedule is "Once" or "Daily" or "Weekdays" or "Weekly" or "Interval";
+
+    // A due occurrence outside the polling tolerance is recorded, never run late.
+    public static bool IsMissed(DateTimeOffset due, DateTimeOffset now, bool startup = false) =>
+        due <= now && (startup || now - due > MaximumStartDelay);
+
+    public static DateTimeOffset NextOnResume(string schedule, DateTimeOffset firstRun, int intervalMinutes,
+        DateTimeOffset? nextRun, DateTimeOffset now) =>
+        nextRun is { } next && next > now ? next :
+        NextAfter(schedule, firstRun, intervalMinutes, now) ?? now.AddMinutes(1);
 
     public static DateTimeOffset? NextAfter(string schedule, DateTimeOffset firstRun, int intervalMinutes,
         DateTimeOffset after, TimeZoneInfo? timeZone = null)

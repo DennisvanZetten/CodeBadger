@@ -87,10 +87,10 @@ public sealed class LocalRepositoryTaskService(
         var task = tasks.FirstOrDefault(item => item.Id == taskId);
         if (task is null) return;
         task.IsPaused = paused;
-        if (!paused && task.Trigger == "Schedule" && task.Schedule == "Once" && task.NextRunAt is null)
+        if (!paused && task.Trigger == "Schedule")
         {
-            task.ScheduledAt = DateTimeOffset.Now.AddMinutes(1);
-            task.NextRunAt = task.ScheduledAt;
+            task.NextRunAt = AutomationSchedule.NextOnResume(task.Schedule, task.ScheduledAt,
+                task.IntervalMinutes, task.NextRunAt, DateTimeOffset.Now);
         }
         await SaveAsync(repositoryId, tasks, cancellationToken);
         TasksChanged?.Invoke(repositoryId);
@@ -114,7 +114,7 @@ public sealed class LocalRepositoryTaskService(
     {
         try
         {
-            await RecordMissedRunsAsync(cancellationToken);
+            await RecordMissedRunsAsync(DateTimeOffset.Now, startup: true, cancellationToken);
             using var timer = new PeriodicTimer(TimeSpan.FromSeconds(30));
             while (await timer.WaitForNextTickAsync(cancellationToken))
                 await RunDueTasksAsync(cancellationToken);
@@ -123,21 +123,22 @@ public sealed class LocalRepositoryTaskService(
         catch (Exception exception) { logger.LogError(exception, "Local repository task scheduler stopped unexpectedly."); }
     }
 
-    private async Task RecordMissedRunsAsync(CancellationToken cancellationToken)
+    private async Task RecordMissedRunsAsync(DateTimeOffset now, bool startup, CancellationToken cancellationToken)
     {
         var settings = await settingsService.LoadAsync();
         foreach (var repository in settings.Repositories)
         {
             var tasks = (await LoadAsync(repository.Id, cancellationToken)).ToList();
             var changed = false;
-            foreach (var task in tasks.Where(item => !item.IsPaused && item.Trigger == "Schedule" && item.NextRunAt <= DateTimeOffset.Now))
+            foreach (var task in tasks.Where(item => !item.IsPaused && item.Trigger == "Schedule" &&
+                         item.NextRunAt is { } due && AutomationSchedule.IsMissed(due, now, startup)))
             {
                 task.Runs.Insert(0, new RepositoryScheduledTaskRun
                 {
                     StartedAt = task.NextRunAt!.Value, Status = "Missed",
-                    Result = "CodeBadger was not running at the scheduled time."
+                    Result = "The scheduled run was missed while CodeBadger or the computer was unavailable."
                 });
-                AdvanceSchedule(task, DateTimeOffset.Now);
+                AdvanceSchedule(task, now);
                 if (task.Trigger == "Schedule" && task.Schedule == "Once") task.IsPaused = true;
                 changed = true;
             }
@@ -152,6 +153,7 @@ public sealed class LocalRepositoryTaskService(
         if (!await _schedulerGate.WaitAsync(0, cancellationToken)) return;
         try
         {
+            await RecordMissedRunsAsync(DateTimeOffset.Now, startup: false, cancellationToken);
             var settings = await settingsService.LoadAsync();
             foreach (var repository in settings.Repositories)
             {
@@ -218,7 +220,7 @@ public sealed class LocalRepositoryTaskService(
     {
         var tasks = (await LoadAsync(repository.Id, cancellationToken)).ToList();
         var task = tasks.FirstOrDefault(item => item.Id == taskId);
-        if (task is null || (scheduled && (task.IsPaused || task.NextRunAt > DateTimeOffset.Now))) return;
+            if (task is null || (scheduled && (task.IsPaused || task.NextRunAt is null || task.NextRunAt > DateTimeOffset.Now))) return;
 
         var run = new RepositoryScheduledTaskRun();
         task.Runs.Insert(0, run);

@@ -4,6 +4,7 @@
 @inject LauncherSettingsService SettingsService
 @inject LocalizationService L
 @inject ISnackbar Snackbar
+@inject IDialogService DialogService
 @inject NavigationManager Navigation
 
 <PageTitle>@L.T("Automations") · CodeBadger</PageTitle>
@@ -168,7 +169,7 @@
                         <MudPaper @key="run.Id" Outlined="true" Elevation="0" Class="pa-3 global-automation-run">
                             <div class="repository-task-run-meta"><strong>@L.T(run.Status)</strong><time>@run.StartedAt.ToLocalTime().ToString("g")</time></div>
                             <pre>@run.Result</pre>
-                            @if (run.PendingPaths.Count > 0) { <ul class="global-automation-pending-paths">@foreach (var path in run.PendingPaths.Take(50)) { <li><code>@path</code></li> }</ul> }
+                            @if (run.PendingPaths.Count > 0) { <ul class="global-automation-pending-paths">@foreach (var path in run.PendingPaths) { <li><code>@path</code></li> }</ul> }
                             @if (run.Status == "Awaiting approval") { <MudButton Size="Size.Small" Variant="Variant.Filled" Color="Color.Warning" OnClick="() => ApproveAsync(selected, run)">@L.T("Approve and continue")</MudButton> }
                         </MudPaper>
                     }
@@ -299,7 +300,18 @@
 
     private async Task ApproveAsync(GlobalAutomation automation, GlobalAutomationRun run)
     {
-        await Automations.ApproveRunAsync(automation.Id, run.Id);
+        if (run.Approval is not { } approval)
+        {
+            Snackbar.Add(L.T("This older approval has no saved action. Run the automation again."), Severity.Warning);
+            return;
+        }
+        var details = approval.Action == "Routine"
+            ? $"{approval.WorkingDirectory}\n\n{approval.Command}"
+            : string.Join("\n", run.PendingPaths);
+        if (await DialogService.ShowMessageBoxAsync(L.T("Approve automation action"), details,
+            yesText: L.T("Approve and continue"), cancelText: L.T("Cancel")) != true) return;
+        try { await Automations.ApproveRunAsync(automation.Id, run.Id); }
+        catch (Exception exception) { Snackbar.Add(L.T(exception.Message), Severity.Error); }
         await RefreshAsync();
     }
 

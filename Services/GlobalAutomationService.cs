@@ -137,7 +137,8 @@ public sealed class GlobalAutomationService(
                 result.Result = automation.FolderAction == "Organize"
                     ? "Folder changes detected. Approve organization in the automation run before any files are moved."
                     : "Folder changes detected. Review the new and changed files.";
-                result.PendingPaths = await GetFolderPathsAsync(automation.FolderPath, cancellationToken);
+                result.Approval = await PrepareFolderApprovalAsync(automation.FolderPath, cancellationToken);
+                result.PendingPaths = result.Approval.Moves.Select(move => $"{move.Source} → {move.Destination}").ToList();
             }
             automation.Runs.Insert(0, result);
             TrimRuns(automation.Runs);
@@ -185,7 +186,8 @@ public sealed class GlobalAutomationService(
                 {
                     run.Status = "Awaiting approval";
                     run.Result = "Folder changes detected. Approve organization before any files are moved.";
-                    run.PendingPaths = await GetFolderPathsAsync(automation.FolderPath, cancellationToken);
+                    run.Approval = await PrepareFolderApprovalAsync(automation.FolderPath, cancellationToken);
+                    run.PendingPaths = run.Approval.Moves.Select(move => $"{move.Source} → {move.Destination}").ToList();
                 }
                 else if (automation.FolderAction == "Report" || automation.Policy == "ReportOnly")
                 {
@@ -224,6 +226,7 @@ public sealed class GlobalAutomationService(
                 existing.Status = run.Status;
                 existing.Result = run.Result;
                 existing.PendingPaths = run.PendingPaths;
+                existing.Approval = run.Approval;
                 await settingsService.SaveAsync(settings);
             }
         }
@@ -238,7 +241,23 @@ public sealed class GlobalAutomationService(
         if (automation.Policy == "AskBeforeRun" && !approved)
         {
             run.Status = "Awaiting approval";
-            run.Result = "Routine is ready. Approve it from the automation run before it starts.";
+            run.Approval = new GlobalAutomationApproval
+            {
+                Action = "Routine", Command = automation.Command, RoutineType = automation.RoutineType,
+                BuiltInAction = automation.BuiltInAction, RepositoryId = automation.RepositoryId,
+                WorkingDirectory = string.IsNullOrWhiteSpace(automation.WorkingDirectory)
+                    ? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)
+                    : Path.GetFullPath(automation.WorkingDirectory)
+            };
+            if (automation.RoutineType == "BuiltIn")
+            {
+                var repository = settings.Repositories.FirstOrDefault(item => item.Id == automation.RepositoryId)
+                    ?? throw new InvalidOperationException("Select a configured repository for this routine.");
+                run.Approval.WorkingDirectory = Path.GetFullPath(repository.Path);
+            }
+            run.Result = automation.RoutineType == "Command"
+                ? $"{run.Approval.WorkingDirectory}{Environment.NewLine}{run.Approval.Command}"
+                : $"{automation.BuiltInAction}{Environment.NewLine}{automation.Command}";
             return;
         }
         if (automation.RoutineType == "BuiltIn")
@@ -261,7 +280,7 @@ public sealed class GlobalAutomationService(
             throw new InvalidOperationException("Select a supported built-in action.");
         }
 
-        if (automation.Policy != "Automatic")
+        if (automation.Policy != "Automatic" && !approved)
         {
             run.Status = "Awaiting approval";
             run.Result = "Command is ready. Approve it from the automation run before it starts.";
@@ -302,16 +321,38 @@ public sealed class GlobalAutomationService(
             var automation = settings.GlobalAutomations.FirstOrDefault(item => item.Id == automationId);
             var run = automation?.Runs.FirstOrDefault(item => item.Id == runId);
             if (automation is null || run?.Status != "Awaiting approval") return;
-            if (automation.Kind == "FolderWatch" && automation.FolderAction == "Organize")
+            var approval = run.Approval;
+            if (approval is null) throw new InvalidOperationException("This older approval has no saved action. Run the automation again.");
+            if (approval.Action is not ("Organize" or "Routine"))
+                throw new InvalidOperationException("This approval contains an unsupported action.");
+            if (approval.Action == "Routine" && approval.RoutineType is not ("Command" or "BuiltIn"))
+                throw new InvalidOperationException("This approval contains an unsupported routine.");
+            run.Status = "Running";
+            await settingsService.SaveAsync(settings);
+            AutomationsChanged?.Invoke();
+            if (approval.Action == "Organize")
             {
-                var moved = await OrganizeFolderAsync(automation.FolderPath, cancellationToken);
+                var moved = await ExecuteApprovedMovesAsync(approval, cancellationToken);
                 run.Status = "Completed";
                 run.Result = moved.Count == 0 ? "No files needed organization." :
                     "Moved files into extension-named folders:" + Environment.NewLine + string.Join(Environment.NewLine, moved);
             }
-            else if (automation.Kind == "Routine")
+            else if (approval.Action == "Routine")
             {
-                await RunRoutineAsync(automation, run, settings, cancellationToken, approved: true);
+                if (approval.RoutineType == "BuiltIn")
+                {
+                    var selected = settings.Repositories.FirstOrDefault(item => item.Id == approval.RepositoryId);
+                    if (selected is null || !string.Equals(Path.GetFullPath(selected.Path), approval.WorkingDirectory,
+                            OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
+                        throw new InvalidOperationException("The approved repository changed. Create a new run.");
+                }
+                var approvedAutomation = new GlobalAutomation
+                {
+                    Kind = "Routine", Policy = "AskBeforeRun", RoutineType = approval.RoutineType,
+                    Command = approval.Command, WorkingDirectory = approval.WorkingDirectory,
+                    BuiltInAction = approval.BuiltInAction, RepositoryId = approval.RepositoryId
+                };
+                await RunRoutineAsync(approvedAutomation, run, settings, cancellationToken, approved: true);
             }
             else
             {
@@ -319,6 +360,19 @@ public sealed class GlobalAutomationService(
                 run.Result += Environment.NewLine + "Approved; no write operation was required.";
             }
             await settingsService.SaveAsync(settings);
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            var settings = await settingsService.LoadAsync();
+            var run = settings.GlobalAutomations.FirstOrDefault(item => item.Id == automationId)?.Runs.FirstOrDefault(item => item.Id == runId);
+            if (run is not null && run.Status == "Running")
+            {
+                run.Status = "Failed";
+                run.Result = exception.Message;
+                await settingsService.SaveAsync(settings);
+                AutomationsChanged?.Invoke();
+            }
+            throw;
         }
         finally { _gate.Release(); }
         AutomationsChanged?.Invoke();
@@ -330,6 +384,60 @@ public sealed class GlobalAutomationService(
         var paths = await GetFolderPathsAsync(folderPath, cancellationToken);
         return paths.Count == 0 ? "No files found in the watched folder." :
             "Files currently in the watched folder:" + Environment.NewLine + string.Join(Environment.NewLine, paths.Take(100));
+    }
+
+    private static async Task<GlobalAutomationApproval> PrepareFolderApprovalAsync(string folderPath, CancellationToken cancellationToken)
+    {
+        var root = Path.GetFullPath(folderPath);
+        var approval = new GlobalAutomationApproval { Action = "Organize", WorkingDirectory = root };
+        foreach (var source in Directory.EnumerateFiles(root, "*", SearchOption.TopDirectoryOnly).OrderBy(path => path, StringComparer.Ordinal))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var info = new FileInfo(source);
+            if ((info.Attributes & FileAttributes.ReparsePoint) != 0) continue;
+            var extension = Path.GetExtension(source).TrimStart('.');
+            var folder = string.IsNullOrWhiteSpace(extension) ? "No extension" : extension.ToUpperInvariant();
+            var destination = Path.Combine(root, folder, info.Name);
+            if (File.Exists(destination) || Directory.Exists(destination))
+                destination = Path.Combine(root, folder, $"{Path.GetFileNameWithoutExtension(source)}-{Guid.NewGuid():N}{info.Extension}");
+            await using var stream = File.OpenRead(source);
+            var hash = Convert.ToHexString(await SHA256.HashDataAsync(stream, cancellationToken));
+            approval.Moves.Add(new GlobalAutomationMove { Source = source, Destination = destination, Length = info.Length, LastWriteUtcTicks = info.LastWriteTimeUtc.Ticks, ContentHash = hash });
+        }
+        return approval;
+    }
+
+    private static async Task<List<string>> ExecuteApprovedMovesAsync(GlobalAutomationApproval approval, CancellationToken cancellationToken)
+    {
+        var root = Path.GetFullPath(approval.WorkingDirectory);
+        var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        foreach (var move in approval.Moves)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var source = Path.GetFullPath(move.Source);
+            var destination = Path.GetFullPath(move.Destination);
+            var parent = Path.GetDirectoryName(destination);
+            if (!string.Equals(Path.GetDirectoryName(source), root, comparison) || parent is null ||
+                !string.Equals(Path.GetDirectoryName(parent), root, comparison) ||
+                (Directory.Exists(parent) && (File.GetAttributes(parent) & FileAttributes.ReparsePoint) != 0) ||
+                File.Exists(destination) || Directory.Exists(destination))
+                throw new InvalidOperationException("The approved file plan is no longer safe. Create a new run.");
+            var info = new FileInfo(source);
+            if (!info.Exists || (info.Attributes & FileAttributes.ReparsePoint) != 0 || info.Length != move.Length || info.LastWriteTimeUtc.Ticks != move.LastWriteUtcTicks)
+                throw new InvalidOperationException("An approved file changed. Create a new run.");
+            await using var stream = File.OpenRead(source);
+            if (!string.Equals(Convert.ToHexString(await SHA256.HashDataAsync(stream, cancellationToken)), move.ContentHash, StringComparison.Ordinal))
+                throw new InvalidOperationException("An approved file changed. Create a new run.");
+        }
+        var moved = new List<string>();
+        foreach (var move in approval.Moves)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            Directory.CreateDirectory(Path.GetDirectoryName(move.Destination)!);
+            File.Move(move.Source, move.Destination, overwrite: false);
+            moved.Add($"{move.Source} → {move.Destination}");
+        }
+        return moved;
     }
 
     private static async Task<List<string>> OrganizeFolderAsync(string folderPath, CancellationToken cancellationToken)

@@ -38,4 +38,25 @@ public sealed class GlobalAutomationRun
     public string Status { get; set; } = "Running";
     public string Result { get; set; } = string.Empty;
     public List<string> PendingPaths { get; set; } = [];
+    public GlobalAutomationApproval? Approval { get; set; }
+}
+
+public sealed class GlobalAutomationApproval
+{
+    public string Action { get; set; } = string.Empty;
+    public string Command { get; set; } = string.Empty;
+    public string WorkingDirectory { get; set; } = string.Empty;
+    public string RoutineType { get; set; } = string.Empty;
+    public string BuiltInAction { get; set; } = string.Empty;
+    public Guid? RepositoryId { get; set; }
+    public List<GlobalAutomationMove> Moves { get; set; } = [];
+}
+
+public sealed class GlobalAutomationMove
+{
+    public string Source { get; set; } = string.Empty;
+    public string Destination { get; set; } = string.Empty;
+    public long Length { get; set; }
+    public long LastWriteUtcTicks { get; set; }
+    public string ContentHash { get; set; } = string.Empty;
 }

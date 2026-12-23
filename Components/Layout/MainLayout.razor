@@ -184,6 +184,7 @@ else
         if (IsMainWindowRoute())
         {
             GlobalAutomations.ChecklistDue += HandleChecklistDue;
+            GlobalAutomations.AutomationWarning += HandleAutomationWarning;
             GlobalAutomations.AutomationsChanged += HandleGlobalAutomationsChanged;
             LocalRepositoryTasks.TasksChanged += HandleRepositoryAutomationsChanged;
             await RefreshAutomationApprovalsAsync();
@@ -197,6 +198,7 @@ else
     private void HandleIdeasRequested() => _ = InvokeAsync(OpenIdeasAsync);
     private void OpenAutomations() => Navigation.NavigateTo("/automations");
     private void HandleGlobalAutomationsChanged() => _ = InvokeAsync(RefreshAutomationApprovalsAsync);
+    private void HandleAutomationWarning(string name) => _ = InvokeAsync(() => Snackbar.Add(L.T("Automation failed: {0}", name), Severity.Warning));
     private void HandleRepositoryAutomationsChanged(Guid repositoryId) => _ = InvokeAsync(RefreshAutomationApprovalsAsync);
     private bool _approvalCountLoaded;
     private async Task RefreshAutomationApprovalsAsync()
@@ -712,6 +714,7 @@ else
     {
         _disposed = true;
         GlobalAutomations.ChecklistDue -= HandleChecklistDue;
+        GlobalAutomations.AutomationWarning -= HandleAutomationWarning;
         GlobalAutomations.AutomationsChanged -= HandleGlobalAutomationsChanged;
         LocalRepositoryTasks.TasksChanged -= HandleRepositoryAutomationsChanged;
         L.LanguageChanged -= HandleLanguageChanged;

@@ -11,6 +11,7 @@ public sealed class GlobalAutomationService(
     LauncherSettingsService settingsService,
     RepositoryAnalysisService repositoryAnalysis,
     AiCommitMessageService ai,
+    GitBranchService git,
     ILogger<GlobalAutomationService> logger)
 {
     private readonly SemaphoreSlim _gate = new(1, 1);
@@ -19,6 +20,7 @@ public sealed class GlobalAutomationService(
 
     public event Action? AutomationsChanged;
     public event Action<Guid>? ChecklistDue;
+    public event Action<string>? AutomationWarning;
 
     public async Task<IReadOnlyList<GlobalAutomation>> LoadAsync(CancellationToken cancellationToken = default) =>
         (await settingsService.LoadAsync()).GlobalAutomations ?? [];
@@ -53,7 +55,7 @@ public sealed class GlobalAutomationService(
         var automation = settings.GlobalAutomations.FirstOrDefault(item => item.Id == id);
         if (automation is null) return;
         automation.Enabled = enabled;
-        if (enabled && (automation.Kind is "Checklist" or "Reminder" or "Routine"))
+        if (enabled && IsScheduledKind(automation.Kind))
             automation.NextRunAt = AutomationSchedule.NextOnResume(automation.Schedule, automation.ScheduledAt,
                 automation.IntervalMinutes, automation.NextRunAt, DateTimeOffset.Now);
         await settingsService.SaveAsync(settings);
@@ -100,7 +102,7 @@ public sealed class GlobalAutomationService(
                     await RecordMissedRunsAsync(DateTimeOffset.Now, startup: false, cancellationToken);
                     var settings = await settingsService.LoadAsync();
                     var due = settings.GlobalAutomations.Where(item => item.Enabled &&
-                        (item.Kind is "Checklist" or "Reminder" or "Routine") && AutomationSchedule.IsSupported(item.Schedule) &&
+                        IsScheduledKind(item.Kind) && AutomationSchedule.IsSupported(item.Schedule) &&
                         item.NextRunAt is { } next && next <= DateTimeOffset.Now).Select(item => item.Id).ToArray();
                     foreach (var id in due) await RunOneAsync(id, manual: false, cancellationToken);
                 }
@@ -116,7 +118,7 @@ public sealed class GlobalAutomationService(
         var settings = await settingsService.LoadAsync();
         var changed = false;
         foreach (var automation in settings.GlobalAutomations.Where(item => item.Enabled &&
-                     (item.Kind is "Checklist" or "Reminder" or "Routine") && AutomationSchedule.IsSupported(item.Schedule) &&
+                     IsScheduledKind(item.Kind) && AutomationSchedule.IsSupported(item.Schedule) &&
                      item.NextRunAt is { } due && AutomationSchedule.IsMissed(due, now, startup)))
         {
             automation.Runs.Insert(0, new GlobalAutomationRun
@@ -179,7 +181,7 @@ public sealed class GlobalAutomationService(
         var automation = settings.GlobalAutomations.FirstOrDefault(item => item.Id == id);
         if (automation is null || (!manual && !automation.Enabled)) return;
 
-        if (!manual && (automation.Kind is "Checklist" or "Reminder" or "Routine"))
+        if (!manual && IsScheduledKind(automation.Kind))
         {
             automation.NextRunAt = AutomationSchedule.NextAfter(automation.Schedule, automation.ScheduledAt, automation.IntervalMinutes, DateTimeOffset.Now);
             if (automation.NextRunAt is null) automation.Enabled = false;
@@ -203,6 +205,41 @@ public sealed class GlobalAutomationService(
             {
                 run.Status = "Completed";
                 run.Result = automation.Message;
+            }
+            else if (automation.Kind == "WebsiteCheck")
+            {
+                using var client = new HttpClient { Timeout = TimeSpan.FromSeconds(15) };
+                using var response = await client.GetAsync(automation.WebsiteUrl, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+                run.Status = response.IsSuccessStatusCode ? "Completed" : "Failed";
+                run.Result = $"HTTP {(int)response.StatusCode}: {response.ReasonPhrase}";
+            }
+            else if (automation.Kind == "DiskCheck")
+            {
+                var path = Path.GetFullPath(automation.DiskPath);
+                var drive = new DriveInfo(Path.GetPathRoot(path)!);
+                var availableGb = drive.AvailableFreeSpace / 1_073_741_824d;
+                run.Status = availableGb >= automation.MinimumFreeGb ? "Completed" : "Failed";
+                run.Result = $"{drive.Name}: {availableGb:F2} GB free (minimum {automation.MinimumFreeGb:F2} GB)";
+            }
+            else if (automation.Kind == "RepositoriesReport")
+            {
+                var output = new StringBuilder();
+                foreach (var repository in settings.Repositories.Where(item => item.IsActive))
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    output.AppendLine($"{repository.Name} ({repository.Path})");
+                    try
+                    {
+                        var status = await git.GetRepositoryStatusAsync(repository.Path);
+                        var head = await git.GetHeadCommitAsync(repository.Path);
+                        output.AppendLine(!status.IsValid ? $"Git status unavailable: {status.Error}" :
+                            $"Branch: {status.Branch.Branch}; HEAD: {head}; changed: {status.ChangedFiles}; ahead: {status.Ahead}; behind: {status.Behind}");
+                    }
+                    catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
+                    { output.AppendLine(exception.Message); }
+                }
+                run.Status = "Completed";
+                run.Result = output.Length == 0 ? "No active repositories." : output.ToString();
             }
             else if (automation.Kind == "Routine")
                 await RunRoutineAsync(automation, run, settings, cancellationToken);
@@ -259,6 +296,8 @@ public sealed class GlobalAutomationService(
         AutomationsChanged?.Invoke();
         if (!manual && (automation?.Kind is "Checklist" or "Reminder") && run.Status == "Completed")
             ChecklistDue?.Invoke(automation.Id);
+        if (!manual && (automation?.Kind is "WebsiteCheck" or "DiskCheck") && run.Status == "Failed")
+            AutomationWarning?.Invoke(automation.Name);
     }
 
     private async Task RunRoutineAsync(GlobalAutomation automation, GlobalAutomationRun run, LauncherSettings settings,
@@ -519,17 +558,21 @@ public sealed class GlobalAutomationService(
     private static void Validate(GlobalAutomation automation)
     {
         if (string.IsNullOrWhiteSpace(automation.Name)) throw new InvalidOperationException("Enter an automation name.");
-        if (automation.Kind is not ("Checklist" or "Reminder" or "FolderWatch" or "Routine")) throw new InvalidOperationException("Choose a supported automation type.");
+        if (automation.Kind is not ("Checklist" or "Reminder" or "FolderWatch" or "Routine" or "WebsiteCheck" or "DiskCheck" or "RepositoriesReport")) throw new InvalidOperationException("Choose a supported automation type.");
+        if (automation.Kind == "WebsiteCheck" && (!Uri.TryCreate(automation.WebsiteUrl, UriKind.Absolute, out var url) || url.Scheme is not ("http" or "https")))
+            throw new InvalidOperationException("Enter a valid HTTP or HTTPS URL.");
+        if (automation.Kind == "DiskCheck" && (!Path.IsPathFullyQualified(automation.DiskPath) || automation.MinimumFreeGb < 0 || double.IsNaN(automation.MinimumFreeGb) || double.IsInfinity(automation.MinimumFreeGb)))
+            throw new InvalidOperationException("Enter an absolute disk path and a valid minimum free space.");
         if (automation.Kind == "Reminder" && string.IsNullOrWhiteSpace(automation.Message)) throw new InvalidOperationException("Enter a reminder message.");
         if (automation.Policy is not ("ReportOnly" or "AskBeforeRun" or "Automatic")) throw new InvalidOperationException("Choose a supported execution policy.");
         if (automation.Kind == "FolderWatch" && string.IsNullOrWhiteSpace(automation.FolderPath)) throw new InvalidOperationException("Choose a folder to watch.");
         if (automation.Kind == "Routine" && automation.RoutineType == "Command" && string.IsNullOrWhiteSpace(automation.Command)) throw new InvalidOperationException("Enter a routine command or script path.");
         if (automation.Kind == "Routine" && automation.RoutineType == "BuiltIn" && string.IsNullOrWhiteSpace(automation.Command)) throw new InvalidOperationException("Enter instructions for the built-in automation.");
-        if ((automation.Kind is "Checklist" or "Reminder" or "Routine") && !AutomationSchedule.IsSupported(automation.Schedule))
+        if (IsScheduledKind(automation.Kind) && !AutomationSchedule.IsSupported(automation.Schedule))
             throw new InvalidOperationException("Choose a supported schedule.");
         if (automation.Schedule == "Interval" && (automation.IntervalMinutes < 1 || automation.IntervalMinutes > 10080))
             throw new InvalidOperationException("Interval must be between 1 and 10080 minutes.");
-        if ((automation.Kind is "Checklist" or "Reminder" or "Routine") && automation.ScheduledAt <= DateTimeOffset.Now)
+        if (IsScheduledKind(automation.Kind) && automation.ScheduledAt <= DateTimeOffset.Now)
             throw new InvalidOperationException("Choose a future first run time.");
         if (automation.Kind == "FolderWatch" && !Path.IsPathFullyQualified(automation.FolderPath))
             throw new InvalidOperationException("Choose an absolute local folder path.");
@@ -537,6 +580,8 @@ public sealed class GlobalAutomationService(
             throw new InvalidOperationException("Choose approval or automatic execution to organize files.");
         if (automation.Kind == "Routine" && automation.RoutineType == "Command" && automation.Policy == "ReportOnly") throw new InvalidOperationException("A command routine requires approval or automatic execution.");
     }
+
+    private static bool IsScheduledKind(string kind) => kind is "Checklist" or "Reminder" or "Routine" or "WebsiteCheck" or "DiskCheck" or "RepositoriesReport";
 
     private static void TrimRuns(List<GlobalAutomationRun> runs)
     {

@@ -5,6 +5,9 @@ public sealed class GlobalAutomation
     public Guid Id { get; set; } = Guid.NewGuid();
     public string Name { get; set; } = string.Empty;
     public string Message { get; set; } = string.Empty;
+    public string WebsiteUrl { get; set; } = string.Empty;
+    public string DiskPath { get; set; } = string.Empty;
+    public double MinimumFreeGb { get; set; } = 5;
     public string Kind { get; set; } = "Checklist";
     public bool Enabled { get; set; } = true;
     public string Policy { get; set; } = "ReportOnly";

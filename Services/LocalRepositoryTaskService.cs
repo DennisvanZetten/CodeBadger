@@ -10,6 +10,7 @@ public sealed class LocalRepositoryTaskService(
     LauncherSettingsService settingsService,
     RepositoryAnalysisService repositoryAnalysis,
     AiCommitMessageService ai,
+    GitBranchService git,
     ILogger<LocalRepositoryTaskService> logger)
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web) { WriteIndented = true };
@@ -34,16 +35,19 @@ public sealed class LocalRepositoryTaskService(
 
     public async Task<RepositoryScheduledTask> CreateAsync(Guid repositoryId, string name, string instructions,
         string trigger, string schedule, DateTimeOffset scheduledAt, string actionType = "Report",
-        string command = "", string executionPolicy = "AskBeforeRun", int intervalMinutes = 60, CancellationToken cancellationToken = default)
+        string command = "", string executionPolicy = "AskBeforeRun", int intervalMinutes = 60,
+        string filePattern = "", bool summarizeOutput = false, CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(name)) throw new InvalidOperationException("Enter a task name.");
-        if (actionType is not ("Report" or "Build" or "Test")) throw new InvalidOperationException("Choose a supported automation action.");
+        if (actionType is not ("Report" or "Build" or "Test" or "Review" or "DependencyAudit" or "Summary")) throw new InvalidOperationException("Choose a supported automation action.");
         if (actionType == "Report" && string.IsNullOrWhiteSpace(instructions)) throw new InvalidOperationException("Enter task instructions.");
         if ((actionType is "Build" or "Test") && string.IsNullOrWhiteSpace(command)) throw new InvalidOperationException("Enter a build or test command.");
         if ((actionType is "Build" or "Test") && executionPolicy is not ("AskBeforeRun" or "Automatic")) throw new InvalidOperationException("Choose an execution policy.");
         if (instructions.Length > 4000) throw new InvalidOperationException("Task instructions must be 4,000 characters or fewer.");
-        if (trigger is not ("Schedule" or "GitCommit" or "WorkingTree" or "GitPush"))
+        if (trigger is not ("Schedule" or "GitCommit" or "WorkingTree" or "GitPush" or "FileChange"))
             throw new InvalidOperationException("Choose a supported trigger.");
+        if (trigger == "FileChange" && (string.IsNullOrWhiteSpace(filePattern) || filePattern.Contains("..") || Path.IsPathRooted(filePattern)))
+            throw new InvalidOperationException("Enter a relative file pattern within the repository.");
         if (trigger == "Schedule" && scheduledAt <= DateTimeOffset.Now)
             throw new InvalidOperationException("Choose a future start time.");
         if (trigger == "Schedule" && !AutomationSchedule.IsSupported(schedule))
@@ -55,17 +59,17 @@ public sealed class LocalRepositoryTaskService(
         var task = new RepositoryScheduledTask
         {
             Name = name.Trim(), Instructions = instructions.Trim(), Trigger = trigger, Schedule = schedule,
-            ActionType = actionType, Command = command.Trim(), ExecutionPolicy = executionPolicy, IntervalMinutes = intervalMinutes,
+            ActionType = actionType, Command = command.Trim(), ExecutionPolicy = executionPolicy, IntervalMinutes = intervalMinutes, FilePattern = filePattern.Trim(), SummarizeOutput = summarizeOutput,
             ScheduledAt = scheduledAt.ToLocalTime(), NextRunAt = trigger == "Schedule"
                 ? (schedule == "Weekdays" && (scheduledAt.LocalDateTime.DayOfWeek is DayOfWeek.Saturday or DayOfWeek.Sunday)
                     ? AutomationSchedule.NextAfter(schedule, scheduledAt, intervalMinutes, scheduledAt) : scheduledAt.ToLocalTime()) : null
         };
-        if (trigger is "GitCommit" or "WorkingTree" or "GitPush")
+        if (trigger is "GitCommit" or "WorkingTree" or "GitPush" or "FileChange")
         {
             var settings = await settingsService.LoadAsync();
             var repository = settings.Repositories.FirstOrDefault(item => item.Id == repositoryId);
             if (repository is null) throw new InvalidOperationException("Repository not found.");
-            task.LastTriggerFingerprint = await GetGitTriggerFingerprintAsync(repository, trigger, cancellationToken);
+            task.LastTriggerFingerprint = await GetGitTriggerFingerprintAsync(repository, trigger, cancellationToken, task.FilePattern);
         }
         tasks.Insert(0, task);
         await SaveAsync(repositoryId, tasks, cancellationToken);
@@ -161,7 +165,7 @@ public sealed class LocalRepositoryTaskService(
                 {
                     if (!task.IsPaused && task.Trigger != "Schedule")
                     {
-                        var fingerprint = await GetGitTriggerFingerprintAsync(repository, task.Trigger, cancellationToken);
+                        var fingerprint = await GetGitTriggerFingerprintAsync(repository, task.Trigger, cancellationToken, task.FilePattern);
                         if (!string.IsNullOrEmpty(fingerprint) && fingerprint != task.LastTriggerFingerprint)
                         {
                             var previousFingerprint = task.LastTriggerFingerprint;
@@ -186,7 +190,7 @@ public sealed class LocalRepositoryTaskService(
     }
 
     private async Task<string> GetGitTriggerFingerprintAsync(RepositoryEntry repository, string trigger,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, string filePattern = "")
     {
         if (!Directory.Exists(repository.Path)) return string.Empty;
         cancellationToken.ThrowIfCancellationRequested();
@@ -198,12 +202,49 @@ public sealed class LocalRepositoryTaskService(
                 return await repositoryAnalysis.GetGitWorkingTreeFingerprintAsync(repository.Path, cancellationToken);
             if (trigger == "GitPush")
                 return await repositoryAnalysis.GetGitPushFingerprintAsync(repository.Path, cancellationToken);
+            if (trigger == "FileChange")
+                return await GetFileFingerprintAsync(repository.Path, filePattern, cancellationToken);
         }
         catch (Exception exception) when (exception is IOException or InvalidOperationException or System.ComponentModel.Win32Exception or UnauthorizedAccessException)
         {
             logger.LogDebug(exception, "Could not evaluate {Trigger} for repository {RepositoryId}.", trigger, repository.Id);
         }
         return string.Empty;
+    }
+
+    private static async Task<string> GetFileFingerprintAsync(string repositoryPath, string pattern, CancellationToken cancellationToken)
+    {
+        var root = Path.GetFullPath(repositoryPath);
+        var searchPattern = pattern.Replace('\\', '/');
+        var prefix = searchPattern.Contains('/') ? searchPattern[..searchPattern.LastIndexOf('/')] : string.Empty;
+        var filePattern = searchPattern.Contains('/') ? searchPattern[(searchPattern.LastIndexOf('/') + 1)..] : searchPattern;
+        if (string.IsNullOrWhiteSpace(filePattern) || prefix.Contains('*') || prefix.Contains('?'))
+            throw new InvalidOperationException("Use a relative folder and a filename pattern such as src/*.cs.");
+        var directory = Path.GetFullPath(Path.Combine(root, prefix));
+        var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        if (!directory.Equals(root, comparison) && !directory.StartsWith(root.TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar, comparison))
+            throw new InvalidOperationException("The watched path must be within the repository.");
+        var current = root;
+        foreach (var component in Path.GetRelativePath(root, directory).Split(Path.DirectorySeparatorChar, StringSplitOptions.RemoveEmptyEntries))
+        {
+            if (component == ".") continue;
+            current = Path.Combine(current, component);
+            if (Directory.Exists(current) && (File.GetAttributes(current) & FileAttributes.ReparsePoint) != 0)
+                throw new InvalidOperationException("The watched folder cannot contain symbolic links.");
+        }
+        var lines = new List<string>();
+        if (Directory.Exists(directory))
+        {
+            foreach (var path in Directory.EnumerateFiles(directory, filePattern, SearchOption.TopDirectoryOnly).OrderBy(path => path, StringComparer.Ordinal))
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var info = new FileInfo(path);
+                if ((info.Attributes & FileAttributes.ReparsePoint) != 0) continue;
+                await using var stream = File.OpenRead(path);
+                lines.Add($"{Path.GetFileName(path)}:{Convert.ToHexString(await System.Security.Cryptography.SHA256.HashDataAsync(stream, cancellationToken))}");
+            }
+        }
+        return Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(string.Join('\n', lines))));
     }
 
     private async Task UpdateTaskAsync(Guid repositoryId, RepositoryScheduledTask updated,
@@ -241,12 +282,48 @@ public sealed class LocalRepositoryTaskService(
             if (task.ActionType is "Build" or "Test")
             {
                 run.PendingCommand = task.Command;
+                run.SummarizeOutput = task.SummarizeOutput;
                 if (task.ExecutionPolicy == "AskBeforeRun")
                 {
                     run.Status = "Awaiting approval";
                     run.Result = task.Command;
                 }
-                else await ExecuteCommandAsync(repository.Path, run, cancellationToken);
+                else
+                {
+                    await ExecuteCommandAsync(repository.Path, run, cancellationToken);
+                    await SummarizeOutputAsync(run, cancellationToken);
+                }
+            }
+            else if (task.ActionType == "DependencyAudit")
+            {
+                var vulnerabilities = await repositoryAnalysis.AuditNuGetVulnerabilitiesAsync(repository.Path, cancellationToken: cancellationToken);
+                run.Status = "Completed";
+                run.Result = vulnerabilities.Count == 0 ? "No vulnerable NuGet packages were reported." :
+                    string.Join(Environment.NewLine, vulnerabilities.Select(item => $"{item.Project}: {item.Package} {item.Version} — {item.Severity} {string.Join(", ", item.Advisories)}"));
+            }
+            else if (task.ActionType == "Summary")
+            {
+                var status = await git.GetRepositoryStatusAsync(repository.Path);
+                if (!status.IsValid) throw new InvalidOperationException(status.Error);
+                var head = await git.GetHeadCommitAsync(repository.Path);
+                run.Status = "Completed";
+                run.Result = $"Branch: {status.Branch.Branch}\nHEAD: {head}\nChanged: {status.ChangedFiles} · Staged: {status.StagedFiles} · Unstaged: {status.UnstagedFiles}\nAhead: {status.Ahead} · Behind: {status.Behind}";
+            }
+            else if (task.ActionType == "Review")
+            {
+                var settings = await settingsService.LoadAsync();
+                var staged = await git.GetStagedDiffAsync(repository.Path);
+                if (!staged.Success) throw new InvalidOperationException(staged.Message);
+                var inputLimit = Math.Clamp(settings.AiMaxInputTokens, 256, 200000) * 4;
+                var diff = staged.Output;
+                if (string.IsNullOrWhiteSpace(diff)) throw new InvalidOperationException("No staged changes are available for review.");
+                var prefix = "Review these staged changes for bugs, security risks and missing tests. Explain uncertainty.\n\n";
+                var available = Math.Max(0, inputLimit - prefix.Length);
+                if (diff.Length > available) diff = diff[..available];
+                var result = await ai.GenerateLocalRepositoryTaskAsync(settings, prefix + diff, cancellationToken);
+                if (!result.Success) throw new InvalidOperationException(result.Error);
+                run.Status = "Completed";
+                run.Result = result.Title;
             }
             else
             {
@@ -300,7 +377,7 @@ public sealed class LocalRepositoryTaskService(
             run.Status = "Running";
             await SaveAsync(repository.Id, tasks, cancellationToken);
             TasksChanged?.Invoke(repository.Id);
-            try { await ExecuteCommandAsync(repository.Path, run, cancellationToken); }
+            try { await ExecuteCommandAsync(repository.Path, run, cancellationToken); await SummarizeOutputAsync(run, cancellationToken); }
             catch (Exception exception) { run.Status = "Failed"; run.Result = exception.Message; }
             tasks = (await LoadAsync(repository.Id, cancellationToken)).ToList();
             var stored = tasks.FirstOrDefault(item => item.Id == taskId)?.Runs.FirstOrDefault(item => item.Id == runId);
@@ -335,6 +412,17 @@ public sealed class LocalRepositoryTaskService(
         run.Status = process.ExitCode == 0 ? "Completed" : "Failed";
         var text = $"Exit code: {process.ExitCode}{Environment.NewLine}{output}{Environment.NewLine}{error}".Trim();
         run.Result = text.Length > 100_000 ? text[..100_000] : text;
+    }
+
+    private async Task SummarizeOutputAsync(RepositoryScheduledTaskRun run, CancellationToken cancellationToken)
+    {
+        if (!run.SummarizeOutput || run.Status != "Completed") return;
+        var settings = await settingsService.LoadAsync();
+        var limit = Math.Clamp(settings.AiMaxInputTokens, 256, 200000) * 4;
+        const string prompt = "Summarize this build or test output. State what succeeded, any warnings, and uncertainty.\n\n";
+        var output = run.Result.Length > limit - prompt.Length ? run.Result[..(limit - prompt.Length)] : run.Result;
+        var response = await ai.GenerateLocalRepositoryTaskAsync(settings, prompt + output, cancellationToken);
+        run.Result += response.Success ? $"\n\nAI summary:\n{response.Title}" : $"\n\nAI summary failed: {response.Error}";
     }
 
     private static void AdvanceSchedule(RepositoryScheduledTask task, DateTimeOffset now)

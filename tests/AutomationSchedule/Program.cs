@@ -16,6 +16,7 @@ Check("once", AutomationSchedule.NextAfter("Once", friday, 60, friday, zone), nu
 Check("daily", AutomationSchedule.NextAfter("Daily", friday, 60, friday, zone), Local(2026, 12, 19, 9));
 Check("weekdays", AutomationSchedule.NextAfter("Weekdays", friday, 60, friday, zone), Local(2026, 12, 21, 9));
 Check("weekly", AutomationSchedule.NextAfter("Weekly", friday, 60, friday, zone), Local(2026, 12, 25, 9));
+Check("monthly end of month", AutomationSchedule.NextAfter("Monthly", Local(2026, 1, 31, 9), 60, Local(2026, 1, 31, 9), zone), Local(2026, 2, 28, 9));
 Check("interval skips missed runs", AutomationSchedule.NextAfter("Interval", friday, 90, friday.AddHours(5), zone), friday.AddHours(6));
 if (!AutomationSchedule.IsMissed(friday, friday.AddSeconds(1), startup: true)) throw new Exception("Startup must mark overdue runs missed.");
 if (AutomationSchedule.IsMissed(friday, friday.AddSeconds(90))) throw new Exception("Normal polling delay must not be missed.");

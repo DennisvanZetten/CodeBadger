@@ -42,14 +42,18 @@
                                 <MudSelectItem T="string" Value="@("Reminder")">@L.T("Reminder")</MudSelectItem>
                                 <MudSelectItem T="string" Value="@("FolderWatch")">@L.T("Watch a folder")</MudSelectItem>
                                 <MudSelectItem T="string" Value="@("Routine")">@L.T("Start a routine")</MudSelectItem>
+                                <MudSelectItem T="string" Value="@("WebsiteCheck")">@L.T("Website check")</MudSelectItem>
+                                <MudSelectItem T="string" Value="@("DiskCheck")">@L.T("Disk space check")</MudSelectItem>
+                                <MudSelectItem T="string" Value="@("RepositoriesReport")">@L.T("Multiple repository report")</MudSelectItem>
                             </MudSelect>
-                            @if (_editing.Kind is "Checklist" or "Reminder" or "Routine")
+                            @if (_editing.Kind != "FolderWatch")
                             {
                                 <MudSelect T="string" @bind-Value="_editing.Schedule" Label="@L.T("Schedule")" Variant="Variant.Outlined" Margin="Margin.Dense">
                                     <MudSelectItem T="string" Value="@("Once")">@L.T("Once")</MudSelectItem>
                                     <MudSelectItem T="string" Value="@("Daily")">@L.T("Daily")</MudSelectItem>
                                     <MudSelectItem T="string" Value="@("Weekdays")">@L.T("Weekdays")</MudSelectItem>
                                     <MudSelectItem T="string" Value="@("Weekly")">@L.T("Weekly")</MudSelectItem>
+                                    <MudSelectItem T="string" Value="@("Monthly")">@L.T("Monthly")</MudSelectItem>
                                     <MudSelectItem T="string" Value="@("Interval")">@L.T("Interval")</MudSelectItem>
                                 </MudSelect>
                                 <div class="repository-tasks-date-field"><label for="global-automation-time">@L.T("First run")</label><input id="global-automation-time" type="datetime-local" @bind="_scheduledAt" /></div>
@@ -86,6 +90,19 @@
                                 </MudSelect>
                                 @if (_editing.FolderAction == "Organize") { <MudAlert Severity="Severity.Warning" Dense="true" Variant="Variant.Outlined" Class="global-automation-note">@L.T("Organization moves files into extension-named folders. Choose approval or automatic execution below.")</MudAlert> }
                             </MudStack>
+                        }
+                        else if (_editing.Kind == "WebsiteCheck")
+                        {
+                            <MudTextField @bind-Value="_editing.WebsiteUrl" Label="@L.T("Website URL")" Variant="Variant.Outlined" Margin="Margin.Dense" />
+                        }
+                        else if (_editing.Kind == "DiskCheck")
+                        {
+                            <MudTextField @bind-Value="_editing.DiskPath" Label="@L.T("Disk path")" Variant="Variant.Outlined" Margin="Margin.Dense" />
+                            <MudNumericField T="double" @bind-Value="_editing.MinimumFreeGb" Label="@L.T("Minimum free space (GB)")" Min="0" Variant="Variant.Outlined" Margin="Margin.Dense" />
+                        }
+                        else if (_editing.Kind == "RepositoriesReport")
+                        {
+                            <MudText Typo="Typo.body2">@L.T("Reports the Git status of every active repository.")</MudText>
                         }
                         else
                         {
@@ -152,13 +169,16 @@
                             <MudText Typo="Typo.caption">@L.T("Folder path")</MudText><MudText Typo="Typo.body2" Class="automation-path">@selected.FolderPath</MudText>
                             <MudText Typo="Typo.body2">@L.T("On folder changes"): @L.T(selected.FolderAction == "Organize" ? "Organize files by type" : "Report changes")</MudText>
                         }
+                        else if (selected.Kind == "WebsiteCheck") { <MudText Typo="Typo.body2">@selected.WebsiteUrl</MudText> }
+                        else if (selected.Kind == "DiskCheck") { <MudText Typo="Typo.body2">@selected.DiskPath · @selected.MinimumFreeGb GB</MudText> }
+                        else if (selected.Kind == "RepositoriesReport") { <MudText Typo="Typo.body2">@L.T("Reports the Git status of every active repository.")</MudText> }
                         else
                         {
                             <MudText Typo="Typo.body2">@L.T(selected.RoutineType == "BuiltIn" ? "Built-in CodeBadger action" : "Local script or command")</MudText>
                             <MudText Typo="Typo.body2" Class="automation-path">@(selected.RoutineType == "BuiltIn" ? selected.Command : selected.Command)</MudText>
                             @if (selected.RoutineType == "Command") { <MudText Typo="Typo.caption">@L.T("Working directory"): @selected.WorkingDirectory</MudText> }
                         }
-                        @if (selected.Kind is "Checklist" or "Reminder" or "Routine") { <MudText Typo="Typo.caption" Color="Color.Secondary">@L.T(selected.Schedule) · @(selected.NextRunAt is { } next ? L.T("Next run: {0}", next.ToLocalTime().ToString("g")) : L.T("No upcoming run"))</MudText> }
+                        @if (selected.Kind != "FolderWatch") { <MudText Typo="Typo.caption" Color="Color.Secondary">@L.T(selected.Schedule) · @(selected.NextRunAt is { } next ? L.T("Next run: {0}", next.ToLocalTime().ToString("g")) : L.T("No upcoming run"))</MudText> }
                     </MudPaper>
                 </section>
                 <section class="global-automation-history">
@@ -201,7 +221,7 @@
     }
 
     private static string RepositoryName(RepositoryEntry repository) => string.IsNullOrWhiteSpace(repository.Name) ? repository.Path : repository.Name;
-    private static string KindLabel(string kind) => kind switch { "Checklist" => "Checklist", "Reminder" => "Reminder", "FolderWatch" => "Watch a folder", _ => "Start a routine" };
+    private static string KindLabel(string kind) => kind switch { "Checklist" => "Checklist", "Reminder" => "Reminder", "FolderWatch" => "Watch a folder", "WebsiteCheck" => "Website check", "DiskCheck" => "Disk space check", "RepositoriesReport" => "Multiple repository report", _ => "Start a routine" };
     private string PolicyLabel(GlobalAutomation automation) => automation.Kind is "Checklist" or "Reminder"
         ? L.T(automation.Schedule)
         : L.T(automation.Policy switch { "ReportOnly" => "Report only", "AskBeforeRun" => "Ask before action", _ => "Run automatically" });
@@ -253,7 +273,7 @@
         _saving = true;
         try
         {
-            if (_editing.Kind is "Checklist" or "Reminder" or "Routine")
+            if (_editing.Kind != "FolderWatch")
             {
                 _editing.ScheduledAt = new DateTimeOffset(DateTime.SpecifyKind(_scheduledAt, DateTimeKind.Local));
                 _editing.NextRunAt = _editing.Schedule == "Weekdays" && (_editing.ScheduledAt.LocalDateTime.DayOfWeek is DayOfWeek.Saturday or DayOfWeek.Sunday)

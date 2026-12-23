@@ -31,13 +31,16 @@
                     <MudSelectItem T="string" Value="@("Report")">@L.T("AI repository report")</MudSelectItem>
                     <MudSelectItem T="string" Value="@("Build")">@L.T("Build")</MudSelectItem>
                     <MudSelectItem T="string" Value="@("Test")">@L.T("Run tests")</MudSelectItem>
+                    <MudSelectItem T="string" Value="@("Review")">@L.T("AI staged change review")</MudSelectItem>
+                    <MudSelectItem T="string" Value="@("DependencyAudit")">@L.T("NuGet security audit")</MudSelectItem>
+                    <MudSelectItem T="string" Value="@("Summary")">@L.T("Repository status summary")</MudSelectItem>
                 </MudSelect>
                 @if (_actionType == "Report")
                 {
                 <MudTextField @bind-Value="_instructions" Label="@L.T("Instructions")" Variant="Variant.Outlined" Margin="Margin.Dense" Lines="4"
                               HelperText="@L.T("The task reads repository files and returns a report. It does not edit files or run commands.")" />
                 }
-                else
+                else if (_actionType is "Build" or "Test")
                 {
                     <MudSelect T="string" Value="_selectedCommand" ValueChanged="SelectCommand" Label="@L.T("Detected command")" Variant="Variant.Outlined" Margin="Margin.Dense">
                         <MudSelectItem T="string" Value="@string.Empty">@L.T("Custom command")</MudSelectItem>
@@ -52,6 +55,15 @@
                         <MudSelectItem T="string" Value="@("Automatic")">@L.T("Run automatically")</MudSelectItem>
                     </MudSelect>
                     <MudAlert Severity="Severity.Warning" Variant="Variant.Outlined" Dense="true">@L.T("Build and test commands can execute repository scripts and modify files.")</MudAlert>
+                    <MudCheckBox T="bool" @bind-Value="_summarizeOutput" Label="@L.T("Summarize successful output with AI")" Color="Color.Primary" />
+                }
+                else if (_actionType == "Review")
+                {
+                    <MudAlert Severity="Severity.Info" Variant="Variant.Outlined" Dense="true">@L.T("Reviews staged changes and sends the diff to the configured AI provider.")</MudAlert>
+                }
+                else if (_actionType == "DependencyAudit")
+                {
+                    <MudAlert Severity="Severity.Info" Variant="Variant.Outlined" Dense="true">@L.T("Checks NuGet packages for known vulnerabilities. This may restore project dependencies.")</MudAlert>
                 }
                 <MudStack Row="true" Spacing="2" Class="repository-tasks-schedule-fields">
                         <MudSelect T="string" @bind-Value="_trigger" Label="@L.T("Trigger")" Variant="Variant.Outlined" Margin="Margin.Dense">
@@ -59,6 +71,7 @@
                         <MudSelectItem T="string" Value="@("GitCommit")">@L.T("New commit")</MudSelectItem>
                         <MudSelectItem T="string" Value="@("WorkingTree")">@L.T("Working tree changes")</MudSelectItem>
                         <MudSelectItem T="string" Value="@("GitPush")">@L.T("Push to remote")</MudSelectItem>
+                        <MudSelectItem T="string" Value="@("FileChange")">@L.T("Specific file changes")</MudSelectItem>
                     </MudSelect>
                     @if (_trigger == "Schedule")
                     {
@@ -67,6 +80,7 @@
                             <MudSelectItem T="string" Value="@("Daily")">@L.T("Daily")</MudSelectItem>
                             <MudSelectItem T="string" Value="@("Weekdays")">@L.T("Weekdays")</MudSelectItem>
                             <MudSelectItem T="string" Value="@("Weekly")">@L.T("Weekly")</MudSelectItem>
+                            <MudSelectItem T="string" Value="@("Monthly")">@L.T("Monthly")</MudSelectItem>
                             <MudSelectItem T="string" Value="@("Interval")">@L.T("Interval")</MudSelectItem>
                         </MudSelect>
                         <div class="repository-tasks-date-field">
@@ -77,6 +91,10 @@
                         {
                             <MudNumericField T="int" @bind-Value="_intervalMinutes" Label="@L.T("Interval (minutes)")" Min="1" Max="10080" Variant="Variant.Outlined" Margin="Margin.Dense" />
                         }
+                    }
+                    else if (_trigger == "FileChange")
+                    {
+                        <MudTextField @bind-Value="_filePattern" Label="@L.T("File pattern")" HelperText="@L.T("Use a relative folder and a filename pattern such as src/*.cs.")" Variant="Variant.Outlined" Margin="Margin.Dense" />
                     }
                     else
                     {
@@ -164,11 +182,13 @@
     private string _selectedCommand = string.Empty;
     private string _command = string.Empty;
     private string _executionPolicy = "AskBeforeRun";
+    private bool _summarizeOutput;
     private IReadOnlyList<RepositoryBuildCommand> _commands = [];
     private IEnumerable<RepositoryBuildCommand> AvailableCommands => _commands.Where(command =>
         _actionType == "Build" ? RepositoryBuildCommandCategories.Resolve(command) == RepositoryBuildCommandCategories.Build :
         RepositoryBuildCommandCategories.Resolve(command) is RepositoryBuildCommandCategories.Tests or RepositoryBuildCommandCategories.UnitTests or RepositoryBuildCommandCategories.TestPrograms);
     private string _trigger = "Schedule";
+    private string _filePattern = string.Empty;
     private string _schedule = "Once";
     private int _intervalMinutes = 60;
     private DateTime _scheduledAt = DateTime.Now.AddHours(1);
@@ -229,7 +249,7 @@
         try
         {
             var created = await Tasks.CreateAsync(Repository.Id, _name, _instructions, _trigger, _schedule,
-                new DateTimeOffset(DateTime.SpecifyKind(_scheduledAt, DateTimeKind.Local)), _actionType, _command, _executionPolicy, _intervalMinutes);
+                new DateTimeOffset(DateTime.SpecifyKind(_scheduledAt, DateTimeKind.Local)), _actionType, _command, _executionPolicy, _intervalMinutes, _filePattern, _summarizeOutput);
             _name = string.Empty;
             _instructions = string.Empty;
             _trigger = "Schedule";

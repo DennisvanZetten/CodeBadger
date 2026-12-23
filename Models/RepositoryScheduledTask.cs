@@ -7,7 +7,9 @@ public sealed class RepositoryScheduledTask
     public string Instructions { get; set; } = string.Empty;
     public string ActionType { get; set; } = "Report";
     public string Command { get; set; } = string.Empty;
+    public string FilePattern { get; set; } = string.Empty;
     public string ExecutionPolicy { get; set; } = "AskBeforeRun";
+    public bool SummarizeOutput { get; set; }
     public string Trigger { get; set; } = "Schedule";
     public string Schedule { get; set; } = "Once";
     public int IntervalMinutes { get; set; } = 60;
@@ -25,4 +27,5 @@ public sealed class RepositoryScheduledTaskRun
     public string Status { get; set; } = "Running";
     public string Result { get; set; } = string.Empty;
     public string PendingCommand { get; set; } = string.Empty;
+    public bool SummarizeOutput { get; set; }
 }

@@ -9,6 +9,7 @@ public sealed class GlobalAutomation
     public bool Enabled { get; set; } = true;
     public string Policy { get; set; } = "ReportOnly";
     public string Schedule { get; set; } = "Daily";
+    public int IntervalMinutes { get; set; } = 60;
     public DateTimeOffset ScheduledAt { get; set; } = DateTimeOffset.Now.AddDays(1);
     public DateTimeOffset? NextRunAt { get; set; }
     public string FolderPath { get; set; } = string.Empty;

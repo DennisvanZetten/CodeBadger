@@ -34,7 +34,7 @@ public sealed class LocalRepositoryTaskService(
 
     public async Task<RepositoryScheduledTask> CreateAsync(Guid repositoryId, string name, string instructions,
         string trigger, string schedule, DateTimeOffset scheduledAt, string actionType = "Report",
-        string command = "", string executionPolicy = "AskBeforeRun", CancellationToken cancellationToken = default)
+        string command = "", string executionPolicy = "AskBeforeRun", int intervalMinutes = 60, CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(name)) throw new InvalidOperationException("Enter a task name.");
         if (actionType is not ("Report" or "Build" or "Test")) throw new InvalidOperationException("Choose a supported automation action.");
@@ -46,15 +46,19 @@ public sealed class LocalRepositoryTaskService(
             throw new InvalidOperationException("Choose a supported trigger.");
         if (trigger == "Schedule" && scheduledAt <= DateTimeOffset.Now)
             throw new InvalidOperationException("Choose a future start time.");
-        if (trigger == "Schedule" && schedule is not ("Once" or "Daily"))
+        if (trigger == "Schedule" && !AutomationSchedule.IsSupported(schedule))
             throw new InvalidOperationException("Choose a supported schedule.");
+        if (trigger == "Schedule" && schedule == "Interval" && (intervalMinutes < 1 || intervalMinutes > 10080))
+            throw new InvalidOperationException("Interval must be between 1 and 10080 minutes.");
 
         var tasks = (await LoadAsync(repositoryId, cancellationToken)).ToList();
         var task = new RepositoryScheduledTask
         {
             Name = name.Trim(), Instructions = instructions.Trim(), Trigger = trigger, Schedule = schedule,
-            ActionType = actionType, Command = command.Trim(), ExecutionPolicy = executionPolicy,
-            ScheduledAt = scheduledAt.ToLocalTime(), NextRunAt = trigger == "Schedule" ? scheduledAt.ToLocalTime() : null
+            ActionType = actionType, Command = command.Trim(), ExecutionPolicy = executionPolicy, IntervalMinutes = intervalMinutes,
+            ScheduledAt = scheduledAt.ToLocalTime(), NextRunAt = trigger == "Schedule"
+                ? (schedule == "Weekdays" && (scheduledAt.LocalDateTime.DayOfWeek is DayOfWeek.Saturday or DayOfWeek.Sunday)
+                    ? AutomationSchedule.NextAfter(schedule, scheduledAt, intervalMinutes, scheduledAt) : scheduledAt.ToLocalTime()) : null
         };
         if (trigger is "GitCommit" or "WorkingTree" or "GitPush")
         {
@@ -333,16 +337,7 @@ public sealed class LocalRepositoryTaskService(
 
     private static void AdvanceSchedule(RepositoryScheduledTask task, DateTimeOffset now)
     {
-        if (task.Schedule == "Daily")
-        {
-            var localTime = task.ScheduledAt.LocalDateTime.TimeOfDay;
-            var next = now.LocalDateTime.Date.AddDays(1).Add(localTime);
-            task.NextRunAt = new DateTimeOffset(next, TimeZoneInfo.Local.GetUtcOffset(next));
-        }
-        else
-        {
-            task.NextRunAt = null;
-        }
+        task.NextRunAt = AutomationSchedule.NextAfter(task.Schedule, task.ScheduledAt, task.IntervalMinutes, now);
     }
 
     private async Task SaveAsync(Guid repositoryId, IReadOnlyList<RepositoryScheduledTask> tasks,

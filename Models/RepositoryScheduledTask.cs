@@ -10,6 +10,7 @@ public sealed class RepositoryScheduledTask
     public string ExecutionPolicy { get; set; } = "AskBeforeRun";
     public string Trigger { get; set; } = "Schedule";
     public string Schedule { get; set; } = "Once";
+    public int IntervalMinutes { get; set; } = 60;
     public DateTimeOffset ScheduledAt { get; set; }
     public DateTimeOffset? NextRunAt { get; set; }
     public bool IsPaused { get; set; }

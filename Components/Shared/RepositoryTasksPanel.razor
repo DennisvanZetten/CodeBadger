@@ -65,11 +65,18 @@
                         <MudSelect T="string" @bind-Value="_schedule" Label="@L.T("Schedule")" Variant="Variant.Outlined" Margin="Margin.Dense">
                             <MudSelectItem T="string" Value="@("Once")">@L.T("Once")</MudSelectItem>
                             <MudSelectItem T="string" Value="@("Daily")">@L.T("Daily")</MudSelectItem>
+                            <MudSelectItem T="string" Value="@("Weekdays")">@L.T("Weekdays")</MudSelectItem>
+                            <MudSelectItem T="string" Value="@("Weekly")">@L.T("Weekly")</MudSelectItem>
+                            <MudSelectItem T="string" Value="@("Interval")">@L.T("Interval")</MudSelectItem>
                         </MudSelect>
                         <div class="repository-tasks-date-field">
                             <label for="repository-task-first-run">@L.T("First run")</label>
                             <input id="repository-task-first-run" type="datetime-local" @bind="_scheduledAt" />
                         </div>
+                        @if (_schedule == "Interval")
+                        {
+                            <MudNumericField T="int" @bind-Value="_intervalMinutes" Label="@L.T("Interval (minutes)")" Min="1" Max="10080" Variant="Variant.Outlined" Margin="Margin.Dense" />
+                        }
                     }
                     else
                     {
@@ -163,6 +170,7 @@
         RepositoryBuildCommandCategories.Resolve(command) is RepositoryBuildCommandCategories.Tests or RepositoryBuildCommandCategories.UnitTests or RepositoryBuildCommandCategories.TestPrograms);
     private string _trigger = "Schedule";
     private string _schedule = "Once";
+    private int _intervalMinutes = 60;
     private DateTime _scheduledAt = DateTime.Now.AddHours(1);
     private bool _createOpen;
     private bool _saving;
@@ -221,7 +229,7 @@
         try
         {
             var created = await Tasks.CreateAsync(Repository.Id, _name, _instructions, _trigger, _schedule,
-                new DateTimeOffset(DateTime.SpecifyKind(_scheduledAt, DateTimeKind.Local)), _actionType, _command, _executionPolicy);
+                new DateTimeOffset(DateTime.SpecifyKind(_scheduledAt, DateTimeKind.Local)), _actionType, _command, _executionPolicy, _intervalMinutes);
             _name = string.Empty;
             _instructions = string.Empty;
             _trigger = "Schedule";

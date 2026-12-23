@@ -47,8 +47,15 @@
                                 <MudSelect T="string" @bind-Value="_editing.Schedule" Label="@L.T("Schedule")" Variant="Variant.Outlined" Margin="Margin.Dense">
                                     <MudSelectItem T="string" Value="@("Once")">@L.T("Once")</MudSelectItem>
                                     <MudSelectItem T="string" Value="@("Daily")">@L.T("Daily")</MudSelectItem>
+                                    <MudSelectItem T="string" Value="@("Weekdays")">@L.T("Weekdays")</MudSelectItem>
+                                    <MudSelectItem T="string" Value="@("Weekly")">@L.T("Weekly")</MudSelectItem>
+                                    <MudSelectItem T="string" Value="@("Interval")">@L.T("Interval")</MudSelectItem>
                                 </MudSelect>
                                 <div class="repository-tasks-date-field"><label for="global-automation-time">@L.T("First run")</label><input id="global-automation-time" type="datetime-local" @bind="_scheduledAt" /></div>
+                                @if (_editing.Schedule == "Interval")
+                                {
+                                    <MudNumericField T="int" @bind-Value="_editing.IntervalMinutes" Label="@L.T("Interval (minutes)")" Min="1" Max="10080" Variant="Variant.Outlined" Margin="Margin.Dense" />
+                                }
                             }
                         </MudStack>
                         @if (_editing.Kind == "Checklist")
@@ -248,7 +255,9 @@
             if (_editing.Kind is "Checklist" or "Reminder" or "Routine")
             {
                 _editing.ScheduledAt = new DateTimeOffset(DateTime.SpecifyKind(_scheduledAt, DateTimeKind.Local));
-                _editing.NextRunAt = _editing.ScheduledAt;
+                _editing.NextRunAt = _editing.Schedule == "Weekdays" && (_editing.ScheduledAt.LocalDateTime.DayOfWeek is DayOfWeek.Saturday or DayOfWeek.Sunday)
+                    ? AutomationSchedule.NextAfter(_editing.Schedule, _editing.ScheduledAt, _editing.IntervalMinutes, _editing.ScheduledAt)
+                    : _editing.ScheduledAt;
             }
             if (_editing.Id != Guid.Empty && _editing.Kind == "FolderWatch" && _editing.FolderPath != _automations.FirstOrDefault(item => item.Id == _editing.Id)?.FolderPath)
                 _editing.FolderFingerprint = string.Empty;

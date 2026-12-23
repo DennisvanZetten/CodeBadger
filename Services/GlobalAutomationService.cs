@@ -53,8 +53,9 @@ public sealed class GlobalAutomationService(
         var automation = settings.GlobalAutomations.FirstOrDefault(item => item.Id == id);
         if (automation is null) return;
         automation.Enabled = enabled;
-        if (enabled && (automation.Kind is "Checklist" or "Reminder" or "Routine") && (automation.Schedule is "Once" or "Daily") && automation.NextRunAt is null)
-            automation.NextRunAt = automation.ScheduledAt > DateTimeOffset.Now ? automation.ScheduledAt : DateTimeOffset.Now.AddMinutes(1);
+        if (enabled && (automation.Kind is "Checklist" or "Reminder" or "Routine") && automation.NextRunAt is null)
+            automation.NextRunAt = automation.ScheduledAt > DateTimeOffset.Now ? automation.ScheduledAt :
+                AutomationSchedule.NextAfter(automation.Schedule, automation.ScheduledAt, automation.IntervalMinutes, DateTimeOffset.Now) ?? DateTimeOffset.Now.AddMinutes(1);
         await settingsService.SaveAsync(settings);
         AutomationsChanged?.Invoke();
     }
@@ -97,7 +98,7 @@ public sealed class GlobalAutomationService(
                 {
                     var settings = await settingsService.LoadAsync();
                     var due = settings.GlobalAutomations.Where(item => item.Enabled &&
-                        (item.Kind is "Checklist" or "Reminder" or "Routine") && (item.Schedule is "Once" or "Daily") &&
+                        (item.Kind is "Checklist" or "Reminder" or "Routine") && AutomationSchedule.IsSupported(item.Schedule) &&
                         item.NextRunAt is { } next && next <= DateTimeOffset.Now).Select(item => item.Id).ToArray();
                     foreach (var id in due) await RunOneAsync(id, manual: false, cancellationToken);
                 }
@@ -153,16 +154,8 @@ public sealed class GlobalAutomationService(
 
         if (!manual && (automation.Kind is "Checklist" or "Reminder" or "Routine"))
         {
-            if (automation.Schedule == "Daily")
-            {
-                var next = DateTime.Now.Date.AddDays(1).Add(automation.ScheduledAt.LocalDateTime.TimeOfDay);
-                automation.NextRunAt = new DateTimeOffset(next, TimeZoneInfo.Local.GetUtcOffset(next));
-            }
-            else
-            {
-                automation.NextRunAt = null;
-                automation.Enabled = false;
-            }
+            automation.NextRunAt = AutomationSchedule.NextAfter(automation.Schedule, automation.ScheduledAt, automation.IntervalMinutes, DateTimeOffset.Now);
+            if (automation.NextRunAt is null) automation.Enabled = false;
         }
 
         var run = new GlobalAutomationRun();
@@ -398,7 +391,11 @@ public sealed class GlobalAutomationService(
         if (automation.Kind == "FolderWatch" && string.IsNullOrWhiteSpace(automation.FolderPath)) throw new InvalidOperationException("Choose a folder to watch.");
         if (automation.Kind == "Routine" && automation.RoutineType == "Command" && string.IsNullOrWhiteSpace(automation.Command)) throw new InvalidOperationException("Enter a routine command or script path.");
         if (automation.Kind == "Routine" && automation.RoutineType == "BuiltIn" && string.IsNullOrWhiteSpace(automation.Command)) throw new InvalidOperationException("Enter instructions for the built-in automation.");
-        if ((automation.Kind is "Checklist" or "Reminder" or "Routine") && (automation.Schedule is "Once" or "Daily") && automation.ScheduledAt <= DateTimeOffset.Now)
+        if ((automation.Kind is "Checklist" or "Reminder" or "Routine") && !AutomationSchedule.IsSupported(automation.Schedule))
+            throw new InvalidOperationException("Choose a supported schedule.");
+        if (automation.Schedule == "Interval" && (automation.IntervalMinutes < 1 || automation.IntervalMinutes > 10080))
+            throw new InvalidOperationException("Interval must be between 1 and 10080 minutes.");
+        if ((automation.Kind is "Checklist" or "Reminder" or "Routine") && automation.ScheduledAt <= DateTimeOffset.Now)
             throw new InvalidOperationException("Choose a future first run time.");
         if (automation.Kind == "FolderWatch" && !Path.IsPathFullyQualified(automation.FolderPath))
             throw new InvalidOperationException("Choose an absolute local folder path.");

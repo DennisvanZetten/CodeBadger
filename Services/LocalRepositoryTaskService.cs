@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Diagnostics;
 using CodeBadger.Models;
 using Microsoft.Maui.Storage;
 using Microsoft.Extensions.Logging;
@@ -32,10 +33,14 @@ public sealed class LocalRepositoryTaskService(
     }
 
     public async Task<RepositoryScheduledTask> CreateAsync(Guid repositoryId, string name, string instructions,
-        string trigger, string schedule, DateTimeOffset scheduledAt, CancellationToken cancellationToken = default)
+        string trigger, string schedule, DateTimeOffset scheduledAt, string actionType = "Report",
+        string command = "", string executionPolicy = "AskBeforeRun", CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(name)) throw new InvalidOperationException("Enter a task name.");
-        if (string.IsNullOrWhiteSpace(instructions)) throw new InvalidOperationException("Enter task instructions.");
+        if (actionType is not ("Report" or "Build" or "Test")) throw new InvalidOperationException("Choose a supported automation action.");
+        if (actionType == "Report" && string.IsNullOrWhiteSpace(instructions)) throw new InvalidOperationException("Enter task instructions.");
+        if ((actionType is "Build" or "Test") && string.IsNullOrWhiteSpace(command)) throw new InvalidOperationException("Enter a build or test command.");
+        if ((actionType is "Build" or "Test") && executionPolicy is not ("AskBeforeRun" or "Automatic")) throw new InvalidOperationException("Choose an execution policy.");
         if (instructions.Length > 4000) throw new InvalidOperationException("Task instructions must be 4,000 characters or fewer.");
         if (trigger is not ("Schedule" or "GitCommit" or "WorkingTree" or "GitPush"))
             throw new InvalidOperationException("Choose a supported trigger.");
@@ -48,6 +53,7 @@ public sealed class LocalRepositoryTaskService(
         var task = new RepositoryScheduledTask
         {
             Name = name.Trim(), Instructions = instructions.Trim(), Trigger = trigger, Schedule = schedule,
+            ActionType = actionType, Command = command.Trim(), ExecutionPolicy = executionPolicy,
             ScheduledAt = scheduledAt.ToLocalTime(), NextRunAt = trigger == "Schedule" ? scheduledAt.ToLocalTime() : null
         };
         if (trigger is "GitCommit" or "WorkingTree" or "GitPush")
@@ -226,19 +232,32 @@ public sealed class LocalRepositoryTaskService(
 
         try
         {
-            var settings = await settingsService.LoadAsync();
-            var inputLimit = Math.Clamp(settings.AiMaxInputTokens, 256, 200000) * 4;
-            var (context, filesRead) = await repositoryAnalysis.ReadRepositoryContextAsync(repository.Path,
-                cancellationToken: cancellationToken, maxCharacters: Math.Max(0, inputLimit - task.Instructions.Length - 1200));
-            if (filesRead == 0) throw new InvalidOperationException("No readable source files were found in this repository.");
-            var prompt = $"You are performing a read-only scheduled task for repository '{repository.Name}'.\n" +
-                         $"Task instructions:\n{task.Instructions}\n\n" +
-                         "Use the repository context below as evidence. Do not claim to have changed files or run commands. " +
-                         "Return a useful, concise result and mention uncertainty.\n\nRepository context:\n" + context;
-            var result = await ai.GenerateLocalRepositoryTaskAsync(settings, prompt, cancellationToken);
-            if (!result.Success) throw new InvalidOperationException(result.Error);
-            run.Status = "Completed";
-            run.Result = result.Title;
+            if (task.ActionType is "Build" or "Test")
+            {
+                run.PendingCommand = task.Command;
+                if (task.ExecutionPolicy == "AskBeforeRun")
+                {
+                    run.Status = "Awaiting approval";
+                    run.Result = task.Command;
+                }
+                else await ExecuteCommandAsync(repository.Path, run, cancellationToken);
+            }
+            else
+            {
+                var settings = await settingsService.LoadAsync();
+                var inputLimit = Math.Clamp(settings.AiMaxInputTokens, 256, 200000) * 4;
+                var (context, filesRead) = await repositoryAnalysis.ReadRepositoryContextAsync(repository.Path,
+                    cancellationToken: cancellationToken, maxCharacters: Math.Max(0, inputLimit - task.Instructions.Length - 1200));
+                if (filesRead == 0) throw new InvalidOperationException("No readable source files were found in this repository.");
+                var prompt = $"You are performing a read-only scheduled task for repository '{repository.Name}'.\n" +
+                             $"Task instructions:\n{task.Instructions}\n\n" +
+                             "Use the repository context below as evidence. Do not claim to have changed files or run commands. " +
+                             "Return a useful, concise result and mention uncertainty.\n\nRepository context:\n" + context;
+                var result = await ai.GenerateLocalRepositoryTaskAsync(settings, prompt, cancellationToken);
+                if (!result.Success) throw new InvalidOperationException(result.Error);
+                run.Status = "Completed";
+                run.Result = result.Title;
+            }
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -262,6 +281,54 @@ public sealed class LocalRepositoryTaskService(
             await SaveAsync(repository.Id, tasks, cancellationToken);
         }
         TasksChanged?.Invoke(repository.Id);
+    }
+
+    public async Task ApproveRunAsync(RepositoryEntry repository, Guid taskId, Guid runId, CancellationToken cancellationToken = default)
+    {
+        await _schedulerGate.WaitAsync(cancellationToken);
+        try
+        {
+            var tasks = (await LoadAsync(repository.Id, cancellationToken)).ToList();
+            var run = tasks.FirstOrDefault(item => item.Id == taskId)?.Runs.FirstOrDefault(item => item.Id == runId);
+            if (run is null || run.Status != "Awaiting approval" || string.IsNullOrWhiteSpace(run.PendingCommand)) return;
+            run.Status = "Running";
+            await SaveAsync(repository.Id, tasks, cancellationToken);
+            TasksChanged?.Invoke(repository.Id);
+            try { await ExecuteCommandAsync(repository.Path, run, cancellationToken); }
+            catch (Exception exception) { run.Status = "Failed"; run.Result = exception.Message; }
+            tasks = (await LoadAsync(repository.Id, cancellationToken)).ToList();
+            var stored = tasks.FirstOrDefault(item => item.Id == taskId)?.Runs.FirstOrDefault(item => item.Id == runId);
+            if (stored is not null)
+            {
+                stored.Status = run.Status;
+                stored.Result = run.Result;
+                await SaveAsync(repository.Id, tasks, cancellationToken);
+            }
+            TasksChanged?.Invoke(repository.Id);
+        }
+        finally { _schedulerGate.Release(); }
+    }
+
+    private static async Task ExecuteCommandAsync(string repositoryPath, RepositoryScheduledTaskRun run, CancellationToken cancellationToken)
+    {
+        if (!Directory.Exists(repositoryPath)) throw new DirectoryNotFoundException("Repository path does not exist.");
+        var start = new ProcessStartInfo(OperatingSystem.IsWindows() ? "cmd.exe" : "/bin/sh")
+        {
+            WorkingDirectory = repositoryPath, UseShellExecute = false, RedirectStandardOutput = true,
+            RedirectStandardError = true, CreateNoWindow = true
+        };
+        start.ArgumentList.Add(OperatingSystem.IsWindows() ? "/c" : "-lc");
+        start.ArgumentList.Add(run.PendingCommand);
+        using var process = Process.Start(start) ?? throw new InvalidOperationException("Could not start the command.");
+        using var registration = cancellationToken.Register(() => { try { if (!process.HasExited) process.Kill(true); } catch { } });
+        var outputTask = process.StandardOutput.ReadToEndAsync(cancellationToken);
+        var errorTask = process.StandardError.ReadToEndAsync(cancellationToken);
+        await process.WaitForExitAsync(cancellationToken);
+        var output = await outputTask;
+        var error = await errorTask;
+        run.Status = process.ExitCode == 0 ? "Completed" : "Failed";
+        var text = $"Exit code: {process.ExitCode}{Environment.NewLine}{output}{Environment.NewLine}{error}".Trim();
+        run.Result = text.Length > 100_000 ? text[..100_000] : text;
     }
 
     private static void AdvanceSchedule(RepositoryScheduledTask task, DateTimeOffset now)

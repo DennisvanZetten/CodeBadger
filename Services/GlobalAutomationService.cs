@@ -18,6 +18,7 @@ public sealed class GlobalAutomationService(
     private bool _started;
 
     public event Action? AutomationsChanged;
+    public event Action<Guid>? ChecklistDue;
 
     public async Task<IReadOnlyList<GlobalAutomation>> LoadAsync(CancellationToken cancellationToken = default) =>
         (await settingsService.LoadAsync()).GlobalAutomations ?? [];
@@ -52,7 +53,7 @@ public sealed class GlobalAutomationService(
         var automation = settings.GlobalAutomations.FirstOrDefault(item => item.Id == id);
         if (automation is null) return;
         automation.Enabled = enabled;
-        if (enabled && automation.Kind is "Checklist" or "Routine" && automation.Schedule is "Once" or "Daily" && automation.NextRunAt is null)
+        if (enabled && (automation.Kind is "Checklist" or "Reminder" or "Routine") && (automation.Schedule is "Once" or "Daily") && automation.NextRunAt is null)
             automation.NextRunAt = automation.ScheduledAt > DateTimeOffset.Now ? automation.ScheduledAt : DateTimeOffset.Now.AddMinutes(1);
         await settingsService.SaveAsync(settings);
         AutomationsChanged?.Invoke();
@@ -96,7 +97,7 @@ public sealed class GlobalAutomationService(
                 {
                     var settings = await settingsService.LoadAsync();
                     var due = settings.GlobalAutomations.Where(item => item.Enabled &&
-                        item.Kind is "Checklist" or "Routine" && item.Schedule is "Once" or "Daily" &&
+                        (item.Kind is "Checklist" or "Reminder" or "Routine") && (item.Schedule is "Once" or "Daily") &&
                         item.NextRunAt is { } next && next <= DateTimeOffset.Now).Select(item => item.Id).ToArray();
                     foreach (var id in due) await RunOneAsync(id, manual: false, cancellationToken);
                 }
@@ -150,7 +151,7 @@ public sealed class GlobalAutomationService(
         var automation = settings.GlobalAutomations.FirstOrDefault(item => item.Id == id);
         if (automation is null || (!manual && !automation.Enabled)) return;
 
-        if (!manual && automation.Kind is "Checklist" or "Routine")
+        if (!manual && (automation.Kind is "Checklist" or "Reminder" or "Routine"))
         {
             if (automation.Schedule == "Daily")
             {
@@ -177,6 +178,11 @@ public sealed class GlobalAutomationService(
                 run.Status = "Completed";
                 run.Result = string.Join(Environment.NewLine, automation.ChecklistItems.Select(item =>
                     $"[{(item.IsComplete ? "x" : " ")}] {item.Text}"));
+            }
+            else if (automation.Kind == "Reminder")
+            {
+                run.Status = "Completed";
+                run.Result = automation.Message;
             }
             else if (automation.Kind == "Routine")
                 await RunRoutineAsync(automation, run, settings, cancellationToken);
@@ -229,6 +235,8 @@ public sealed class GlobalAutomationService(
             }
         }
         AutomationsChanged?.Invoke();
+        if (!manual && (automation?.Kind is "Checklist" or "Reminder") && run.Status == "Completed")
+            ChecklistDue?.Invoke(automation.Id);
     }
 
     private async Task RunRoutineAsync(GlobalAutomation automation, GlobalAutomationRun run, LauncherSettings settings,
@@ -384,12 +392,13 @@ public sealed class GlobalAutomationService(
     private static void Validate(GlobalAutomation automation)
     {
         if (string.IsNullOrWhiteSpace(automation.Name)) throw new InvalidOperationException("Enter an automation name.");
-        if (automation.Kind is not ("Checklist" or "FolderWatch" or "Routine")) throw new InvalidOperationException("Choose a supported automation type.");
+        if (automation.Kind is not ("Checklist" or "Reminder" or "FolderWatch" or "Routine")) throw new InvalidOperationException("Choose a supported automation type.");
+        if (automation.Kind == "Reminder" && string.IsNullOrWhiteSpace(automation.Message)) throw new InvalidOperationException("Enter a reminder message.");
         if (automation.Policy is not ("ReportOnly" or "AskBeforeRun" or "Automatic")) throw new InvalidOperationException("Choose a supported execution policy.");
         if (automation.Kind == "FolderWatch" && string.IsNullOrWhiteSpace(automation.FolderPath)) throw new InvalidOperationException("Choose a folder to watch.");
         if (automation.Kind == "Routine" && automation.RoutineType == "Command" && string.IsNullOrWhiteSpace(automation.Command)) throw new InvalidOperationException("Enter a routine command or script path.");
         if (automation.Kind == "Routine" && automation.RoutineType == "BuiltIn" && string.IsNullOrWhiteSpace(automation.Command)) throw new InvalidOperationException("Enter instructions for the built-in automation.");
-        if (automation.Kind is "Checklist" or "Routine" && automation.Schedule is "Once" or "Daily" && automation.ScheduledAt <= DateTimeOffset.Now)
+        if ((automation.Kind is "Checklist" or "Reminder" or "Routine") && (automation.Schedule is "Once" or "Daily") && automation.ScheduledAt <= DateTimeOffset.Now)
             throw new InvalidOperationException("Choose a future first run time.");
         if (automation.Kind == "FolderWatch" && !Path.IsPathFullyQualified(automation.FolderPath))
             throw new InvalidOperationException("Choose an absolute local folder path.");

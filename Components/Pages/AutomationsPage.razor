@@ -38,10 +38,11 @@
                         <MudStack Row="true" Spacing="2" Class="global-automation-fields">
                             <MudSelect T="string" @bind-Value="_editing.Kind" Label="@L.T("Automation type")" Variant="Variant.Outlined" Margin="Margin.Dense">
                                 <MudSelectItem T="string" Value="@("Checklist")">@L.T("Checklist")</MudSelectItem>
+                                <MudSelectItem T="string" Value="@("Reminder")">@L.T("Reminder")</MudSelectItem>
                                 <MudSelectItem T="string" Value="@("FolderWatch")">@L.T("Watch a folder")</MudSelectItem>
                                 <MudSelectItem T="string" Value="@("Routine")">@L.T("Start a routine")</MudSelectItem>
                             </MudSelect>
-                            @if (_editing.Kind is "Checklist" or "Routine")
+                            @if (_editing.Kind is "Checklist" or "Reminder" or "Routine")
                             {
                                 <MudSelect T="string" @bind-Value="_editing.Schedule" Label="@L.T("Schedule")" Variant="Variant.Outlined" Margin="Margin.Dense">
                                     <MudSelectItem T="string" Value="@("Once")">@L.T("Once")</MudSelectItem>
@@ -62,6 +63,10 @@
                                 </MudStack>
                             }
                             <MudButton Variant="Variant.Text" StartIcon="@Icons.Material.Filled.Add" OnClick="AddChecklistItem">@L.T("Add checklist item")</MudButton>
+                        }
+                        else if (_editing.Kind == "Reminder")
+                        {
+                            <MudTextField @bind-Value="_editing.Message" Label="@L.T("Reminder message")" Variant="Variant.Outlined" Margin="Margin.Dense" Lines="3" />
                         }
                         else if (_editing.Kind == "FolderWatch")
                         {
@@ -94,7 +99,7 @@
                                 <MudTextField @bind-Value="_editing.Command" Label="@L.T("Instructions")" Variant="Variant.Outlined" Margin="Margin.Dense" Lines="3" />
                             }
                         }
-                        @if (_editing.Kind != "Checklist")
+                        @if (_editing.Kind is "FolderWatch" or "Routine")
                         {
                             <MudSelect T="string" @bind-Value="_editing.Policy" Label="@L.T("Execution policy")" Variant="Variant.Outlined" Margin="Margin.Dense">
                                 @if (_editing.Kind == "FolderWatch") { <MudSelectItem T="string" Value="@("ReportOnly")">@L.T("Report only")</MudSelectItem> }
@@ -130,6 +135,10 @@
                                 <MudCheckBox T="bool" Value="@item.IsComplete" Label="@item.Text" ValueChanged="@(value => SetChecklistItemAsync(selected, item, value))" Color="Color.Primary" />
                             }
                         }
+                        else if (selected.Kind == "Reminder")
+                        {
+                            <MudText Typo="Typo.body2" Class="automation-path">@selected.Message</MudText>
+                        }
                         else if (selected.Kind == "FolderWatch")
                         {
                             <MudText Typo="Typo.caption">@L.T("Folder path")</MudText><MudText Typo="Typo.body2" Class="automation-path">@selected.FolderPath</MudText>
@@ -141,7 +150,7 @@
                             <MudText Typo="Typo.body2" Class="automation-path">@(selected.RoutineType == "BuiltIn" ? selected.Command : selected.Command)</MudText>
                             @if (selected.RoutineType == "Command") { <MudText Typo="Typo.caption">@L.T("Working directory"): @selected.WorkingDirectory</MudText> }
                         }
-                        @if (selected.Kind is "Checklist" or "Routine") { <MudText Typo="Typo.caption" Color="Color.Secondary">@L.T(selected.Schedule) · @(selected.NextRunAt is { } next ? L.T("Next run: {0}", next.ToLocalTime().ToString("g")) : L.T("No upcoming run"))</MudText> }
+                        @if (selected.Kind is "Checklist" or "Reminder" or "Routine") { <MudText Typo="Typo.caption" Color="Color.Secondary">@L.T(selected.Schedule) · @(selected.NextRunAt is { } next ? L.T("Next run: {0}", next.ToLocalTime().ToString("g")) : L.T("No upcoming run"))</MudText> }
                     </MudPaper>
                 </section>
                 <section class="global-automation-history">
@@ -174,6 +183,7 @@
     private Guid? _selectedId;
     private DateTime _scheduledAt = DateTime.Now.AddHours(1);
     private bool _saving;
+    private int _refreshVersion;
     private GlobalAutomation? SelectedAutomation => _automations.FirstOrDefault(item => item.Id == _selectedId);
 
     protected override async Task OnInitializedAsync()
@@ -183,18 +193,24 @@
     }
 
     private static string RepositoryName(RepositoryEntry repository) => string.IsNullOrWhiteSpace(repository.Name) ? repository.Path : repository.Name;
-    private static string KindLabel(string kind) => kind switch { "Checklist" => "Checklist", "FolderWatch" => "Watch a folder", _ => "Start a routine" };
-    private string PolicyLabel(GlobalAutomation automation) => L.T(automation.Policy switch { "ReportOnly" => "Report only", "AskBeforeRun" => "Ask before action", _ => "Run automatically" });
+    private static string KindLabel(string kind) => kind switch { "Checklist" => "Checklist", "Reminder" => "Reminder", "FolderWatch" => "Watch a folder", _ => "Start a routine" };
+    private string PolicyLabel(GlobalAutomation automation) => automation.Kind is "Checklist" or "Reminder"
+        ? L.T(automation.Schedule)
+        : L.T(automation.Policy switch { "ReportOnly" => "Report only", "AskBeforeRun" => "Ask before action", _ => "Run automatically" });
 
     private void HandleChanged() => _ = InvokeAsync(RefreshAsync);
 
     private async Task RefreshAsync()
     {
+        var version = ++_refreshVersion;
+        var automations = await Automations.LoadAsync();
+        var repositories = (await SettingsService.LoadAsync()).Repositories;
+        if (version != _refreshVersion) return;
         _automations.Clear();
-        _automations.AddRange(await Automations.LoadAsync());
+        _automations.AddRange(automations);
         if (_selectedId is null || !_automations.Any(item => item.Id == _selectedId))
             _selectedId = _automations.FirstOrDefault()?.Id;
-        _repositories = (await SettingsService.LoadAsync()).Repositories;
+        _repositories = repositories;
         await InvokeAsync(StateHasChanged);
     }
 
@@ -229,7 +245,7 @@
         _saving = true;
         try
         {
-            if (_editing.Kind is "Checklist" or "Routine")
+            if (_editing.Kind is "Checklist" or "Reminder" or "Routine")
             {
                 _editing.ScheduledAt = new DateTimeOffset(DateTime.SpecifyKind(_scheduledAt, DateTimeKind.Local));
                 _editing.NextRunAt = _editing.ScheduledAt;

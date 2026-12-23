@@ -1,0 +1,69 @@
+@inject GlobalAutomationService Automations
+@inject LocalizationService L
+@inject ISnackbar Snackbar
+
+<MudDialog>
+    <TitleContent>
+        <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="1">
+            <MudIcon Icon="@Icons.Material.Filled.Checklist" Color="Color.Primary" />
+            <MudText Typo="Typo.h6">@_name</MudText>
+        </MudStack>
+    </TitleContent>
+    <DialogContent>
+        @if (_isReminder)
+        {
+            <MudText Typo="Typo.body1" Class="automation-path">@_message</MudText>
+        }
+        else if (_items.Count == 0)
+        {
+            <MudText Typo="Typo.body2" Color="Color.Secondary" Class="mb-2">@L.T("Your scheduled checklist is ready.")</MudText>
+            <MudText Typo="Typo.body2" Color="Color.Secondary">@L.T("This checklist has no items.")</MudText>
+        }
+        else
+        {
+            <MudText Typo="Typo.body2" Color="Color.Secondary" Class="mb-2">@L.T("Your scheduled checklist is ready.")</MudText>
+            <MudStack Spacing="0">
+                @foreach (var item in _items)
+                {
+                    <MudCheckBox @key="item.Id" T="bool" Value="@item.IsComplete" Label="@item.Text"
+                                 ValueChanged="@(value => SetItemAsync(item, value))" Color="Color.Primary" />
+                }
+            </MudStack>
+        }
+    </DialogContent>
+    <DialogActions>
+        <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="Close">@L.T("Close")</MudButton>
+    </DialogActions>
+</MudDialog>
+
+@code {
+    [CascadingParameter] private IMudDialogInstance MudDialog { get; set; } = null!;
+    [Parameter, EditorRequired] public Guid AutomationId { get; set; }
+
+    private string _name = string.Empty;
+    private string _message = string.Empty;
+    private bool _isReminder;
+    private readonly List<GlobalAutomationChecklistItem> _items = [];
+
+    protected override async Task OnInitializedAsync()
+    {
+        var automation = (await Automations.LoadAsync()).FirstOrDefault(item => item.Id == AutomationId && (item.Kind is "Checklist" or "Reminder"));
+        if (automation is null) { MudDialog.Cancel(); return; }
+        _name = automation.Name;
+        _isReminder = automation.Kind == "Reminder";
+        _message = automation.Message;
+        _items.AddRange(automation.ChecklistItems);
+    }
+
+    private async Task SetItemAsync(GlobalAutomationChecklistItem item, bool completed)
+    {
+        try
+        {
+            await Automations.SetChecklistItemAsync(AutomationId, item.Id, completed);
+            item.IsComplete = completed;
+        }
+        catch (Exception exception) { Snackbar.Add(L.T("Could not update checklist: {0}", exception.Message), Severity.Error); }
+    }
+
+    private void Close() => MudDialog.Close();
+}

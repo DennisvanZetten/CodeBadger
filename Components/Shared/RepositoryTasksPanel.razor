@@ -2,6 +2,8 @@
 @inject LocalRepositoryTaskService Tasks
 @inject LocalizationService L
 @inject ISnackbar Snackbar
+@inject IDialogService DialogService
+@inject RepositoryProjectDetectionService ProjectDetection
 
 <section class="repository-tasks-panel" aria-label="@L.T("Automation")">
     <div class="repository-automations-layout">
@@ -25,8 +27,32 @@
         <MudPaper Outlined="true" Elevation="0" Class="pa-4 repository-tasks-create">
             <MudStack Spacing="2">
                 <MudTextField @bind-Value="_name" Label="@L.T("Automation name")" Variant="Variant.Outlined" Margin="Margin.Dense" />
+                <MudSelect T="string" @bind-Value="_actionType" Label="@L.T("Automation action")" Variant="Variant.Outlined" Margin="Margin.Dense">
+                    <MudSelectItem T="string" Value="@("Report")">@L.T("AI repository report")</MudSelectItem>
+                    <MudSelectItem T="string" Value="@("Build")">@L.T("Build")</MudSelectItem>
+                    <MudSelectItem T="string" Value="@("Test")">@L.T("Run tests")</MudSelectItem>
+                </MudSelect>
+                @if (_actionType == "Report")
+                {
                 <MudTextField @bind-Value="_instructions" Label="@L.T("Instructions")" Variant="Variant.Outlined" Margin="Margin.Dense" Lines="4"
                               HelperText="@L.T("The task reads repository files and returns a report. It does not edit files or run commands.")" />
+                }
+                else
+                {
+                    <MudSelect T="string" Value="_selectedCommand" ValueChanged="SelectCommand" Label="@L.T("Detected command")" Variant="Variant.Outlined" Margin="Margin.Dense">
+                        <MudSelectItem T="string" Value="@string.Empty">@L.T("Custom command")</MudSelectItem>
+                        @foreach (var command in AvailableCommands)
+                        {
+                            <MudSelectItem T="string" Value="@command.Command">@command.Name (@command.Command)</MudSelectItem>
+                        }
+                    </MudSelect>
+                    <MudTextField @bind-Value="_command" Label="@L.T("Command or script")" Variant="Variant.Outlined" Margin="Margin.Dense" Lines="2" />
+                    <MudSelect T="string" @bind-Value="_executionPolicy" Label="@L.T("Execution policy")" Variant="Variant.Outlined" Margin="Margin.Dense">
+                        <MudSelectItem T="string" Value="@("AskBeforeRun")">@L.T("Ask before action")</MudSelectItem>
+                        <MudSelectItem T="string" Value="@("Automatic")">@L.T("Run automatically")</MudSelectItem>
+                    </MudSelect>
+                    <MudAlert Severity="Severity.Warning" Variant="Variant.Outlined" Dense="true">@L.T("Build and test commands can execute repository scripts and modify files.")</MudAlert>
+                }
                 <MudStack Row="true" Spacing="2" Class="repository-tasks-schedule-fields">
                         <MudSelect T="string" @bind-Value="_trigger" Label="@L.T("Trigger")" Variant="Variant.Outlined" Margin="Margin.Dense">
                         <MudSelectItem T="string" Value="@("Schedule")">@L.T("Time schedule")</MudSelectItem>
@@ -83,6 +109,11 @@
                         </div>
                     </div>
                     <MudText Typo="Typo.body2" Class="repository-task-instructions">@task.Instructions</MudText>
+                    @if (task.ActionType is "Build" or "Test")
+                    {
+                        <MudText Typo="Typo.body2" Class="repository-task-instructions">@task.Command</MudText>
+                        <MudText Typo="Typo.caption" Color="Color.Secondary">@L.T(task.ExecutionPolicy == "Automatic" ? "Run automatically" : "Ask before action")</MudText>
+                    }
                     <MudText Typo="Typo.caption" Color="Color.Secondary">
                         @(task.NextRunAt is { } next ? L.T("Next run: {0}", next.ToLocalTime().ToString("g")) : L.T("No upcoming run"))
                     </MudText>
@@ -97,6 +128,10 @@
                                 <MudPaper @key="run.Id" Outlined="true" Elevation="0" Class="pa-3 repository-task-run">
                                     <div class="repository-task-run-meta"><strong>@L.T(run.Status)</strong><time>@run.StartedAt.ToLocalTime().ToString("g")</time></div>
                                     <pre>@run.Result</pre>
+                                    @if (run.Status == "Awaiting approval")
+                                    {
+                                        <MudButton Size="Size.Small" Variant="Variant.Filled" Color="Color.Warning" OnClick="() => ApproveRunAsync(task, run)">@L.T("Approve and continue")</MudButton>
+                                    }
                                 </MudPaper>
                             }
                     }
@@ -118,18 +153,31 @@
     private readonly HashSet<Guid> _runningTaskIds = [];
     private string _name = string.Empty;
     private string _instructions = string.Empty;
+    private string _actionType = "Report";
+    private string _selectedCommand = string.Empty;
+    private string _command = string.Empty;
+    private string _executionPolicy = "AskBeforeRun";
+    private IReadOnlyList<RepositoryBuildCommand> _commands = [];
+    private IEnumerable<RepositoryBuildCommand> AvailableCommands => _commands.Where(command =>
+        _actionType == "Build" ? RepositoryBuildCommandCategories.Resolve(command) == RepositoryBuildCommandCategories.Build :
+        RepositoryBuildCommandCategories.Resolve(command) is RepositoryBuildCommandCategories.Tests or RepositoryBuildCommandCategories.UnitTests or RepositoryBuildCommandCategories.TestPrograms);
     private string _trigger = "Schedule";
     private string _schedule = "Once";
     private DateTime _scheduledAt = DateTime.Now.AddHours(1);
     private bool _createOpen;
     private bool _saving;
     private bool _wasActive;
+    private int _refreshVersion;
     private Guid? _selectedTaskId;
     private RepositoryScheduledTask? SelectedTask => _tasks.FirstOrDefault(task => task.Id == _selectedTaskId);
 
     protected override async Task OnParametersSetAsync()
     {
-        if (IsActive && !_wasActive) await RefreshAsync();
+        if (IsActive && !_wasActive)
+        {
+            await RefreshAsync();
+            _commands = await Task.Run(() => ProjectDetection.Detect(Repository.Path).Concat(Repository.BuildCommands ?? []).GroupBy(command => command.Command).Select(group => group.First()).ToArray());
+        }
         _wasActive = IsActive;
     }
 
@@ -142,8 +190,11 @@
 
     private async Task RefreshAsync()
     {
+        var version = ++_refreshVersion;
+        var tasks = await Tasks.LoadAsync(Repository.Id);
+        if (version != _refreshVersion) return;
         _tasks.Clear();
-        _tasks.AddRange(await Tasks.LoadAsync(Repository.Id));
+        _tasks.AddRange(tasks);
         if (_selectedTaskId is null || !_tasks.Any(task => task.Id == _selectedTaskId))
             _selectedTaskId = _tasks.FirstOrDefault()?.Id;
         await InvokeAsync(StateHasChanged);
@@ -161,6 +212,8 @@
         _createOpen = true;
     }
 
+    private void SelectCommand(string value) { _selectedCommand = value; if (!string.IsNullOrEmpty(value)) _command = value; }
+
     private async Task CreateTaskAsync()
     {
         if (_saving) return;
@@ -168,10 +221,13 @@
         try
         {
             var created = await Tasks.CreateAsync(Repository.Id, _name, _instructions, _trigger, _schedule,
-                new DateTimeOffset(DateTime.SpecifyKind(_scheduledAt, DateTimeKind.Local)));
+                new DateTimeOffset(DateTime.SpecifyKind(_scheduledAt, DateTimeKind.Local)), _actionType, _command, _executionPolicy);
             _name = string.Empty;
             _instructions = string.Empty;
             _trigger = "Schedule";
+            _actionType = "Report";
+            _command = string.Empty;
+            _selectedCommand = string.Empty;
             _createOpen = false;
             await RefreshAsync();
             _selectedTaskId = created.Id;
@@ -190,6 +246,16 @@
     private async Task TogglePauseAsync(RepositoryScheduledTask task)
     {
         await Tasks.SetPausedAsync(Repository.Id, task.Id, !task.IsPaused);
+        await RefreshAsync();
+    }
+
+    private async Task ApproveRunAsync(RepositoryScheduledTask task, RepositoryScheduledTaskRun run)
+    {
+        if (await DialogService.ShowMessageBoxAsync(L.T("Run command"),
+            $"{L.T("Run this command in the repository?")}\n\n{run.PendingCommand}",
+            yesText: L.T("Run"), cancelText: L.T("Cancel")) != true) return;
+        try { await Tasks.ApproveRunAsync(Repository, task.Id, run.Id); }
+        catch (Exception exception) { Snackbar.Add(exception.Message, Severity.Error); }
         await RefreshAsync();
     }
 

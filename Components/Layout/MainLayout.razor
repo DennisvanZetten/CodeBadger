@@ -160,6 +160,9 @@ else
     private IDialogReference? _activeDialog;
     private AppDialog? _activeDialogKind;
     private int _dialogGeneration;
+    private readonly Queue<Guid> _checklistReminders = new();
+    private bool _showingChecklistReminder;
+    private bool _disposed;
 
     private enum AppDialog
     {
@@ -174,6 +177,7 @@ else
         SettingsService.SettingsSaved += HandleSettingsSaved;
         AgentUpdates.UpdatesChanged += HandleAgentUpdatesChanged;
         StartupDetection.OpenCodeStartupHealthChanged += HandleOpenCodeStartupHealthChanged;
+        if (IsMainWindowRoute()) GlobalAutomations.ChecklistDue += HandleChecklistDue;
         if (IsMainWindowRoute())
             WindowTitleBar.SetSettingsState(false, L.T("Open settings"));
     }
@@ -182,6 +186,23 @@ else
     private void HandleHelpRequested() => _ = InvokeAsync(() => OpenHelpMenuAsync());
     private void HandleIdeasRequested() => _ = InvokeAsync(OpenIdeasAsync);
     private void OpenAutomations() => Navigation.NavigateTo("/automations");
+    private void HandleChecklistDue(Guid automationId) => _ = InvokeAsync(async () =>
+    {
+        _checklistReminders.Enqueue(automationId);
+        if (_showingChecklistReminder) return;
+        _showingChecklistReminder = true;
+        try
+        {
+            while (!_disposed && _checklistReminders.TryDequeue(out var id))
+            {
+                var parameters = new DialogParameters<ChecklistReminderDialog> { { dialog => dialog.AutomationId, id } };
+                var dialog = await DialogService.ShowAsync<ChecklistReminderDialog>(L.T("Checklist"), parameters,
+                    new DialogOptions { CloseButton = true, CloseOnEscapeKey = true, MaxWidth = MaxWidth.Small, FullWidth = true });
+                await dialog.Result;
+            }
+        }
+        finally { _showingChecklistReminder = false; }
+    });
     private void HandleAgentUpdatesChanged() => _ = InvokeAsync(() =>
     {
         WindowTitleBar.SetAgentUpdateAvailable(AgentUpdates.HasUpdates);
@@ -656,6 +677,8 @@ else
 
     public void Dispose()
     {
+        _disposed = true;
+        GlobalAutomations.ChecklistDue -= HandleChecklistDue;
         L.LanguageChanged -= HandleLanguageChanged;
         SettingsService.SettingsSaved -= HandleSettingsSaved;
         AgentUpdates.UpdatesChanged -= HandleAgentUpdatesChanged;

@@ -21,6 +21,7 @@ public sealed class GlobalAutomationService(
     public event Action? AutomationsChanged;
     public event Action<Guid>? ChecklistDue;
     public event Action<string>? AutomationWarning;
+    public event Action<AutomationProgress>? ProgressChanged;
 
     public async Task<IReadOnlyList<GlobalAutomation>> LoadAsync(CancellationToken cancellationToken = default) =>
         (await settingsService.LoadAsync()).GlobalAutomations ?? [];
@@ -188,10 +189,16 @@ public sealed class GlobalAutomationService(
         }
 
         var run = new GlobalAutomationRun();
+        if (automation.Kind == "RepositoriesReport")
+        {
+            run.ProgressTotal = settings.Repositories.Count(item => item.IsActive);
+        }
         automation.Runs.Insert(0, run);
         TrimRuns(automation.Runs);
         await settingsService.SaveAsync(settings);
         AutomationsChanged?.Invoke();
+        if (automation.Kind == "RepositoriesReport")
+            ProgressChanged?.Invoke(new AutomationProgress(automation.Id, run.Id, 0, run.ProgressTotal, string.Empty, true));
 
         try
         {
@@ -223,23 +230,44 @@ public sealed class GlobalAutomationService(
             }
             else if (automation.Kind == "RepositoriesReport")
             {
-                var output = new StringBuilder();
-                foreach (var repository in settings.Repositories.Where(item => item.IsActive))
+                var repositories = settings.Repositories.Where(item => item.IsActive).ToArray();
+                run.ProgressTotal = repositories.Length;
+                for (var i = 0; i < repositories.Length; i++)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
-                    output.AppendLine($"{repository.Name} ({repository.Path})");
+                    var repository = repositories[i];
+                    var report = new AutomationRepositoryReport { Name = repository.Name, Path = repository.Path };
+                    run.ProgressCompleted = i;
+                    run.ProgressMessage = string.IsNullOrWhiteSpace(repository.Name) ? repository.Path : repository.Name;
+                    ProgressChanged?.Invoke(new AutomationProgress(automation.Id, run.Id, i, repositories.Length, run.ProgressMessage, true));
                     try
                     {
-                        var status = await git.GetRepositoryStatusAsync(repository.Path);
+                        var snapshot = await git.GetRepositorySnapshotAsync(repository.Path, fetch: false, cancellationToken: cancellationToken);
+                        if (!snapshot.IsValid) throw new InvalidOperationException(snapshot.Error ?? "Git status unavailable.");
                         var head = await git.GetHeadCommitAsync(repository.Path);
-                        output.AppendLine(!status.IsValid ? $"Git status unavailable: {status.Error}" :
-                            $"Branch: {status.Branch.Branch}; HEAD: {head}; changed: {status.ChangedFiles}; ahead: {status.Ahead}; behind: {status.Behind}");
+                        var files = await git.GetFileChangesAsync(repository.Path);
+                        report.Branch = snapshot.Branch ?? string.Empty;
+                        report.Head = head ?? string.Empty;
+                        report.Changed = snapshot.ChangedFiles;
+                        report.Staged = snapshot.StagedFiles;
+                        report.Unstaged = snapshot.UnstagedFiles;
+                        report.Ahead = snapshot.Ahead;
+                        report.Behind = snapshot.Behind;
+                        report.Conflicts = snapshot.Conflicts.Count;
+                        report.ChangedFiles = files.Take(20).Select(file => $"{file.Status} {file.Path}").ToList();
+                        report.RecentCommits = snapshot.Commits.Take(5).Select(commit => new AutomationReportCommit
+                        { Hash = commit.ShortHash, Subject = commit.Subject, Author = commit.Author, Date = commit.Date }).ToList();
                     }
-                    catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
-                    { output.AppendLine(exception.Message); }
+                    catch (Exception exception) when (exception is not OperationCanceledException)
+                    { report.Error = exception.Message; }
+                    run.RepositoryReports.Add(report);
+                    run.ProgressCompleted = i + 1;
+                    ProgressChanged?.Invoke(new AutomationProgress(automation.Id, run.Id, i + 1, repositories.Length, run.ProgressMessage, true));
                 }
                 run.Status = "Completed";
-                run.Result = output.Length == 0 ? "No active repositories." : output.ToString();
+                run.Status = run.RepositoryReports.Any(item => !string.IsNullOrWhiteSpace(item.Error)) ? "Failed" : "Completed";
+                run.ProgressMessage = string.Empty;
+                run.Result = repositories.Length == 0 ? "No active repositories." : string.Empty;
             }
             else if (automation.Kind == "Routine")
                 await RunRoutineAsync(automation, run, settings, cancellationToken);
@@ -290,10 +318,16 @@ public sealed class GlobalAutomationService(
                 existing.Result = run.Result;
                 existing.PendingPaths = run.PendingPaths;
                 existing.Approval = run.Approval;
+                existing.ProgressCompleted = run.ProgressCompleted;
+                existing.ProgressTotal = run.ProgressTotal;
+                existing.ProgressMessage = run.ProgressMessage;
+                existing.RepositoryReports = run.RepositoryReports;
                 await settingsService.SaveAsync(settings);
             }
         }
         AutomationsChanged?.Invoke();
+        if (automation?.Kind == "RepositoriesReport")
+            ProgressChanged?.Invoke(new AutomationProgress(automation.Id, run.Id, run.ProgressCompleted, run.ProgressTotal, string.Empty, false));
         if (!manual && (automation?.Kind is "Checklist" or "Reminder") && run.Status == "Completed")
             ChecklistDue?.Invoke(automation.Id);
         if (!manual && (automation?.Kind is "WebsiteCheck" or "DiskCheck") && run.Status == "Failed")
@@ -588,3 +622,5 @@ public sealed class GlobalAutomationService(
         if (runs.Count > 50) runs.RemoveRange(50, runs.Count - 50);
     }
 }
+
+public sealed record AutomationProgress(Guid AutomationId, Guid RunId, int Completed, int Total, string CurrentRepository, bool IsRunning);

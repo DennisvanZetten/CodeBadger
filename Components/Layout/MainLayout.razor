@@ -192,6 +192,7 @@ else
         {
             GlobalAutomations.ChecklistDue += HandleChecklistDue;
             GlobalAutomations.AutomationWarning += HandleAutomationWarning;
+            GlobalAutomations.ProgressChanged += HandleAutomationProgress;
             GlobalAutomations.AutomationsChanged += HandleGlobalAutomationsChanged;
             LocalRepositoryTasks.TasksChanged += HandleRepositoryAutomationsChanged;
             await RefreshAutomationApprovalsAsync();
@@ -207,6 +208,14 @@ else
     private void CloseAutomations() => _automationsOpen = false;
     private void HandleGlobalAutomationsChanged() => _ = InvokeAsync(RefreshAutomationApprovalsAsync);
     private void HandleAutomationWarning(string name) => _ = InvokeAsync(() => Snackbar.Add(L.T("Automation failed: {0}", name), Severity.Warning));
+    private readonly HashSet<Guid> _reportedAutomationStarts = [];
+    private void HandleAutomationProgress(AutomationProgress progress) => _ = InvokeAsync(() =>
+    {
+        if (progress.IsRunning && _reportedAutomationStarts.Add(progress.RunId))
+            Snackbar.Add(L.T("Repository report started."), Severity.Info);
+        else if (!progress.IsRunning && _reportedAutomationStarts.Remove(progress.RunId))
+            Snackbar.Add(L.T("Repository report finished."), Severity.Info);
+    });
     private void HandleRepositoryAutomationsChanged(Guid repositoryId) => _ = InvokeAsync(RefreshAutomationApprovalsAsync);
     private bool _approvalCountLoaded;
     private async Task RefreshAutomationApprovalsAsync()
@@ -723,6 +732,7 @@ else
         _disposed = true;
         GlobalAutomations.ChecklistDue -= HandleChecklistDue;
         GlobalAutomations.AutomationWarning -= HandleAutomationWarning;
+        GlobalAutomations.ProgressChanged -= HandleAutomationProgress;
         GlobalAutomations.AutomationsChanged -= HandleGlobalAutomationsChanged;
         LocalRepositoryTasks.TasksChanged -= HandleRepositoryAutomationsChanged;
         L.LanguageChanged -= HandleLanguageChanged;

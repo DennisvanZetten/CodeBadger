@@ -102,7 +102,7 @@
                         }
                         else if (_editing.Kind == "RepositoriesReport")
                         {
-                            <MudText Typo="Typo.body2">@L.T("Reports the Git status of every active repository.")</MudText>
+                            <MudText Typo="Typo.body2">@L.T("Reports Git status, changed files and recent commits for every active repository. Remote status uses locally known information; no fetch is performed.")</MudText>
                         }
                         else
                         {
@@ -171,7 +171,7 @@
                         }
                         else if (selected.Kind == "WebsiteCheck") { <MudText Typo="Typo.body2">@selected.WebsiteUrl</MudText> }
                         else if (selected.Kind == "DiskCheck") { <MudText Typo="Typo.body2">@selected.DiskPath · @selected.MinimumFreeGb GB</MudText> }
-                        else if (selected.Kind == "RepositoriesReport") { <MudText Typo="Typo.body2">@L.T("Reports the Git status of every active repository.")</MudText> }
+                        else if (selected.Kind == "RepositoriesReport") { <MudText Typo="Typo.body2">@L.T("Reports Git status, changed files and recent commits for every active repository. Remote status uses locally known information; no fetch is performed.")</MudText> }
                         else
                         {
                             <MudText Typo="Typo.body2">@L.T(selected.RoutineType == "BuiltIn" ? "Built-in CodeBadger action" : "Local script or command")</MudText>
@@ -188,7 +188,41 @@
                     {
                         <MudPaper @key="run.Id" Outlined="true" Elevation="0" Class="pa-3 global-automation-run">
                             <div class="repository-task-run-meta"><strong>@L.T(run.Status)</strong><time>@run.StartedAt.ToLocalTime().ToString("g")</time></div>
-                            <pre>@L.T(run.Result)</pre>
+                            @if (run.Status == "Running" && selected.Kind == "RepositoriesReport")
+                            {
+                                var progress = _reportProgress.TryGetValue(run.Id, out var current) ? current : new AutomationProgress(selected.Id, run.Id, run.ProgressCompleted, run.ProgressTotal, run.ProgressMessage, true);
+                                <div class="automation-report-progress" role="status" aria-live="polite">
+                                    <MudProgressLinear Indeterminate="@(progress.Total == 0)" Value="@(progress.Total == 0 ? 0 : 100.0 * progress.Completed / progress.Total)" Color="Color.Primary" />
+                                    <MudText Typo="Typo.body2">@L.T("Checking repositories: {0}/{1}", progress.Completed, progress.Total) @progress.CurrentRepository</MudText>
+                                </div>
+                            }
+                            @if (!string.IsNullOrWhiteSpace(run.Result)) { <pre>@L.T(run.Result)</pre> }
+                            @if (run.RepositoryReports.Count > 0)
+                            {
+                                <div class="automation-repository-reports">
+                                    @foreach (var report in run.RepositoryReports)
+                                    {
+                                        <article class="automation-repository-report">
+                                            <header><strong>@(string.IsNullOrWhiteSpace(report.Name) ? report.Path : report.Name)</strong><span>@report.Path</span></header>
+                                            @if (!string.IsNullOrWhiteSpace(report.Error)) { <MudAlert Severity="Severity.Error" Dense="true">@report.Error</MudAlert> }
+                                            else
+                                            {
+                                                <div class="automation-report-metrics">
+                                                    <span>@L.T("Branch"): <strong>@report.Branch</strong></span>
+                                                    <span>@L.T("Changed"): <strong>@report.Changed</strong></span>
+                                                    <span>@L.T("Staged"): <strong>@report.Staged</strong></span>
+                                                    <span>@L.T("Unstaged"): <strong>@report.Unstaged</strong></span>
+                                                    <span>@L.T("Ahead"): <strong>@report.Ahead</strong></span>
+                                                    <span>@L.T("Behind"): <strong>@report.Behind</strong></span>
+                                                    <span>@L.T("Conflicts"): <strong>@report.Conflicts</strong></span>
+                                                </div>
+                                                @if (report.ChangedFiles.Count > 0) { <div class="automation-report-section"><strong>@L.T("Changed files")</strong><ul>@foreach (var file in report.ChangedFiles) { <li><code>@file</code></li> }</ul></div> }
+                                                @if (report.RecentCommits.Count > 0) { <div class="automation-report-section"><strong>@L.T("Recent commits")</strong><ul>@foreach (var commit in report.RecentCommits) { <li><code>@commit.Hash</code> @commit.Subject <span>— @commit.Author · @FormatCommitDate(commit.Date)</span></li> }</ul></div> }
+                                            }
+                                        </article>
+                                    }
+                                </div>
+                            }
                             @if (run.PendingPaths.Count > 0) { <ul class="global-automation-pending-paths">@foreach (var path in run.PendingPaths) { <li><code>@path</code></li> }</ul> }
                             @if (run.Status == "Awaiting approval") { <MudButton Size="Size.Small" Variant="Variant.Filled" Color="Color.Warning" OnClick="() => ApproveAsync(selected, run)">@L.T("Approve and continue")</MudButton> }
                         </MudPaper>
@@ -213,6 +247,7 @@
     private DateTime _scheduledAt = DateTime.Now.AddHours(1);
     private bool _saving;
     private int _refreshVersion;
+    private readonly Dictionary<Guid, AutomationProgress> _reportProgress = [];
     private GlobalAutomation? SelectedAutomation => _automations.FirstOrDefault(item => item.Id == _selectedId);
 
     private Task GoBackAsync()
@@ -225,6 +260,7 @@
     protected override async Task OnInitializedAsync()
     {
         Automations.AutomationsChanged += HandleChanged;
+        Automations.ProgressChanged += HandleProgressChanged;
         await RefreshAsync();
     }
 
@@ -235,6 +271,13 @@
         : L.T(automation.Policy switch { "ReportOnly" => "Report only", "AskBeforeRun" => "Ask before action", _ => "Run automatically" });
 
     private void HandleChanged() => _ = InvokeAsync(RefreshAsync);
+    private void HandleProgressChanged(AutomationProgress progress) => _ = InvokeAsync(() =>
+    {
+        if (progress.IsRunning) _reportProgress[progress.RunId] = progress;
+        else _reportProgress.Remove(progress.RunId);
+        StateHasChanged();
+    });
+    private static string FormatCommitDate(string value) => DateTimeOffset.TryParse(value, out var date) ? date.ToLocalTime().ToString("g") : value;
 
     private async Task RefreshAsync()
     {
@@ -343,5 +386,9 @@
         await RefreshAsync();
     }
 
-    public void Dispose() => Automations.AutomationsChanged -= HandleChanged;
+    public void Dispose()
+    {
+        Automations.AutomationsChanged -= HandleChanged;
+        Automations.ProgressChanged -= HandleProgressChanged;
+    }
 }

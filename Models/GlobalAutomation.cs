@@ -42,6 +42,35 @@ public sealed class GlobalAutomationRun
     public string Result { get; set; } = string.Empty;
     public List<string> PendingPaths { get; set; } = [];
     public GlobalAutomationApproval? Approval { get; set; }
+    public int ProgressCompleted { get; set; }
+    public int ProgressTotal { get; set; }
+    public string ProgressMessage { get; set; } = string.Empty;
+    public List<AutomationRepositoryReport> RepositoryReports { get; set; } = [];
+}
+
+public sealed class AutomationRepositoryReport
+{
+    public string Name { get; set; } = string.Empty;
+    public string Path { get; set; } = string.Empty;
+    public string Branch { get; set; } = string.Empty;
+    public string Head { get; set; } = string.Empty;
+    public int Changed { get; set; }
+    public int Staged { get; set; }
+    public int Unstaged { get; set; }
+    public int Ahead { get; set; }
+    public int Behind { get; set; }
+    public int Conflicts { get; set; }
+    public string Error { get; set; } = string.Empty;
+    public List<AutomationReportCommit> RecentCommits { get; set; } = [];
+    public List<string> ChangedFiles { get; set; } = [];
+}
+
+public sealed class AutomationReportCommit
+{
+    public string Hash { get; set; } = string.Empty;
+    public string Subject { get; set; } = string.Empty;
+    public string Author { get; set; } = string.Empty;
+    public string Date { get; set; } = string.Empty;
 }
 
 public sealed class GlobalAutomationApproval

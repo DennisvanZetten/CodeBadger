@@ -75,6 +75,7 @@ public sealed class LauncherSettingsService
             settings.GitOverviewStartSize = NormalizeGitOverviewStartSize(settings.GitOverviewStartSize);
             settings.AiConflictModel = string.IsNullOrWhiteSpace(settings.AiConflictModel) ? settings.AiModel : settings.AiConflictModel;
             settings.AiSqlQueryModel = string.IsNullOrWhiteSpace(settings.AiSqlQueryModel) ? settings.AiModel : settings.AiSqlQueryModel;
+            settings.AiLocalTaskModel = string.IsNullOrWhiteSpace(settings.AiLocalTaskModel) ? settings.AiModel : settings.AiLocalTaskModel;
             settings.CodeBadgerTerminalModel = settings.CodeBadgerTerminalModel?.Trim() ?? string.Empty;
             settings.SandboxMaxFileMb = Math.Clamp(settings.SandboxMaxFileMb, 1, 512);
             settings.SandboxMaxTotalMb = Math.Clamp(settings.SandboxMaxTotalMb, 1, 2048);
@@ -148,6 +149,7 @@ public sealed class LauncherSettingsService
             settings.GitOverviewStartSize = NormalizeGitOverviewStartSize(settings.GitOverviewStartSize);
             settings.AiConflictModel = string.IsNullOrWhiteSpace(settings.AiConflictModel) ? settings.AiModel : settings.AiConflictModel;
             settings.AiSqlQueryModel = string.IsNullOrWhiteSpace(settings.AiSqlQueryModel) ? settings.AiModel : settings.AiSqlQueryModel;
+            settings.AiLocalTaskModel = string.IsNullOrWhiteSpace(settings.AiLocalTaskModel) ? settings.AiModel : settings.AiLocalTaskModel;
             settings.CodeBadgerTerminalModel = settings.CodeBadgerTerminalModel?.Trim() ?? string.Empty;
             settings.SandboxMaxFileMb = Math.Clamp(settings.SandboxMaxFileMb, 1, 512);
             settings.SandboxMaxTotalMb = Math.Clamp(settings.SandboxMaxTotalMb, 1, 2048);

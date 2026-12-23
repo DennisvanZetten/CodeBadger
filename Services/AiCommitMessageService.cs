@@ -126,6 +126,49 @@ public sealed class AiCommitMessageService
         }
     }
 
+    public async Task<AiCommitMessageResult> GenerateLocalRepositoryTaskAsync(LauncherSettings settings, string prompt,
+        CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(prompt))
+            return new AiCommitMessageResult(false, string.Empty, string.Empty, "The scheduled task has no repository context.");
+        var model = string.IsNullOrWhiteSpace(settings.AiLocalTaskModel) ? settings.AiModel : settings.AiLocalTaskModel;
+        var endpoint = ResolveCompletionEndpoint(settings, model);
+        if (!Uri.TryCreate(endpoint, UriKind.Absolute, out var uri))
+            return new AiCommitMessageResult(false, string.Empty, string.Empty, _localization.T("Enter a valid provider URL."));
+        if (prompt.Length > Math.Clamp(settings.AiMaxInputTokens, 256, 200000) * 4)
+            return new AiCommitMessageResult(false, string.Empty, string.Empty, _localization.T("The scheduled task prompt exceeds the configured AI input limit."));
+
+        try
+        {
+            using var client = new HttpClient { Timeout = TimeSpan.FromMinutes(3) };
+            using var request = CreateSqlQueryRequest(settings, uri, model, prompt);
+            using var response = await client.SendAsync(request, cancellationToken);
+            var body = await response.Content.ReadAsStringAsync(cancellationToken);
+            if (!response.IsSuccessStatusCode)
+                return new AiCommitMessageResult(false, string.Empty, string.Empty,
+                    _localization.T("Provider returned status {0}: {1}", (int)response.StatusCode, ExtractError(body)));
+            var result = ExtractAssistantText(settings.AiProvider, body);
+            return string.IsNullOrWhiteSpace(result)
+                ? new AiCommitMessageResult(false, string.Empty, string.Empty, _localization.T("The AI provider returned no task result."))
+                : new AiCommitMessageResult(true, result, string.Empty, string.Empty);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
+        catch (TaskCanceledException)
+        {
+            return new AiCommitMessageResult(false, string.Empty, string.Empty, _localization.T("The AI provider connection timed out."));
+        }
+        catch (HttpRequestException exception)
+        {
+            return new AiCommitMessageResult(false, string.Empty, string.Empty,
+                _localization.T("Connection to the AI provider failed: {0}", exception.Message));
+        }
+        catch (JsonException exception)
+        {
+            return new AiCommitMessageResult(false, string.Empty, string.Empty,
+                _localization.T("Invalid AI provider response: {0}", exception.Message));
+        }
+    }
+
     private static HttpRequestMessage CreateSqlQueryRequest(LauncherSettings settings, Uri endpoint, string model, string prompt)
     {
         var request = new HttpRequestMessage(HttpMethod.Post, endpoint);

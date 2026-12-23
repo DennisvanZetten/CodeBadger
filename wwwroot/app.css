@@ -2710,6 +2710,25 @@ html[data-platform="macos"] .repository-activity-spinner-opencode::before {
 .repository-tool-workspace[hidden], .repository-tool-editor[hidden] { display: none !important; }
 .repository-analysis-host { flex: 1 1 0; min-height: 0; min-width: 0; overflow: hidden; display: flex; }
 .repository-analysis-host[hidden] { display: none !important; }
+.repository-tasks-host { min-height: 0; min-width: 0; overflow: auto; }
+.repository-tasks-panel { display: flex; flex-direction: column; gap: 0.75rem; width: 100%; height: 100%; min-width: 0; min-height: 0; overflow: auto; padding: 0.75rem; box-sizing: border-box; }
+.repository-tasks-header, .repository-task-card-header, .repository-task-card-title, .repository-task-actions, .repository-task-run-meta, .repository-tasks-form-actions { display: flex; align-items: center; gap: 0.5rem; }
+.repository-tasks-header, .repository-task-card-header { justify-content: space-between; }
+.repository-tasks-header > div, .repository-task-card-title { min-width: 0; }
+.repository-tasks-create { max-width: 65rem; }
+.repository-tasks-schedule-fields { align-items: flex-end; }
+.repository-tasks-schedule-fields > * { flex: 1 1 0; min-width: 0; }
+.repository-tasks-date-field { display: flex; flex-direction: column; gap: 0.25rem; color: var(--mud-palette-text-secondary); font-size: 0.8rem; }
+.repository-tasks-date-field input { min-height: 2.5rem; padding: 0.35rem 0.6rem; border: 1px solid var(--mud-palette-divider); border-radius: 4px; color: var(--mud-palette-text-primary); background: var(--mud-palette-surface); font: inherit; }
+.repository-tasks-form-actions { justify-content: flex-end; }
+.repository-tasks-list { display: flex; flex-direction: column; gap: 0.65rem; }
+.repository-task-card-title { flex-wrap: wrap; }
+.repository-task-instructions { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0.55rem 0; }
+.repository-task-history { margin-top: 0.65rem; border-top: 1px solid var(--mud-palette-divider); padding-top: 0.5rem; }
+.repository-task-history > summary { color: var(--mud-palette-text-secondary); cursor: pointer; }
+.repository-task-run { margin-top: 0.55rem; padding: 0.55rem; border: 1px solid var(--mud-palette-divider); border-radius: 4px; }
+.repository-task-run-meta { justify-content: space-between; color: var(--mud-palette-text-secondary); font-size: 0.8rem; }
+.repository-task-run pre { margin: 0.5rem 0 0; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; }
 .repository-analysis { display: grid; grid-template-columns: minmax(0, var(--analysis-history-width, 16%)) 14px minmax(0, 1fr); width: 100%; height: 100%; min-height: 0; min-width: 0; overflow: hidden; font-size: calc(1rem * var(--analysis-font-scale, 1)); }
 .repository-analysis-history { grid-column: 1; grid-row: 1; display: flex; flex-direction: column; min-height: 0; min-width: 0; overflow: hidden; border: 1px solid var(--mud-palette-divider); border-radius: 6px; }
 .repository-analysis-history[hidden], .repository-analysis-history-reopen[hidden] { display: none !important; }

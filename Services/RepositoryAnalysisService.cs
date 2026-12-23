@@ -163,6 +163,51 @@ public sealed class RepositoryAnalysisService
         return (output.ToString(), filesRead);
     }
 
+    public async Task<string> GetGitHeadFingerprintAsync(string repositoryPath, CancellationToken cancellationToken = default)
+    {
+        var result = await RunGitFingerprintCommandAsync(repositoryPath, "rev-parse", "--verify", "HEAD");
+        cancellationToken.ThrowIfCancellationRequested();
+        return result;
+    }
+
+    public async Task<string> GetGitWorkingTreeFingerprintAsync(string repositoryPath, CancellationToken cancellationToken = default)
+    {
+        var result = await RunGitFingerprintCommandAsync(repositoryPath, "status", "--porcelain=v1", "-uall");
+        cancellationToken.ThrowIfCancellationRequested();
+        return Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(result)));
+    }
+
+    public async Task<string> GetGitPushFingerprintAsync(string repositoryPath, CancellationToken cancellationToken = default)
+    {
+        var localHead = await RunGitFingerprintCommandAsync(repositoryPath, "rev-parse", "--verify", "HEAD");
+        if (string.IsNullOrWhiteSpace(localHead)) return string.Empty;
+        var upstream = await RunGitFingerprintCommandAsync(repositoryPath, "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}");
+        if (string.IsNullOrWhiteSpace(upstream)) return "unpublished:" + localHead;
+        var ahead = await RunGitFingerprintCommandAsync(repositoryPath, "rev-list", "--count", $"{upstream}..HEAD");
+        var remoteHead = await RunGitFingerprintCommandAsync(repositoryPath, "rev-parse", "--verify", upstream);
+        cancellationToken.ThrowIfCancellationRequested();
+        if (!int.TryParse(ahead, out var aheadCount) || string.IsNullOrWhiteSpace(remoteHead)) return string.Empty;
+        if (aheadCount > 0) return "pending:" + localHead;
+        var behind = await RunGitFingerprintCommandAsync(repositoryPath, "rev-list", "--count", $"HEAD..{upstream}");
+        if (!int.TryParse(behind, out var behindCount)) return string.Empty;
+        return behindCount == 0 ? "synced:" + localHead : "behind:" + remoteHead;
+    }
+
+    private static async Task<string> RunGitFingerprintCommandAsync(string repositoryPath, params string[] arguments)
+    {
+        var startInfo = new ProcessStartInfo
+        {
+            FileName = "git", WorkingDirectory = repositoryPath, UseShellExecute = false,
+            RedirectStandardOutput = true, RedirectStandardError = true, CreateNoWindow = true
+        };
+        foreach (var argument in arguments) startInfo.ArgumentList.Add(argument);
+        using var process = Process.Start(startInfo);
+        if (process is null) return string.Empty;
+        var output = await process.StandardOutput.ReadToEndAsync();
+        await process.WaitForExitAsync();
+        return process.ExitCode == 0 ? output.Trim() : string.Empty;
+    }
+
     public async Task<IReadOnlyList<RepositoryPackageVulnerability>> AuditNuGetVulnerabilitiesAsync(string repositoryPath,
         IProgress<string>? progress = null, CancellationToken cancellationToken = default, string? projectPath = null)
     {

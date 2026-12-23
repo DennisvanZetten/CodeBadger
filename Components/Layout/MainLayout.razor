@@ -12,6 +12,7 @@
 @inject RepositoryDetachedWindowService DetachedWindows
 @inject NavigationManager Navigation
 @inject UpdateService AppUpdates
+@inject LocalRepositoryTaskService LocalRepositoryTasks
 @inject ILogger<MainLayout> Logger
 @using CodeBadger.Components.Pages
 
@@ -373,6 +374,7 @@ else
         {
             Logger.LogInformation("CodeBadger startup initialization started.");
             var settings = await SettingsService.LoadAsync();
+            LocalRepositoryTasks.StartScheduler();
             _startupSettings = settings;
             _theme = LauncherThemes.Get(settings.Theme);
             WindowTitleBar.ApplyTheme(_theme);

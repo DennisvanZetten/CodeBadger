@@ -1,0 +1,186 @@
+@implements IDisposable
+@inject LocalRepositoryTaskService Tasks
+@inject LocalizationService L
+@inject ISnackbar Snackbar
+
+<section class="repository-tasks-panel" aria-label="@L.T("Scheduled repository tasks")">
+    <header class="repository-tasks-header">
+        <div>
+            <MudText Typo="Typo.h6">@L.T("Scheduled tasks")</MudText>
+            <MudText Typo="Typo.caption" Color="Color.Secondary">@L.T("Tasks run locally while CodeBadger is open. Scheduled work is not caught up after the app was closed.")</MudText>
+        </div>
+        <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Add" OnClick="() => _createOpen = !_createOpen">
+            @L.T(_createOpen ? "Cancel" : "New task")
+        </MudButton>
+    </header>
+
+    @if (_createOpen)
+    {
+        <MudPaper Outlined="true" Elevation="0" Class="pa-4 repository-tasks-create">
+            <MudStack Spacing="2">
+                <MudTextField @bind-Value="_name" Label="@L.T("Task name")" Variant="Variant.Outlined" Margin="Margin.Dense" />
+                <MudTextField @bind-Value="_instructions" Label="@L.T("Instructions")" Variant="Variant.Outlined" Margin="Margin.Dense" Lines="4"
+                              HelperText="@L.T("The task reads repository files and returns a report. It does not edit files or run commands.")" />
+                <MudStack Row="true" Spacing="2" Class="repository-tasks-schedule-fields">
+                    <MudSelect T="string" @bind-Value="_trigger" Label="@L.T("Trigger")" Variant="Variant.Outlined" Margin="Margin.Dense">
+                        <MudSelectItem T="string" Value="@("Schedule")">@L.T("Time schedule")</MudSelectItem>
+                        <MudSelectItem T="string" Value="@("GitCommit")">@L.T("New commit")</MudSelectItem>
+                        <MudSelectItem T="string" Value="@("WorkingTree")">@L.T("Working tree changes")</MudSelectItem>
+                        <MudSelectItem T="string" Value="@("GitPush")">@L.T("Push to remote")</MudSelectItem>
+                    </MudSelect>
+                    @if (_trigger == "Schedule")
+                    {
+                        <MudSelect T="string" @bind-Value="_schedule" Label="@L.T("Schedule")" Variant="Variant.Outlined" Margin="Margin.Dense">
+                            <MudSelectItem T="string" Value="@("Once")">@L.T("Once")</MudSelectItem>
+                            <MudSelectItem T="string" Value="@("Daily")">@L.T("Daily")</MudSelectItem>
+                        </MudSelect>
+                        <div class="repository-tasks-date-field">
+                            <label for="repository-task-first-run">@L.T("First run")</label>
+                            <input id="repository-task-first-run" type="datetime-local" @bind="_scheduledAt" />
+                        </div>
+                    }
+                    else
+                    {
+                        <MudAlert Severity="Severity.Info" Dense="true" Variant="Variant.Outlined" Class="repository-task-trigger-note">
+                            @L.T("Git triggers are checked locally about every 30 seconds while CodeBadger is open. The first check only establishes a baseline.")
+                        </MudAlert>
+                    }
+                </MudStack>
+                <div class="repository-tasks-form-actions">
+                    <MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="@_saving" OnClick="CreateTaskAsync">
+                        @L.T("Create task")
+                    </MudButton>
+                </div>
+            </MudStack>
+        </MudPaper>
+    }
+
+    @if (_tasks.Count == 0)
+    {
+        <MudPaper Outlined="true" Elevation="0" Class="pa-5 repository-analysis-empty">
+            <MudIcon Icon="@Icons.Material.Filled.EventNote" Size="Size.Large" Color="Color.Primary" />
+            <MudText Typo="Typo.subtitle1">@L.T("No scheduled tasks")</MudText>
+            <MudText Typo="Typo.body2" Color="Color.Secondary">@L.T("Create a local task to get a report about this repository on a schedule.")</MudText>
+        </MudPaper>
+    }
+    else
+    {
+        <div class="repository-tasks-list">
+            @foreach (var task in _tasks)
+            {
+                <MudPaper @key="task.Id" Outlined="true" Elevation="0" Class="pa-3 repository-task-card">
+                    <div class="repository-task-card-header">
+                        <div class="repository-task-card-title">
+                            <MudText Typo="Typo.subtitle1">@task.Name</MudText>
+                            <MudChip T="string" Size="Size.Small" Variant="Variant.Outlined">@L.T(task.Trigger == "Schedule" ? task.Schedule : task.Trigger)</MudChip>
+                    @if (task.IsPaused) { <MudChip T="string" Size="Size.Small" Color="Color.Warning" Variant="Variant.Outlined">@L.T("Paused")</MudChip> }
+                        </div>
+                        <div class="repository-task-actions">
+                            <MudButton Size="Size.Small" Variant="Variant.Outlined" Disabled="@_runningTaskIds.Contains(task.Id)" OnClick="() => RunNowAsync(task)">
+                                @L.T(_runningTaskIds.Contains(task.Id) ? "Running" : "Run now")
+                            </MudButton>
+                            <MudIconButton Size="Size.Small" Icon="@(task.IsPaused ? Icons.Material.Filled.PlayArrow : Icons.Material.Filled.Pause)"
+                                           title="@L.T(task.IsPaused ? "Resume task" : "Pause task")" aria-label="@L.T(task.IsPaused ? "Resume task" : "Pause task")"
+                                           Disabled="@(task.Trigger == "Schedule" && task.Schedule == "Once" && task.NextRunAt is null && !task.IsPaused)"
+                                           OnClick="() => TogglePauseAsync(task)" />
+                            <MudIconButton Size="Size.Small" Icon="@Icons.Material.Filled.DeleteOutline" title="@L.T("Delete task")"
+                                           aria-label="@L.T("Delete task")" OnClick="() => DeleteTaskAsync(task)" />
+                        </div>
+                    </div>
+                    <MudText Typo="Typo.body2" Class="repository-task-instructions">@task.Instructions</MudText>
+                    <MudText Typo="Typo.caption" Color="Color.Secondary">
+                        @(task.NextRunAt is { } next ? L.T("Next run: {0}", next.ToLocalTime().ToString("g")) : L.T("No upcoming run"))
+                    </MudText>
+                    @if (task.Runs.Count > 0)
+                    {
+                        <details class="repository-task-history">
+                            <summary>@L.T("Run history ({0})", task.Runs.Count)</summary>
+                            @foreach (var run in task.Runs)
+                            {
+                                <div @key="run.Id" class="repository-task-run">
+                                    <div class="repository-task-run-meta"><strong>@L.T(run.Status)</strong><time>@run.StartedAt.ToLocalTime().ToString("g")</time></div>
+                                    <pre>@run.Result</pre>
+                                </div>
+                            }
+                        </details>
+                    }
+                </MudPaper>
+            }
+        </div>
+    }
+</section>
+
+@code {
+    [Parameter, EditorRequired] public RepositoryEntry Repository { get; set; } = null!;
+    [Parameter] public bool IsActive { get; set; }
+
+    private readonly List<RepositoryScheduledTask> _tasks = [];
+    private readonly HashSet<Guid> _runningTaskIds = [];
+    private string _name = string.Empty;
+    private string _instructions = string.Empty;
+    private string _trigger = "Schedule";
+    private string _schedule = "Once";
+    private DateTime _scheduledAt = DateTime.Now.AddHours(1);
+    private bool _createOpen;
+    private bool _saving;
+    private bool _wasActive;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (IsActive && !_wasActive) await RefreshAsync();
+        _wasActive = IsActive;
+    }
+
+    protected override void OnInitialized() => Tasks.TasksChanged += HandleTasksChanged;
+
+    private void HandleTasksChanged(Guid repositoryId)
+    {
+        if (repositoryId == Repository.Id) _ = InvokeAsync(RefreshAsync);
+    }
+
+    private async Task RefreshAsync()
+    {
+        _tasks.Clear();
+        _tasks.AddRange(await Tasks.LoadAsync(Repository.Id));
+        await InvokeAsync(StateHasChanged);
+    }
+
+    private async Task CreateTaskAsync()
+    {
+        if (_saving) return;
+        _saving = true;
+        try
+        {
+            await Tasks.CreateAsync(Repository.Id, _name, _instructions, _trigger, _schedule,
+                new DateTimeOffset(DateTime.SpecifyKind(_scheduledAt, DateTimeKind.Local)));
+            _name = string.Empty;
+            _instructions = string.Empty;
+            _trigger = "Schedule";
+            _createOpen = false;
+            await RefreshAsync();
+        }
+        catch (Exception exception) { Snackbar.Add(exception.Message, Severity.Error); }
+        finally { _saving = false; }
+    }
+
+    private async Task RunNowAsync(RepositoryScheduledTask task)
+    {
+        if (!_runningTaskIds.Add(task.Id)) return;
+        try { await Tasks.RunNowAsync(Repository, task.Id); }
+        finally { _runningTaskIds.Remove(task.Id); await RefreshAsync(); }
+    }
+
+    private async Task TogglePauseAsync(RepositoryScheduledTask task)
+    {
+        await Tasks.SetPausedAsync(Repository.Id, task.Id, !task.IsPaused);
+        await RefreshAsync();
+    }
+
+    private async Task DeleteTaskAsync(RepositoryScheduledTask task)
+    {
+        await Tasks.DeleteAsync(Repository.Id, task.Id);
+        await RefreshAsync();
+    }
+
+    public void Dispose() => Tasks.TasksChanged -= HandleTasksChanged;
+}

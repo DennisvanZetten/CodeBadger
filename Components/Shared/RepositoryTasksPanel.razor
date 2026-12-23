@@ -3,14 +3,14 @@
 @inject LocalizationService L
 @inject ISnackbar Snackbar
 
-<section class="repository-tasks-panel" aria-label="@L.T("Scheduled repository tasks")">
+<section class="repository-tasks-panel" aria-label="@L.T("Automation")">
     <header class="repository-tasks-header">
         <div>
-            <MudText Typo="Typo.h6">@L.T("Scheduled tasks")</MudText>
-            <MudText Typo="Typo.caption" Color="Color.Secondary">@L.T("Tasks run locally while CodeBadger is open. Scheduled work is not caught up after the app was closed.")</MudText>
+            <MudText Typo="Typo.h6">@L.T("Automations")</MudText>
+            <MudText Typo="Typo.caption" Color="Color.Secondary">@L.T("Automations run locally while CodeBadger is open. Scheduled work is not caught up after the app was closed.")</MudText>
         </div>
         <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Add" OnClick="() => _createOpen = !_createOpen">
-            @L.T(_createOpen ? "Cancel" : "New task")
+            @L.T(_createOpen ? "Cancel" : "New automation")
         </MudButton>
     </header>
 
@@ -18,11 +18,11 @@
     {
         <MudPaper Outlined="true" Elevation="0" Class="pa-4 repository-tasks-create">
             <MudStack Spacing="2">
-                <MudTextField @bind-Value="_name" Label="@L.T("Task name")" Variant="Variant.Outlined" Margin="Margin.Dense" />
+                <MudTextField @bind-Value="_name" Label="@L.T("Automation name")" Variant="Variant.Outlined" Margin="Margin.Dense" />
                 <MudTextField @bind-Value="_instructions" Label="@L.T("Instructions")" Variant="Variant.Outlined" Margin="Margin.Dense" Lines="4"
                               HelperText="@L.T("The task reads repository files and returns a report. It does not edit files or run commands.")" />
                 <MudStack Row="true" Spacing="2" Class="repository-tasks-schedule-fields">
-                    <MudSelect T="string" @bind-Value="_trigger" Label="@L.T("Trigger")" Variant="Variant.Outlined" Margin="Margin.Dense">
+                        <MudSelect T="string" @bind-Value="_trigger" Label="@L.T("Trigger")" Variant="Variant.Outlined" Margin="Margin.Dense">
                         <MudSelectItem T="string" Value="@("Schedule")">@L.T("Time schedule")</MudSelectItem>
                         <MudSelectItem T="string" Value="@("GitCommit")">@L.T("New commit")</MudSelectItem>
                         <MudSelectItem T="string" Value="@("WorkingTree")">@L.T("Working tree changes")</MudSelectItem>
@@ -48,7 +48,7 @@
                 </MudStack>
                 <div class="repository-tasks-form-actions">
                     <MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="@_saving" OnClick="CreateTaskAsync">
-                        @L.T("Create task")
+                        @L.T("Create automation")
                     </MudButton>
                 </div>
             </MudStack>
@@ -59,8 +59,8 @@
     {
         <MudPaper Outlined="true" Elevation="0" Class="pa-5 repository-analysis-empty">
             <MudIcon Icon="@Icons.Material.Filled.EventNote" Size="Size.Large" Color="Color.Primary" />
-            <MudText Typo="Typo.subtitle1">@L.T("No scheduled tasks")</MudText>
-            <MudText Typo="Typo.body2" Color="Color.Secondary">@L.T("Create a local task to get a report about this repository on a schedule.")</MudText>
+        <MudText Typo="Typo.subtitle1">@L.T("No automations")</MudText>
+            <MudText Typo="Typo.body2" Color="Color.Secondary">@L.T("Create a local automation to get a report about this repository on a schedule or Git event.")</MudText>
         </MudPaper>
     }
     else
@@ -80,11 +80,11 @@
                                 @L.T(_runningTaskIds.Contains(task.Id) ? "Running" : "Run now")
                             </MudButton>
                             <MudIconButton Size="Size.Small" Icon="@(task.IsPaused ? Icons.Material.Filled.PlayArrow : Icons.Material.Filled.Pause)"
-                                           title="@L.T(task.IsPaused ? "Resume task" : "Pause task")" aria-label="@L.T(task.IsPaused ? "Resume task" : "Pause task")"
+                                           title="@L.T(task.IsPaused ? "Resume automation" : "Pause automation")" aria-label="@L.T(task.IsPaused ? "Resume automation" : "Pause automation")"
                                            Disabled="@(task.Trigger == "Schedule" && task.Schedule == "Once" && task.NextRunAt is null && !task.IsPaused)"
                                            OnClick="() => TogglePauseAsync(task)" />
-                            <MudIconButton Size="Size.Small" Icon="@Icons.Material.Filled.DeleteOutline" title="@L.T("Delete task")"
-                                           aria-label="@L.T("Delete task")" OnClick="() => DeleteTaskAsync(task)" />
+                            <MudIconButton Size="Size.Small" Icon="@Icons.Material.Filled.DeleteOutline" title="@L.T("Delete automation")"
+                                           aria-label="@L.T("Delete automation")" OnClick="() => DeleteTaskAsync(task)" />
                         </div>
                     </div>
                     <MudText Typo="Typo.body2" Class="repository-task-instructions">@task.Instructions</MudText>

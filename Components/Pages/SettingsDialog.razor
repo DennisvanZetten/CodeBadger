@@ -604,7 +604,7 @@
                     </MudPaper>
                     <MudPaper Outlined="true" Elevation="0" Class="pa-4">
                         <MudStack Spacing="2">
-                            <MudText Typo="Typo.h6">@L.T("Scheduled repository tasks")</MudText>
+                            <MudText Typo="Typo.h6">@L.T("Automations")</MudText>
                             <MudSelect T="string" Label="@L.T("Scheduled task model")" Margin="Margin.Dense" Variant="Variant.Outlined" @bind-Value="Settings.AiLocalTaskModel"
                                        Disabled="@(!_hasTestedConnection || _availableModels.Count == 0)"
                                        HelperText="@(_hasTestedConnection ? L.T("Choose the model used for scheduled local repository tasks.") : L.T("Test the connection first to load models."))">

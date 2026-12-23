@@ -37,7 +37,7 @@
     else
     {
         <nav class="repository-tool-navigation" aria-label="@L.T("Repository tools")">
-            @foreach (var tool in new[] { "AI", "Git", "Code", "Database", "Analyse", "Taken" })
+            @foreach (var tool in new[] { "AI", "Git", "Code", "Database", "Analyse", "Automation" })
             {
                 <button type="button" class="@(_activeTool == tool ? "is-active" : null) @((tool == "AI" && IsSharedAiTarget) ? "repository-tool-shared-ai-target" : null)"
                         title="@L.T(ToolTitle(tool))" aria-label="@L.T(ToolTitle(tool))"
@@ -47,7 +47,7 @@
                 </button>
             }
         </nav>
-        <div class="@($"repository-tool-workspace repository-workspace {(_isGitExpanded ? "repository-workspace-git-expanded" : "repository-workspace-git-collapsed")} {(_activeTool == "Git" ? "repository-workspace-git-tab" : string.Empty)} {(_activeTool == "Git" && _gitBottomPanelCollapsed ? "repository-workspace-git-bottom-collapsed" : string.Empty)} {(IsGroupNonOwner ? "repository-workspace-no-terminal" : string.Empty)}")" hidden="@(_activeTool is "Code" or "Database" or "Analyse" or "Taken")"
+        <div class="@($"repository-tool-workspace repository-workspace {(_isGitExpanded ? "repository-workspace-git-expanded" : "repository-workspace-git-collapsed")} {(_activeTool == "Git" ? "repository-workspace-git-tab" : string.Empty)} {(_activeTool == "Git" && _gitBottomPanelCollapsed ? "repository-workspace-git-bottom-collapsed" : string.Empty)} {(IsGroupNonOwner ? "repository-workspace-no-terminal" : string.Empty)}")" hidden="@(_activeTool is "Code" or "Database" or "Analyse" or "Automation")"
              style="@($"--repository-git-height: {(_gitPanelHeight / 100).ToString(System.Globalization.CultureInfo.InvariantCulture)}fr; --repository-git-bottom-height: {(_gitBottomPanelHeight / 100).ToString(System.Globalization.CultureInfo.InvariantCulture)}fr; --repository-agent-height: {(1 - _gitPanelHeight / 100).ToString(System.Globalization.CultureInfo.InvariantCulture)}fr")">
         <div class="repository-agent-workspace">
         @if (!_workspaceSettingsLoaded)
@@ -935,8 +935,8 @@
         }
         @if (_tasksToolOpened)
         {
-            <div class="repository-tool-editor repository-tasks-host" hidden="@(_activeTool != "Taken")">
-                <RepositoryTasksPanel @key="Repository.Id" Repository="Repository" IsActive="@(_activeTool == "Taken")" />
+            <div class="repository-tool-editor repository-tasks-host" hidden="@(_activeTool != "Automation")">
+                <RepositoryTasksPanel @key="Repository.Id" Repository="Repository" IsActive="@(_activeTool == "Automation")" />
             </div>
         }
         <footer class="repository-unified-statusbar" aria-label="@L.T("Repository status")">
@@ -1093,7 +1093,7 @@
         "Code" => Icons.Material.Filled.Code,
         "Database" => Icons.Material.Filled.Storage,
         "Analyse" => Icons.Material.Filled.Analytics,
-        "Taken" => Icons.Material.Filled.EventNote,
+        "Automation" => Icons.Material.Filled.AutoAwesome,
         _ => Icons.Material.Filled.Apps
     };
 
@@ -1104,7 +1104,7 @@
         "Code" => "Code editor",
         "Database" => "Database editor",
         "Analyse" => "Repository analysis",
-        "Taken" => "Scheduled repository tasks",
+        "Automation" => "Automation",
         _ => tool
     };
 
@@ -1119,7 +1119,7 @@
         _codeToolOpened |= tool == "Code";
         _databaseToolOpened |= tool == "Database";
         _analysisToolOpened |= tool == "Analyse";
-        _tasksToolOpened |= tool == "Taken";
+        _tasksToolOpened |= tool == "Automation";
         if (tool is "AI" or "Git" or "Analyse")
         {
             if (tool == "Git")

@@ -4,16 +4,22 @@
 @inject ISnackbar Snackbar
 
 <section class="repository-tasks-panel" aria-label="@L.T("Automation")">
-    <header class="repository-tasks-header">
-        <div>
-            <MudText Typo="Typo.h6">@L.T("Automations")</MudText>
-            <MudText Typo="Typo.caption" Color="Color.Secondary">@L.T("Automations run locally while CodeBadger is open. Scheduled work is not caught up after the app was closed.")</MudText>
-        </div>
-        <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Add" OnClick="() => _createOpen = !_createOpen">
-            @L.T(_createOpen ? "Cancel" : "New automation")
-        </MudButton>
-    </header>
-
+    <div class="repository-automations-layout">
+        <aside class="repository-automation-sidebar" aria-label="@L.T("Automations")">
+            <div class="repository-automation-sidebar-list">
+                @foreach (var automation in _tasks)
+                {
+                    <button type="button" class="repository-automation-list-item @(_selectedTaskId == automation.Id ? "is-selected" : null)" @onclick="() => SelectTask(automation.Id)">
+                        <span class="repository-automation-list-item-title">@automation.Name</span>
+                        <span class="repository-automation-list-item-meta">@L.T(automation.Trigger == "Schedule" ? automation.Schedule : automation.Trigger) · @L.T(automation.IsPaused ? "Paused" : "Enabled")</span>
+                    </button>
+                }
+            </div>
+            <div class="repository-automation-sidebar-footer">
+                <MudButton FullWidth="true" Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Add" OnClick="StartCreate">@L.T("New automation")</MudButton>
+            </div>
+        </aside>
+        <main class="repository-automation-detail">
     @if (_createOpen)
     {
         <MudPaper Outlined="true" Elevation="0" Class="pa-4 repository-tasks-create">
@@ -55,20 +61,9 @@
         </MudPaper>
     }
 
-    @if (_tasks.Count == 0)
+    else if (SelectedTask is { } task)
     {
-        <MudPaper Outlined="true" Elevation="0" Class="pa-5 repository-analysis-empty">
-            <MudIcon Icon="@Icons.Material.Filled.EventNote" Size="Size.Large" Color="Color.Primary" />
-        <MudText Typo="Typo.subtitle1">@L.T("No automations")</MudText>
-            <MudText Typo="Typo.body2" Color="Color.Secondary">@L.T("Create a local automation to get a report about this repository on a schedule or Git event.")</MudText>
-        </MudPaper>
-    }
-    else
-    {
-        <div class="repository-tasks-list">
-            @foreach (var task in _tasks)
-            {
-                <MudPaper @key="task.Id" Outlined="true" Elevation="0" Class="pa-3 repository-task-card">
+                <section class="repository-automation-main-details">
                     <div class="repository-task-card-header">
                         <div class="repository-task-card-title">
                             <MudText Typo="Typo.subtitle1">@task.Name</MudText>
@@ -91,23 +86,28 @@
                     <MudText Typo="Typo.caption" Color="Color.Secondary">
                         @(task.NextRunAt is { } next ? L.T("Next run: {0}", next.ToLocalTime().ToString("g")) : L.T("No upcoming run"))
                     </MudText>
+                </section>
+                <section class="repository-automation-history">
+                    <MudText Typo="Typo.h6">@L.T("Run history ({0})", task.Runs.Count)</MudText>
+                    @if (task.Runs.Count == 0) { <MudText Typo="Typo.body2" Color="Color.Secondary">@L.T("No automation runs yet.")</MudText> }
                     @if (task.Runs.Count > 0)
                     {
-                        <details class="repository-task-history">
-                            <summary>@L.T("Run history ({0})", task.Runs.Count)</summary>
                             @foreach (var run in task.Runs)
                             {
-                                <div @key="run.Id" class="repository-task-run">
+                                <MudPaper @key="run.Id" Outlined="true" Elevation="0" Class="pa-3 repository-task-run">
                                     <div class="repository-task-run-meta"><strong>@L.T(run.Status)</strong><time>@run.StartedAt.ToLocalTime().ToString("g")</time></div>
                                     <pre>@run.Result</pre>
-                                </div>
+                                </MudPaper>
                             }
-                        </details>
                     }
-                </MudPaper>
-            }
-        </div>
+                </section>
     }
+    else
+    {
+        <div class="repository-automation-empty-detail"><MudIcon Icon="@Icons.Material.Filled.PlayCircle" Size="Size.Large" Color="Color.Primary" /><MudText Typo="Typo.h6">@L.T("Select an automation")</MudText><MudText Color="Color.Secondary">@L.T("Choose an automation from the list or create a new one.")</MudText></div>
+    }
+        </main>
+    </div>
 </section>
 
 @code {
@@ -124,6 +124,8 @@
     private bool _createOpen;
     private bool _saving;
     private bool _wasActive;
+    private Guid? _selectedTaskId;
+    private RepositoryScheduledTask? SelectedTask => _tasks.FirstOrDefault(task => task.Id == _selectedTaskId);
 
     protected override async Task OnParametersSetAsync()
     {
@@ -142,7 +144,21 @@
     {
         _tasks.Clear();
         _tasks.AddRange(await Tasks.LoadAsync(Repository.Id));
+        if (_selectedTaskId is null || !_tasks.Any(task => task.Id == _selectedTaskId))
+            _selectedTaskId = _tasks.FirstOrDefault()?.Id;
         await InvokeAsync(StateHasChanged);
+    }
+
+    private void SelectTask(Guid id)
+    {
+        _createOpen = false;
+        _selectedTaskId = id;
+    }
+
+    private void StartCreate()
+    {
+        _selectedTaskId = null;
+        _createOpen = true;
     }
 
     private async Task CreateTaskAsync()
@@ -151,13 +167,14 @@
         _saving = true;
         try
         {
-            await Tasks.CreateAsync(Repository.Id, _name, _instructions, _trigger, _schedule,
+            var created = await Tasks.CreateAsync(Repository.Id, _name, _instructions, _trigger, _schedule,
                 new DateTimeOffset(DateTime.SpecifyKind(_scheduledAt, DateTimeKind.Local)));
             _name = string.Empty;
             _instructions = string.Empty;
             _trigger = "Schedule";
             _createOpen = false;
             await RefreshAsync();
+            _selectedTaskId = created.Id;
         }
         catch (Exception exception) { Snackbar.Add(exception.Message, Severity.Error); }
         finally { _saving = false; }

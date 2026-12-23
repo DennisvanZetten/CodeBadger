@@ -1,0 +1,39 @@
+namespace CodeBadger.Models;
+
+public sealed class GlobalAutomation
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public string Name { get; set; } = string.Empty;
+    public string Kind { get; set; } = "Checklist";
+    public bool Enabled { get; set; } = true;
+    public string Policy { get; set; } = "ReportOnly";
+    public string Schedule { get; set; } = "Daily";
+    public DateTimeOffset ScheduledAt { get; set; } = DateTimeOffset.Now.AddDays(1);
+    public DateTimeOffset? NextRunAt { get; set; }
+    public string FolderPath { get; set; } = string.Empty;
+    public string FolderFingerprint { get; set; } = string.Empty;
+    public string FolderAction { get; set; } = "Report";
+    public string RoutineType { get; set; } = "Command";
+    public string Command { get; set; } = string.Empty;
+    public string WorkingDirectory { get; set; } = string.Empty;
+    public string BuiltInAction { get; set; } = "RepositoryReport";
+    public Guid? RepositoryId { get; set; }
+    public List<GlobalAutomationChecklistItem> ChecklistItems { get; set; } = [];
+    public List<GlobalAutomationRun> Runs { get; set; } = [];
+}
+
+public sealed class GlobalAutomationChecklistItem
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public string Text { get; set; } = string.Empty;
+    public bool IsComplete { get; set; }
+}
+
+public sealed class GlobalAutomationRun
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public DateTimeOffset StartedAt { get; set; } = DateTimeOffset.Now;
+    public string Status { get; set; } = "Running";
+    public string Result { get; set; } = string.Empty;
+    public List<string> PendingPaths { get; set; } = [];
+}

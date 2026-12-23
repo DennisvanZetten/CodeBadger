@@ -1,0 +1,282 @@
+@page "/automations"
+@implements IDisposable
+@inject GlobalAutomationService Automations
+@inject LauncherSettingsService SettingsService
+@inject LocalizationService L
+@inject ISnackbar Snackbar
+@inject NavigationManager Navigation
+
+<PageTitle>@L.T("Automations") · CodeBadger</PageTitle>
+
+<MudContainer MaxWidth="MaxWidth.False" Class="global-automations-page">
+    <header class="global-automations-header">
+        <div><MudText Typo="Typo.h4">@L.T("Automations")</MudText><MudText Typo="Typo.body2" Color="Color.Secondary">@L.T("Create local checklists, watch folders, and start routines on a schedule.")</MudText></div>
+        <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.ArrowBack" OnClick='() => Navigation.NavigateTo("/")'>@L.T("Back to repositories")</MudButton>
+    </header>
+    <div class="global-automations-layout">
+        <aside class="global-automation-sidebar" aria-label="@L.T("Automations")">
+            <div class="global-automation-sidebar-list">
+                @foreach (var automation in _automations)
+                {
+                    <button type="button" class="global-automation-list-item @(_selectedId == automation.Id ? "is-selected" : null)" @onclick="() => SelectAutomation(automation.Id)">
+                        <span class="global-automation-list-item-title">@automation.Name</span>
+                        <span class="global-automation-list-item-meta">@L.T(KindLabel(automation.Kind)) · @L.T(automation.Enabled ? "Enabled" : "Disabled")</span>
+                    </button>
+                }
+            </div>
+            <div class="global-automation-sidebar-footer">
+                <MudButton FullWidth="true" Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Add" OnClick="NewAutomation">@L.T("New automation")</MudButton>
+            </div>
+        </aside>
+        <main class="global-automation-detail">
+            @if (_editing is not null)
+            {
+                <MudPaper Outlined="true" Elevation="0" Class="pa-4 global-automation-editor">
+                    <MudStack Spacing="2">
+                        <MudText Typo="Typo.h6">@L.T(_editing.Id == Guid.Empty ? "New automation" : "Edit automation")</MudText>
+                        <MudTextField @bind-Value="_editing.Name" Label="@L.T("Automation name")" Variant="Variant.Outlined" Margin="Margin.Dense" />
+                        <MudStack Row="true" Spacing="2" Class="global-automation-fields">
+                            <MudSelect T="string" @bind-Value="_editing.Kind" Label="@L.T("Automation type")" Variant="Variant.Outlined" Margin="Margin.Dense">
+                                <MudSelectItem T="string" Value="@("Checklist")">@L.T("Checklist")</MudSelectItem>
+                                <MudSelectItem T="string" Value="@("FolderWatch")">@L.T("Watch a folder")</MudSelectItem>
+                                <MudSelectItem T="string" Value="@("Routine")">@L.T("Start a routine")</MudSelectItem>
+                            </MudSelect>
+                            @if (_editing.Kind is "Checklist" or "Routine")
+                            {
+                                <MudSelect T="string" @bind-Value="_editing.Schedule" Label="@L.T("Schedule")" Variant="Variant.Outlined" Margin="Margin.Dense">
+                                    <MudSelectItem T="string" Value="@("Once")">@L.T("Once")</MudSelectItem>
+                                    <MudSelectItem T="string" Value="@("Daily")">@L.T("Daily")</MudSelectItem>
+                                </MudSelect>
+                                <div class="repository-tasks-date-field"><label for="global-automation-time">@L.T("First run")</label><input id="global-automation-time" type="datetime-local" @bind="_scheduledAt" /></div>
+                            }
+                        </MudStack>
+                        @if (_editing.Kind == "Checklist")
+                        {
+                            <MudText Typo="Typo.subtitle2">@L.T("Checklist items")</MudText>
+                            @foreach (var item in _editing.ChecklistItems)
+                            {
+                                <MudStack @key="item.Id" Row="true" AlignItems="AlignItems.Center" Spacing="1">
+                                    <MudCheckBox T="bool" @bind-Value="item.IsComplete" Color="Color.Primary" />
+                                    <MudTextField @bind-Value="item.Text" Label="@L.T("Checklist item")" Variant="Variant.Outlined" Margin="Margin.Dense" />
+                                    <MudIconButton Icon="@Icons.Material.Filled.DeleteOutline" aria-label="@L.T("Remove checklist item")" OnClick="() => RemoveChecklistItem(item.Id)" />
+                                </MudStack>
+                            }
+                            <MudButton Variant="Variant.Text" StartIcon="@Icons.Material.Filled.Add" OnClick="AddChecklistItem">@L.T("Add checklist item")</MudButton>
+                        }
+                        else if (_editing.Kind == "FolderWatch")
+                        {
+                            <MudTextField @bind-Value="_editing.FolderPath" Label="@L.T("Folder path")" Variant="Variant.Outlined" Margin="Margin.Dense" HelperText="@L.T("Use an absolute local folder path. Subfolders are monitored too.")" />
+                            <MudStack Row="true" Spacing="2" Class="global-automation-fields">
+                                <MudSelect T="string" @bind-Value="_editing.FolderAction" Label="@L.T("On folder changes")" Variant="Variant.Outlined" Margin="Margin.Dense">
+                                    <MudSelectItem T="string" Value="@("Report")">@L.T("Report changes")</MudSelectItem>
+                                    <MudSelectItem T="string" Value="@("Organize")">@L.T("Organize files by type")</MudSelectItem>
+                                </MudSelect>
+                                @if (_editing.FolderAction == "Organize") { <MudAlert Severity="Severity.Warning" Dense="true" Variant="Variant.Outlined" Class="global-automation-note">@L.T("Organization moves files into extension-named folders. Choose approval or automatic execution below.")</MudAlert> }
+                            </MudStack>
+                        }
+                        else
+                        {
+                            <MudSelect T="string" @bind-Value="_editing.RoutineType" Label="@L.T("Routine type")" Variant="Variant.Outlined" Margin="Margin.Dense">
+                                <MudSelectItem T="string" Value="@("Command")">@L.T("Local script or command")</MudSelectItem>
+                                <MudSelectItem T="string" Value="@("BuiltIn")">@L.T("Built-in CodeBadger action")</MudSelectItem>
+                            </MudSelect>
+                            @if (_editing.RoutineType == "Command")
+                            {
+                                <MudTextField @bind-Value="_editing.WorkingDirectory" Label="@L.T("Working directory")" Variant="Variant.Outlined" Margin="Margin.Dense" />
+                                <MudTextField @bind-Value="_editing.Command" Label="@L.T("Command or script")" Variant="Variant.Outlined" Margin="Margin.Dense" Lines="3" />
+                            }
+                            else
+                            {
+                                <MudSelect T="string" @bind-Value="_editing.BuiltInAction" Label="@L.T("CodeBadger action")" Variant="Variant.Outlined" Margin="Margin.Dense"><MudSelectItem T="string" Value="@("RepositoryReport")">@L.T("AI repository report")</MudSelectItem></MudSelect>
+                                <MudSelect T="Guid?" @bind-Value="_editing.RepositoryId" Label="@L.T("Repository")" Variant="Variant.Outlined" Margin="Margin.Dense">
+                                    @foreach (var repository in _repositories) { <MudSelectItem T="Guid?" Value="@((Guid?)repository.Id)">@RepositoryName(repository)</MudSelectItem> }
+                                </MudSelect>
+                                <MudTextField @bind-Value="_editing.Command" Label="@L.T("Instructions")" Variant="Variant.Outlined" Margin="Margin.Dense" Lines="3" />
+                            }
+                        }
+                        @if (_editing.Kind != "Checklist")
+                        {
+                            <MudSelect T="string" @bind-Value="_editing.Policy" Label="@L.T("Execution policy")" Variant="Variant.Outlined" Margin="Margin.Dense">
+                                @if (_editing.Kind == "FolderWatch") { <MudSelectItem T="string" Value="@("ReportOnly")">@L.T("Report only")</MudSelectItem> }
+                                <MudSelectItem T="string" Value="@("AskBeforeRun")">@L.T("Ask before action")</MudSelectItem>
+                                <MudSelectItem T="string" Value="@("Automatic")">@L.T("Run automatically")</MudSelectItem>
+                            </MudSelect>
+                            <MudAlert Severity="Severity.Info" Dense="true" Variant="Variant.Outlined">@L.T("Commands and file operations can have side effects. Choose whether this automation asks first or runs automatically.")</MudAlert>
+                        }
+                        <MudStack Row="true" Justify="Justify.FlexEnd" Spacing="1">
+                            <MudButton Variant="Variant.Text" OnClick="CancelEdit">@L.T("Cancel")</MudButton>
+                            <MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="@_saving" OnClick="SaveAutomationAsync">@L.T("Save automation")</MudButton>
+                        </MudStack>
+                    </MudStack>
+                </MudPaper>
+            }
+            else if (SelectedAutomation is { } selected)
+            {
+                <section class="global-automation-main-details">
+                    <header class="global-automation-detail-header">
+                        <div><MudText Typo="Typo.h5">@selected.Name</MudText><MudText Typo="Typo.caption" Color="Color.Secondary">@L.T(KindLabel(selected.Kind)) · @PolicyLabel(selected)</MudText></div>
+                        <MudStack Row="true" Spacing="1">
+                            <MudButton Variant="Variant.Outlined" Disabled="@_running.Contains(selected.Id)" OnClick="() => RunNowAsync(selected)">@L.T(_running.Contains(selected.Id) ? "Running" : "Run now")</MudButton>
+                            <MudIconButton Icon="@Icons.Material.Filled.Edit" aria-label="@L.T("Edit automation")" OnClick="() => EditAutomation(selected)" />
+                            <MudIconButton Icon="@(selected.Enabled ? Icons.Material.Filled.Pause : Icons.Material.Filled.PlayArrow)" aria-label="@L.T(selected.Enabled ? "Disable automation" : "Enable automation")" OnClick="() => ToggleAsync(selected)" />
+                            <MudIconButton Icon="@Icons.Material.Filled.DeleteOutline" aria-label="@L.T("Delete automation")" OnClick="() => DeleteAsync(selected)" />
+                        </MudStack>
+                    </header>
+                    <MudPaper Outlined="true" Elevation="0" Class="pa-3 global-automation-detail-card">
+                        @if (selected.Kind == "Checklist")
+                        {
+                            @foreach (var item in selected.ChecklistItems)
+                            {
+                                <MudCheckBox T="bool" Value="@item.IsComplete" Label="@item.Text" ValueChanged="@(value => SetChecklistItemAsync(selected, item, value))" Color="Color.Primary" />
+                            }
+                        }
+                        else if (selected.Kind == "FolderWatch")
+                        {
+                            <MudText Typo="Typo.caption">@L.T("Folder path")</MudText><MudText Typo="Typo.body2" Class="automation-path">@selected.FolderPath</MudText>
+                            <MudText Typo="Typo.body2">@L.T("On folder changes"): @L.T(selected.FolderAction == "Organize" ? "Organize files by type" : "Report changes")</MudText>
+                        }
+                        else
+                        {
+                            <MudText Typo="Typo.body2">@L.T(selected.RoutineType == "BuiltIn" ? "Built-in CodeBadger action" : "Local script or command")</MudText>
+                            <MudText Typo="Typo.body2" Class="automation-path">@(selected.RoutineType == "BuiltIn" ? selected.Command : selected.Command)</MudText>
+                            @if (selected.RoutineType == "Command") { <MudText Typo="Typo.caption">@L.T("Working directory"): @selected.WorkingDirectory</MudText> }
+                        }
+                        @if (selected.Kind is "Checklist" or "Routine") { <MudText Typo="Typo.caption" Color="Color.Secondary">@L.T(selected.Schedule) · @(selected.NextRunAt is { } next ? L.T("Next run: {0}", next.ToLocalTime().ToString("g")) : L.T("No upcoming run"))</MudText> }
+                    </MudPaper>
+                </section>
+                <section class="global-automation-history">
+                    <MudText Typo="Typo.h6">@L.T("Run history ({0})", selected.Runs.Count)</MudText>
+                    @if (selected.Runs.Count == 0) { <MudText Typo="Typo.body2" Color="Color.Secondary">@L.T("No automation runs yet.")</MudText> }
+                    @foreach (var run in selected.Runs)
+                    {
+                        <MudPaper @key="run.Id" Outlined="true" Elevation="0" Class="pa-3 global-automation-run">
+                            <div class="repository-task-run-meta"><strong>@L.T(run.Status)</strong><time>@run.StartedAt.ToLocalTime().ToString("g")</time></div>
+                            <pre>@run.Result</pre>
+                            @if (run.PendingPaths.Count > 0) { <ul class="global-automation-pending-paths">@foreach (var path in run.PendingPaths.Take(50)) { <li><code>@path</code></li> }</ul> }
+                            @if (run.Status == "Awaiting approval") { <MudButton Size="Size.Small" Variant="Variant.Filled" Color="Color.Warning" OnClick="() => ApproveAsync(selected, run)">@L.T("Approve and continue")</MudButton> }
+                        </MudPaper>
+                    }
+                </section>
+            }
+            else
+            {
+                <div class="global-automation-empty-detail"><MudIcon Icon="@Icons.Material.Filled.PlayCircle" Size="Size.Large" Color="Color.Primary" /><MudText Typo="Typo.h6">@L.T("Select an automation")</MudText><MudText Color="Color.Secondary">@L.T("Choose an automation from the list or create a new one.")</MudText></div>
+            }
+        </main>
+    </div>
+</MudContainer>
+
+@code {
+    private readonly List<GlobalAutomation> _automations = [];
+    private readonly HashSet<Guid> _running = [];
+    private IReadOnlyList<RepositoryEntry> _repositories = [];
+    private GlobalAutomation? _editing;
+    private Guid? _selectedId;
+    private DateTime _scheduledAt = DateTime.Now.AddHours(1);
+    private bool _saving;
+    private GlobalAutomation? SelectedAutomation => _automations.FirstOrDefault(item => item.Id == _selectedId);
+
+    protected override async Task OnInitializedAsync()
+    {
+        Automations.AutomationsChanged += HandleChanged;
+        await RefreshAsync();
+    }
+
+    private static string RepositoryName(RepositoryEntry repository) => string.IsNullOrWhiteSpace(repository.Name) ? repository.Path : repository.Name;
+    private static string KindLabel(string kind) => kind switch { "Checklist" => "Checklist", "FolderWatch" => "Watch a folder", _ => "Start a routine" };
+    private string PolicyLabel(GlobalAutomation automation) => L.T(automation.Policy switch { "ReportOnly" => "Report only", "AskBeforeRun" => "Ask before action", _ => "Run automatically" });
+
+    private void HandleChanged() => _ = InvokeAsync(RefreshAsync);
+
+    private async Task RefreshAsync()
+    {
+        _automations.Clear();
+        _automations.AddRange(await Automations.LoadAsync());
+        if (_selectedId is null || !_automations.Any(item => item.Id == _selectedId))
+            _selectedId = _automations.FirstOrDefault()?.Id;
+        _repositories = (await SettingsService.LoadAsync()).Repositories;
+        await InvokeAsync(StateHasChanged);
+    }
+
+    private void NewAutomation()
+    {
+        _selectedId = null;
+        _scheduledAt = DateTime.Now.AddHours(1);
+        _editing = new GlobalAutomation { Id = Guid.Empty, ScheduledAt = new DateTimeOffset(DateTime.SpecifyKind(_scheduledAt, DateTimeKind.Local)), NextRunAt = new DateTimeOffset(DateTime.SpecifyKind(_scheduledAt, DateTimeKind.Local)) };
+    }
+
+    private void SelectAutomation(Guid id)
+    {
+        _editing = null;
+        _selectedId = id;
+    }
+
+    private void EditAutomation(GlobalAutomation automation)
+    {
+        _selectedId = automation.Id;
+        _editing = System.Text.Json.JsonSerializer.Deserialize<GlobalAutomation>(System.Text.Json.JsonSerializer.Serialize(automation))!;
+        _scheduledAt = _editing.ScheduledAt.LocalDateTime;
+    }
+
+    private void CancelEdit() => _editing = null;
+
+    private void AddChecklistItem() => _editing?.ChecklistItems.Add(new GlobalAutomationChecklistItem());
+    private void RemoveChecklistItem(Guid id) => _editing?.ChecklistItems.RemoveAll(item => item.Id == id);
+
+    private async Task SaveAutomationAsync()
+    {
+        if (_editing is null || _saving) return;
+        _saving = true;
+        try
+        {
+            if (_editing.Kind is "Checklist" or "Routine")
+            {
+                _editing.ScheduledAt = new DateTimeOffset(DateTime.SpecifyKind(_scheduledAt, DateTimeKind.Local));
+                _editing.NextRunAt = _editing.ScheduledAt;
+            }
+            if (_editing.Id != Guid.Empty && _editing.Kind == "FolderWatch" && _editing.FolderPath != _automations.FirstOrDefault(item => item.Id == _editing.Id)?.FolderPath)
+                _editing.FolderFingerprint = string.Empty;
+            await Automations.SaveAsync(_editing);
+            _selectedId = _editing.Id == Guid.Empty ? null : _editing.Id;
+            _editing = null;
+            await RefreshAsync();
+            if (_selectedId is null) _selectedId = _automations.FirstOrDefault()?.Id;
+        }
+        catch (Exception exception) { Snackbar.Add(L.T(exception.Message), Severity.Error); }
+        finally { _saving = false; }
+    }
+
+    private async Task RunNowAsync(GlobalAutomation automation)
+    {
+        if (!_running.Add(automation.Id)) return;
+        try { await Automations.RunNowAsync(automation.Id); }
+        catch (Exception exception) { Snackbar.Add(exception.Message, Severity.Error); }
+        finally { _running.Remove(automation.Id); await RefreshAsync(); }
+    }
+
+    private async Task ToggleAsync(GlobalAutomation automation)
+    {
+        await Automations.ToggleAsync(automation.Id, !automation.Enabled);
+        await RefreshAsync();
+    }
+
+    private async Task DeleteAsync(GlobalAutomation automation)
+    {
+        await Automations.DeleteAsync(automation.Id);
+        if (_selectedId == automation.Id) _selectedId = null;
+        await RefreshAsync();
+    }
+
+    private async Task SetChecklistItemAsync(GlobalAutomation automation, GlobalAutomationChecklistItem item, bool completed)
+    {
+        await Automations.SetChecklistItemAsync(automation.Id, item.Id, completed);
+    }
+
+    private async Task ApproveAsync(GlobalAutomation automation, GlobalAutomationRun run)
+    {
+        await Automations.ApproveRunAsync(automation.Id, run.Id);
+        await RefreshAsync();
+    }
+
+    public void Dispose() => Automations.AutomationsChanged -= HandleChanged;
+}

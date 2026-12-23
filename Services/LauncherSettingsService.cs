@@ -83,6 +83,7 @@ public sealed class LauncherSettingsService
             settings.CodeBadgerAgentPreferences ??= CodeBadgerRoles.CreateAgentDefaults();
             CodeBadgerRoles.NormalizeAgentPreferences(settings.CodeBadgerAgentPreferences);
             settings.RepositoryGroups ??= [];
+            settings.GlobalAutomations ??= [];
             foreach (var repository in settings.Repositories)
                 repository.GroupId = settings.RepositoryGroups.Any(group => group.Id == repository.GroupId) ? repository.GroupId : null;
             foreach (var group in settings.RepositoryGroups)
@@ -166,6 +167,7 @@ public sealed class LauncherSettingsService
                 repository.AiCustomInstruction = repository.AiCustomInstruction?.Trim() ?? string.Empty;
             }
             settings.CodeBadgerAgentPreferences ??= CodeBadgerRoles.CreateAgentDefaults();
+            settings.GlobalAutomations ??= [];
             CodeBadgerRoles.NormalizeAgentPreferences(settings.CodeBadgerAgentPreferences);
             settings.NotificationChannel = settings.NotificationChannel is "Slack" or "Discord"
                 ? settings.NotificationChannel : "Slack";

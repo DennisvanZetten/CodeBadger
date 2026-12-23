@@ -70,6 +70,7 @@ public sealed class LauncherSettings
     public string AiApiKey { get; set; } = string.Empty;
     public List<RepositoryEntry> Repositories { get; set; } = [];
     public List<RepositoryGroup> RepositoryGroups { get; set; } = [];
+    public List<GlobalAutomation> GlobalAutomations { get; set; } = [];
 
     public LogLevel GetLogLevel(string category) => ParseLogLevel(category switch
     {

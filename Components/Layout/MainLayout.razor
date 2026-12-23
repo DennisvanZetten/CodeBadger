@@ -13,6 +13,7 @@
 @inject NavigationManager Navigation
 @inject UpdateService AppUpdates
 @inject LocalRepositoryTaskService LocalRepositoryTasks
+@inject GlobalAutomationService GlobalAutomations
 @inject ILogger<MainLayout> Logger
 @using CodeBadger.Components.Pages
 
@@ -93,10 +94,17 @@ else
                     <MudIconButton Class="appbar-action-button" Icon="@Icons.Material.Filled.Settings" Color="Color.Default" Size="Size.Small"
                                     aria-label="@L.T("Open settings")" OnClick="OpenSettingsAsync" />
                 </MudBadge>
-                 <MudTooltip Text="@L.T("Ideas and tasks")">
+                <MudTooltip Text="@L.T("Ideas and tasks")">
                     <MudIconButton Class="appbar-action-button" Icon="@Icons.Material.Filled.Checklist" Color="Color.Default" Size="Size.Small"
                                    aria-label="@L.T("Ideas and tasks")" OnClick="OpenIdeasAsync" />
                 </MudTooltip>
+                @if (IsMainWindowRoute())
+                {
+                    <MudTooltip Text="@L.T("Automations")">
+                        <MudIconButton Class="appbar-action-button" Icon="@Icons.Material.Filled.PlayCircle" Color="Color.Default" Size="Size.Small"
+                                       aria-label="@L.T("Automations")" OnClick="OpenAutomations" />
+                    </MudTooltip>
+                }
                 <MudTooltip Text="@L.T("Help menu")">
                     <MudIconButton Class="appbar-action-button help-menu-trigger" Icon="@Icons.Material.Filled.HelpOutline" Color="Color.Default" Size="Size.Small"
                                     aria-label="@L.T("Help menu")" OnClick="@(() => OpenHelpMenuAsync())" />
@@ -173,6 +181,7 @@ else
     private void HandleSettingsRequested() => _ = InvokeAsync(OpenSettingsAsync);
     private void HandleHelpRequested() => _ = InvokeAsync(() => OpenHelpMenuAsync());
     private void HandleIdeasRequested() => _ = InvokeAsync(OpenIdeasAsync);
+    private void OpenAutomations() => Navigation.NavigateTo("/automations");
     private void HandleAgentUpdatesChanged() => _ = InvokeAsync(() =>
     {
         WindowTitleBar.SetAgentUpdateAvailable(AgentUpdates.HasUpdates);
@@ -375,6 +384,7 @@ else
             Logger.LogInformation("CodeBadger startup initialization started.");
             var settings = await SettingsService.LoadAsync();
             LocalRepositoryTasks.StartScheduler();
+            GlobalAutomations.StartScheduler();
             _startupSettings = settings;
             _theme = LauncherThemes.Get(settings.Theme);
             WindowTitleBar.ApplyTheme(_theme);
